@@ -1,6 +1,6 @@
 # Design and reconstruction guide
 
-This document describes the structure, the key algorithms, and the decisions behind this vehicle MPC controller in
+This document describes the structure, the key algorithms, and the decisions behind ugv-nav in
 enough depth that another engineer could rebuild it. The [README](README.md) is the user-facing
 quickstart; this is the architecture spec and rationale. Where a decision cost iterations to get right, the reasoning is
 recorded so it does not have to be rediscovered.
@@ -20,7 +20,7 @@ avoidance and a global replanner. These are called out as roadmap items in §16.
 - **Language/compiler:** C++23, system GCC 13. `and`/`or` spellings, trailing return types, concepts over inheritance.
 - **Build:** CMake + Ninja. Presets `gcc-debug`, `gcc-release`, `gcc-asan` (Debug + `-fsanitize=address,undefined`).
   Binary dir `out/build/<preset>`; deps fetched into `out/deps`.
-- **Toolchain source:** a Spack environment named `controller` (see `spack.yaml`, activated by `.envrc`) supplies
+- **Toolchain source:** a Spack environment named `ugv-nav` (see `spack.yaml`, activated by `.envrc`) supplies
   cmake, ninja, and LLVM 19 (clang-tidy/clang-format). It does **not** supply the compiler (system g++). This mirrors
   the neighbouring `radix-relay` project; do not use uv/pip for build tools.
 - **Dependencies (FetchContent):** Eigen 3.4, OSQP 1.0.0 (`OSQPInt = long long`, `osqpstatic`), nlohmann_json 3.11.3,

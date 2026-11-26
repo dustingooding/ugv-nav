@@ -38,7 +38,7 @@ FetchContent_Declare(
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(httplib)
 
-if(CONTROLLER_BUILD_TESTS)
+if(UGV_NAV_BUILD_TESTS)
   FetchContent_Declare(
     Catch2
     URL https://github.com/catchorg/Catch2/archive/refs/tags/v3.7.1.tar.gz

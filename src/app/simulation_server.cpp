@@ -81,7 +81,7 @@ SimulationServer::~SimulationServer()
 auto SimulationServer::run(const std::string& host, int port) -> bool
 {
   simulation_thread_ = std::jthread{ [this](const std::stop_token& stop) { simulation_loop(stop); } };
-  std::cout << "Vehicle MPC visualizer: http://" << host << ':' << port << "/\n" << std::flush;
+  std::cout << "ugv-nav visualizer: http://" << host << ':' << port << "/\n" << std::flush;
   return http_.listen(host, port);
 }
 

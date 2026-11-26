@@ -1,4 +1,4 @@
-# Vehicle MPC: Ackermann and skid-steer
+# ugv-nav: MPC trajectory tracking for Ackermann and skid-steer
 
 Low-level trajectory-tracking control for **Ackermann-steered** (car-like) and **skid-steered** (tracked or
 differential-drive) vehicles. It uses linear time-varying model-predictive
@@ -10,7 +10,7 @@ slopes, while the controller anticipates only the grade it can measure locally. 
 real time, has live tuning knobs, and switches vehicle type, terrain and surface at runtime.
 
 C++23 (GCC 13), CMake + Ninja. Dependencies (Eigen 3.4, OSQP 1.0, nlohmann/json, cpp-httplib, Catch2) are fetched
-by CMake. The toolchain comes from the `controller` Spack environment (see `spack.yaml`, activated by `.envrc`).
+by CMake. The toolchain comes from the `ugv-nav` Spack environment (see `spack.yaml`, activated by `.envrc`).
 
 > **[DESIGN.md](DESIGN.md)** is the architecture spec and reconstruction guide: system diagrams, the concept-based
 > design, the physics and MPC formulation, the real-time/WCET work, and the embedded (SoC + FPGA) deployment path — in
