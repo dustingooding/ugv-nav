@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vehicle MPC visualizer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1>Vehicle MPC</h1>
+    <label class="vehicle-select">Vehicle
+      <select id="vehicle"></select>
+    </label>
+    <label class="vehicle-select">Terrain
+      <select id="terrain"></select>
+    </label>
+    <label class="vehicle-select">Surface
+      <select id="surface"></select>
+    </label>
+    <div class="status" id="status">
+      <span class="chip" id="chip-connection">connecting…</span>
+      <span class="chip" id="chip-time">t = 0.0 s</span>
+      <span class="chip" id="chip-mode">mode</span>
+      <span class="chip" id="chip-solver">QP</span>
+    </div>
+    <div class="actions">
+      <button id="btn-pause" title="Space">Pause</button>
+      <button id="btn-step" title="Advance one physics step">Step</button>
+      <button id="btn-reset" title="R">Reset vehicle</button>
+      <button id="btn-disturb" title="D: push the vehicle 1.5 m sideways and 14° off heading">Disturb</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="world-panel">
+      <div class="toolbar">
+        <div class="tabs" role="tablist">
+          <button role="tab" id="tab-waypoints" class="tab active">Waypoints</button>
+          <button role="tab" id="tab-heading" class="tab">Heading &amp; speed</button>
+        </div>
+
+        <div class="mode-controls" id="waypoint-controls">
+          <label>Preset
+            <select id="preset"></select>
+          </label>
+          <button id="btn-edit">Draw waypoints</button>
+          <button id="btn-coords">Enter coordinates</button>
+          <span id="edit-controls" hidden>
+            <label><input type="checkbox" id="edit-closed"> closed loop</label>
+            <button id="btn-drive" class="primary">Drive</button>
+            <button id="btn-cancel-edit">Cancel</button>
+            <span class="hint">click to add · right-click to undo</span>
+          </span>
+        </div>
+
+        <div class="mode-controls" id="heading-controls" hidden>
+          <label>Heading
+            <input type="range" id="heading" min="-180" max="180" step="1" value="0">
+            <output id="heading-value">0°</output>
+          </label>
+          <span class="compass">
+            <button data-heading="0">E</button><button data-heading="90">N</button><button data-heading="180">W</button><button data-heading="-90">S</button>
+          </span>
+          <label>Speed
+            <input type="range" id="speed" min="0" max="20" step="0.5" value="8">
+            <output id="speed-value">8.0 m/s</output>
+          </label>
+          <span class="hint">← → heading ±15° · ↑ ↓ speed ±1</span>
+        </div>
+
+        <label class="follow"><input type="checkbox" id="follow" checked> follow vehicle (F)</label>
+      </div>
+
+      <div class="world-wrap">
+        <canvas id="world"></canvas>
+        <div class="legend world-legend">
+          <span><i class="swatch line" style="--c: var(--series-1)"></i>vehicle trail</span>
+          <span><i class="swatch dots" style="--c: var(--series-2)"></i>MPC reference (N steps)</span>
+          <span><i class="swatch line" style="--c: var(--series-3)"></i>MPC predicted trajectory</span>
+          <span><i class="swatch ramp"></i>path, shaded by planned speed</span>
+          <span><i class="swatch ring"></i>waypoint tolerance</span>
+          <span id="terrain-legend" hidden><i class="swatch relief"></i>terrain relief, contours every <span id="contour-interval"></span></span>
+          <span id="surface-legend" hidden><i class="swatch slick"></i>slick <i class="swatch sticky"></i>sticky</span>
+        </div>
+        <div class="readout" id="readout"></div>
+        <form class="coords-panel" id="coords-panel" hidden>
+          <div class="coords-head">
+            <strong>Waypoint coordinates</strong>
+            <select id="coords-frame" title="REP-105 frame the points are given in">
+              <option value="map">map: x east, y north [m]</option>
+              <option value="wgs84">wgs84: latitude, longitude [deg]</option>
+            </select>
+          </div>
+          <textarea id="coords-text" rows="10" spellcheck="false"></textarea>
+          <div class="hint" id="coords-hint"></div>
+          <div class="coords-datum">
+            <span>map datum (wgs84)</span>
+            <input id="datum-lat" type="number" step="any" min="-90" max="90" title="latitude [deg]">
+            <input id="datum-lon" type="number" step="any" min="-180" max="180" title="longitude [deg]">
+            <button type="button" id="btn-datum" title="Move the map origin. The course stays put in map coordinates.">Set datum</button>
+          </div>
+          <div class="coords-actions">
+            <label><input type="checkbox" id="coords-closed"> closed loop</label>
+            <button type="submit" class="primary">Drive</button>
+            <button type="button" id="btn-coords-cancel">Close</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="charts" id="charts"></div>
+    </section>
+
+    <aside class="side-panel">
+      <section class="card">
+        <h2>Waypoint objectives</h2>
+        <div id="mission-summary" class="mission-summary">No waypoint mission</div>
+        <table class="records">
+          <thead><tr><th>wp</th><th>lap</th><th>t [s]</th><th>closest [m]</th><th>result</th></tr></thead>
+          <tbody id="records"></tbody>
+        </table>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>Tuning knobs</h2>
+          <button id="btn-defaults" title="Restore the values from page load">Restore defaults</button>
+        </div>
+        <div id="knobs"></div>
+      </section>
+    </aside>
+  </main>
+
+  <script src="charts.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+#pragma once
+
+#include <Eigen/Dense>
+
+namespace control {
+
+inline constexpr int state_size = 4;
+inline constexpr int input_size = 2;
+
+using StateVector = Eigen::Matrix<double, state_size, 1>;
+using InputVector = Eigen::Matrix<double, input_size, 1>;
+using StateMatrix = Eigen::Matrix<double, state_size, state_size>;
+using InputMatrix = Eigen::Matrix<double, state_size, input_size>;
+
+// Pose of the vehicle reference point (rear axle for Ackermann, geometric center for skid-steer) and speed.
+struct VehicleState
+{
+  double x{};
+  double y{};
+  double yaw{};
+  double speed{};
+};
+
+// `turn` is the model's turning input: steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.
+struct ControlInput
+{
+  double acceleration{};
+  double turn{};
+};
+
+auto to_vector(const VehicleState& state) -> StateVector;
+auto to_vector(const ControlInput& input) -> InputVector;
+auto to_state(const StateVector& vector) -> VehicleState;
+auto to_input(const InputVector& vector) -> ControlInput;
+
+struct LongitudinalLimits
+{
+  double max_acceleration{ 2.5 };
+  double max_deceleration{ 5.0 };
+  double max_speed{ 20.0 };
+
+  auto operator==(const LongitudinalLimits&) const -> bool = default;
+};
+
+// Bounds on the turn input and on how fast it may change (per second).
+struct TurnLimits
+{
+  double max_turn{};
+  double max_turn_rate{};
+};
+
+// lower <= speed_coefficient * v + turn_coefficient * turn <= upper. The MPC enforces these softly.
+struct CoupledLimit
+{
+  double speed_coefficient{};
+  double turn_coefficient{};
+  double lower{};
+  double upper{};
+};
+
+}// namespace control

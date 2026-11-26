@@ -1,0 +1,520 @@
+#include "control/mpc_controller.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <ctime>
+#include <utility>
+
+#include "control/angles.hpp"
+
+namespace control {
+
+namespace {
+  // Per-thread CPU time in milliseconds: excludes time the thread was preempted, so it reflects the controller's own
+  // compute cost rather than the host's scheduling jitter. This is the quantity the algorithmic real-time budget
+  // bounds; physical deadline adherence additionally depends on the execution environment (core isolation, scheduling
+  // policy).
+  auto thread_cpu_ms() -> double
+  {
+    timespec now{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+    return static_cast<double>(now.tv_sec) * 1e3 + static_cast<double>(now.tv_nsec) * 1e-6;
+  }
+
+  constexpr int turn_index = 1;
+  constexpr int speed_index = 3;
+
+  // Decision vector: [z_0..z_N, u_0..u_{N-1}, speed slacks for z_1..z_N, coupled-limit slacks for k = 0..N-1].
+  // Coupled-limit slacks exist only for models with coupled limits.
+  struct HorizonLayout
+  {
+    int steps;
+    bool has_coupled_slacks;
+
+    [[nodiscard]] auto state_offset(int k) const -> int { return state_size * k; }
+    [[nodiscard]] auto input_offset(int k) const -> int { return state_size * (steps + 1) + input_size * k; }
+    // k = 1..N
+    [[nodiscard]] auto speed_slack_offset(int k) const -> int { return input_offset(steps) + k - 1; }
+    [[nodiscard]] auto coupled_slack_offset(int k) const -> int { return input_offset(steps) + steps + k; }
+    [[nodiscard]] auto slack_count() const -> int { return steps * (has_coupled_slacks ? 2 : 1); }
+    [[nodiscard]] auto variable_count() const -> int { return input_offset(steps) + slack_count(); }
+  };
+
+  class SparseBuilder
+  {
+  public:
+    void add(int row, int col, double value) { triplets_.emplace_back(row, col, value); }
+
+    template<typename Derived> void add_block(int row, int col, const Eigen::MatrixBase<Derived>& block)
+    {
+      for (int r = 0; r < block.rows(); ++r) {
+        for (int c = 0; c < block.cols(); ++c) {
+          if (block(r, c) != 0.0) { add(row + r, col + c, block(r, c)); }
+        }
+      }
+    }
+
+    [[nodiscard]] auto build(int rows, int cols) const -> Eigen::SparseMatrix<double>
+    {
+      Eigen::SparseMatrix<double> matrix(rows, cols);
+      matrix.setFromTriplets(triplets_.begin(), triplets_.end());
+      return matrix;
+    }
+
+  private:
+    std::vector<Eigen::Triplet<double>> triplets_;
+  };
+
+  class ConstraintBuilder
+  {
+  public:
+    // Appends a block of rows with the given bounds and returns the index of its first row.
+    auto add_rows(const Eigen::VectorXd& lower, const Eigen::VectorXd& upper) -> int
+    {
+      const int first = row_count();
+      lower_.insert(lower_.end(), lower.begin(), lower.end());
+      upper_.insert(upper_.end(), upper.begin(), upper.end());
+      return first;
+    }
+
+    auto add_row(double lower, double upper) -> int
+    {
+      return add_rows(Eigen::VectorXd::Constant(1, lower), Eigen::VectorXd::Constant(1, upper));
+    }
+
+    [[nodiscard]] auto matrix() -> SparseBuilder& { return matrix_; }
+    [[nodiscard]] auto row_count() const -> int { return static_cast<int>(lower_.size()); }
+    [[nodiscard]] auto lower() const -> Eigen::VectorXd
+    {
+      return Eigen::Map<const Eigen::VectorXd>(lower_.data(), row_count());
+    }
+    [[nodiscard]] auto upper() const -> Eigen::VectorXd
+    {
+      return Eigen::Map<const Eigen::VectorXd>(upper_.data(), row_count());
+    }
+
+  private:
+    SparseBuilder matrix_;
+    std::vector<double> lower_;
+    std::vector<double> upper_;
+  };
+
+  // Reference states with yaw unwrapped to be continuous with the vehicle heading, plus feedforward inputs.
+  struct HorizonReference
+  {
+    std::vector<StateVector> states;
+    std::vector<InputVector> inputs;
+    // The part of the feedforward imposed by the environment (road load, path curvature), not by the speed plan.
+    // The rate cost does not penalize changes in it.
+    std::vector<InputVector> imposed_inputs;
+    std::vector<ReferencePoint> points;
+    bool track_position{};
+  };
+
+  template<MotionModel Model>
+  auto prepare_reference(const ControlRequest& request, const Model& model, const MpcConfig& config) -> HorizonReference
+  {
+    const int steps = config.horizon_steps;
+    const auto& longitudinal = config.longitudinal;
+    const auto turn = model.turn_limits();
+    std::vector<ReferencePoint> points = request.reference.points;
+    if (points.empty()) { points.push_back({ .x = request.state.x, .y = request.state.y, .yaw = request.state.yaw }); }
+    points.resize(static_cast<std::size_t>(steps + 1), points.back());
+
+    HorizonReference reference{ .states = {},
+      .inputs = {},
+      .imposed_inputs = {},
+      .points = points,
+      .track_position = request.reference.track_position };
+    double previous_yaw = request.state.yaw;
+    for (const auto& point : points) {
+      previous_yaw = unwrap_near(point.yaw, previous_yaw);
+      reference.states.emplace_back(point.x, point.y, previous_yaw, point.speed);
+    }
+    for (int k = 0; k < steps; ++k) {
+      const auto& point = points[static_cast<std::size_t>(k)];
+      const double planned_acceleration =
+        (points[static_cast<std::size_t>(k) + 1].speed - point.speed) / config.step_dt;
+      const double acceleration = model.feedforward_acceleration(
+        { .x = point.x, .y = point.y, .yaw = point.yaw, .speed = point.speed }, planned_acceleration);
+      const double feedforward = model.feedforward_turn(point.curvature, point.speed);
+      reference.inputs.emplace_back(
+        std::clamp(acceleration, -longitudinal.max_deceleration, longitudinal.max_acceleration),
+        std::clamp(feedforward, -turn.max_turn, turn.max_turn));
+      reference.imposed_inputs.emplace_back(acceleration - planned_acceleration, feedforward);
+    }
+    return reference;
+  }
+
+  auto state_weight(const MpcWeights& weights, double reference_yaw, bool track_position) -> StateMatrix
+  {
+    StateMatrix weight = StateMatrix::Zero();
+    if (track_position) {
+      const Eigen::Vector2d tangent{ std::cos(reference_yaw), std::sin(reference_yaw) };
+      const Eigen::Vector2d normal{ -tangent.y(), tangent.x() };
+      weight.topLeftCorner<2, 2>() =
+        weights.longitudinal * tangent * tangent.transpose() + weights.lateral * normal * normal.transpose();
+    }
+    weight(2, 2) = weights.heading;
+    weight(3, 3) = weights.speed;
+    return weight;
+  }
+
+  struct CostTerms
+  {
+    SparseBuilder hessian;
+    Eigen::VectorXd gradient;
+  };
+
+  void add_tracking_cost(CostTerms& cost,
+    const HorizonLayout& layout,
+    const HorizonReference& reference,
+    const MpcWeights& weights)
+  {
+    for (int k = 1; k <= layout.steps; ++k) {
+      const auto& target = reference.states[static_cast<std::size_t>(k)];
+      const double factor = k == layout.steps ? weights.terminal_factor : 1.0;
+      const StateMatrix weight = factor * state_weight(weights, target[2], reference.track_position);
+      const int offset = layout.state_offset(k);
+      cost.hessian.add_block(offset, offset, weight);
+      cost.gradient.segment<state_size>(offset) -= weight * target;
+    }
+  }
+
+  void add_input_cost(CostTerms& cost,
+    const HorizonLayout& layout,
+    const HorizonReference& reference,
+    const MpcWeights& weights)
+  {
+    const Eigen::Matrix2d weight = Eigen::Vector2d{ weights.acceleration, weights.turn }.asDiagonal();
+    for (int k = 0; k < layout.steps; ++k) {
+      const int offset = layout.input_offset(k);
+      cost.hessian.add_block(offset, offset, weight);
+      cost.gradient.segment<input_size>(offset) -= weight * reference.inputs[static_cast<std::size_t>(k)];
+    }
+  }
+
+  // Sum over k of ((Δu_k - Δv_k) / dt_k)' W ((Δu_k - Δv_k) / dt_k), with Δu_k = u_k - u_{k-1} (u_{-1} = previous
+  // command) and Δv_k the change in the environment-imposed feedforward (road load, path curvature). Changes the
+  // terrain or path force (easing off over a crest, steering into a bend) are not penalized as jerk; changes of the
+  // speed plan and of the feedback correction still are.
+  void add_rate_cost(CostTerms& cost,
+    const HorizonLayout& layout,
+    const HorizonReference& reference,
+    const MpcWeights& weights,
+    const InputVector& previous_command,
+    double first_dt,
+    double step_dt)
+  {
+    const Eigen::Vector2d rate_weights{ weights.acceleration_rate, weights.turn_rate };
+    const Eigen::Matrix2d first_weight = (rate_weights / (first_dt * first_dt)).asDiagonal();
+    const Eigen::Matrix2d weight = (rate_weights / (step_dt * step_dt)).asDiagonal();
+    const auto& feedforward = reference.imposed_inputs;
+    const auto planned_change = [&](int k) -> InputVector {
+      return feedforward[static_cast<std::size_t>(k)] - feedforward[static_cast<std::size_t>(k - 1)];
+    };
+
+    // The first interval has no feedforward predecessor: extrapolate the planned rate over it.
+    const InputVector first_change =
+      layout.steps > 1 ? InputVector{ planned_change(1) * (first_dt / step_dt) } : InputVector{ InputVector::Zero() };
+    const int first = layout.input_offset(0);
+    cost.hessian.add_block(first, first, first_weight);
+    cost.gradient.segment<input_size>(first) -= first_weight * (previous_command + first_change);
+
+    for (int k = 1; k < layout.steps; ++k) {
+      const int current = layout.input_offset(k);
+      const int previous = layout.input_offset(k - 1);
+      cost.hessian.add_block(current, current, weight);
+      cost.hessian.add_block(previous, previous, weight);
+      cost.hessian.add_block(current, previous, -weight);
+      cost.hessian.add_block(previous, current, -weight);
+      const InputVector change = planned_change(k);
+      cost.gradient.segment<input_size>(current) -= weight * change;
+      cost.gradient.segment<input_size>(previous) += weight * change;
+    }
+  }
+
+  // Exact (L1) plus quadratic penalty on slack, so limits hold whenever they can be met.
+  void add_slack_cost(CostTerms& cost, const HorizonLayout& layout, const MpcWeights& weights)
+  {
+    const int first = layout.input_offset(layout.steps);
+    for (int slack = first; slack < first + layout.slack_count(); ++slack) {
+      cost.hessian.add(slack, slack, weights.constraint_violation);
+      cost.gradient[slack] += weights.constraint_violation;
+    }
+  }
+
+  void add_initial_state_constraint(ConstraintBuilder& constraints,
+    const HorizonLayout& layout,
+    const StateVector& measured)
+  {
+    const int row = constraints.add_rows(measured, measured);
+    constraints.matrix().add_block(row, layout.state_offset(0), StateMatrix::Identity());
+  }
+
+  // z_{k+1} - A_k z_k - B_k u_k = c_k, linearized along the nominal trajectory.
+  template<MotionModel Model>
+  void add_dynamics_constraints(ConstraintBuilder& constraints,
+    const HorizonLayout& layout,
+    const Model& model,
+    const std::vector<VehicleState>& nominal_states,
+    const std::vector<ControlInput>& nominal_inputs,
+    double dt)
+  {
+    for (int k = 0; k < layout.steps; ++k) {
+      const auto index = static_cast<std::size_t>(k);
+      const auto linear = linearize(model, nominal_states[index], nominal_inputs[index], dt);
+      const int row = constraints.add_rows(linear.c, linear.c);
+      constraints.matrix().add_block(row, layout.state_offset(k + 1), StateMatrix::Identity());
+      constraints.matrix().add_block(row, layout.state_offset(k), -linear.A);
+      constraints.matrix().add_block(row, layout.input_offset(k), -linear.B);
+    }
+  }
+
+  void add_input_bounds(ConstraintBuilder& constraints,
+    const HorizonLayout& layout,
+    const LongitudinalLimits& longitudinal,
+    const TurnLimits& turn)
+  {
+    const Eigen::Vector2d lower{ -longitudinal.max_deceleration, -turn.max_turn };
+    const Eigen::Vector2d upper{ longitudinal.max_acceleration, turn.max_turn };
+    for (int k = 0; k < layout.steps; ++k) {
+      const int row = constraints.add_rows(lower, upper);
+      constraints.matrix().add_block(row, layout.input_offset(k), Eigen::Matrix2d::Identity());
+    }
+  }
+
+  void add_turn_rate_bounds(ConstraintBuilder& constraints,
+    const HorizonLayout& layout,
+    const TurnLimits& turn,
+    double previous_turn,
+    double first_dt,
+    double step_dt)
+  {
+    const double first_change = turn.max_turn_rate * first_dt;
+    const int first = constraints.add_row(previous_turn - first_change, previous_turn + first_change);
+    constraints.matrix().add(first, layout.input_offset(0) + turn_index, 1.0);
+
+    const double change = turn.max_turn_rate * step_dt;
+    for (int k = 1; k < layout.steps; ++k) {
+      const int row = constraints.add_row(-change, change);
+      constraints.matrix().add(row, layout.input_offset(k) + turn_index, 1.0);
+      constraints.matrix().add(row, layout.input_offset(k - 1) + turn_index, -1.0);
+    }
+  }
+
+  // Forward-only driving within the top speed. Feasible from any clamped initial speed because zero
+  // acceleration is always admissible (jerk is penalized in the cost rather than hard-constrained).
+  // 0 <= v_k <= v_max, softened by a slack: on a slope steeper than the drive or brakes can handle, the honest
+  // prediction leaves this range (the real vehicle is then held by its brakes), and the QP must stay feasible.
+  void add_speed_bounds(ConstraintBuilder& constraints, const HorizonLayout& layout, const LongitudinalLimits& limits)
+  {
+    for (int k = 1; k <= layout.steps; ++k) {
+      const int speed = layout.state_offset(k) + speed_index;
+      const int slack = layout.speed_slack_offset(k);
+
+      const int lower_row = constraints.add_row(0.0, qp_infinity);
+      constraints.matrix().add(lower_row, speed, 1.0);
+      constraints.matrix().add(lower_row, slack, 1.0);
+
+      const int upper_row = constraints.add_row(-qp_infinity, limits.max_speed);
+      constraints.matrix().add(upper_row, speed, 1.0);
+      constraints.matrix().add(upper_row, slack, -1.0);
+
+      const int nonnegative = constraints.add_row(0.0, qp_infinity);
+      constraints.matrix().add(nonnegative, slack, 1.0);
+    }
+  }
+
+  // lower - s_k <= a v_k + b turn_k <= upper + s_k, with s_k >= 0 shared by all coupled limits at step k.
+  void add_coupled_limits(ConstraintBuilder& constraints,
+    const HorizonLayout& layout,
+    const std::vector<CoupledLimit>& limits)
+  {
+    if (not layout.has_coupled_slacks) { return; }
+    for (int k = 0; k < layout.steps; ++k) {
+      const int speed = layout.state_offset(k) + speed_index;
+      const int turn = layout.input_offset(k) + turn_index;
+      const int slack = layout.coupled_slack_offset(k);
+      for (const auto& limit : limits) {
+        const int upper_row = constraints.add_row(-qp_infinity, limit.upper);
+        constraints.matrix().add(upper_row, speed, limit.speed_coefficient);
+        constraints.matrix().add(upper_row, turn, limit.turn_coefficient);
+        constraints.matrix().add(upper_row, slack, -1.0);
+
+        const int lower_row = constraints.add_row(limit.lower, qp_infinity);
+        constraints.matrix().add(lower_row, speed, limit.speed_coefficient);
+        constraints.matrix().add(lower_row, turn, limit.turn_coefficient);
+        constraints.matrix().add(lower_row, slack, 1.0);
+      }
+      const int nonnegative = constraints.add_row(0.0, qp_infinity);
+      constraints.matrix().add(nonnegative, slack, 1.0);
+    }
+  }
+
+  auto shift_inputs(const std::vector<ControlInput>& inputs, double shift_steps) -> std::vector<ControlInput>
+  {
+    std::vector<ControlInput> shifted;
+    const auto last = static_cast<double>(inputs.size() - 1);
+    for (std::size_t k = 0; k < inputs.size(); ++k) {
+      const double source = std::min(static_cast<double>(k) + shift_steps, last);
+      const auto lower = static_cast<std::size_t>(source);
+      const auto upper = std::min(lower + 1, inputs.size() - 1);
+      const double t = source - static_cast<double>(lower);
+      shifted.push_back({ .acceleration = (1 - t) * inputs[lower].acceleration + t * inputs[upper].acceleration,
+        .turn = (1 - t) * inputs[lower].turn + t * inputs[upper].turn });
+    }
+    return shifted;
+  }
+
+  auto extract_inputs(const Eigen::VectorXd& solution, const HorizonLayout& layout) -> std::vector<ControlInput>
+  {
+    std::vector<ControlInput> inputs;
+    for (int k = 0; k < layout.steps; ++k) {
+      inputs.push_back(to_input(solution.segment<input_size>(layout.input_offset(k))));
+    }
+    return inputs;
+  }
+
+  auto clamp_speed(VehicleState state, const LongitudinalLimits& limits) -> VehicleState
+  {
+    state.speed = std::clamp(state.speed, 0.0, limits.max_speed);
+    return state;
+  }
+}// namespace
+
+template<MotionModel Model>
+MpcController<Model>::MpcController(Model model, MpcConfig config)
+  : model_{ std::move(model) }, config_{ std::move(config) }
+{}
+
+template<MotionModel Model> void MpcController<Model>::reset()
+{
+  previous_inputs_.clear();
+  previous_solution_.reset();
+  qp_solver_.reset();
+}
+
+template<MotionModel Model> void MpcController<Model>::set_config(const MpcConfig& config)
+{
+  const bool dimensions_changed = config.horizon_steps != config_.horizon_steps or config.step_dt != config_.step_dt;
+  config_ = config;
+  if (dimensions_changed) { reset(); }
+}
+
+template<MotionModel Model> auto MpcController<Model>::clamp_to_limits(ControlInput input) const -> ControlInput
+{
+  const auto& longitudinal = config_.longitudinal;
+  const auto turn = model_.turn_limits();
+  input.acceleration = std::clamp(input.acceleration, -longitudinal.max_deceleration, longitudinal.max_acceleration);
+  input.turn = std::clamp(input.turn, -turn.max_turn, turn.max_turn);
+  return input;
+}
+
+template<MotionModel Model>
+auto MpcController<Model>::initial_nominal_inputs(const ControlRequest& request,
+  const std::vector<ReferencePoint>& reference) const -> std::vector<ControlInput>
+{
+  if (std::cmp_equal(previous_inputs_.size(), config_.horizon_steps)) {
+    return shift_inputs(previous_inputs_, request.elapsed / config_.step_dt);
+  }
+  std::vector<ControlInput> inputs;
+  for (int k = 0; k < config_.horizon_steps; ++k) {
+    const auto& point = reference[static_cast<std::size_t>(k)];
+    inputs.push_back(
+      clamp_to_limits({ .acceleration = 0.0, .turn = model_.feedforward_turn(point.curvature, point.speed) }));
+  }
+  return inputs;
+}
+
+template<MotionModel Model>
+auto MpcController<Model>::rollout(const VehicleState& start, const std::vector<ControlInput>& inputs) const
+  -> std::vector<VehicleState>
+{
+  std::vector<VehicleState> states{ start };
+  for (const auto& input : inputs) { states.push_back(step(model_, states.back(), input, config_.step_dt)); }
+  return states;
+}
+
+template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequest& request) -> ControllerOutput
+{
+  const double compute_start_ms = thread_cpu_ms();
+  const auto coupled_limits = model_.coupled_limits();
+  const HorizonLayout layout{ .steps = config_.horizon_steps, .has_coupled_slacks = not coupled_limits.empty() };
+  const auto turn_limits = model_.turn_limits();
+  const auto measured = clamp_speed(request.state, config_.longitudinal);
+  const auto previous_command = clamp_to_limits(request.previous_command);
+  const auto reference = prepare_reference(request, model_, config_);
+  const double first_dt = request.elapsed > 0.0 ? std::min(request.elapsed, config_.step_dt) : config_.step_dt;
+
+  auto nominal_inputs = initial_nominal_inputs(request, reference.points);
+  SolverDiagnostics diagnostics{ .status = QpStatus::failed };
+  bool solved_once = false;
+
+  for (int iteration = 0; iteration < std::max(1, config_.sqp_iterations); ++iteration) {
+    const auto nominal_states = rollout(measured, nominal_inputs);
+
+    CostTerms cost{ .hessian = {}, .gradient = Eigen::VectorXd::Zero(layout.variable_count()) };
+    add_tracking_cost(cost, layout, reference, config_.weights);
+    add_input_cost(cost, layout, reference, config_.weights);
+    add_rate_cost(cost, layout, reference, config_.weights, to_vector(previous_command), first_dt, config_.step_dt);
+    add_slack_cost(cost, layout, config_.weights);
+
+    ConstraintBuilder constraints;
+    add_initial_state_constraint(constraints, layout, to_vector(measured));
+    add_dynamics_constraints(constraints, layout, model_, nominal_states, nominal_inputs, config_.step_dt);
+    add_input_bounds(constraints, layout, config_.longitudinal, turn_limits);
+    add_turn_rate_bounds(constraints, layout, turn_limits, previous_command.turn, first_dt, config_.step_dt);
+    add_speed_bounds(constraints, layout, config_.longitudinal);
+    add_coupled_limits(constraints, layout, coupled_limits);
+
+    const QpProblem problem{ .hessian = cost.hessian.build(layout.variable_count(), layout.variable_count()),
+      .gradient = cost.gradient,
+      .constraints = constraints.matrix().build(constraints.row_count(), layout.variable_count()),
+      .lower = constraints.lower(),
+      .upper = constraints.upper() };
+
+    const double solve_start_ms = thread_cpu_ms();
+    const auto result = qp_solver_.solve(problem, config_.solver, previous_solution_);
+    diagnostics.solve_time_ms += thread_cpu_ms() - solve_start_ms;// CPU time of the whole solve (factorize + ADMM)
+    diagnostics.status = result.status;
+    diagnostics.iterations += result.iterations;
+    diagnostics.setup_time_ms += result.setup_time_ms;// OSQP's own (wall-clock) factorization time, for the breakdown
+    diagnostics.objective = result.objective;
+    if (not is_usable(result.status)) { break; }
+
+    solved_once = true;
+    previous_solution_ = result.solution;
+    nominal_inputs = extract_inputs(result.solution, layout);
+    for (auto& input : nominal_inputs) { input = clamp_to_limits(input); }
+  }
+
+  // Assembly = everything the controller did this cycle except the QP solve itself (and the viz-only predicted
+  // rollout below, which a deployed controller would not run). This is the quantity the real-time budget covers.
+  diagnostics.assembly_time_ms = (thread_cpu_ms() - compute_start_ms) - diagnostics.solve_time_ms;
+
+  if (not solved_once) {
+    // Safe fallback: brake gently with the model's safe turn input, and forget the stale warm start.
+    reset();
+    const ControlInput fallback{ .acceleration = -0.5 * config_.longitudinal.max_deceleration,
+      .turn = model_.fallback_turn(previous_command.turn) };
+    return ControllerOutput{ .command = fallback,
+      .predicted_states =
+        rollout(measured, std::vector<ControlInput>(static_cast<std::size_t>(layout.steps), fallback)),
+      .predicted_inputs = {},
+      .diagnostics = diagnostics };
+  }
+
+  previous_inputs_ = nominal_inputs;
+  return ControllerOutput{ .command = nominal_inputs.front(),
+    .predicted_states = rollout(measured, nominal_inputs),
+    .predicted_inputs = nominal_inputs,
+    .diagnostics = diagnostics };
+}
+
+template class MpcController<AckermannModel>;
+template class MpcController<SkidSteerModel>;
+template class MpcController<TerrainAwareModel<AckermannModel>>;
+template class MpcController<TerrainAwareModel<SkidSteerModel>>;
+
+}// namespace control

@@ -1,0 +1,38 @@
+add_library(
+  vehicle_control
+  control/vehicle_state.cpp
+  control/geodesy.cpp
+  control/terrain.cpp
+  control/surface.cpp
+  control/slip.cpp
+  control/vehicle_body.cpp
+  control/ackermann_model.cpp
+  control/skid_steer_model.cpp
+  control/ackermann_plant.cpp
+  control/skid_steer_plant.cpp
+  control/path.cpp
+  control/speed_profile.cpp
+  control/qp_solver.cpp
+  control/reference.cpp
+  control/mpc_controller.cpp
+  control/waypoint_mission.cpp)
+add_library(control::control ALIAS vehicle_control)
+target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen PRIVATE osqpstatic)
+target_compile_options(vehicle_control PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
+
+add_executable(
+  vehicle_sim
+  app/main.cpp
+  app/app_settings.cpp
+  app/knobs.cpp
+  app/scenarios.cpp
+  app/telemetry.cpp
+  app/terrains.cpp
+  app/surfaces.cpp
+  app/waypoint_input.cpp
+  app/headless_runner.cpp
+  app/simulation_server.cpp)
+target_link_libraries(vehicle_sim PRIVATE control::control nlohmann_json::nlohmann_json httplib::httplib)
+target_compile_definitions(vehicle_sim PRIVATE CONTROLLER_WEB_ROOT="${PROJECT_SOURCE_DIR}/web")
+target_compile_options(vehicle_sim PRIVATE -Wall -Wextra -Wpedantic -Wshadow)

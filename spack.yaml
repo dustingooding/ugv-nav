@@ -1,0 +1,12 @@
+spack:
+  specs:
+  - cmake@3.27~qtgui
+  - ninja@1.12
+  - llvm@19.1
+  - gcc@13.3
+  - pkgconf@2.3
+
+  view: true
+  concretizer:
+    unify: true
+    reuse: true

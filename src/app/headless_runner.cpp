@@ -1,0 +1,241 @@
+#include "app/headless_runner.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <fstream>
+#include <iostream>
+#include <numbers>
+#include <stdexcept>
+#include <variant>
+
+#include "app/scenarios.hpp"
+#include "app/waypoint_input.hpp"
+
+namespace control::app {
+
+namespace {
+  constexpr double radians_to_degrees = 180.0 / std::numbers::pi;
+
+  struct RunStatistics
+  {
+    double max_lateral{ 0.0 };
+    double sum_squared_lateral{ 0.0 };
+    double max_assembly_ms{ 0.0 };
+    double sum_assembly_ms{ 0.0 };
+    double max_setup_ms{ 0.0 };
+    double sum_setup_ms{ 0.0 };
+    double max_solve_ms{ 0.0 };
+    double sum_solve_ms{ 0.0 };
+    double max_compute_ms{ 0.0 };// worst-case end-to-end controller time: the real-time WCET
+    int deadline_misses{ 0 };
+    int solver_failures{ 0 };
+    int control_samples{ 0 };
+    double max_abs_grade{ 0.0 };
+    double max_speed_error{ 0.0 };
+
+    template<typename Simulation> void record(const Simulation& simulation, double budget_ms)
+    {
+      const double lateral = std::abs(simulation.errors().lateral);
+      const auto& diagnostics = simulation.last_output().diagnostics;
+      max_lateral = std::max(max_lateral, lateral);
+      sum_squared_lateral += lateral * lateral;
+      max_assembly_ms = std::max(max_assembly_ms, diagnostics.assembly_time_ms);
+      sum_assembly_ms += diagnostics.assembly_time_ms;
+      max_setup_ms = std::max(max_setup_ms, diagnostics.setup_time_ms);
+      sum_setup_ms += diagnostics.setup_time_ms;
+      max_solve_ms = std::max(max_solve_ms, diagnostics.solve_time_ms);
+      sum_solve_ms += diagnostics.solve_time_ms;
+      max_compute_ms = std::max(max_compute_ms, diagnostics.compute_time_ms());
+      deadline_misses += diagnostics.compute_time_ms() > budget_ms ? 1 : 0;
+      solver_failures += is_usable(diagnostics.status) ? 0 : 1;
+      ++control_samples;
+      const auto& state = simulation.plant().state();
+      max_abs_grade =
+        std::max(max_abs_grade, std::abs(simulation.plant().terrain().slope_along(state.x, state.y, state.yaw)));
+      max_speed_error = std::max(max_speed_error, std::abs(simulation.errors().speed));
+    }
+  };
+
+  void write_csv_header(std::ostream& csv)
+  {
+    csv << "t,x,y,yaw,speed,turn,acceleration,cmd_turn,cmd_acceleration,target_"
+           "yaw,target_speed,"
+           "lateral_error,heading_error,speed_error,solve_ms,qp_iterations,"
+           "elevation,grade,net_acceleration\n";
+  }
+
+  template<typename Simulation> void write_csv_row(std::ostream& csv, const Simulation& simulation)
+  {
+    const auto& state = simulation.plant().state();
+    const auto& actuators = simulation.plant().actuators();
+    const auto& target = simulation.reference().points.front();
+    const auto& diagnostics = simulation.last_output().diagnostics;
+    const auto& terrain = simulation.plant().terrain();
+    csv << std::format(
+      "{:.3f},{:.4f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:"
+      ".4f},{:.4f},{:.5f},{:.4f},{:.3f},{},"
+      "{:.3f},{:.4f},{:.4f}\n",
+      simulation.time(),
+      state.x,
+      state.y,
+      state.yaw,
+      state.speed,
+      actuators.turn,
+      actuators.acceleration,
+      simulation.command().turn,
+      simulation.command().acceleration,
+      target.yaw,
+      target.speed,
+      simulation.errors().lateral,
+      simulation.errors().heading,
+      simulation.errors().speed,
+      diagnostics.solve_time_ms,
+      diagnostics.iterations,
+      terrain.height(state.x, state.y),
+      terrain.slope_along(state.x, state.y, state.yaw),
+      simulation.plant().net_acceleration());
+  }
+
+  template<typename Simulation> auto report_mission(const Simulation& simulation) -> bool
+  {
+    const auto& mission = *simulation.mission();
+    std::cout << std::format("\n{:>4} {:>8} {:>4} {:>12} {:>8}\n", "wp", "time[s]", "lap", "closest[m]", "result");
+    for (const auto& record : mission.history()) {
+      std::cout << std::format("{:>4} {:>8.2f} {:>4} {:>12.3f} {:>8}\n",
+        record.index,
+        record.time,
+        record.lap,
+        record.closest_approach,
+        record.within_tolerance ? "ok" : "MISSED");
+    }
+    const bool all_achieved = std::ranges::all_of(mission.history(), &WaypointRecord::within_tolerance);
+    const bool finished = mission.course().path().is_closed() ? mission.laps() >= 1 : mission.completed();
+    std::cout << std::format("\nwaypoints passed: {}, laps: {}, completed: {}\n",
+      mission.history().size(),
+      mission.laps(),
+      mission.completed() ? "yes" : "no");
+    return all_achieved and finished and not mission.history().empty();
+  }
+
+  template<typename Simulation> auto report_heading(const Simulation& simulation) -> bool
+  {
+    const auto& errors = simulation.errors();
+    std::cout << std::format("\nfinal heading error: {:.2f} deg, final speed error: {:.3f} m/s\n",
+      errors.heading * radians_to_degrees,
+      errors.speed);
+    return std::abs(errors.heading) < 2.0 / radians_to_degrees and std::abs(errors.speed) < 0.2;
+  }
+
+  // Reads a waypoint file in the /api/waypoints JSON format and prints the points
+  // in both frames.
+  auto load_waypoint_file(const std::string& path, const GeodeticPosition& default_datum) -> std::optional<Scenario>
+  {
+    std::ifstream file{ path };
+    if (not file) { throw std::invalid_argument("cannot open waypoint file " + path); }
+    const auto request = parse_waypoint_request(nlohmann::json::parse(file));
+    const auto resolved = resolve_waypoints(request, MapFrame{ default_datum });
+
+    const auto& datum = resolved.map_frame.origin();
+    std::cout << std::format("datum: {:.7f}, {:.7f}\n", datum.latitude_deg, datum.longitude_deg);
+    for (std::size_t index = 0; index < resolved.points.size(); ++index) {
+      const auto& point = resolved.points[index];
+      const auto geodetic = resolved.map_frame.to_geodetic(point);
+      std::cout << std::format("  wp {:2}: {:12.7f}, {:12.7f}  ->  east {:9.2f} m, north {:9.2f} m\n",
+        index,
+        geodetic.latitude_deg,
+        geodetic.longitude_deg,
+        point.x,
+        point.y);
+    }
+    const char* frame = request.frame == WaypointFrame::wgs84 ? "lat/lon" : "map x/y";
+    return Scenario{ .name = path,
+      .description = std::format("{} waypoints from file, {}", frame, request.closed ? "closed" : "open"),
+      .waypoints = resolved.points,
+      .closed = request.closed };
+  }
+
+  template<typename Simulation>
+  auto run_scenario(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options) -> int
+  {
+    if (options.heading_deg) {
+      simulation.command_heading_speed(
+        { .heading = *options.heading_deg / radians_to_degrees, .speed = options.speed });
+      std::cout << std::format(
+        "heading/speed command: {:.1f} deg at {:.1f} m/s\n", *options.heading_deg, options.speed);
+    } else {
+      const auto scenario = options.waypoints_path ? load_waypoint_file(*options.waypoints_path, settings.datum)
+                                                   : find_scenario(options.scenario);
+      if (not scenario) {
+        std::cerr << "unknown scenario '" << options.scenario << "'. available:";
+        for (const auto& known : scenarios()) { std::cerr << ' ' << known.name; }
+        std::cerr << '\n';
+        return 2;
+      }
+      simulation.reset(start_pose(*scenario));
+      simulation.follow_waypoints(scenario->waypoints, scenario->closed);
+      std::cout << std::format("scenario: {} ({})\n", scenario->name, scenario->description);
+    }
+
+    std::ofstream csv;
+    if (options.csv_path) {
+      csv.open(*options.csv_path);
+      write_csv_header(csv);
+    }
+
+    RunStatistics statistics;
+    const auto control_steps =
+      std::max<long>(1, std::lround(settings.simulation.control_period / settings.simulation.physics_dt));
+    const double budget_ms = simulation.controller().config().real_time_budget_ms;
+    long step = 0;
+    while (simulation.time() < options.duration) {
+      simulation.step();
+      if (step++ % control_steps == 0) {
+        statistics.record(simulation, budget_ms);
+        if (csv.is_open()) { write_csv_row(csv, simulation); }
+      }
+      if (simulation.mission() and simulation.mission()->completed() and simulation.plant().state().speed < 0.05) {
+        break;
+      }
+    }
+
+    const bool success = simulation.mission() ? report_mission(simulation) : report_heading(simulation);
+    const double samples = std::max(1, statistics.control_samples);
+    std::cout << std::format("lateral error: max {:.3f} m, rms {:.3f} m\n",
+      statistics.max_lateral,
+      std::sqrt(statistics.sum_squared_lateral / samples));
+    std::cout << std::format("max speed error {:.3f} m/s, steepest grade {:.1f}%\n",
+      statistics.max_speed_error,
+      100.0 * statistics.max_abs_grade);
+    std::cout << std::format("QP solve time: mean {:.3f} ms, max {:.3f} ms, failures {}\n",
+      statistics.sum_solve_ms / samples,
+      statistics.max_solve_ms,
+      statistics.solver_failures);
+    std::cout << std::format(
+      "controller CPU time (mean/max ms): assembly {:.3f}/{:.3f}, solve {:.3f}/{:.3f}; "
+      "compute WCET {:.3f} ms, deadline misses {}/{} over {:.2f} ms budget\n",
+      statistics.sum_assembly_ms / samples,
+      statistics.max_assembly_ms,
+      statistics.sum_solve_ms / samples,
+      statistics.max_solve_ms,
+      statistics.max_compute_ms,
+      statistics.deadline_misses,
+      statistics.control_samples,
+      budget_ms);
+    std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
+    return success ? 0 : 1;
+  }
+}// namespace
+
+auto run_headless(const AppSettings& base_settings, const HeadlessOptions& options) -> int
+{
+  auto settings = base_settings;
+  settings.vehicle = options.vehicle;
+  std::cout << "vehicle: " << to_string(settings.vehicle) << ", terrain: " << settings.terrain
+            << ", surface: " << settings.surface
+            << (settings.terrain_aware_prediction ? "" : " (controller predicts flat ground)") << '\n';
+  auto simulation = make_simulation(settings, {});
+  return std::visit([&](auto& active) { return run_scenario(active, settings, options); }, simulation);
+}
+
+}// namespace control::app

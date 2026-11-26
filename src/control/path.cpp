@@ -1,0 +1,270 @@
+#include "control/path.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
+
+#include "control/angles.hpp"
+
+namespace control {
+
+namespace {
+  struct Point2
+  {
+    double x{};
+    double y{};
+  };
+
+  auto operator+(Point2 a, Point2 b) -> Point2 { return { a.x + b.x, a.y + b.y }; }
+  auto operator-(Point2 a, Point2 b) -> Point2 { return { a.x - b.x, a.y - b.y }; }
+  auto operator*(double s, Point2 p) -> Point2 { return { s * p.x, s * p.y }; }
+  auto norm(Point2 p) -> double { return std::hypot(p.x, p.y); }
+  auto cross(Point2 a, Point2 b) -> double { return a.x * b.y - a.y * b.x; }
+
+  auto lerp(Point2 a, Point2 b, double t0, double t1, double t) -> Point2
+  {
+    return ((t1 - t) / (t1 - t0)) * a + ((t - t0) / (t1 - t0)) * b;
+  }
+
+  // Centripetal Catmull-Rom segment between p1 and p2 (Barry-Goldman pyramidal formulation).
+  struct CatmullRomSegment
+  {
+    Point2 p0, p1, p2, p3;
+
+    [[nodiscard]] auto evaluate(double fraction) const -> Point2
+    {
+      constexpr double alpha = 0.5;
+      const double t0 = 0.0;
+      const double t1 = t0 + std::pow(norm(p1 - p0), alpha);
+      const double t2 = t1 + std::pow(norm(p2 - p1), alpha);
+      const double t3 = t2 + std::pow(norm(p3 - p2), alpha);
+      const double t = t1 + fraction * (t2 - t1);
+
+      const Point2 a1 = lerp(p0, p1, t0, t1, t);
+      const Point2 a2 = lerp(p1, p2, t1, t2, t);
+      const Point2 a3 = lerp(p2, p3, t2, t3, t);
+      const Point2 b1 = lerp(a1, a2, t0, t2, t);
+      const Point2 b2 = lerp(a2, a3, t1, t3, t);
+      return lerp(b1, b2, t1, t2, t);
+    }
+  };
+
+  auto remove_consecutive_duplicates(std::span<const Waypoint> waypoints, bool closed) -> std::vector<Point2>
+  {
+    constexpr double min_separation = 1e-3;
+    std::vector<Point2> points;
+    for (const auto& waypoint : waypoints) {
+      const Point2 point{ waypoint.x, waypoint.y };
+      if (points.empty() or norm(point - points.back()) > min_separation) { points.push_back(point); }
+    }
+    if (closed and points.size() > 2 and norm(points.front() - points.back()) <= min_separation) { points.pop_back(); }
+    return points;
+  }
+
+  auto build_segments(const std::vector<Point2>& points, bool closed) -> std::vector<CatmullRomSegment>
+  {
+    const auto count = points.size();
+    const auto at = [&](std::ptrdiff_t index) -> Point2 {
+      if (closed) {
+        const auto n = static_cast<std::ptrdiff_t>(count);
+        return points[static_cast<std::size_t>(((index % n) + n) % n)];
+      }
+      if (index < 0) { return 2.0 * points.front() - points[1]; }
+      if (std::cmp_greater_equal(index, count)) { return 2.0 * points.back() - points[count - 2]; }
+      return points[static_cast<std::size_t>(index)];
+    };
+
+    const auto segment_count = static_cast<std::ptrdiff_t>(closed ? count : count - 1);
+    std::vector<CatmullRomSegment> segments;
+    for (std::ptrdiff_t i = 0; i < segment_count; ++i) {
+      segments.push_back({ at(i - 1), at(i), at(i + 1), at(i + 2) });
+    }
+    return segments;
+  }
+
+  struct DenseCurve
+  {
+    std::vector<Point2> points;
+    std::vector<double> cumulative_length;
+    std::vector<std::size_t> knot_indices;// dense index of each segment's start point, plus the final end point
+  };
+
+  auto densely_sample(const std::vector<CatmullRomSegment>& segments, double resolution) -> DenseCurve
+  {
+    DenseCurve curve{ .points = { segments.front().p1 }, .cumulative_length = { 0.0 }, .knot_indices = { 0 } };
+    for (const auto& segment : segments) {
+      const int steps = std::max(10, static_cast<int>(std::ceil(norm(segment.p2 - segment.p1) / resolution)));
+      for (int step = 1; step <= steps; ++step) {
+        const Point2 point = segment.evaluate(static_cast<double>(step) / steps);
+        curve.cumulative_length.push_back(curve.cumulative_length.back() + norm(point - curve.points.back()));
+        curve.points.push_back(point);
+      }
+      curve.knot_indices.push_back(curve.points.size() - 1);
+    }
+    return curve;
+  }
+
+  auto resample_uniformly(const DenseCurve& curve, double spacing) -> std::pair<std::vector<Point2>, double>
+  {
+    const auto& dense = curve.points;
+    const auto& cumulative = curve.cumulative_length;
+    const double length = cumulative.back();
+    const auto intervals = std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(length / spacing)));
+    const double uniform_spacing = length / static_cast<double>(intervals);
+
+    std::vector<Point2> uniform;
+    std::size_t dense_index = 1;
+    for (std::size_t j = 0; j <= intervals; ++j) {
+      const double target = std::min(static_cast<double>(j) * uniform_spacing, length);
+      while (dense_index < dense.size() - 1 and cumulative[dense_index] < target) { ++dense_index; }
+      const double span = cumulative[dense_index] - cumulative[dense_index - 1];
+      const double t = span > 0.0 ? (target - cumulative[dense_index - 1]) / span : 0.0;
+      uniform.push_back(dense[dense_index - 1] + t * (dense[dense_index] - dense[dense_index - 1]));
+    }
+    return { uniform, uniform_spacing };
+  }
+
+  auto extract_knots(const DenseCurve& curve, bool closed) -> std::vector<PathKnot>
+  {
+    std::vector<PathKnot> knots;
+    for (const auto index : curve.knot_indices) {
+      knots.push_back({ .x = curve.points[index].x, .y = curve.points[index].y, .distance = curve.cumulative_length[index] });
+    }
+    if (closed) { knots.pop_back(); }// the closing knot duplicates the first
+    return knots;
+  }
+
+  // Signed curvature of the circle through three points.
+  auto menger_curvature(Point2 a, Point2 b, Point2 c) -> double
+  {
+    const double denominator = norm(b - a) * norm(c - b) * norm(c - a);
+    return denominator > 1e-12 ? 2.0 * cross(b - a, c - a) / denominator : 0.0;
+  }
+
+  auto annotate_geometry(const std::vector<Point2>& uniform, double spacing, bool closed) -> std::vector<PathPoint>
+  {
+    const auto last = static_cast<std::ptrdiff_t>(uniform.size()) - 1;
+    const auto at = [&](std::ptrdiff_t index) -> Point2 {
+      if (closed) { return uniform[static_cast<std::size_t>(((index % last) + last) % last)]; }
+      return uniform[static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(index, 0, last))];
+    };
+
+    constexpr double curvature_baseline = 0.5;
+    const auto offset = std::max<std::ptrdiff_t>(1, std::lround(curvature_baseline / spacing));
+
+    std::vector<PathPoint> points;
+    double previous_yaw = 0.0;
+    for (std::ptrdiff_t i = 0; i <= last; ++i) {
+      const Point2 tangent = at(i + 1) - at(i - 1);
+      double yaw = std::atan2(tangent.y, tangent.x);
+      if (i > 0) { yaw = unwrap_near(yaw, previous_yaw); }
+      previous_yaw = yaw;
+
+      const auto center = closed ? i : std::clamp(i, offset, std::max(offset, last - offset));
+      const double curvature = menger_curvature(at(center - offset), at(center), at(center + offset));
+
+      points.push_back({ .x = uniform[static_cast<std::size_t>(i)].x,
+        .y = uniform[static_cast<std::size_t>(i)].y,
+        .yaw = yaw,
+        .curvature = curvature,
+        .distance = static_cast<double>(i) * spacing });
+    }
+    return points;
+  }
+}// namespace
+
+auto Path::through_waypoints(std::span<const Waypoint> waypoints, bool closed, double spacing) -> Path
+{
+  const auto points = remove_consecutive_duplicates(waypoints, closed);
+  if (points.size() < 2) { throw std::invalid_argument("a path needs at least two distinct waypoints"); }
+  const bool loop = closed and points.size() >= 3;
+
+  constexpr double dense_fraction = 0.05;
+  const auto dense = densely_sample(build_segments(points, loop), spacing * dense_fraction);
+  const auto [uniform, uniform_spacing] = resample_uniformly(dense, spacing);
+  return Path{ annotate_geometry(uniform, uniform_spacing, loop), extract_knots(dense, loop), uniform_spacing, loop };
+}
+
+Path::Path(std::vector<PathPoint> points, std::vector<PathKnot> knots, double spacing, bool closed)
+  : points_{ std::move(points) }, knots_{ std::move(knots) }, spacing_{ spacing }, length_{ points_.back().distance }, closed_{ closed }
+{}
+
+auto Path::normalize_distance(double distance) const -> double
+{
+  if (closed_) {
+    const double wrapped = std::fmod(distance, length_);
+    return wrapped < 0.0 ? wrapped + length_ : wrapped;
+  }
+  return std::clamp(distance, 0.0, length_);
+}
+
+auto Path::sample(double distance) const -> PathPoint
+{
+  const double s = normalize_distance(distance);
+  const auto last_segment = points_.size() - 2;
+  const auto index = std::min(static_cast<std::size_t>(s / spacing_), last_segment);
+  const auto& a = points_[index];
+  const auto& b = points_[index + 1];
+  const double t = std::clamp((s - a.distance) / spacing_, 0.0, 1.0);
+
+  return PathPoint{ .x = a.x + t * (b.x - a.x),
+    .y = a.y + t * (b.y - a.y),
+    .yaw = a.yaw + t * (unwrap_near(b.yaw, a.yaw) - a.yaw),
+    .curvature = a.curvature + t * (b.curvature - a.curvature),
+    .distance = s };
+}
+
+auto Path::project_onto_segment(std::size_t index, double x, double y) const -> double
+{
+  const auto& a = points_[index];
+  const auto& b = points_[index + 1];
+  const double dx = b.x - a.x;
+  const double dy = b.y - a.y;
+  const double length_squared = dx * dx + dy * dy;
+  const double t = length_squared > 0.0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / length_squared, 0.0, 1.0) : 0.0;
+  return a.distance + t * spacing_;
+}
+
+auto Path::project(double x, double y, double hint, double search_window) const -> double
+{
+  const auto squared_distance_at = [&](double s) {
+    const auto point = sample(s);
+    return (point.x - x) * (point.x - x) + (point.y - y) * (point.y - y);
+  };
+
+  double begin = 0.0;
+  double end = length_;
+  if (search_window >= 0.0) {
+    begin = hint - search_window;
+    end = hint + search_window;
+    if (not closed_) {
+      begin = std::max(begin, 0.0);
+      end = std::min(end, length_);
+    }
+  }
+
+  double best_s = normalize_distance(begin);
+  double best_distance = squared_distance_at(best_s);
+  for (double s = begin; s <= end; s += spacing_) {
+    const double candidate = squared_distance_at(s);
+    if (candidate < best_distance) {
+      best_distance = candidate;
+      best_s = normalize_distance(s);
+    }
+  }
+
+  const auto index = std::min(static_cast<std::size_t>(best_s / spacing_), points_.size() - 2);
+  double refined = project_onto_segment(index, x, y);
+  if (index > 0) {
+    const double previous = project_onto_segment(index - 1, x, y);
+    if (squared_distance_at(previous) < squared_distance_at(refined)) { refined = previous; }
+  }
+  if (index + 2 < points_.size()) {
+    const double next = project_onto_segment(index + 1, x, y);
+    if (squared_distance_at(next) < squared_distance_at(refined)) { refined = next; }
+  }
+  return normalize_distance(refined);
+}
+
+}// namespace control

@@ -1,0 +1,325 @@
+#include "app/knobs.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <type_traits>
+#include <utility>
+
+namespace control::app {
+
+namespace {
+  constexpr double degrees = 180.0 / std::numbers::pi;
+
+  struct KnobSpec
+  {
+    std::string key;
+    std::string group;
+    std::string label;
+    std::string unit;
+    double min;
+    double max;
+    double display_scale = 1.0;
+    bool logarithmic = false;
+    bool integer = false;
+  };
+
+  namespace group {
+    const std::string horizon = "MPC horizon & model";
+    const std::string weights = "MPC cost weights";
+    const std::string limits = "Actuator limits (plant + MPC)";
+    const std::string plant = "True vehicle (plant)";
+    const std::string guidance = "Guidance & speed profile";
+    const std::string solver = "QP solver (OSQP)";
+    const std::string simulation = "Simulation";
+    const std::string terrain = "Terrain";
+  }// namespace group
+
+  // Binds a knob to a numeric field; `access` is a generic lambda usable with
+  // const and mutable settings.
+  template<typename Access> auto bind(KnobSpec spec, Access access) -> Knob
+  {
+    return Knob{ .key = std::move(spec.key),
+      .group = std::move(spec.group),
+      .label = std::move(spec.label),
+      .unit = std::move(spec.unit),
+      .min = spec.min,
+      .max = spec.max,
+      .display_scale = spec.display_scale,
+      .logarithmic = spec.logarithmic,
+      .integer = spec.integer,
+      .get = [access](const AppSettings& settings) { return static_cast<double>(access(settings)); },
+      .set =
+        [access](AppSettings& settings, double value) {
+          using Field = std::remove_reference_t<decltype(access(settings))>;
+          access(settings) = static_cast<Field>(value);
+        } };
+  }
+
+  // Binds to a field of whichever vehicle setup is active.
+  template<typename Field> auto bind_active(KnobSpec spec, Field field) -> Knob
+  {
+    return bind(std::move(spec), [field](auto& settings) -> auto& { return with_active_setup(settings, field); });
+  }
+
+  // Physical limits: the plant enforces them and the controller plans within
+  // them, so both are set together.
+  template<typename ControllerAccess, typename PlantAccess>
+  auto bind_limit(KnobSpec spec, ControllerAccess controller_access, PlantAccess plant_access) -> Knob
+  {
+    auto knob = bind(std::move(spec), controller_access);
+    knob.set = [=](AppSettings& settings, double value) {
+      controller_access(settings) = value;
+      plant_access(settings) = value;
+    };
+    return knob;
+  }
+
+  auto bind_longitudinal_limit(KnobSpec spec, double LongitudinalLimits::* field) -> Knob
+  {
+    auto knob = bind_active(std::move(spec), [field](auto& setup) -> auto& { return setup.mpc.longitudinal.*field; });
+    knob.set = [field](AppSettings& settings, double value) {
+      with_active_setup(settings, [&](auto& setup) {
+        setup.mpc.longitudinal.*field = value;
+        setup.plant.longitudinal.*field = value;
+      });
+    };
+    return knob;
+  }
+
+  auto shared_horizon_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind_active({ "horizon_steps", group::horizon, "Horizon steps N", "", 5, 60, 1, false, true },
+        [](auto& setup) -> auto& { return setup.mpc.horizon_steps; }),
+      bind_active({ "step_dt", group::horizon, "Prediction step", "s", 0.02, 0.3 },
+        [](auto& setup) -> auto& { return setup.mpc.step_dt; }),
+      bind({ "control_period", group::horizon, "Control period", "s", 0.01, 0.2 },
+        [](auto& settings) -> auto& { return settings.simulation.control_period; }),
+      bind_active({ "sqp_iterations", group::horizon, "SQP iterations", "", 1, 5, 1, false, true },
+        [](auto& setup) -> auto& { return setup.mpc.sqp_iterations; }),
+      bind(
+        { "terrain_aware_prediction", group::horizon, "Terrain-aware prediction (0 = flat)", "", 0, 1, 1, false, true },
+        [](auto& settings) -> auto& { return settings.terrain_aware_prediction; }),
+    };
+  }
+
+  auto shared_weight_knobs(const std::string& turn_name) -> std::vector<Knob>
+  {
+    const auto weight = [](std::string key, std::string label, auto field) {
+      return bind_active({ std::move(key), group::weights, std::move(label), "", 0.01, 100, 1, true }, field);
+    };
+    return {
+      weight("w_lateral", "Lateral error", [](auto& s) -> auto& { return s.mpc.weights.lateral; }),
+      weight("w_longitudinal", "Longitudinal error", [](auto& s) -> auto& { return s.mpc.weights.longitudinal; }),
+      weight("w_heading", "Heading error", [](auto& s) -> auto& { return s.mpc.weights.heading; }),
+      weight("w_speed", "Speed error", [](auto& s) -> auto& { return s.mpc.weights.speed; }),
+      weight("w_acceleration", "Acceleration effort", [](auto& s) -> auto& { return s.mpc.weights.acceleration; }),
+      weight("w_turn", turn_name + " effort (vs feedforward)", [](auto& s) -> auto& { return s.mpc.weights.turn; }),
+      weight("w_acceleration_rate", "Jerk", [](auto& s) -> auto& { return s.mpc.weights.acceleration_rate; }),
+      weight("w_turn_rate", turn_name + " rate", [](auto& s) -> auto& { return s.mpc.weights.turn_rate; }),
+      bind_active({ "w_terminal", group::weights, "Terminal factor", "x", 1, 50, 1, true },
+        [](auto& s) -> auto& { return s.mpc.weights.terminal_factor; }),
+      bind_active({ "w_soft_limits", group::weights, "Soft-limit violation", "", 1, 1e5, 1, true },
+        [](auto& s) -> auto& { return s.mpc.weights.constraint_violation; }),
+    };
+  }
+
+  auto shared_longitudinal_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind_longitudinal_limit({ "max_acceleration", group::limits, "Max acceleration", "m/s²", 0.2, 6.0 },
+        &LongitudinalLimits::max_acceleration),
+      bind_longitudinal_limit({ "max_deceleration", group::limits, "Max deceleration", "m/s²", 0.2, 10.0 },
+        &LongitudinalLimits::max_deceleration),
+      bind_longitudinal_limit(
+        { "max_speed", group::limits, "Top speed", "m/s", 0.5, 40.0 }, &LongitudinalLimits::max_speed),
+    };
+  }
+
+  auto shared_noise_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind({ "noise_position", group::plant, "Position noise σ", "m", 0.0, 1.0 },
+        [](auto& s) -> auto& { return s.simulation.noise.position; }),
+      bind({ "noise_yaw", group::plant, "Heading noise σ", "deg", 0.0, 0.1, degrees },
+        [](auto& s) -> auto& { return s.simulation.noise.yaw; }),
+      bind({ "noise_speed", group::plant, "Speed noise σ", "m/s", 0.0, 1.0 },
+        [](auto& s) -> auto& { return s.simulation.noise.speed; }),
+    };
+  }
+
+  // True body properties. The controller's prediction model uses the same values.
+  auto shared_body_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind_active(
+        { "mass", group::plant, "Mass", "kg", 100, 5000, 1, true }, [](auto& s) -> auto& { return s.plant.body.mass; }),
+      bind_active({ "rolling_resistance", group::plant, "Rolling resistance C_rr", "", 0.0, 0.2 },
+        [](auto& s) -> auto& { return s.plant.body.rolling_resistance; }),
+      bind_active({ "drag_area", group::plant, "Drag area C_d·A", "m²", 0.0, 3.0 },
+        [](auto& s) -> auto& { return s.plant.body.drag_area; }),
+      bind_active({ "traction", group::plant, "Traction μ", "", 0.1, 1.2 },
+        [](auto& s) -> auto& { return s.plant.body.traction_coefficient; }),
+      bind_active({ "max_drive_power", group::plant, "Max drive power", "kW", 1'000, 200'000, 0.001, true },
+        [](auto& s) -> auto& { return s.plant.body.max_drive_power; }),
+    };
+  }
+
+  auto terrain_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind({ "terrain_scale", group::terrain, "Terrain height scale", "x", 0.0, 3.0 },
+        [](auto& s) -> auto& { return s.terrain_scale; }),
+      bind({ "surface_grip_scale", group::terrain, "Surface grip scale", "x", 0.1, 1.5 },
+        [](auto& s) -> auto& { return s.surface_grip_scale; }),
+    };
+  }
+
+  auto shared_guidance_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind_active({ "cruise_speed", group::guidance, "Cruise speed", "m/s", 0.5, 30.0 },
+        [](auto& s) -> auto& { return s.speed_profile.cruise_speed; }),
+      bind_active({ "max_lateral_acceleration", group::guidance, "Max lateral accel", "m/s²", 0.3, 8.0 },
+        [](auto& s) -> auto& { return s.speed_profile.max_lateral_acceleration; }),
+      bind_active({ "profile_acceleration", group::guidance, "Profile acceleration", "m/s²", 0.2, 5.0 },
+        [](auto& s) -> auto& { return s.speed_profile.max_acceleration; }),
+      bind_active({ "profile_deceleration", group::guidance, "Profile deceleration", "m/s²", 0.2, 8.0 },
+        [](auto& s) -> auto& { return s.speed_profile.max_deceleration; }),
+      bind({ "waypoint_tolerance", group::guidance, "Waypoint tolerance", "m", 0.1, 5.0 },
+        [](auto& s) -> auto& { return s.simulation.waypoint_tolerance; }),
+    };
+  }
+
+  auto shared_solver_and_simulation_knobs() -> std::vector<Knob>
+  {
+    auto tolerance = bind_active({ "solver_tolerance", group::solver, "Abs/rel tolerance", "", 1e-6, 1e-1, 1, true },
+      [](auto& s) -> auto& { return s.mpc.solver.absolute_tolerance; });
+    tolerance.set = [](AppSettings& settings, double value) {
+      with_active_setup(settings, [&](auto& setup) {
+        setup.mpc.solver.absolute_tolerance = value;
+        setup.mpc.solver.relative_tolerance = value;
+      });
+    };
+    return {
+      bind_active({ "solver_max_iterations", group::solver, "Max ADMM iterations", "", 10, 10000, 1, true, true },
+        [](auto& s) -> auto& { return s.mpc.solver.max_iterations; }),
+      std::move(tolerance),
+      bind({ "time_scale", group::simulation, "Time scale", "x", 0.1, 5.0, 1, true },
+        [](auto& s) -> auto& { return s.time_scale; }),
+    };
+  }
+
+  auto ackermann_specific_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind({ "model_wheelbase", group::horizon, "Model wheelbase", "m", 1.5, 5.0 },
+        [](auto& s) -> auto& { return s.ackermann.controller_model.wheelbase; }),
+      bind_limit(
+        { "max_steering_angle", group::limits, "Max steering angle", "deg", 0.1, 0.8, degrees },
+        [](auto& s) -> auto& { return s.ackermann.controller_model.max_steering_angle; },
+        [](auto& s) -> auto& { return s.ackermann.plant.geometry.max_steering_angle; }),
+      bind_limit(
+        { "max_steering_rate", group::limits, "Max steering rate", "deg/s", 0.1, 3.0, degrees },
+        [](auto& s) -> auto& { return s.ackermann.controller_model.max_steering_rate; },
+        [](auto& s) -> auto& { return s.ackermann.plant.geometry.max_steering_rate; }),
+      bind({ "plant_wheelbase", group::plant, "True wheelbase", "m", 1.5, 5.0 },
+        [](auto& s) -> auto& { return s.ackermann.plant.geometry.wheelbase; }),
+      bind({ "steering_lag", group::plant, "Steering lag τ", "s", 0.0, 1.0 },
+        [](auto& s) -> auto& { return s.ackermann.plant.steering_time_constant; }),
+      bind({ "acceleration_lag", group::plant, "Drive/brake lag τ", "s", 0.0, 1.0 },
+        [](auto& s) -> auto& { return s.ackermann.plant.acceleration_time_constant; }),
+    };
+  }
+
+  auto skid_steer_specific_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind({ "model_track_width", group::horizon, "Model track width", "m", 0.4, 3.0 },
+        [](auto& s) -> auto& { return s.skid_steer.controller_model.track_width; }),
+      bind_limit(
+        { "max_track_speed", group::limits, "Max track speed", "m/s", 0.5, 20.0 },
+        [](auto& s) -> auto& { return s.skid_steer.controller_model.max_track_speed; },
+        [](auto& s) -> auto& { return s.skid_steer.plant.geometry.max_track_speed; }),
+      bind_limit(
+        { "max_yaw_rate", group::limits, "Max yaw rate", "deg/s", 0.1, 4.0, degrees },
+        [](auto& s) -> auto& { return s.skid_steer.controller_model.max_yaw_rate; },
+        [](auto& s) -> auto& { return s.skid_steer.plant.geometry.max_yaw_rate; }),
+      bind({ "max_yaw_acceleration", group::limits, "Max yaw accel (MPC)", "deg/s²", 0.2, 10.0, degrees },
+        [](auto& s) -> auto& { return s.skid_steer.controller_model.max_yaw_acceleration; }),
+      bind({ "plant_track_width", group::plant, "True track width", "m", 0.4, 3.0 },
+        [](auto& s) -> auto& { return s.skid_steer.plant.geometry.track_width; }),
+      bind({ "track_lag", group::plant, "Track drive lag τ", "s", 0.0, 1.0 },
+        [](auto& s) -> auto& { return s.skid_steer.plant.track_time_constant; }),
+      bind({ "max_track_acceleration", group::plant, "Track acceleration limit", "m/s²", 0.2, 20.0 },
+        [](auto& s) -> auto& { return s.skid_steer.plant.max_track_acceleration; }),
+      bind({ "turn_efficiency", group::plant, "Turn efficiency (slip)", "", 0.3, 1.0 },
+        [](auto& s) -> auto& { return s.skid_steer.plant.turn_efficiency; }),
+    };
+  }
+
+  auto assemble(std::vector<std::vector<Knob>> parts) -> std::vector<Knob>
+  {
+    std::vector<Knob> knobs;
+    for (auto& part : parts) { std::ranges::move(part, std::back_inserter(knobs)); }
+    // Keep groups contiguous for presentation, preserving the order within each
+    // group.
+    const std::vector<std::string> order{ group::horizon,
+      group::weights,
+      group::limits,
+      group::plant,
+      group::terrain,
+      group::guidance,
+      group::solver,
+      group::simulation };
+    std::ranges::stable_sort(
+      knobs, {}, [&](const Knob& knob) { return std::ranges::find(order, knob.group) - order.begin(); });
+    return knobs;
+  }
+}// namespace
+
+KnobRegistry::KnobRegistry()
+  : ackermann_knobs_{ assemble({ shared_horizon_knobs(),
+      ackermann_specific_knobs(),
+      shared_weight_knobs("Steering"),
+      shared_longitudinal_knobs(),
+      shared_noise_knobs(),
+      shared_body_knobs(),
+      terrain_knobs(),
+      shared_guidance_knobs(),
+      shared_solver_and_simulation_knobs() }) },
+    skid_steer_knobs_{ assemble({ shared_horizon_knobs(),
+      skid_steer_specific_knobs(),
+      shared_weight_knobs("Yaw-rate"),
+      shared_longitudinal_knobs(),
+      shared_noise_knobs(),
+      shared_body_knobs(),
+      terrain_knobs(),
+      shared_guidance_knobs(),
+      shared_solver_and_simulation_knobs() }) }
+{}
+
+auto KnobRegistry::knobs(VehicleKind vehicle) const -> const std::vector<Knob>&
+{
+  return vehicle == VehicleKind::ackermann ? ackermann_knobs_ : skid_steer_knobs_;
+}
+
+auto KnobRegistry::find(VehicleKind vehicle, std::string_view key) const -> const Knob*
+{
+  const auto& list = knobs(vehicle);
+  const auto found = std::ranges::find(list, key, &Knob::key);
+  return found == list.end() ? nullptr : &*found;
+}
+
+auto KnobRegistry::apply(AppSettings& settings, std::string_view key, double value) const -> bool
+{
+  const auto* knob = find(settings.vehicle, key);
+  if (knob == nullptr or not std::isfinite(value)) { return false; }
+  double clamped = std::clamp(value, knob->min, knob->max);
+  if (knob->integer) { clamped = std::round(clamped); }
+  knob->set(settings, clamped);
+  return true;
+}
+
+}// namespace control::app

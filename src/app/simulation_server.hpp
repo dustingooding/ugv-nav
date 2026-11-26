@@ -1,0 +1,70 @@
+#pragma once
+
+#include <condition_variable>
+#include <cstdint>
+#include <filesystem>
+#include <mutex>
+#include <stop_token>
+#include <string>
+#include <thread>
+
+// Eigen-based headers must precede httplib.h: it includes <resolv.h>, whose `_res` macro breaks Eigen.
+#include "app/app_settings.hpp"
+#include "app/knobs.hpp"
+#include "app/scenarios.hpp"
+#include "app/waypoint_input.hpp"
+
+#include <httplib.h>
+#include <nlohmann/json.hpp>
+
+namespace control::app {
+
+// Runs the closed-loop simulation in real time on a background thread and serves the browser UI:
+// static files, a Server-Sent-Events telemetry stream, and JSON endpoints for knobs and commands.
+class SimulationServer
+{
+public:
+  SimulationServer(AppSettings settings, std::filesystem::path web_root);
+  ~SimulationServer();
+
+  SimulationServer(const SimulationServer&) = delete;
+  auto operator=(const SimulationServer&) -> SimulationServer& = delete;
+
+  auto run(const std::string& host, int port) -> bool;
+
+private:
+  void register_routes();
+  void simulation_loop(const std::stop_token& stop);
+  void publish_frame();
+  void apply_settings();
+  void load_scenario(const Scenario& scenario);
+  void follow_custom_waypoints(std::vector<Waypoint> waypoints, bool closed);
+  void follow_requested_waypoints(const WaypointRequest& request);
+  void perform_action(const std::string& action);
+  void switch_vehicle(VehicleKind vehicle);
+  [[nodiscard]] auto vehicle_pose() const -> VehicleState;
+  [[nodiscard]] auto knobs_response() const -> nlohmann::json;
+
+  AppSettings settings_;
+  KnobRegistry knobs_;
+  std::filesystem::path web_root_;
+
+  mutable std::mutex simulation_mutex_;
+  AnySimulation simulation_;
+  VehicleState start_pose_{};
+  MapFrame map_frame_;
+  bool paused_{ false };
+  int course_version_{ 0 };
+  int terrain_version_{ 0 };
+
+  std::mutex frame_mutex_;
+  std::condition_variable frame_ready_;
+  std::string frame_;
+  std::uint64_t frame_id_{ 0 };
+  bool stopping_{ false };
+
+  httplib::Server http_;
+  std::jthread simulation_thread_;
+};
+
+}// namespace control::app

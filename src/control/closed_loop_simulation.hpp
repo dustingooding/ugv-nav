@@ -1,0 +1,223 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <random>
+#include <utility>
+#include <vector>
+
+#include "control/angles.hpp"
+#include "control/reference.hpp"
+#include "control/tracking_controller.hpp"
+#include "control/vehicle_plant.hpp"
+#include "control/waypoint_mission.hpp"
+
+namespace control {
+
+struct MeasurementNoise
+{
+  double position{ 0.0 };
+  double yaw{ 0.0 };
+  double speed{ 0.0 };
+};
+
+struct SimulationConfig
+{
+  double physics_dt{ 0.01 };
+  double control_period{ 0.05 };
+  SpeedProfileParams speed_profile{};
+  double waypoint_tolerance{ 1.0 };
+  MeasurementNoise noise{};
+  std::uint32_t seed{ 7 };
+  // Recovery governor: beyond this cross-track error [m] the speed reference is cut to recovery_speed_floor, so a
+  // vehicle flung off its path (e.g. sliding on ice) slows and rejoins instead of sprinting after a jumping reference.
+  double recovery_distance{ 4.0 };
+  double recovery_speed_floor{ 0.15 };// fraction of the profiled speed kept at full cross-track error
+};
+
+enum class GuidanceMode { heading_speed, waypoints };
+
+struct TrackingErrors
+{
+  double lateral{};
+  double heading{};
+  double speed{};
+};
+
+// Plant + controller + guidance. The controller runs with zero-order hold every
+// control period; the plant integrates every physics step. Any VehiclePlant and
+// TrackingController can be injected.
+template<VehiclePlant Plant, TrackingController Controller> class ClosedLoopSimulation
+{
+public:
+  ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller)
+    : config_{ config }, plant_{ std::move(plant) }, controller_{ std::move(controller) }, random_{ config.seed }
+  {}
+
+  void step()
+  {
+    if (step_count_ % control_interval_steps() == 0) { run_controller(); }
+    plant_.step(command_, config_.physics_dt);
+    ++step_count_;
+    if (mission_) { mission_->update(plant_.state(), time()); }
+  }
+
+  void reset(const VehicleState& state)
+  {
+    plant_.reset(state);
+    controller_.reset();
+    command_ = {};
+    step_count_ = 0;
+    last_control_step_.reset();
+    last_output_ = {};
+    if (mission_) {
+      // Copy before emplace: emplace destroys the current mission (and its
+      // course) before constructing.
+      auto course = mission_->course();
+      mission_.emplace(std::move(course), config_.waypoint_tolerance);
+      mission_->update(plant_.state(), time());
+    }
+  }
+
+  void command_heading_speed(const HeadingSpeedCommand& command)
+  {
+    heading_command_ = command;
+    mode_ = GuidanceMode::heading_speed;
+    mission_.reset();
+  }
+
+  // Throws std::invalid_argument when fewer than two distinct waypoints are
+  // given.
+  void follow_waypoints(std::vector<Waypoint> waypoints, bool closed)
+  {
+    mission_.emplace(Course{ std::move(waypoints), closed, config_.speed_profile }, config_.waypoint_tolerance);
+    mission_->update(plant_.state(), time());
+    mode_ = GuidanceMode::waypoints;
+    controller_.reset();
+  }
+
+  void disturb(double lateral_offset, double yaw_offset) { plant_.displace(lateral_offset, yaw_offset); }
+
+  void set_config(const SimulationConfig& config)
+  {
+    const bool profile_changed = config.speed_profile != config_.speed_profile;
+    config_ = config;
+    if (mission_) {
+      mission_->set_tolerance(config.waypoint_tolerance);
+      if (profile_changed) { mission_->set_speed_profile(config.speed_profile); }
+    }
+  }
+
+  [[nodiscard]] auto time() const -> double { return static_cast<double>(step_count_) * config_.physics_dt; }
+  [[nodiscard]] auto config() const -> const SimulationConfig& { return config_; }
+  [[nodiscard]] auto controller() -> Controller& { return controller_; }
+  [[nodiscard]] auto controller() const -> const Controller& { return controller_; }
+  [[nodiscard]] auto plant() -> Plant& { return plant_; }
+  [[nodiscard]] auto plant() const -> const Plant& { return plant_; }
+  [[nodiscard]] auto command() const -> const ControlInput& { return command_; }
+  [[nodiscard]] auto last_output() const -> const ControllerOutput& { return last_output_; }
+  [[nodiscard]] auto reference() const -> const ReferenceTrajectory& { return reference_; }
+  [[nodiscard]] auto mission() const -> const std::optional<WaypointMission>& { return mission_; }
+  [[nodiscard]] auto mode() const -> GuidanceMode { return mode_; }
+  [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return heading_command_; }
+  [[nodiscard]] auto errors() const -> const TrackingErrors& { return errors_; }
+
+  // Optional callback run at each control cycle before the controller solves,
+  // given the controller, the plant and the measured state. Used to feed the
+  // controller locally measurable conditions (e.g. IMU grade) without a terrain
+  // map.
+  using ControlHook = std::function<void(Controller&, const Plant&, const VehicleState&)>;
+  void set_control_hook(ControlHook hook) { control_hook_ = std::move(hook); }
+
+private:
+  [[nodiscard]] auto control_interval_steps() const -> std::int64_t
+  {
+    return std::max<std::int64_t>(1, std::llround(config_.control_period / config_.physics_dt));
+  }
+
+  void run_controller()
+  {
+    const auto measured = measure();
+    if (control_hook_) { control_hook_(controller_, plant_, measured); }
+    reference_ = build_reference(measured);
+
+    const double elapsed = last_control_step_
+                             ? static_cast<double>(step_count_ - *last_control_step_) * config_.physics_dt
+                             : config_.control_period;
+    last_control_step_ = step_count_;
+
+    last_output_ = controller_.compute(
+      ControlRequest{ .state = measured, .reference = reference_, .previous_command = command_, .elapsed = elapsed });
+    command_ = last_output_.command;
+    update_errors();
+  }
+
+  [[nodiscard]] auto measure() -> VehicleState
+  {
+    auto measured = plant_.state();
+    const auto add_noise = [this](double& value, double standard_deviation) {
+      if (standard_deviation > 0.0) { value += std::normal_distribution<double>{ 0.0, standard_deviation }(random_); }
+    };
+    add_noise(measured.x, config_.noise.position);
+    add_noise(measured.y, config_.noise.position);
+    add_noise(measured.yaw, config_.noise.yaw);
+    add_noise(measured.speed, config_.noise.speed);
+    return measured;
+  }
+
+  [[nodiscard]] auto build_reference(const VehicleState& measured) const -> ReferenceTrajectory
+  {
+    const int steps = controller_.horizon_steps();
+    const double dt = controller_.step_dt();
+    if (mode_ == GuidanceMode::waypoints and mission_) {
+      constexpr double projection_window = 5.0;
+      const auto& course = mission_->course();
+      const double start = course.path().project(measured.x, measured.y, mission_->progress(), projection_window);
+      auto reference = course.reference_from(start, steps, dt, measured.speed);
+      apply_recovery_governor(reference, measured, course.path().sample(start));
+      return reference;
+    }
+    return make_heading_reference(measured, heading_command_, steps, dt);
+  }
+
+  // Scales the reference speed down as the vehicle's cross-track error grows past a 1 m deadband, reaching a floor at
+  // recovery_distance beyond it. Keeps a vehicle that has slid off its path from chasing a jumping projection faster.
+  void apply_recovery_governor(ReferenceTrajectory& reference, const VehicleState& measured, const PathPoint& nearest) const
+  {
+    constexpr double deadband = 1.0;
+    const double cross_track = std::hypot(measured.x - nearest.x, measured.y - nearest.y);
+    if (cross_track <= deadband or config_.recovery_distance <= 0.0) { return; }
+    const double excess = std::min(1.0, (cross_track - deadband) / config_.recovery_distance);
+    const double scale = 1.0 - excess * (1.0 - config_.recovery_speed_floor);
+    for (auto& point : reference.points) { point.speed *= scale; }
+  }
+
+  void update_errors()
+  {
+    const auto& state = plant_.state();
+    const auto& target = reference_.points.front();
+    errors_ = TrackingErrors{ .lateral = mission_ ? mission_->lateral_error() : 0.0,
+      .heading = wrap_angle(state.yaw - target.yaw),
+      .speed = state.speed - target.speed };
+  }
+
+  SimulationConfig config_;
+  Plant plant_;
+  Controller controller_;
+  std::mt19937 random_;
+  GuidanceMode mode_{ GuidanceMode::heading_speed };
+  HeadingSpeedCommand heading_command_{};
+  std::optional<WaypointMission> mission_;
+  ReferenceTrajectory reference_;
+  ControllerOutput last_output_;
+  ControlInput command_{};
+  TrackingErrors errors_{};
+  std::int64_t step_count_{ 0 };
+  std::optional<std::int64_t> last_control_step_;
+  ControlHook control_hook_;
+};
+
+}// namespace control

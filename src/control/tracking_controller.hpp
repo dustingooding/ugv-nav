@@ -1,0 +1,51 @@
+#pragma once
+
+#include <concepts>
+#include <vector>
+
+#include "control/qp_solver.hpp"
+#include "control/reference.hpp"
+#include "control/vehicle_state.hpp"
+
+namespace control {
+
+struct ControlRequest
+{
+  VehicleState state;
+  ReferenceTrajectory reference;
+  ControlInput previous_command;
+  double elapsed{};// seconds since previous_command was issued
+};
+
+struct SolverDiagnostics
+{
+  QpStatus status{ QpStatus::solved };
+  int iterations{};
+  // Times are thread CPU time (preemption-excluded), except setup_time_ms which is OSQP's own wall-clock breakdown.
+  double assembly_time_ms{};// our code: linearize, cost, constraints, sparse build
+  double solve_time_ms{};// the whole QP solve: KKT factorization + ADMM iterations
+  double setup_time_ms{};// OSQP-reported factorization time (a component of solve_time_ms), for the breakdown
+  double objective{};
+
+  // End-to-end controller compute this cycle; the quantity the algorithmic real-time budget applies to.
+  [[nodiscard]] auto compute_time_ms() const -> double { return assembly_time_ms + solve_time_ms; }
+};
+
+struct ControllerOutput
+{
+  ControlInput command;
+  std::vector<VehicleState> predicted_states;
+  std::vector<ControlInput> predicted_inputs;
+  SolverDiagnostics diagnostics;
+};
+
+// Anything that turns a reference trajectory into an actuator command over a prediction horizon.
+template<typename T>
+concept TrackingController = requires(T controller, const T& const_controller, const ControlRequest& request) {
+  { controller.compute(request) } -> std::same_as<ControllerOutput>;
+  controller.reset();
+  { const_controller.horizon_steps() } -> std::convertible_to<int>;
+  { const_controller.step_dt() } -> std::convertible_to<double>;
+};
+
+}// namespace control

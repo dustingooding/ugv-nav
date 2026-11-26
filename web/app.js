@@ -1,0 +1,1039 @@
+"use strict";
+
+const DEG = 180 / Math.PI;
+const CHART_WINDOW_SECONDS = 20;
+const TRAIL_SECONDS = 40;
+const MAX_SAMPLES = 2000;
+
+const css = getComputedStyle(document.documentElement);
+const color = (name) => css.getPropertyValue(name).trim();
+const COLORS = {
+  surface: color("--surface-1"),
+  grid: color("--grid"),
+  gridMajor: color("--grid-major"),
+  textPrimary: color("--text-primary"),
+  textSecondary: color("--text-secondary"),
+  series1: color("--series-1"),
+  series2: color("--series-2"),
+  series3: color("--series-3"),
+  limit: color("--limit"),
+  good: color("--good"),
+  critical: color("--critical"),
+  warning: color("--warning"),
+  vehicle: color("--vehicle"),
+};
+// Sequential blue ramp (reference palette steps 650 -> 150) for planned speed along the path.
+const SPEED_RAMP = ["#0f4a96", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7", "#b6d5f8"];
+
+const state = {
+  frame: null,
+  course: { version: -1 },
+  samples: [],
+  trail: [],
+  camera: { x: 0, y: 0, scale: 6 },
+  follow: true,
+  editing: false,
+  draft: [],
+  knobDefaults: {},// per vehicle kind: { key: value }
+  terrain: { version: -1, image: null, contours: null, interval: 1 },
+  surface: { version: -1, image: null },
+  vehicle: null,
+  lastTime: -1,
+};
+
+const $ = (id) => document.getElementById(id);
+
+async function api(path, body) {
+  const response = await fetch(path, body === undefined ? {} : {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const json = await response.json();
+  if (!response.ok) throw new Error(json.error || response.statusText);
+  return json;
+}
+
+// ---------------------------------------------------------------- telemetry stream
+
+function connect() {
+  const source = new EventSource("/api/stream");
+  source.onopen = () => setChip("chip-connection", "live", "good");
+  source.onerror = () => setChip("chip-connection", "disconnected — retrying", "bad");
+  source.onmessage = (event) => handleFrame(JSON.parse(event.data));
+}
+
+function handleFrame(frame) {
+  if (frame.t < state.lastTime) {
+    state.samples = [];
+    state.trail = [];
+  }
+  state.lastTime = frame.t;
+  state.frame = frame;
+
+  if (frame.mission.course_version !== state.course.version) refreshCourse();
+  if (frame.terrain_version !== state.terrain.version) refreshTerrain(frame.terrain_version);
+  if (frame.terrain_version !== state.surface.version) refreshSurface(frame.terrain_version);
+  if (frame.vehicle.kind !== state.frameVehicle) {
+    state.frameVehicle = frame.vehicle.kind;
+    turnChart.setTitle(frame.vehicle.turn_label, frame.vehicle.turn_unit);
+    state.samples = [];
+  }
+
+  const last = state.samples[state.samples.length - 1];
+  if (!last || frame.t > last.t) {
+    state.samples.push(toSample(frame));
+    if (state.samples.length > MAX_SAMPLES) state.samples.shift();
+    state.trail.push({ t: frame.t, x: frame.vehicle.x, y: frame.vehicle.y });
+    while (state.trail.length && state.trail[0].t < frame.t - TRAIL_SECONDS) state.trail.shift();
+  }
+  updateStatus(frame);
+}
+
+function toSample(frame) {
+  return {
+    t: frame.t,
+    speed: frame.vehicle.speed,
+    targetSpeed: frame.target.speed,
+    elevation: frame.vehicle.elevation,
+    grade: frame.vehicle.grade,
+    turn: frame.vehicle.turn,
+    turnCommand: frame.command.turn,
+    turnLimit: frame.vehicle.turn_limit,
+    acceleration: frame.vehicle.acceleration,
+    accelerationCommand: frame.command.acceleration,
+    accelerationLimit: frame.limits.acceleration,
+    decelerationLimit: -frame.limits.deceleration,
+    lateral: frame.errors.lateral,
+    heading: frame.errors.heading * DEG,
+    solveMs: frame.solver.solve_ms,
+    iterations: frame.solver.iterations,
+  };
+}
+
+async function refreshCourse() {
+  const version = state.frame.mission.course_version;
+  state.course.version = version;
+  try {
+    state.course = await api("/api/course");
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+// ---------------------------------------------------------------- status & panels
+
+function setChip(id, text, tone) {
+  const chip = $(id);
+  chip.textContent = text;
+  chip.className = "chip" + (tone ? ` ${tone}` : "");
+}
+
+function updateStatus(frame) {
+  setChip("chip-time", `t = ${frame.t.toFixed(1)} s${frame.paused ? " (paused)" : ""}`, frame.paused ? "warn" : "");
+  setChip("chip-mode", frame.mode === "waypoints" ? "waypoint following" : "heading & speed");
+  const solver = frame.solver;
+  setChip("chip-solver", `QP ${solver.ok ? "✓" : "✗"} ${solver.status} · ${solver.iterations} it · ${solver.solve_ms.toFixed(2)} ms`,
+    solver.ok ? "good" : "bad");
+  $("btn-pause").textContent = frame.paused ? "Resume" : "Pause";
+
+  const v = frame.vehicle;
+  const rows = [
+    ["speed", `${v.speed.toFixed(2)} m/s`],
+    ["target speed", `${frame.target.speed.toFixed(2)} m/s`],
+    ["heading", `${normalizeDegrees(v.yaw * DEG).toFixed(1)}°`],
+    ["heading error", `${(frame.errors.heading * DEG).toFixed(2)}°`],
+    [v.turn_label.toLowerCase(), `${v.turn.toFixed(1)} ${v.turn_unit}`],
+    ["drive / net accel", `${v.acceleration.toFixed(2)} / ${v.net_acceleration.toFixed(2)} m/s²`],
+  ];
+  rows.push(["elevation / grade", `${v.elevation.toFixed(2)} m / ${v.grade.toFixed(1)}%`]);
+  rows.push(["grip / lateral slip", `${v.grip.toFixed(2)} / ${v.slip.toFixed(2)} m/s`]);
+  rows.push(["lat, lon", `${v.wgs84[0].toFixed(7)}, ${v.wgs84[1].toFixed(7)}`]);
+  if (v.kind === "skid_steer") {
+    rows.push(["left / right track", `${v.left_track.toFixed(2)} / ${v.right_track.toFixed(2)} m/s`]);
+  }
+  if (frame.mode === "waypoints") rows.splice(4, 0, ["lateral error", `${frame.errors.lateral.toFixed(3)} m`]);
+  $("readout").innerHTML = rows.map(([k, val]) => `<div class="row"><span>${k}</span><span>${val}</span></div>`).join("");
+
+  updateMission(frame.mission);
+}
+
+function updateMission(mission) {
+  if (!("history" in mission)) {
+    $("mission-summary").textContent = "No waypoint mission (heading & speed mode)";
+    $("records").innerHTML = "";
+    return;
+  }
+  const status = mission.completed ? "completed" : `next waypoint <strong>${mission.next}</strong>`;
+  const laps = state.course.closed ? ` · laps <strong>${mission.laps}</strong>` : "";
+  $("mission-summary").innerHTML =
+    `${status}${laps} · achieved <strong>${mission.achieved}/${mission.passed}</strong> within ${mission.tolerance.toFixed(2)} m`;
+  $("records").innerHTML = mission.history.slice().reverse().map((r) =>
+    `<tr><td>${r.index}</td><td>${r.lap}</td><td>${r.time.toFixed(1)}</td><td>${r.closest.toFixed(3)}</td>` +
+    `<td class="${r.ok ? "result-ok" : "result-miss"}">${r.ok ? "✓ ok" : "✗ missed"}</td></tr>`).join("");
+}
+
+const normalizeDegrees = (deg) => ((deg + 540) % 360) - 180;
+
+// ---------------------------------------------------------------- world view
+
+const world = $("world");
+
+function worldToScreen(x, y) {
+  const { camera } = state;
+  return [world.clientWidth / 2 + (x - camera.x) * camera.scale, world.clientHeight / 2 - (y - camera.y) * camera.scale];
+}
+
+function screenToWorld(px, py) {
+  const { camera } = state;
+  return [camera.x + (px - world.clientWidth / 2) / camera.scale, camera.y - (py - world.clientHeight / 2) / camera.scale];
+}
+
+function drawWorld() {
+  const ratio = window.devicePixelRatio || 1;
+  const width = world.clientWidth, height = world.clientHeight;
+  if (world.width !== Math.round(width * ratio) || world.height !== Math.round(height * ratio)) {
+    world.width = Math.round(width * ratio);
+    world.height = Math.round(height * ratio);
+  }
+  const ctx = world.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.fillStyle = COLORS.surface;
+  ctx.fillRect(0, 0, width, height);
+
+  const frame = state.frame;
+  if (frame && state.follow) {
+    state.camera.x += (frame.vehicle.x - state.camera.x) * 0.15;
+    state.camera.y += (frame.vehicle.y - state.camera.y) * 0.15;
+  }
+
+  drawTerrain(ctx);
+  drawSurface(ctx);
+  drawGrid(ctx, width, height);
+  drawCourse(ctx);
+  drawDraft(ctx);
+  if (!frame) return;
+  drawTrail(ctx);
+  drawHorizon(ctx, frame);
+  if (frame.mode === "heading_speed") drawHeadingCommand(ctx, frame);
+  drawVehicle(ctx, frame.vehicle);
+  drawScaleBar(ctx, height);
+}
+
+// ---------------------------------------------------------------- terrain
+
+async function refreshTerrain(version) {
+  state.terrain.version = version;
+  try {
+    buildTerrain(await api("/api/terrain"));
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+// Neutral-gray shaded relief (lit from the north-west) plus contour lines, so terrain stays behind the data colors.
+function buildTerrain(grid) {
+  const flat = grid.max - grid.min < 0.05;
+  $("terrain-legend").hidden = flat;
+  state.terrain.grid = grid;
+  if (flat) { state.terrain.image = null; state.terrain.contours = null; return; }
+
+  const { columns, rows, heights, spacing } = grid;
+  const at = (c, r) => heights[Math.min(rows - 1, Math.max(0, r)) * columns + Math.min(columns - 1, Math.max(0, c))];
+  const canvas = document.createElement("canvas");
+  canvas.width = columns;
+  canvas.height = rows;
+  const context = canvas.getContext("2d");
+  const pixels = context.createImageData(columns, rows);
+  const light = [-Math.SQRT1_2 * 0.6, Math.SQRT1_2 * 0.6, 0.8];
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < columns; c++) {
+      const dx = (at(c + 1, r) - at(c - 1, r)) / (2 * spacing);
+      const dy = (at(c, r + 1) - at(c, r - 1)) / (2 * spacing);
+      const norm = Math.hypot(dx, dy, 1);
+      const shade = (-dx * light[0] - dy * light[1] + light[2]) / norm;
+      const elevation = (at(c, r) - grid.min) / (grid.max - grid.min);
+      const gray = Math.max(0, Math.min(255, 14 + 34 * elevation + 40 * (shade - 0.8)));
+      const index = ((rows - 1 - r) * columns + c) * 4;// image rows run north to south
+      pixels.data[index] = pixels.data[index + 1] = pixels.data[index + 2] = gray;
+      pixels.data[index + 3] = 255;
+    }
+  }
+  context.putImageData(pixels, 0, 0);
+  state.terrain.image = canvas;
+  state.terrain.interval = contourInterval(grid.max - grid.min);
+  state.terrain.contours = contourPath(grid, state.terrain.interval);
+  $("contour-interval").textContent = `${state.terrain.interval} m`;
+}
+
+function contourInterval(range) {
+  return [0.25, 0.5, 1, 2, 5, 10].find((step) => range / step <= 16) || 20;
+}
+
+// Marching squares over the height grid, in world coordinates.
+function contourPath(grid, interval) {
+  const { columns, rows, heights, spacing, bounds } = grid;
+  const path = new Path2D();
+  const x = (c) => bounds[0] + c * spacing;
+  const y = (r) => bounds[1] + r * spacing;
+  const height = (c, r) => heights[r * columns + c];
+  const first = Math.ceil(grid.min / interval) * interval;
+  for (let level = first; level <= grid.max; level += interval) {
+    for (let r = 0; r < rows - 1; r++) {
+      for (let c = 0; c < columns - 1; c++) {
+        const corners = [[c, r], [c + 1, r], [c + 1, r + 1], [c, r + 1]];
+        const crossings = [];
+        for (let edge = 0; edge < 4; edge++) {
+          const [ca, ra] = corners[edge], [cb, rb] = corners[(edge + 1) % 4];
+          const ha = height(ca, ra), hb = height(cb, rb);
+          if ((ha < level) === (hb < level)) continue;
+          const t = (level - ha) / (hb - ha);
+          crossings.push([x(ca) + t * (x(cb) - x(ca)), y(ra) + t * (y(rb) - y(ra))]);
+        }
+        for (let i = 0; i + 1 < crossings.length; i += 2) {
+          path.moveTo(...crossings[i]);
+          path.lineTo(...crossings[i + 1]);
+        }
+      }
+    }
+  }
+  return path;
+}
+
+function drawGridImage(ctx, image, grid) {
+  const [left, top] = worldToScreen(grid.bounds[0] - grid.spacing / 2, grid.bounds[3] + grid.spacing / 2);
+  const size = grid.spacing * state.camera.scale;
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(image, left, top, image.width * size, image.height * size);
+  ctx.restore();
+}
+
+function drawTerrain(ctx) {
+  const { image, contours, grid } = state.terrain;
+  if (!image) return;
+  drawGridImage(ctx, image, grid);
+
+  const scale = state.camera.scale;
+  const [originX, originY] = worldToScreen(0, 0);
+  const ratio = window.devicePixelRatio || 1;
+  ctx.save();
+  ctx.setTransform(ratio * scale, 0, 0, -ratio * scale, ratio * originX, ratio * originY);
+  ctx.strokeStyle = "rgba(217, 217, 217, 0.16)";
+  ctx.lineWidth = 1 / scale;
+  ctx.stroke(contours);
+  ctx.restore();
+}
+
+// Tints slick ground blue and sticky (muddy) ground orange, keyed off grip < 1 and rolling resistance > 1.
+function drawSurface(ctx) {
+  const { image, grid } = state.surface;
+  if (image) drawGridImage(ctx, image, grid);
+}
+
+async function refreshSurface(version) {
+  state.surface.version = version;
+  try {
+    buildSurface(await api("/api/surface"));
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+function buildSurface(grid) {
+  const uniform = grid.min > 0.999 && grid.max_drag < 1.001;
+  $("surface-legend").hidden = uniform;
+  state.surface.grid = grid;
+  if (uniform) { state.surface.image = null; return; }
+
+  const { columns, rows, grip, drag } = grid;
+  const canvas = document.createElement("canvas");
+  canvas.width = columns;
+  canvas.height = rows;
+  const context = canvas.getContext("2d");
+  const pixels = context.createImageData(columns, rows);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < columns; c++) {
+      const i = r * columns + c;
+      const slick = Math.max(0, 1 - grip[i]);// 0 (full grip) .. ~0.9 (ice)
+      const sticky = Math.min(1, Math.max(0, (drag[i] - 1) / 5));// 0 .. 1 (mud)
+      const index = ((rows - 1 - r) * columns + c) * 4;// image rows run north to south
+      // Blue for slick, orange for sticky; alpha scales with severity.
+      pixels.data[index] = Math.round(51 + sticky * 180);
+      pixels.data[index + 1] = Math.round(140 - slick * 40 - sticky * 38);
+      pixels.data[index + 2] = Math.round(237 * slick + 36 * sticky);
+      pixels.data[index + 3] = Math.round(150 * Math.max(slick, sticky));
+    }
+  }
+  context.putImageData(pixels, 0, 0);
+  state.surface.image = canvas;
+}
+
+function drawGrid(ctx, width, height) {
+  const [x0, y1] = screenToWorld(0, 0);
+  const [x1, y0] = screenToWorld(width, height);
+  const minor = state.camera.scale > 4 ? 5 : 10;
+  const major = minor * 5;
+  ctx.lineWidth = 1;
+  for (let x = Math.floor(x0 / minor) * minor; x <= x1; x += minor) {
+    ctx.strokeStyle = Math.abs(x % major) < 1e-6 ? COLORS.gridMajor : COLORS.grid;
+    const [px] = worldToScreen(x, 0);
+    ctx.beginPath(); ctx.moveTo(Math.round(px) + 0.5, 0); ctx.lineTo(Math.round(px) + 0.5, height); ctx.stroke();
+  }
+  for (let y = Math.floor(y0 / minor) * minor; y <= y1; y += minor) {
+    ctx.strokeStyle = Math.abs(y % major) < 1e-6 ? COLORS.gridMajor : COLORS.grid;
+    const [, py] = worldToScreen(0, y);
+    ctx.beginPath(); ctx.moveTo(0, Math.round(py) + 0.5); ctx.lineTo(width, Math.round(py) + 0.5); ctx.stroke();
+  }
+}
+
+function speedColor(speed, maxSpeed) {
+  const fraction = Math.max(0, Math.min(1, speed / Math.max(maxSpeed, 0.1)));
+  return SPEED_RAMP[Math.round(fraction * (SPEED_RAMP.length - 1))];
+}
+
+function drawCourse(ctx) {
+  const course = state.course;
+  const frame = state.frame;
+  if (!course.path || !frame || frame.mode !== "waypoints") return;
+
+  const maxSpeed = Math.max(...course.path.map((p) => p[2]));
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  for (let i = 1; i < course.path.length; i++) {
+    const [ax, ay] = worldToScreen(course.path[i - 1][0], course.path[i - 1][1]);
+    const [bx, by] = worldToScreen(course.path[i][0], course.path[i][1]);
+    ctx.strokeStyle = speedColor(course.path[i][2], maxSpeed);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  }
+
+  const mission = frame.mission;
+  const lastResult = new Map();
+  for (const record of mission.history || []) lastResult.set(record.index, record.ok);
+  const tolerance = mission.tolerance || 1;
+  course.waypoints.forEach(([x, y], index) => {
+    const [px, py] = worldToScreen(x, y);
+    const isNext = !mission.completed && mission.next === index;
+    ctx.setLineDash([4, 4]);
+    ctx.lineWidth = isNext ? 2 : 1.5;
+    ctx.strokeStyle = isNext ? COLORS.textPrimary : COLORS.textSecondary;
+    ctx.beginPath(); ctx.arc(px, py, Math.max(tolerance * state.camera.scale, 5), 0, 2 * Math.PI); ctx.stroke();
+    ctx.setLineDash([]);
+
+    const result = lastResult.get(index);
+    ctx.fillStyle = result === undefined ? COLORS.textSecondary : result ? COLORS.good : COLORS.critical;
+    ctx.beginPath(); ctx.arc(px, py, 4, 0, 2 * Math.PI); ctx.fill();
+    ctx.fillStyle = COLORS.textPrimary;
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "bottom";
+    const mark = result === undefined ? "" : result ? " ✓" : " ✗";
+    ctx.fillText(`${index}${mark}`, px + 7, py - 5);
+  });
+}
+
+function drawDraft(ctx) {
+  if (!state.editing || state.draft.length === 0) return;
+  ctx.strokeStyle = COLORS.warning;
+  ctx.fillStyle = COLORS.warning;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  state.draft.forEach(([x, y], i) => {
+    const [px, py] = worldToScreen(x, y);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  if ($("edit-closed").checked && state.draft.length > 2) {
+    const [px, py] = worldToScreen(...state.draft[0]);
+    ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  state.draft.forEach(([x, y], i) => {
+    const [px, py] = worldToScreen(x, y);
+    ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI); ctx.fill();
+    ctx.font = "12px system-ui, sans-serif";
+    ctx.fillText(String(i), px + 7, py - 7);
+  });
+}
+
+function drawTrail(ctx) {
+  if (state.trail.length < 2) return;
+  ctx.strokeStyle = COLORS.series1;
+  ctx.globalAlpha = 0.7;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  state.trail.forEach(({ x, y }, i) => {
+    const [px, py] = worldToScreen(x, y);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
+function drawHorizon(ctx, frame) {
+  if (frame.target.track_position) {
+    ctx.fillStyle = COLORS.series2;
+    for (const [x, y] of frame.reference) {
+      const [px, py] = worldToScreen(x, y);
+      ctx.beginPath(); ctx.arc(px, py, 2.5, 0, 2 * Math.PI); ctx.fill();
+    }
+  }
+  ctx.strokeStyle = COLORS.series3;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  frame.predicted.forEach(([x, y], i) => {
+    const [px, py] = worldToScreen(x, y);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+  ctx.fillStyle = COLORS.series3;
+  const [ex, ey] = frame.predicted.length ? worldToScreen(...frame.predicted[frame.predicted.length - 1]) : [0, 0];
+  if (frame.predicted.length) { ctx.beginPath(); ctx.arc(ex, ey, 4, 0, 2 * Math.PI); ctx.fill(); }
+}
+
+function drawHeadingCommand(ctx, frame) {
+  const { x, y } = frame.vehicle;
+  const heading = frame.heading_command.heading;
+  const length = 8 + frame.heading_command.speed;
+  const [ax, ay] = worldToScreen(x, y);
+  const [bx, by] = worldToScreen(x + length * Math.cos(heading), y + length * Math.sin(heading));
+  ctx.strokeStyle = COLORS.series2;
+  ctx.fillStyle = COLORS.series2;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  ctx.setLineDash([]);
+  const angle = Math.atan2(by - ay, bx - ax);
+  ctx.beginPath();
+  ctx.moveTo(bx, by);
+  ctx.lineTo(bx - 10 * Math.cos(angle - 0.4), by - 10 * Math.sin(angle - 0.4));
+  ctx.lineTo(bx - 10 * Math.cos(angle + 0.4), by - 10 * Math.sin(angle + 0.4));
+  ctx.closePath(); ctx.fill();
+  ctx.font = "12px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(`commanded ${normalizeDegrees(heading * DEG).toFixed(0)}° @ ${frame.heading_command.speed.toFixed(1)} m/s`, bx + 8, by);
+}
+
+function drawVehicle(ctx, vehicle) {
+  if (vehicle.kind === "skid_steer") drawSkidSteer(ctx, vehicle);
+  else drawAckermann(ctx, vehicle);
+}
+
+function drawPolygon(ctx, corners, toScreen) {
+  ctx.beginPath();
+  corners.forEach(([lx, ly], i) => { const [px, py] = toScreen(lx, ly); if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+  ctx.closePath();
+}
+
+function bodyFrame(vehicle) {
+  const cos = Math.cos(vehicle.yaw), sin = Math.sin(vehicle.yaw);
+  return (lx, ly) => worldToScreen(vehicle.x + lx * cos - ly * sin, vehicle.y + lx * sin + ly * cos);
+}
+
+// Body centered on the reference point, two tracks, and an arrow per track showing its speed.
+function drawSkidSteer(ctx, vehicle) {
+  const toScreen = bodyFrame(vehicle);
+  const halfLength = 1.1, halfTrack = vehicle.track_width / 2, trackWidth = 0.3;
+  ctx.fillStyle = "rgba(217,217,217,0.18)";
+  ctx.strokeStyle = COLORS.vehicle;
+  ctx.lineWidth = 1.5;
+  drawPolygon(ctx, [[-halfLength, -halfTrack], [halfLength, -halfTrack], [halfLength, halfTrack], [-halfLength, halfTrack]], toScreen);
+  ctx.fill(); ctx.stroke();
+
+  ctx.fillStyle = COLORS.vehicle;
+  for (const side of [-1, 1]) {
+    const y0 = side * halfTrack - trackWidth / 2, y1 = side * halfTrack + trackWidth / 2;
+    drawPolygon(ctx, [[-halfLength - 0.1, y0], [halfLength + 0.1, y0], [halfLength + 0.1, y1], [-halfLength - 0.1, y1]], toScreen);
+    ctx.fill();
+  }
+
+  const scale = 1.2 / Math.max(vehicle.max_track_speed, 0.1);
+  ctx.strokeStyle = COLORS.series3;
+  ctx.fillStyle = COLORS.series3;
+  ctx.lineWidth = 2.5;
+  for (const [side, speed] of [[1, vehicle.left_track], [-1, vehicle.right_track]]) {
+    const y = side * (halfTrack + trackWidth / 2 + 0.25);
+    const length = speed * scale * 2;
+    if (Math.abs(length) < 0.05) continue;
+    const [ax, ay] = toScreen(-length / 2, y);
+    const [bx, by] = toScreen(length / 2, y);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+    const angle = Math.atan2(by - ay, bx - ax);
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx - 7 * Math.cos(angle - 0.5), by - 7 * Math.sin(angle - 0.5));
+    ctx.lineTo(bx - 7 * Math.cos(angle + 0.5), by - 7 * Math.sin(angle + 0.5));
+    ctx.closePath(); ctx.fill();
+  }
+
+  const [cx, cy] = toScreen(0, 0);
+  ctx.fillStyle = COLORS.series1;
+  ctx.beginPath(); ctx.arc(cx, cy, 3, 0, 2 * Math.PI); ctx.fill();
+}
+
+// Body outline relative to the rear axle (the model's reference point), with steered front wheels.
+function drawAckermann(ctx, vehicle) {
+  const wheelbase = vehicle.wheelbase;
+  const steering = vehicle.turn / DEG;
+  const halfWidth = 0.95, rearOverhang = 0.9, frontOverhang = 0.9, track = 0.8;
+  const wheelLength = 0.7, wheelWidth = 0.28;
+  const toScreen = bodyFrame(vehicle);
+
+  const body = [[-rearOverhang, -halfWidth], [wheelbase + frontOverhang, -halfWidth],
+    [wheelbase + frontOverhang, halfWidth], [-rearOverhang, halfWidth]];
+  ctx.fillStyle = "rgba(217,217,217,0.18)";
+  ctx.strokeStyle = COLORS.vehicle;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  body.forEach(([lx, ly], i) => { const [px, py] = toScreen(lx, ly); if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+
+  const wheel = (cx, cy, angle) => {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => {
+      const lx = (u * wheelLength) / 2, ly = (v * wheelWidth) / 2;
+      return toScreen(cx + lx * c - ly * s, cy + lx * s + ly * c);
+    });
+    ctx.fillStyle = COLORS.vehicle;
+    ctx.beginPath();
+    corners.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+    ctx.closePath(); ctx.fill();
+  };
+  wheel(0, -track, 0);
+  wheel(0, track, 0);
+  wheel(wheelbase, -track, steering);
+  wheel(wheelbase, track, steering);
+
+  const [rx, ry] = toScreen(0, 0);
+  ctx.fillStyle = COLORS.series1;
+  ctx.beginPath(); ctx.arc(rx, ry, 3, 0, 2 * Math.PI); ctx.fill();
+}
+
+function drawScaleBar(ctx, height) {
+  const meters = state.camera.scale > 8 ? 5 : state.camera.scale > 3 ? 10 : 25;
+  const px = meters * state.camera.scale;
+  ctx.strokeStyle = COLORS.textSecondary;
+  ctx.fillStyle = COLORS.textSecondary;
+  ctx.lineWidth = 2;
+  const left = world.clientWidth - px - 16, y = height - 44;
+  ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(left + px, y); ctx.stroke();
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "bottom";
+  ctx.fillText(`${meters} m`, left + px / 2, y - 3);
+}
+
+// ---------------------------------------------------------------- charts
+
+const hover = { fraction: null };
+const charts = [
+  { title: "Speed", unit: "m/s", digits: 2, minSpan: 1, includeZero: true, series: [
+    { label: "actual", color: COLORS.series1, value: (s) => s.speed },
+    { label: "target", color: COLORS.series2, value: (s) => s.targetSpeed, dash: true },
+  ] },
+  { title: "Turn", unit: "", digits: 2, minSpan: 4, includeZero: true, series: [
+    { label: "actual", color: COLORS.series1, value: (s) => s.turn },
+    { label: "command", color: COLORS.series3, value: (s) => s.turnCommand },
+  ], limits: (s) => [s.turnLimit, -s.turnLimit], limitLabel: "±limit" },
+  { title: "Drive acceleration", unit: "m/s²", digits: 2, minSpan: 1, includeZero: true, series: [
+    { label: "actual", color: COLORS.series1, value: (s) => s.acceleration },
+    { label: "command", color: COLORS.series3, value: (s) => s.accelerationCommand },
+  ], limits: (s) => [s.accelerationLimit, s.decelerationLimit], limitLabel: "limits" },
+  { title: "Lateral (cross-track) error", unit: "m", digits: 3, minSpan: 0.2, includeZero: true, series: [
+    { label: "lateral", color: COLORS.series1, value: (s) => s.lateral },
+  ] },
+  { title: "Heading error", unit: "deg", digits: 2, minSpan: 2, includeZero: true, series: [
+    { label: "heading", color: COLORS.series1, value: (s) => s.heading },
+  ] },
+  { title: "QP solve time", unit: "ms", digits: 3, minSpan: 0.5, includeZero: true, series: [
+    { label: "OSQP", color: COLORS.series1, value: (s) => s.solveMs },
+  ] },
+  { title: "Elevation", unit: "m", digits: 2, minSpan: 1, series: [
+    { label: "vehicle", color: COLORS.series1, value: (s) => s.elevation },
+  ] },
+  { title: "Grade along heading", unit: "%", digits: 1, minSpan: 4, includeZero: true, series: [
+    { label: "grade", color: COLORS.series1, value: (s) => s.grade },
+  ] },
+].map((spec) => new StripChart($("charts"), spec, hover));
+const turnChart = charts[1];
+
+// ---------------------------------------------------------------- render loop
+
+function render() {
+  drawWorld();
+  for (const chart of charts) chart.draw(state.samples, CHART_WINDOW_SECONDS, COLORS);
+  requestAnimationFrame(render);
+}
+
+// ---------------------------------------------------------------- world interaction
+
+let drag = null;
+world.addEventListener("mousedown", (event) => {
+  if (event.button !== 0) return;
+  drag = { x: event.clientX, y: event.clientY, moved: false };
+});
+window.addEventListener("mousemove", (event) => {
+  if (!drag) return;
+  const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 3) {
+    drag.moved = true;
+    setFollow(false);
+  }
+  if (drag.moved) {
+    state.camera.x -= dx / state.camera.scale;
+    state.camera.y += dy / state.camera.scale;
+    drag.x = event.clientX; drag.y = event.clientY;
+  }
+});
+window.addEventListener("mouseup", (event) => {
+  if (drag && !drag.moved && state.editing && event.target === world) {
+    const rect = world.getBoundingClientRect();
+    state.draft.push(screenToWorld(event.clientX - rect.left, event.clientY - rect.top));
+  }
+  drag = null;
+});
+world.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+  if (state.editing) state.draft.pop();
+});
+world.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const rect = world.getBoundingClientRect();
+  const [wx, wy] = screenToWorld(event.clientX - rect.left, event.clientY - rect.top);
+  const factor = Math.exp(-event.deltaY * 0.0015);
+  state.camera.scale = Math.max(0.5, Math.min(60, state.camera.scale * factor));
+  if (!state.follow) {
+    const [nx, ny] = screenToWorld(event.clientX - rect.left, event.clientY - rect.top);
+    state.camera.x += wx - nx;
+    state.camera.y += wy - ny;
+  }
+}, { passive: false });
+
+function setFollow(follow) {
+  state.follow = follow;
+  $("follow").checked = follow;
+}
+$("follow").addEventListener("change", (event) => setFollow(event.target.checked));
+
+// ---------------------------------------------------------------- mode & commands
+
+function showMode(mode) {
+  $("tab-waypoints").classList.toggle("active", mode === "waypoints");
+  $("tab-heading").classList.toggle("active", mode === "heading");
+  $("waypoint-controls").hidden = mode !== "waypoints";
+  $("heading-controls").hidden = mode !== "heading";
+}
+
+$("tab-waypoints").addEventListener("click", () => {
+  showMode("waypoints");
+  api("/api/preset", { name: $("preset").value }).catch(console.error);
+});
+$("tab-heading").addEventListener("click", () => {
+  showMode("heading");
+  if (state.frame) {
+    $("heading").value = Math.round(normalizeDegrees(state.frame.vehicle.yaw * DEG));
+    $("speed").value = Math.max(2, Math.round(state.frame.vehicle.speed * 2) / 2);
+  }
+  sendHeading();
+});
+
+let headingTimer = null;
+function sendHeading() {
+  $("heading-value").textContent = `${$("heading").value}°`;
+  $("speed-value").textContent = `${Number($("speed").value).toFixed(1)} m/s`;
+  clearTimeout(headingTimer);
+  headingTimer = setTimeout(() => {
+    api("/api/heading", { heading_deg: Number($("heading").value), speed: Number($("speed").value) }).catch(console.error);
+  }, 60);
+}
+$("heading").addEventListener("input", sendHeading);
+$("speed").addEventListener("input", sendHeading);
+document.querySelectorAll(".compass button").forEach((button) => button.addEventListener("click", () => {
+  $("heading").value = button.dataset.heading;
+  sendHeading();
+}));
+
+$("preset").addEventListener("change", () => api("/api/preset", { name: $("preset").value }).catch(console.error));
+
+function setEditing(editing) {
+  state.editing = editing;
+  state.draft = [];
+  $("edit-controls").hidden = !editing;
+  $("btn-edit").classList.toggle("active", editing);
+  world.style.cursor = editing ? "crosshair" : "default";
+}
+$("btn-edit").addEventListener("click", () => setEditing(!state.editing));
+$("btn-cancel-edit").addEventListener("click", () => setEditing(false));
+$("btn-drive").addEventListener("click", async () => {
+  if (state.draft.length < 2) { alert("Add at least two waypoints."); return; }
+  try {
+    await api("/api/waypoints", { frame: "map", points: state.draft, closed: $("edit-closed").checked });
+    setEditing(false);
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+// ---------------------------------------------------------------- coordinate entry (map / wgs84 frames)
+
+const COORD_FORMAT = {
+  map: { digits: 2, hint: "One point per line: x, y in metres (x east, y north from the datum)." },
+  wgs84: { digits: 8, hint: "One point per line: latitude, longitude in degrees. Points over 20 km from the datum re-anchor it at the first point." },
+};
+
+// Prefill with the active course in the chosen frame, so the conversion is visible and editable.
+function fillCoordinates() {
+  const frame = $("coords-frame").value;
+  const points = (frame === "wgs84" ? state.course.wgs84_waypoints : state.course.waypoints) || [];
+  const digits = COORD_FORMAT[frame].digits;
+  $("coords-text").value = points.map(([a, b]) => `${a.toFixed(digits)}, ${b.toFixed(digits)}`).join("\n");
+  $("coords-hint").textContent = COORD_FORMAT[frame].hint;
+  $("coords-closed").checked = Boolean(state.course.closed);
+  if (state.course.datum) [$("datum-lat").value, $("datum-lon").value] = state.course.datum;
+}
+
+function parseCoordinates(text) {
+  return text.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line, index) => {
+    const values = line.split(/[\s,;]+/).filter(Boolean).map(Number);
+    if (values.length !== 2 || values.some((value) => !Number.isFinite(value))) {
+      throw new Error(`Line ${index + 1}: expected two numbers, got "${line}"`);
+    }
+    return values;
+  });
+}
+
+function showCoordinates(visible) {
+  $("coords-panel").hidden = !visible;
+  $("btn-coords").classList.toggle("active", visible);
+  if (visible) fillCoordinates();
+}
+$("btn-coords").addEventListener("click", () => showCoordinates($("coords-panel").hidden));
+$("btn-coords-cancel").addEventListener("click", () => showCoordinates(false));
+$("coords-frame").addEventListener("change", fillCoordinates);
+$("coords-panel").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    const points = parseCoordinates($("coords-text").value);
+    if (points.length < 2) throw new Error("Enter at least two waypoints.");
+    await api("/api/waypoints", { frame: $("coords-frame").value, points, closed: $("coords-closed").checked });
+    state.trail = [];
+    state.course = await api("/api/course");
+    fillCoordinates();
+  } catch (error) {
+    alert(error.message);
+  }
+});
+$("btn-datum").addEventListener("click", async () => {
+  try {
+    await api("/api/datum", { datum: [Number($("datum-lat").value), Number($("datum-lon").value)] });
+    state.course = await api("/api/course");
+    fillCoordinates();
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+const action = (name) => api("/api/action", { action: name }).catch(console.error);
+$("btn-pause").addEventListener("click", () => action("toggle_pause"));
+$("btn-step").addEventListener("click", () => action("step"));
+$("btn-reset").addEventListener("click", () => { state.samples = []; state.trail = []; action("reset"); });
+$("btn-disturb").addEventListener("click", () => action("disturb"));
+
+window.addEventListener("keydown", (event) => {
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const headingMode = !$("heading-controls").hidden;
+  if (event.key === " ") { event.preventDefault(); action("toggle_pause"); }
+  else if (event.key === "r") { action("reset"); }
+  else if (event.key === "d") { action("disturb"); }
+  else if (event.key === "f") { setFollow(!state.follow); }
+  else if (headingMode && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+    event.preventDefault();
+    const step = event.key === "ArrowLeft" ? 15 : -15;
+    $("heading").value = normalizeDegrees(Number($("heading").value) + step);
+    sendHeading();
+  } else if (headingMode && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+    event.preventDefault();
+    $("speed").value = Number($("speed").value) + (event.key === "ArrowUp" ? 1 : -1);
+    sendHeading();
+  }
+});
+
+// ---------------------------------------------------------------- knobs
+
+const knobInputs = new Map();
+
+function sliderToValue(knob, position) {
+  if (knob.logarithmic) {
+    const lo = Math.log10(knob.min), hi = Math.log10(knob.max);
+    return Math.pow(10, lo + (position / 1000) * (hi - lo));
+  }
+  return knob.min + (position / 1000) * (knob.max - knob.min);
+}
+
+function valueToSlider(knob, value) {
+  if (knob.logarithmic) {
+    const lo = Math.log10(knob.min), hi = Math.log10(knob.max);
+    return ((Math.log10(value) - lo) / (hi - lo)) * 1000;
+  }
+  return ((value - knob.min) / (knob.max - knob.min)) * 1000;
+}
+
+function formatKnob(knob, value) {
+  const shown = value * knob.display_scale;
+  if (knob.integer) return `${Math.round(shown)}${knob.unit ? " " + knob.unit : ""}`;
+  const abs = Math.abs(shown);
+  const text = abs !== 0 && abs < 0.01 ? shown.toExponential(1) : abs < 10 ? shown.toFixed(abs < 1 ? 3 : 2) : shown.toFixed(1);
+  return `${text}${knob.unit ? " " + knob.unit : ""}`;
+}
+
+let knobTimer = null;
+const pendingKnobs = {};
+function queueKnob(key, value) {
+  pendingKnobs[key] = value;
+  clearTimeout(knobTimer);
+  knobTimer = setTimeout(async () => {
+    const body = { ...pendingKnobs };
+    for (const k of Object.keys(pendingKnobs)) delete pendingKnobs[k];
+    try {
+      const result = await api("/api/knobs", body);
+      syncKnobs(result.knobs);
+    } catch (error) {
+      console.error(error);
+    }
+  }, 120);
+}
+
+function syncKnobs(knobs) {
+  for (const knob of knobs) {
+    const entry = knobInputs.get(knob.key);
+    if (!entry) continue;
+    entry.knob = knob;
+    if (document.activeElement !== entry.input) entry.input.value = valueToSlider(knob, knob.value);
+    entry.output.textContent = formatKnob(knob, knob.value);
+    const defaults = state.knobDefaults[state.vehicle] || {};
+    const changed = Math.abs(knob.value - defaults[knob.key]) > 1e-9 * Math.max(1, Math.abs(knob.value));
+    entry.root.classList.toggle("changed", changed);
+  }
+}
+
+function buildKnobs(config) {
+  state.vehicle = config.vehicle;
+  $("vehicle").value = config.vehicle;
+  $("terrain").value = config.terrain;
+  $("surface").value = config.surface;
+  if (!state.knobDefaults[config.vehicle]) {
+    state.knobDefaults[config.vehicle] = Object.fromEntries(config.knobs.map((knob) => [knob.key, knob.value]));
+  }
+  const container = $("knobs");
+  const openGroups = new Set([...container.querySelectorAll("details[open] summary")].map((el) => el.textContent));
+  const hadGroups = container.children.length > 0;
+  container.innerHTML = "";
+  knobInputs.clear();
+  const groups = new Map();
+  for (const knob of config.knobs) {
+    if (!groups.has(knob.group)) {
+      const details = document.createElement("details");
+      details.className = "knob-group";
+      details.open = hadGroups ? openGroups.has(knob.group) : groups.size < 2;
+      const summary = document.createElement("summary");
+      summary.textContent = knob.group;
+      details.append(summary);
+      container.append(details);
+      groups.set(knob.group, details);
+    }
+    const root = document.createElement("div");
+    root.className = "knob";
+    const label = document.createElement("label");
+    label.textContent = knob.label;
+    label.htmlFor = `knob-${knob.key}`;
+    const output = document.createElement("span");
+    output.className = "value";
+    const input = document.createElement("input");
+    input.type = "range";
+    input.id = `knob-${knob.key}`;
+    input.min = 0;
+    input.max = 1000;
+    input.step = 1;
+    input.addEventListener("input", () => {
+      const entry = knobInputs.get(knob.key);
+      let value = sliderToValue(entry.knob, Number(input.value));
+      if (entry.knob.integer) value = Math.round(value);
+      output.textContent = formatKnob(entry.knob, value);
+      queueKnob(knob.key, value);
+    });
+    root.append(label, output, input);
+    groups.get(knob.group).append(root);
+    knobInputs.set(knob.key, { knob, input, output, root });
+  }
+  syncKnobs(config.knobs);
+}
+
+$("btn-defaults").addEventListener("click", async () => {
+  const result = await api("/api/knobs", state.knobDefaults[state.vehicle]);
+  syncKnobs(result.knobs);
+});
+
+$("terrain").addEventListener("change", async () => {
+  try {
+    buildKnobs(await api("/api/terrain", { name: $("terrain").value }));
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+$("surface").addEventListener("change", async () => {
+  try {
+    buildKnobs(await api("/api/surface", { name: $("surface").value }));
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+$("vehicle").addEventListener("change", async () => {
+  try {
+    buildKnobs(await api("/api/vehicle", { kind: $("vehicle").value }));
+    state.trail = [];
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
+// ---------------------------------------------------------------- startup
+
+async function start() {
+  const config = await api("/api/knobs");
+  for (const vehicle of config.vehicles) {
+    const option = document.createElement("option");
+    option.value = vehicle.kind;
+    option.textContent = vehicle.label;
+    $("vehicle").append(option);
+  }
+  for (const terrain of config.terrains) {
+    const option = document.createElement("option");
+    option.value = terrain.name;
+    option.textContent = terrain.name.replace("_", " ");
+    option.title = terrain.description;
+    $("terrain").append(option);
+  }
+  for (const surface of config.surfaces) {
+    const option = document.createElement("option");
+    option.value = surface.name;
+    option.textContent = surface.name.replace("_", " ");
+    option.title = surface.description;
+    $("surface").append(option);
+  }
+  buildKnobs(config);
+  for (const preset of config.presets) {
+    const option = document.createElement("option");
+    option.value = preset.name;
+    option.textContent = preset.description;
+    if (preset.name === "circuit") option.selected = true;
+    $("preset").append(option);
+  }
+  connect();
+  requestAnimationFrame(render);
+}
+
+start().catch((error) => setChip("chip-connection", `error: ${error.message}`, "bad"));

@@ -1,0 +1,190 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+#include "control/ackermann_plant.hpp"
+
+using Catch::Approx;
+
+namespace {
+auto default_params() -> control::AckermannPlantParams
+{
+  return control::AckermannPlantParams{ .geometry = control::AckermannModel{},
+    .steering_time_constant = 0.1,
+    .acceleration_time_constant = 0.2,
+    .longitudinal = control::LongitudinalLimits{} };
+}
+
+auto stationary_vehicle(const control::AckermannPlantParams& params) -> control::AckermannPlant
+{
+  return control::AckermannPlant{ params, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
+}
+static_assert(control::VehiclePlant<control::AckermannPlant>);
+}// namespace
+
+TEST_CASE(
+  "Ackermann plant: steering beyond the limit is rate limited and "
+  "settles at the angle limit",
+  "[ackermann_plant]")
+{
+  const auto params = default_params();
+  auto vehicle = stationary_vehicle(params);
+
+  double max_observed_rate = 0.0;
+  double previous = vehicle.actuators().turn;
+  for (int i = 0; i < 300; ++i) {
+    vehicle.step({ .acceleration = 0.0, .turn = 5.0 }, 0.01);
+    const double current = vehicle.actuators().turn;
+    max_observed_rate = std::max(max_observed_rate, std::abs(current - previous) / 0.01);
+    previous = current;
+  }
+
+  CHECK(max_observed_rate <= Approx(params.geometry.max_steering_rate));
+  CHECK(vehicle.actuators().turn == Approx(params.geometry.max_steering_angle));
+}
+
+TEST_CASE("Ackermann plant: braking at rest does not roll the vehicle backwards", "[ackermann_plant]")
+{
+  auto vehicle = stationary_vehicle(default_params());
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = -3.0, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.state().speed == Approx(0.0));
+}
+
+TEST_CASE(
+  "Ackermann plant: excessive acceleration is limited and speed "
+  "saturates at top speed",
+  "[ackermann_plant]")
+{
+  const auto params = default_params();
+  auto vehicle = stationary_vehicle(params);
+  for (int i = 0; i < 3000; ++i) { vehicle.step({ .acceleration = 50.0, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.actuators().acceleration <= Approx(params.longitudinal.max_acceleration));
+  CHECK(vehicle.state().speed == Approx(params.longitudinal.max_speed));
+}
+
+TEST_CASE(
+  "Ackermann plant: with zero steering lag the wheels follow the "
+  "command immediately",
+  "[ackermann_plant]")
+{
+  auto params = default_params();
+  params.steering_time_constant = 0.0;
+  params.geometry.max_steering_rate = 100.0;
+  auto vehicle = stationary_vehicle(params);
+
+  vehicle.step({ .acceleration = 0.0, .turn = 0.2 }, 0.01);
+
+  CHECK(vehicle.actuators().turn == Approx(0.2));
+}
+
+TEST_CASE(
+  "Ackermann plant: coasting uphill loses speed and coasting downhill "
+  "gains it",
+  "[ackermann_plant][terrain]")
+{
+  const control::Terrain incline{ .grade_east = 0.08 };
+  control::AckermannPlant uphill{ default_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 8.0 }, incline };
+  control::AckermannPlant downhill{
+    default_params(), { .x = 0, .y = 0, .yaw = std::numbers::pi, .speed = 8.0 }, incline
+  };
+
+  for (int i = 0; i < 200; ++i) {
+    uphill.step({}, 0.01);
+    downhill.step({}, 0.01);
+  }
+
+  const double gravity_along_slope = control::standard_gravity * std::sin(std::atan(0.08));
+  CHECK(uphill.state().speed < 8.0 - 2.0 * gravity_along_slope * 0.9);
+  CHECK(downhill.state().speed > 8.0 + 2.0 * gravity_along_slope * 0.5);
+}
+
+TEST_CASE(
+  "Ackermann plant: a slope steeper than traction allows cannot be "
+  "climbed and the vehicle does not roll back",
+  "[ackermann_plant][terrain]")
+{
+  auto params = default_params();
+  params.body.traction_coefficient = 0.3;
+  control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 0.0 }, { .grade_east = 0.5 } };
+
+  for (int i = 0; i < 500; ++i) {
+    vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01);
+  }
+
+  CHECK(vehicle.state().speed == Approx(0.0));
+  CHECK(vehicle.state().x == Approx(0.0).margin(1e-9));
+  CHECK(vehicle.actuators().acceleration <= Approx(0.3 * control::standard_gravity * std::cos(std::atan(0.5))));
+}
+
+TEST_CASE("Ackermann plant: engine power limits acceleration at high speed", "[ackermann_plant][terrain]")
+{
+  auto params = default_params();
+  params.body.max_drive_power = 15'000.0;
+  control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 15.0 } };
+
+  for (int i = 0; i < 100; ++i) {
+    vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01);
+  }
+
+  CHECK(vehicle.actuators().acceleration <= Approx(15'000.0 / (params.body.mass * 15.0)));
+}
+
+TEST_CASE(
+  "Ackermann plant: on grippy ground the vehicle does not slide "
+  "(kinematic path)",
+  "[ackermann_plant][slip]")
+{
+  auto vehicle = control::AckermannPlant{ default_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 6.0 } };
+
+  for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.2 }, 0.01); }
+
+  CHECK(vehicle.lateral_slip() == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE(
+  "Ackermann plant: a slick side slope makes the vehicle slide "
+  "downhill off its heading",
+  "[ackermann_plant][slip]")
+{
+  auto params = default_params();
+  const control::Terrain side_slope{ .grade_north = 0.25 };// gravity pulls south (−y)
+  const control::SurfaceField ice{ .grip = 0.1, .drag = 1.0, .patches = {} };
+
+  control::AckermannPlant icy{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 4.0 }, side_slope, ice };
+  control::AckermannPlant grippy{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 4.0 }, side_slope, {} };
+
+  for (int i = 0; i < 300; ++i) {
+    icy.step({ .acceleration = 0.0, .turn = 0.0 }, 0.01);
+    grippy.step({ .acceleration = 0.0, .turn = 0.0 }, 0.01);
+  }
+
+  CHECK(icy.state().y < -0.5);// slid downhill (south)
+  CHECK(grippy.state().y == Approx(0.0).margin(1e-6));// held the contour
+}
+
+TEST_CASE(
+  "Ackermann plant: a sharp turn on ice understeers, drifting wide of "
+  "the kinematic path",
+  "[ackermann_plant][slip]")
+{
+  auto params = default_params();
+  const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
+
+  control::AckermannPlant icy{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 10.0 }, {}, ice };
+  control::AckermannPlant grippy{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 10.0 }, {}, {} };
+
+  for (int i = 0; i < 150; ++i) {
+    icy.step({ .acceleration = 0.0, .turn = params.geometry.max_steering_angle }, 0.01);
+    grippy.step({ .acceleration = 0.0, .turn = params.geometry.max_steering_angle }, 0.01);
+  }
+
+  CHECK(std::abs(icy.lateral_slip()) > 0.5);
+  // Understeer: on ice the vehicle covers more ground straight ahead (less
+  // turned in) than with grip.
+  CHECK(icy.state().x > grippy.state().x);
+}

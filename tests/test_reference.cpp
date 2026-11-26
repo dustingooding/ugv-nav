@@ -1,0 +1,123 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <numbers>
+#include <vector>
+
+#include "control/reference.hpp"
+
+using Catch::Approx;
+
+namespace {
+const control::SpeedProfileParams profile{
+  .cruise_speed = 5.0, .max_lateral_acceleration = 2.0, .max_acceleration = 1.5, .max_deceleration = 2.0
+};
+
+auto straight_course() -> control::Course
+{
+  return control::Course{ std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, false, profile };
+}
+
+auto square_course() -> control::Course
+{
+  return control::Course{ std::vector<control::Waypoint>{ { 0, 0 }, { 30, 0 }, { 30, 30 }, { 0, 30 } }, true, profile };
+}
+}// namespace
+
+TEST_CASE("A heading reference holds the commanded heading and speed without tracking position", "[reference]")
+{
+  const control::VehicleState vehicle{ .x = 3.0, .y = 4.0, .yaw = 0.0, .speed = 2.0 };
+  const control::HeadingSpeedCommand command{ .heading = std::numbers::pi / 2.0, .speed = 6.0 };
+
+  const auto reference = control::make_heading_reference(vehicle, command, 10, 0.1);
+
+  REQUIRE(reference.points.size() == 11);
+  CHECK_FALSE(reference.track_position);
+  for (const auto& point : reference.points) {
+    CHECK(point.yaw == Approx(command.heading));
+    CHECK(point.speed == Approx(command.speed));
+    CHECK(point.curvature == Approx(0.0));
+  }
+}
+
+TEST_CASE("Course reference points advance by profiled speed times step", "[reference]")
+{
+  const auto reference = straight_course().reference_from(0.0, 20, 0.1);
+
+  REQUIRE(reference.points.size() == 21);
+  CHECK(reference.track_position);
+  for (std::size_t k = 1; k < reference.points.size(); ++k) {
+    const auto& previous = reference.points[k - 1];
+    CHECK(reference.points[k].x - previous.x == Approx(previous.speed * 0.1).margin(1e-3));
+  }
+}
+
+TEST_CASE("A course reference near the end of an open course stops at the final waypoint", "[reference]")
+{
+  const auto reference = straight_course().reference_from(49.5, 20, 0.1);
+
+  for (const auto& point : reference.points) { CHECK(point.x <= Approx(50.0)); }
+  CHECK(reference.points.back().speed < 1.0);
+}
+
+TEST_CASE("Waypoint distances increase along a closed course", "[reference]")
+{
+  const auto course = square_course();
+  const auto& distances = course.waypoint_distances();
+
+  REQUIRE(distances.size() == 4);
+  for (std::size_t i = 1; i < distances.size(); ++i) { CHECK(distances[i] > distances[i - 1]); }
+}
+
+TEST_CASE("A closed course reference continues across the seam without jumping", "[reference]")
+{
+  const auto course = square_course();
+  const auto reference = course.reference_from(course.path().length() - 0.5, 20, 0.1);
+
+  CHECK(reference.points.back().x > 1.0);
+  for (std::size_t k = 1; k < reference.points.size(); ++k) {
+    const auto& a = reference.points[k - 1];
+    const auto& b = reference.points[k];
+    CHECK(std::hypot(b.x - a.x, b.y - a.y) <= Approx(a.speed * 0.1).margin(1e-3));
+  }
+}
+
+TEST_CASE("Waypoint distances follow travel order on a self-crossing figure eight", "[reference]")
+{
+  // Waypoints 0 and 8 coincide at the crossing point.
+  std::vector<control::Waypoint> figure_eight;
+  for (int i = 0; i < 16; ++i) {
+    const double t = 2.0 * std::numbers::pi * i / 16;
+    figure_eight.push_back({ .x = 40.0 * std::sin(t), .y = 40.0 * std::sin(t) * std::cos(t) });
+  }
+  const control::Course course{ figure_eight, true, profile };
+  const auto& distances = course.waypoint_distances();
+
+  REQUIRE(distances.size() == figure_eight.size());
+  for (std::size_t i = 1; i < distances.size(); ++i) { CHECK(distances[i] > distances[i - 1]); }
+}
+
+TEST_CASE("Course reference ramps up from the measured speed instead of jumping to the profile", "[reference]")
+{
+  const auto course = straight_course();
+
+  const auto reference = course.reference_from(0.0, 20, 0.1, 0.0);
+
+  const double acceleration_cap = course.profile().max_acceleration;
+  CHECK(reference.points.front().speed == Approx(0.0));
+  for (std::size_t k = 1; k < reference.points.size(); ++k) {
+    CHECK(reference.points[k].speed - reference.points[k - 1].speed <= Approx(acceleration_cap * 0.1));
+    CHECK(reference.points[k].speed > 0.0);
+  }
+}
+
+TEST_CASE("Course reference never exceeds the profile when the vehicle is faster than planned", "[reference]")
+{
+  const auto course = straight_course();
+  const double planned = course.speed_at(10.0);
+
+  const auto reference = course.reference_from(10.0, 5, 0.1, planned + 3.0);
+
+  CHECK(reference.points.front().speed == Approx(planned));
+}
