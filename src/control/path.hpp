@@ -12,6 +12,16 @@ struct Waypoint
   double y{};
 };
 
+// Whether a waypoint list forms an open path or a closed loop that returns to its start.
+enum class PathClosure { open, closed };
+
+[[nodiscard]] constexpr auto is_closed(PathClosure closure) -> bool { return closure == PathClosure::closed; }
+
+[[nodiscard]] constexpr auto path_closure(bool closed) -> PathClosure
+{
+  return closed ? PathClosure::closed : PathClosure::open;
+}
+
 struct PathPoint
 {
   double x{};
@@ -33,10 +43,10 @@ struct PathKnot
 class Path
 {
 public:
-  static auto through_waypoints(std::span<const Waypoint> waypoints, bool closed, double spacing = 0.1) -> Path;
+  static auto through_waypoints(std::span<const Waypoint> waypoints, PathClosure closure, double spacing = 0.1) -> Path;
 
   [[nodiscard]] auto length() const -> double { return length_; }
-  [[nodiscard]] auto is_closed() const -> bool { return closed_; }
+  [[nodiscard]] auto is_closed() const -> bool { return control::is_closed(closure_); }
   [[nodiscard]] auto spacing() const -> double { return spacing_; }
   [[nodiscard]] auto points() const -> std::span<const PathPoint> { return points_; }
   // Distinct waypoints in travel order (consecutive duplicates removed).
@@ -51,7 +61,7 @@ public:
   [[nodiscard]] auto normalize_distance(double distance) const -> double;
 
 private:
-  Path(std::vector<PathPoint> points, std::vector<PathKnot> knots, double spacing, bool closed);
+  Path(std::vector<PathPoint> points, std::vector<PathKnot> knots, double spacing, PathClosure closure);
 
   [[nodiscard]] auto project_onto_segment(std::size_t index, double x, double y) const -> double;
 
@@ -59,7 +69,7 @@ private:
   std::vector<PathKnot> knots_;
   double spacing_{};
   double length_{};
-  bool closed_{};
+  PathClosure closure_{ PathClosure::open };
 };
 
 }// namespace control

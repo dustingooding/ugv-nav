@@ -178,7 +178,7 @@ TEST_CASE(
   "[closed_loop]")
 {
   auto simulation = make_ackermann_simulation();
-  simulation.follow_waypoints(s_curve, false);
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   double max_lateral_error = 0.0;
   run_for(simulation, 60.0, [&](const AckermannSimulation& sim) {
@@ -197,7 +197,7 @@ TEST_CASE(
   "[closed_loop]")
 {
   auto simulation = make_ackermann_simulation();
-  simulation.follow_waypoints({ { 0, 0 }, { 40, 0 }, { 55, 20 }, { 40, 40 }, { 0, 40 }, { -15, 20 } }, true);
+  simulation.follow_waypoints({ { 0, 0 }, { 40, 0 }, { 55, 20 }, { 40, 40 }, { 0, 40 }, { -15, 20 } }, control::PathClosure::closed);
 
   run_for(simulation, 120.0);
 
@@ -218,7 +218,7 @@ TEST_CASE(
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
   simulation.set_config(config);
-  simulation.follow_waypoints(s_curve, false);
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   run_for(simulation, 60.0);
 
@@ -231,7 +231,7 @@ TEST_CASE(
   "[closed_loop]")
 {
   auto simulation = make_ackermann_simulation();
-  simulation.follow_waypoints(s_curve, false);
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
   run_for(simulation, 5.0);
 
   simulation.reset({});
@@ -270,7 +270,7 @@ TEST_CASE(
   "[closed_loop][skid_steer]")
 {
   auto simulation = make_skid_steer_simulation();
-  simulation.follow_waypoints(s_curve, false);
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   double max_lateral_error = 0.0;
   run_for(simulation, 90.0, [&](const SkidSteerSimulation& sim) {
@@ -285,7 +285,7 @@ TEST_CASE(
 TEST_CASE("Skid-steer closed loop: follows tight hairpins", "[closed_loop][skid_steer]")
 {
   auto simulation = make_skid_steer_simulation();
-  simulation.follow_waypoints(hairpins, false);
+  simulation.follow_waypoints(hairpins, control::PathClosure::open);
 
   run_for(simulation, 90.0);
 
@@ -305,7 +305,7 @@ TEST_CASE(
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
   simulation.set_config(config);
-  simulation.follow_waypoints(s_curve, false);
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   run_for(simulation, 90.0);
 
@@ -352,7 +352,7 @@ TEST_CASE(
 {
   auto simulation = make_ackermann_simulation();
   set_terrain(simulation, rolling_hills);
-  simulation.follow_waypoints(s_curve, false);
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   run_for(simulation, 60.0);
 
@@ -367,7 +367,7 @@ TEST_CASE(
 {
   auto simulation = make_skid_steer_simulation();
   set_terrain(simulation, rolling_hills);
-  simulation.follow_waypoints(s_curve, false);
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   run_for(simulation, 90.0);
 

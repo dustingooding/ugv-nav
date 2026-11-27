@@ -13,7 +13,7 @@ namespace {
 auto straight_path() -> control::Path
 {
   const std::vector<control::Waypoint> waypoints{ { 0.0, 0.0 }, { 10.0, 0.0 } };
-  return control::Path::through_waypoints(waypoints, false);
+  return control::Path::through_waypoints(waypoints, control::PathClosure::open);
 }
 
 const std::vector<control::Waypoint> l_turn{ { 0, 0 }, { 10, 0 }, { 20, 0 }, { 20, 10 }, { 20, 20 } };
@@ -28,7 +28,7 @@ auto circle_path() -> control::Path
     const double angle = 2.0 * std::numbers::pi * i / count;
     points.push_back({ .x = circle_radius * std::cos(angle), .y = circle_radius * std::sin(angle) });
   }
-  return control::Path::through_waypoints(points, true);
+  return control::Path::through_waypoints(points, control::PathClosure::closed);
 }
 }// namespace
 
@@ -59,7 +59,7 @@ TEST_CASE("Projection finds the closest arc length", "[path]")
 
 TEST_CASE("The path passes through every waypoint", "[path]")
 {
-  const auto path = control::Path::through_waypoints(l_turn, false);
+  const auto path = control::Path::through_waypoints(l_turn, control::PathClosure::open);
 
   for (const auto& waypoint : l_turn) {
     const auto point = path.sample(path.project(waypoint.x, waypoint.y));
@@ -69,7 +69,7 @@ TEST_CASE("The path passes through every waypoint", "[path]")
 
 TEST_CASE("An L-shaped course ends heading 90 degrees left", "[path]")
 {
-  const auto path = control::Path::through_waypoints(l_turn, false);
+  const auto path = control::Path::through_waypoints(l_turn, control::PathClosure::open);
 
   CHECK(path.sample(path.length()).yaw == Approx(std::numbers::pi / 2.0).margin(0.02));
 }

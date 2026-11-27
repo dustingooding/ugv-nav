@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <vector>
 
 namespace control {
 
@@ -61,8 +63,10 @@ auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -
 {
   const auto points = path.points();
   const auto count = points.size();
-  std::vector<double> speeds(count);
-  for (std::size_t i = 0; i < count; ++i) { speeds[i] = curvature_limited_speed(points[i].curvature, params); }
+  std::vector<double> speeds;
+  std::ranges::transform(points, std::back_inserter(speeds), [&](const PathPoint& point) {
+    return curvature_limited_speed(point.curvature, params);
+  });
 
   if (not path.is_closed()) {
     speeds.back() = 0.0;

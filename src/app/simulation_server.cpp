@@ -56,7 +56,7 @@ namespace {
     GuidanceMode mode;
     HeadingSpeedCommand heading;
     std::vector<Waypoint> waypoints;
-    bool closed;
+    PathClosure closure;
   };
 }// namespace
 
@@ -158,7 +158,7 @@ void SimulationServer::load_scenario(const Scenario& scenario)
   std::visit(
     [&](auto& simulation) {
       simulation.reset(start_pose_);
-      simulation.follow_waypoints(scenario.waypoints, scenario.closed);
+      simulation.follow_waypoints(scenario.waypoints, scenario.closure);
     },
     simulation_);
   ++course_version_;
@@ -177,7 +177,7 @@ void SimulationServer::switch_vehicle(VehicleKind vehicle)
       return Guidance{ .mode = simulation.mode(),
         .heading = simulation.heading_command(),
         .waypoints = mission ? mission->course().waypoints() : std::vector<Waypoint>{},
-        .closed = mission and mission->course().path().is_closed() };
+        .closure = path_closure(mission and mission->course().path().is_closed()) };
     },
     simulation_);
 
@@ -186,7 +186,7 @@ void SimulationServer::switch_vehicle(VehicleKind vehicle)
   std::visit(
     [&](auto& simulation) {
       if (guidance.mode == GuidanceMode::waypoints and guidance.waypoints.size() >= 2) {
-        simulation.follow_waypoints(guidance.waypoints, guidance.closed);
+        simulation.follow_waypoints(guidance.waypoints, guidance.closure);
       } else {
         guidance.heading.speed = std::min(guidance.heading.speed,
           setup_for<std::decay_t<decltype(simulation)>>(settings_).plant.longitudinal.max_speed);
@@ -197,19 +197,19 @@ void SimulationServer::switch_vehicle(VehicleKind vehicle)
   ++course_version_;
 }
 
-void SimulationServer::follow_custom_waypoints(std::vector<Waypoint> waypoints, bool closed)
+void SimulationServer::follow_custom_waypoints(std::vector<Waypoint> waypoints, PathClosure closure)
 {
   const auto state = vehicle_pose();
   constexpr double start_gap = 1.0;
   // Open courses start from wherever the vehicle is, so the first objective is
   // not trivially missed.
-  if (not closed and not waypoints.empty()
+  if (not is_closed(closure) and not waypoints.empty()
       and std::hypot(waypoints.front().x - state.x, waypoints.front().y - state.y) > start_gap) {
     waypoints.insert(waypoints.begin(), Waypoint{ .x = state.x, .y = state.y });
   }
-  std::visit([&](auto& simulation) { simulation.follow_waypoints(waypoints, closed); }, simulation_);
+  std::visit([&](auto& simulation) { simulation.follow_waypoints(waypoints, closure); }, simulation_);
   if (waypoints.size() >= 2) {
-    start_pose_ = start_pose(Scenario{ .name = {}, .description = {}, .waypoints = waypoints, .closed = closed });
+    start_pose_ = start_pose(Scenario{ .name = {}, .description = {}, .waypoints = waypoints, .closure = closure });
   }
   ++course_version_;
 }
@@ -220,12 +220,12 @@ void SimulationServer::follow_requested_waypoints(const WaypointRequest& request
 {
   auto resolved = resolve_waypoints(request, map_frame_);
   if (not resolved.datum_changed) {
-    follow_custom_waypoints(std::move(resolved.points), request.closed);
+    follow_custom_waypoints(std::move(resolved.points), request.closure);
     return;
   }
   map_frame_ = resolved.map_frame;
   const Scenario course{
-    .name = {}, .description = {}, .waypoints = std::move(resolved.points), .closed = request.closed
+    .name = {}, .description = {}, .waypoints = std::move(resolved.points), .closure = request.closure
   };
   load_scenario(course);
 }
@@ -286,8 +286,10 @@ void SimulationServer::register_routes()
   }));
 
   http_.Post("/api/waypoints", json_endpoint([this](const json& body, httplib::Response& response) {
+    const auto request = parse_waypoint_request(body);
+    if (not request) { return respond_error(response, 400, request.error()); }
     const std::scoped_lock lock{ simulation_mutex_ };
-    follow_requested_waypoints(parse_waypoint_request(body));
+    follow_requested_waypoints(*request);
     respond_json(response, { { "ok", true }, { "datum", geodetic_to_json(map_frame_.origin()) } });
   }));
 
@@ -295,8 +297,9 @@ void SimulationServer::register_routes()
   // frame.
   http_.Post("/api/datum", json_endpoint([this](const json& body, httplib::Response& response) {
     const auto datum = parse_geodetic_position(body.at("datum"));
+    if (not datum) { return respond_error(response, 400, datum.error()); }
     const std::scoped_lock lock{ simulation_mutex_ };
-    map_frame_ = MapFrame{ datum };
+    map_frame_ = MapFrame{ *datum };
     ++course_version_;
     respond_json(response, { { "datum", geodetic_to_json(map_frame_.origin()) } });
   }));

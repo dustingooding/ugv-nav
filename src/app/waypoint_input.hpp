@@ -1,6 +1,8 @@
 #pragma once
 
+#include <expected>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -21,12 +23,13 @@ struct WaypointRequest
   WaypointFrame frame{ WaypointFrame::map };
   std::vector<Waypoint> map_points;
   std::vector<GeodeticPosition> geodetic_points;
-  bool closed{ false };
+  PathClosure closure{ PathClosure::open };
   std::optional<GeodeticPosition> datum;
 };
 
-// Throws std::invalid_argument (or a json exception) for malformed requests or out-of-range coordinates.
-auto parse_waypoint_request(const nlohmann::json& body) -> WaypointRequest;
+// Returns the parsed request, or a human-readable message for a semantically invalid one (unknown frame or
+// out-of-range coordinate). Structurally malformed json (missing/mistyped fields) still throws a json exception.
+auto parse_waypoint_request(const nlohmann::json& body) -> std::expected<WaypointRequest, std::string>;
 
 struct ResolvedWaypoints
 {
@@ -42,8 +45,8 @@ inline constexpr double max_datum_range = 20'000.0;
 // one, unless they lie beyond max_datum_range from it.
 auto resolve_waypoints(const WaypointRequest& request, const MapFrame& current) -> ResolvedWaypoints;
 
-// Parses [lat_deg, lon_deg], validating the ranges.
-auto parse_geodetic_position(const nlohmann::json& pair) -> GeodeticPosition;
+// Parses [lat_deg, lon_deg], returning an error message when a coordinate is non-finite or out of range.
+auto parse_geodetic_position(const nlohmann::json& pair) -> std::expected<GeodeticPosition, std::string>;
 
 auto geodetic_to_json(const GeodeticPosition& position) -> nlohmann::json;
 

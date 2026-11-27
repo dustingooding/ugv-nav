@@ -134,7 +134,8 @@ namespace {
     std::ifstream file{ path };
     if (not file) { throw std::invalid_argument("cannot open waypoint file " + path); }
     const auto request = parse_waypoint_request(nlohmann::json::parse(file));
-    const auto resolved = resolve_waypoints(request, MapFrame{ default_datum });
+    if (not request) { throw std::invalid_argument(request.error()); }
+    const auto resolved = resolve_waypoints(*request, MapFrame{ default_datum });
 
     const auto& datum = resolved.map_frame.origin();
     std::cout << std::format("datum: {:.7f}, {:.7f}\n", datum.latitude_deg, datum.longitude_deg);
@@ -148,11 +149,11 @@ namespace {
         point.x,
         point.y);
     }
-    const char* frame = request.frame == WaypointFrame::wgs84 ? "lat/lon" : "map x/y";
+    const char* frame = request->frame == WaypointFrame::wgs84 ? "lat/lon" : "map x/y";
     return Scenario{ .name = path,
-      .description = std::format("{} waypoints from file, {}", frame, request.closed ? "closed" : "open"),
+      .description = std::format("{} waypoints from file, {}", frame, is_closed(request->closure) ? "closed" : "open"),
       .waypoints = resolved.points,
-      .closed = request.closed };
+      .closure = request->closure };
   }
 
   template<typename Simulation>
@@ -173,7 +174,7 @@ namespace {
         return 2;
       }
       simulation.reset(start_pose(*scenario));
-      simulation.follow_waypoints(scenario->waypoints, scenario->closed);
+      simulation.follow_waypoints(scenario->waypoints, scenario->closure);
       std::cout << std::format("scenario: {} ({})\n", scenario->name, scenario->description);
     }
 

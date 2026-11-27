@@ -11,9 +11,9 @@ using Catch::Approx;
 namespace {
 const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { 20, 0 }, { 40, 10 }, { 60, 10 } };
 
-auto make_mission(bool closed) -> control::WaypointMission
+auto make_mission(control::PathClosure closure) -> control::WaypointMission
 {
-  return control::WaypointMission{ control::Course{ waypoints, closed, control::SpeedProfileParams{} }, 1.0 };
+  return control::WaypointMission{ control::Course{ waypoints, closure, control::SpeedProfileParams{} }, 1.0 };
 }
 
 // Feeds the mission poses along the path, offset to the left, finishing at `final_speed`.
@@ -36,7 +36,7 @@ void drive_along(control::WaypointMission& mission, double lateral_offset, doubl
 
 TEST_CASE("Driving exactly along an open course achieves every waypoint and completes", "[mission]")
 {
-  auto mission = make_mission(false);
+  auto mission = make_mission(control::PathClosure::open);
 
   drive_along(mission, 0.0, 0.0);
 
@@ -50,7 +50,7 @@ TEST_CASE("Driving exactly along an open course achieves every waypoint and comp
 
 TEST_CASE("Driving two meters off the path records missed waypoints with their closest approach", "[mission]")
 {
-  auto mission = make_mission(false);
+  auto mission = make_mission(control::PathClosure::open);
 
   drive_along(mission, 2.0, 0.0);
 
@@ -61,7 +61,7 @@ TEST_CASE("Driving two meters off the path records missed waypoints with their c
 
 TEST_CASE("Lateral error is positive to the left of the path", "[mission]")
 {
-  auto mission = make_mission(false);
+  auto mission = make_mission(control::PathClosure::open);
 
   drive_along(mission, 2.0, 0.0);
 
@@ -70,7 +70,7 @@ TEST_CASE("Lateral error is positive to the left of the path", "[mission]")
 
 TEST_CASE("Driving a full lap of a closed course counts a lap and keeps the mission going", "[mission]")
 {
-  auto mission = make_mission(true);
+  auto mission = make_mission(control::PathClosure::closed);
 
   drive_along(mission, 0.0, 5.0);
   mission.update({ .x = 0.5, .y = 0.0, .yaw = 0.0, .speed = 5.0 }, 100.0);

@@ -6,8 +6,11 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <numbers>
+#include <ranges>
 #include <variant>
+#include <vector>
 
 #include "app/scenarios.hpp"
 
@@ -16,30 +19,28 @@ namespace control::app {
 using nlohmann::json;
 
 namespace {
-  auto terrains_to_json() -> json
+  auto preset_to_json(const auto& preset) -> json
   {
-    json terrains = json::array();
-    for (const auto& preset : terrain_presets()) {
-      terrains.push_back({ { "name", preset.name }, { "description", preset.description } });
-    }
-    return terrains;
+    return { { "name", preset.name }, { "description", preset.description } };
   }
 
-  auto surfaces_to_json() -> json
+  auto named_presets_to_json(const auto& presets) -> json
   {
-    json surfaces = json::array();
-    for (const auto& preset : surface_presets()) {
-      surfaces.push_back({ { "name", preset.name }, { "description", preset.description } });
-    }
-    return surfaces;
+    std::vector<json> entries;
+    std::ranges::transform(presets, std::back_inserter(entries), [](const auto& preset) { return preset_to_json(preset); });
+    return entries;
   }
+
+  auto terrains_to_json() -> json { return named_presets_to_json(terrain_presets()); }
+
+  auto surfaces_to_json() -> json { return named_presets_to_json(surface_presets()); }
 }// namespace
 
 auto knobs_to_json(const KnobRegistry& registry, const AppSettings& settings) -> json
 {
-  json knobs = json::array();
-  for (const auto& knob : registry.knobs(settings.vehicle)) {
-    knobs.push_back({ { "key", knob.key },
+  std::vector<json> knob_entries;
+  std::ranges::transform(registry.knobs(settings.vehicle), std::back_inserter(knob_entries), [&](const auto& knob) -> json {
+    return { { "key", knob.key },
       { "group", knob.group },
       { "label", knob.label },
       { "unit", knob.unit },
@@ -48,12 +49,10 @@ auto knobs_to_json(const KnobRegistry& registry, const AppSettings& settings) ->
       { "display_scale", knob.display_scale },
       { "logarithmic", knob.logarithmic },
       { "integer", knob.integer },
-      { "value", knob.get(settings) } });
-  }
-  json presets = json::array();
-  for (const auto& scenario : scenarios()) {
-    presets.push_back({ { "name", scenario.name }, { "description", scenario.description } });
-  }
+      { "value", knob.get(settings) } };
+  });
+  json knobs = knob_entries;
+  json presets = named_presets_to_json(scenarios());
   return { { "vehicle", to_string(settings.vehicle) },
     { "vehicles",
       json::array({ { { "kind", "ackermann" }, { "label", "Ackermann (car-like)" } },
@@ -135,12 +134,16 @@ namespace {
     const auto& reference = simulation.reference();
     const auto& longitudinal = simulation.plant().params().longitudinal;
 
-    json predicted = json::array();
-    for (const auto& predicted_state : output.predicted_states) {
-      predicted.push_back({ predicted_state.x, predicted_state.y });
-    }
-    json reference_points = json::array();
-    for (const auto& point : reference.points) { reference_points.push_back({ point.x, point.y }); }
+    std::vector<json> predicted_points;
+    std::ranges::transform(output.predicted_states, std::back_inserter(predicted_points), [](const auto& s) -> json {
+      return { s.x, s.y };
+    });
+    json predicted = predicted_points;
+    std::vector<json> reference_point_list;
+    std::ranges::transform(reference.points, std::back_inserter(reference_point_list), [](const auto& point) -> json {
+      return { point.x, point.y };
+    });
+    json reference_points = reference_point_list;
     const auto first_reference = reference.points.empty() ? ReferencePoint{} : reference.points.front();
 
     const auto& terrain = simulation.plant().terrain();
@@ -170,7 +173,7 @@ namespace {
       { "target",
         { { "yaw", first_reference.yaw },
           { "speed", first_reference.speed },
-          { "track_position", reference.track_position } } },
+          { "track_position", reference.tracking == TrackingMode::position } } },
       { "heading_command",
         { { "heading", simulation.heading_command().heading }, { "speed", simulation.heading_command().speed } } },
       { "errors",
@@ -207,11 +210,18 @@ namespace {
       geodetic_waypoints.push_back(geodetic_to_json(map_frame.to_geodetic(waypoint)));
     }
 
-    json path = json::array();
     const auto points = active.path().points();
     const auto& speeds = active.speeds();
     constexpr std::size_t stride = 5;
-    for (std::size_t i = 0; i < points.size(); i += stride) { path.push_back({ points[i].x, points[i].y, speeds[i] }); }
+    auto sampled = std::views::zip(points, speeds)
+                   | std::views::stride(stride)
+                   | std::views::transform([](const auto& sample) -> json {
+                       const auto& [point, speed] = sample;
+                       return { point.x, point.y, speed };
+                     });
+    std::vector<json> path_points;
+    std::ranges::copy(sampled, std::back_inserter(path_points));
+    json path = path_points;
     path.push_back({ points.back().x, points.back().y, speeds.back() });
 
     course.update({ { "closed", active.path().is_closed() },

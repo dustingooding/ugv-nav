@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <stdexcept>
 #include <utility>
 
@@ -50,7 +51,7 @@ namespace {
     }
   };
 
-  auto remove_consecutive_duplicates(std::span<const Waypoint> waypoints, bool closed) -> std::vector<Point2>
+  auto remove_consecutive_duplicates(std::span<const Waypoint> waypoints, PathClosure closure) -> std::vector<Point2>
   {
     constexpr double min_separation = 1e-3;
     std::vector<Point2> points;
@@ -58,15 +59,17 @@ namespace {
       const Point2 point{ waypoint.x, waypoint.y };
       if (points.empty() or norm(point - points.back()) > min_separation) { points.push_back(point); }
     }
-    if (closed and points.size() > 2 and norm(points.front() - points.back()) <= min_separation) { points.pop_back(); }
+    if (is_closed(closure) and points.size() > 2 and norm(points.front() - points.back()) <= min_separation) {
+      points.pop_back();
+    }
     return points;
   }
 
-  auto build_segments(const std::vector<Point2>& points, bool closed) -> std::vector<CatmullRomSegment>
+  auto build_segments(const std::vector<Point2>& points, PathClosure closure) -> std::vector<CatmullRomSegment>
   {
     const auto count = points.size();
     const auto at = [&](std::ptrdiff_t index) -> Point2 {
-      if (closed) {
+      if (is_closed(closure)) {
         const auto n = static_cast<std::ptrdiff_t>(count);
         return points[static_cast<std::size_t>(((index % n) + n) % n)];
       }
@@ -75,7 +78,7 @@ namespace {
       return points[static_cast<std::size_t>(index)];
     };
 
-    const auto segment_count = static_cast<std::ptrdiff_t>(closed ? count : count - 1);
+    const auto segment_count = static_cast<std::ptrdiff_t>(is_closed(closure) ? count : count - 1);
     std::vector<CatmullRomSegment> segments;
     for (std::ptrdiff_t i = 0; i < segment_count; ++i) {
       segments.push_back({ at(i - 1), at(i), at(i + 1), at(i + 2) });
@@ -125,13 +128,13 @@ namespace {
     return { uniform, uniform_spacing };
   }
 
-  auto extract_knots(const DenseCurve& curve, bool closed) -> std::vector<PathKnot>
+  auto extract_knots(const DenseCurve& curve, PathClosure closure) -> std::vector<PathKnot>
   {
     std::vector<PathKnot> knots;
-    for (const auto index : curve.knot_indices) {
-      knots.push_back({ .x = curve.points[index].x, .y = curve.points[index].y, .distance = curve.cumulative_length[index] });
-    }
-    if (closed) { knots.pop_back(); }// the closing knot duplicates the first
+    std::ranges::transform(curve.knot_indices, std::back_inserter(knots), [&](std::size_t index) {
+      return PathKnot{ .x = curve.points[index].x, .y = curve.points[index].y, .distance = curve.cumulative_length[index] };
+    });
+    if (is_closed(closure)) { knots.pop_back(); }// the closing knot duplicates the first
     return knots;
   }
 
@@ -142,11 +145,11 @@ namespace {
     return denominator > 1e-12 ? 2.0 * cross(b - a, c - a) / denominator : 0.0;
   }
 
-  auto annotate_geometry(const std::vector<Point2>& uniform, double spacing, bool closed) -> std::vector<PathPoint>
+  auto annotate_geometry(const std::vector<Point2>& uniform, double spacing, PathClosure closure) -> std::vector<PathPoint>
   {
     const auto last = static_cast<std::ptrdiff_t>(uniform.size()) - 1;
     const auto at = [&](std::ptrdiff_t index) -> Point2 {
-      if (closed) { return uniform[static_cast<std::size_t>(((index % last) + last) % last)]; }
+      if (is_closed(closure)) { return uniform[static_cast<std::size_t>(((index % last) + last) % last)]; }
       return uniform[static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(index, 0, last))];
     };
 
@@ -161,7 +164,7 @@ namespace {
       if (i > 0) { yaw = unwrap_near(yaw, previous_yaw); }
       previous_yaw = yaw;
 
-      const auto center = closed ? i : std::clamp(i, offset, std::max(offset, last - offset));
+      const auto center = is_closed(closure) ? i : std::clamp(i, offset, std::max(offset, last - offset));
       const double curvature = menger_curvature(at(center - offset), at(center), at(center + offset));
 
       points.push_back({ .x = uniform[static_cast<std::size_t>(i)].x,
@@ -174,11 +177,12 @@ namespace {
   }
 }// namespace
 
-auto Path::through_waypoints(std::span<const Waypoint> waypoints, bool closed, double spacing) -> Path
+auto Path::through_waypoints(std::span<const Waypoint> waypoints, PathClosure closure, double spacing) -> Path
 {
-  const auto points = remove_consecutive_duplicates(waypoints, closed);
+  const auto points = remove_consecutive_duplicates(waypoints, closure);
   if (points.size() < 2) { throw std::invalid_argument("a path needs at least two distinct waypoints"); }
-  const bool loop = closed and points.size() >= 3;
+  // Three distinct points are needed before a loop is meaningful; fewer degrades to an open path.
+  const auto loop = control::is_closed(closure) and points.size() >= 3 ? PathClosure::closed : PathClosure::open;
 
   constexpr double dense_fraction = 0.05;
   const auto dense = densely_sample(build_segments(points, loop), spacing * dense_fraction);
@@ -186,13 +190,14 @@ auto Path::through_waypoints(std::span<const Waypoint> waypoints, bool closed, d
   return Path{ annotate_geometry(uniform, uniform_spacing, loop), extract_knots(dense, loop), uniform_spacing, loop };
 }
 
-Path::Path(std::vector<PathPoint> points, std::vector<PathKnot> knots, double spacing, bool closed)
-  : points_{ std::move(points) }, knots_{ std::move(knots) }, spacing_{ spacing }, length_{ points_.back().distance }, closed_{ closed }
+Path::Path(std::vector<PathPoint> points, std::vector<PathKnot> knots, double spacing, PathClosure closure)
+  : points_{ std::move(points) }, knots_{ std::move(knots) }, spacing_{ spacing }, length_{ points_.back().distance },
+    closure_{ closure }
 {}
 
 auto Path::normalize_distance(double distance) const -> double
 {
-  if (closed_) {
+  if (is_closed()) {
     const double wrapped = std::fmod(distance, length_);
     return wrapped < 0.0 ? wrapped + length_ : wrapped;
   }
@@ -238,7 +243,7 @@ auto Path::project(double x, double y, double hint, double search_window) const 
   if (search_window >= 0.0) {
     begin = hint - search_window;
     end = hint + search_window;
-    if (not closed_) {
+    if (not is_closed()) {
       begin = std::max(begin, 0.0);
       end = std::min(end, length_);
     }

@@ -18,7 +18,7 @@ const control::SpeedProfileParams params{
 auto sharp_turn_path() -> control::Path
 {
   const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { 40, 0 }, { 50, 10 }, { 50, 50 } };
-  return control::Path::through_waypoints(waypoints, false);
+  return control::Path::through_waypoints(waypoints, control::PathClosure::open);
 }
 }// namespace
 
@@ -62,7 +62,7 @@ TEST_CASE("Profiled deceleration respects the braking limit", "[speed_profile]")
 TEST_CASE("A closed loop profile never needs to stop", "[speed_profile]")
 {
   const std::vector<control::Waypoint> square{ { 0, 0 }, { 30, 0 }, { 30, 30 }, { 0, 30 } };
-  const auto speeds = control::compute_speed_profile(control::Path::through_waypoints(square, true), params);
+  const auto speeds = control::compute_speed_profile(control::Path::through_waypoints(square, control::PathClosure::closed), params);
 
   for (const double speed : speeds) { CHECK(speed > 1.0); }
 }
@@ -71,7 +71,7 @@ namespace {
 auto straight_east(double length) -> control::Path
 {
   const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { length / 2.0, 0 }, { length, 0 } };
-  return control::Path::through_waypoints(waypoints, false);
+  return control::Path::through_waypoints(waypoints, control::PathClosure::open);
 }
 
 auto with_ground(control::Terrain terrain) -> control::SpeedProfileParams

@@ -108,7 +108,7 @@ namespace {
     // The rate cost does not penalize changes in it.
     std::vector<InputVector> imposed_inputs;
     std::vector<ReferencePoint> points;
-    bool track_position{};
+    TrackingMode tracking{ TrackingMode::heading_speed };
   };
 
   template<MotionModel Model>
@@ -125,7 +125,7 @@ namespace {
       .inputs = {},
       .imposed_inputs = {},
       .points = points,
-      .track_position = request.reference.track_position };
+      .tracking = request.reference.tracking };
     double previous_yaw = request.state.yaw;
     for (const auto& point : points) {
       previous_yaw = unwrap_near(point.yaw, previous_yaw);
@@ -146,10 +146,10 @@ namespace {
     return reference;
   }
 
-  auto state_weight(const MpcWeights& weights, double reference_yaw, bool track_position) -> StateMatrix
+  auto state_weight(const MpcWeights& weights, double reference_yaw, TrackingMode tracking) -> StateMatrix
   {
     StateMatrix weight = StateMatrix::Zero();
-    if (track_position) {
+    if (tracking == TrackingMode::position) {
       const Eigen::Vector2d tangent{ std::cos(reference_yaw), std::sin(reference_yaw) };
       const Eigen::Vector2d normal{ -tangent.y(), tangent.x() };
       weight.topLeftCorner<2, 2>() =
@@ -174,7 +174,7 @@ namespace {
     for (int k = 1; k <= layout.steps; ++k) {
       const auto& target = reference.states[static_cast<std::size_t>(k)];
       const double factor = k == layout.steps ? weights.terminal_factor : 1.0;
-      const StateMatrix weight = factor * state_weight(weights, target[2], reference.track_position);
+      const StateMatrix weight = factor * state_weight(weights, target[2], reference.tracking);
       const int offset = layout.state_offset(k);
       cost.hessian.add_block(offset, offset, weight);
       cost.gradient.segment<state_size>(offset) -= weight * target;

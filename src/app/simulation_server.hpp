@@ -38,7 +38,7 @@ private:
   void publish_frame();
   void apply_settings();
   void load_scenario(const Scenario& scenario);
-  void follow_custom_waypoints(std::vector<Waypoint> waypoints, bool closed);
+  void follow_custom_waypoints(std::vector<Waypoint> waypoints, PathClosure closure);
   void follow_requested_waypoints(const WaypointRequest& request);
   void perform_action(const std::string& action);
   void switch_vehicle(VehicleKind vehicle);

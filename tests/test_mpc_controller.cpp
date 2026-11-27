@@ -35,7 +35,7 @@ auto straight_reference(double speed, int steps, double dt) -> control::Referenc
 
 auto heading_reference(double heading, double speed, int steps) -> control::ReferenceTrajectory
 {
-  control::ReferenceTrajectory reference{ .points = {}, .track_position = false };
+  control::ReferenceTrajectory reference{ .points = {}, .tracking = control::TrackingMode::heading_speed };
   for (int k = 0; k <= steps; ++k) { reference.points.push_back({ .yaw = heading, .speed = speed }); }
   return reference;
 }

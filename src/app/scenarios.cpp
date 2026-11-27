@@ -39,17 +39,17 @@ auto scenarios() -> const std::vector<Scenario>&
     { "s_curve",
       "Closed serpentine with alternating S-bends",
       { { 0, 10 }, { 25, -5 }, { 50, 12 }, { 75, -5 }, { 100, 10 }, { 108, 28 }, { 80, 42 }, { 50, 30 }, { 20, 42 }, { -8, 28 } },
-      true },
+      PathClosure::closed },
     { "circuit",
       "Closed rounded circuit",
       { { 0, 0 }, { 45, -10 }, { 90, 0 }, { 100, 20 }, { 90, 40 }, { 45, 50 }, { 0, 40 }, { -10, 20 } },
-      true },
-    { "slalom", "Closed slalom through alternating gates", slalom(), true },
-    { "figure_eight", "Closed self-crossing figure eight", figure_eight(), true },
+      PathClosure::closed },
+    { "slalom", "Closed slalom through alternating gates", slalom(), PathClosure::closed },
+    { "figure_eight", "Closed self-crossing figure eight", figure_eight(), PathClosure::closed },
     { "hairpins",
       "Closed loop with a tight hairpin at each end",
       { { 5, 13 }, { 78, 13 }, { 91, 16 }, { 94, 20 }, { 91, 24 }, { 78, 27 }, { 5, 27 }, { -8, 24 }, { -11, 20 }, { -8, 16 } },
-      true },
+      PathClosure::closed },
   };
   return all;
 }
@@ -64,7 +64,7 @@ auto find_scenario(std::string_view name) -> std::optional<Scenario>
 
 auto start_pose(const Scenario& scenario) -> VehicleState
 {
-  const auto start = Path::through_waypoints(scenario.waypoints, scenario.closed).sample(0.0);
+  const auto start = Path::through_waypoints(scenario.waypoints, scenario.closure).sample(0.0);
   return VehicleState{ .x = start.x, .y = start.y, .yaw = start.yaw, .speed = 0.0 };
 }
 

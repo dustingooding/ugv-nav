@@ -20,7 +20,8 @@ add_executable(
   test_reference.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp
+  test_waypoint_input.cpp
   test_simulation_timing.cpp
   test_closed_loop.cpp)
-target_link_libraries(controller_tests PRIVATE control::control Catch2::Catch2WithMain)
+target_link_libraries(controller_tests PRIVATE control::control app::support Catch2::Catch2WithMain)
 catch_discover_tests(controller_tests)

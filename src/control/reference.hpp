@@ -18,11 +18,14 @@ struct ReferencePoint
   double curvature{};
 };
 
-// Desired state at each MPC step k = 0..N. When track_position is false, only heading and speed are regulated.
+// What the controller regulates: the full map-frame pose, or only heading and speed (manual driving).
+enum class TrackingMode { heading_speed, position };
+
+// Desired state at each MPC step k = 0..N.
 struct ReferenceTrajectory
 {
   std::vector<ReferencePoint> points;
-  bool track_position{ true };
+  TrackingMode tracking{ TrackingMode::position };
 };
 
 struct HeadingSpeedCommand
@@ -39,7 +42,7 @@ class Course
 {
 public:
   // Consecutive duplicate waypoints are merged; waypoints() returns the distinct ones in travel order.
-  Course(const std::vector<Waypoint>& waypoints, bool closed, const SpeedProfileParams& profile);
+  Course(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile);
 
   void set_speed_profile(const SpeedProfileParams& profile);
 

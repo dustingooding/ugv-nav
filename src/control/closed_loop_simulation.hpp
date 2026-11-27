@@ -91,9 +91,9 @@ public:
 
   // Throws std::invalid_argument when fewer than two distinct waypoints are
   // given.
-  void follow_waypoints(std::vector<Waypoint> waypoints, bool closed)
+  void follow_waypoints(std::vector<Waypoint> waypoints, PathClosure closure)
   {
-    mission_.emplace(Course{ std::move(waypoints), closed, config_.speed_profile }, config_.waypoint_tolerance);
+    mission_.emplace(Course{ std::move(waypoints), closure, config_.speed_profile }, config_.waypoint_tolerance);
     mission_->update(plant_.state(), time());
     mode_ = GuidanceMode::waypoints;
     controller_.reset();

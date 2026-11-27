@@ -16,12 +16,12 @@ const control::SpeedProfileParams profile{
 
 auto straight_course() -> control::Course
 {
-  return control::Course{ std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, false, profile };
+  return control::Course{ std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, control::PathClosure::open, profile };
 }
 
 auto square_course() -> control::Course
 {
-  return control::Course{ std::vector<control::Waypoint>{ { 0, 0 }, { 30, 0 }, { 30, 30 }, { 0, 30 } }, true, profile };
+  return control::Course{ std::vector<control::Waypoint>{ { 0, 0 }, { 30, 0 }, { 30, 30 }, { 0, 30 } }, control::PathClosure::closed, profile };
 }
 }// namespace
 
@@ -33,7 +33,7 @@ TEST_CASE("A heading reference holds the commanded heading and speed without tra
   const auto reference = control::make_heading_reference(vehicle, command, 10, 0.1);
 
   REQUIRE(reference.points.size() == 11);
-  CHECK_FALSE(reference.track_position);
+  CHECK(reference.tracking == control::TrackingMode::heading_speed);
   for (const auto& point : reference.points) {
     CHECK(point.yaw == Approx(command.heading));
     CHECK(point.speed == Approx(command.speed));
@@ -46,7 +46,7 @@ TEST_CASE("Course reference points advance by profiled speed times step", "[refe
   const auto reference = straight_course().reference_from(0.0, 20, 0.1);
 
   REQUIRE(reference.points.size() == 21);
-  CHECK(reference.track_position);
+  CHECK(reference.tracking == control::TrackingMode::position);
   for (std::size_t k = 1; k < reference.points.size(); ++k) {
     const auto& previous = reference.points[k - 1];
     CHECK(reference.points[k].x - previous.x == Approx(previous.speed * 0.1).margin(1e-3));
@@ -91,7 +91,7 @@ TEST_CASE("Waypoint distances follow travel order on a self-crossing figure eigh
     const double t = 2.0 * std::numbers::pi * i / 16;
     figure_eight.push_back({ .x = 40.0 * std::sin(t), .y = 40.0 * std::sin(t) * std::cos(t) });
   }
-  const control::Course course{ figure_eight, true, profile };
+  const control::Course course{ figure_eight, control::PathClosure::closed, profile };
   const auto& distances = course.waypoint_distances();
 
   REQUIRE(distances.size() == figure_eight.size());

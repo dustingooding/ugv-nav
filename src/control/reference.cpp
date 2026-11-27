@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <utility>
+#include <vector>
 
 #include "control/angles.hpp"
 
@@ -11,7 +13,7 @@ namespace control {
 auto make_heading_reference(const VehicleState& state, const HeadingSpeedCommand& command, int steps, double dt)
   -> ReferenceTrajectory
 {
-  ReferenceTrajectory reference{ .points = {}, .track_position = false };
+  ReferenceTrajectory reference{ .points = {}, .tracking = TrackingMode::heading_speed };
   for (int k = 0; k <= steps; ++k) {
     const double travelled = command.speed * dt * k;
     reference.points.push_back({ .x = state.x + travelled * std::cos(command.heading),
@@ -27,20 +29,22 @@ namespace {
   auto knot_waypoints(const Path& path) -> std::vector<Waypoint>
   {
     std::vector<Waypoint> waypoints;
-    for (const auto& knot : path.knots()) { waypoints.push_back({ .x = knot.x, .y = knot.y }); }
+    std::ranges::transform(path.knots(), std::back_inserter(waypoints), [](const auto& knot) {
+      return Waypoint{ .x = knot.x, .y = knot.y };
+    });
     return waypoints;
   }
 
   auto knot_distances(const Path& path) -> std::vector<double>
   {
     std::vector<double> distances;
-    for (const auto& knot : path.knots()) { distances.push_back(knot.distance); }
+    std::ranges::transform(path.knots(), std::back_inserter(distances), [](const auto& knot) { return knot.distance; });
     return distances;
   }
 }// namespace
 
-Course::Course(const std::vector<Waypoint>& waypoints, bool closed, const SpeedProfileParams& profile)
-  : path_{ Path::through_waypoints(waypoints, closed) }, waypoints_{ knot_waypoints(path_) },
+Course::Course(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile)
+  : path_{ Path::through_waypoints(waypoints, closure) }, waypoints_{ knot_waypoints(path_) },
     waypoint_distances_{ knot_distances(path_) }, speeds_{ compute_speed_profile(path_, profile) }, profile_{ profile }
 {}
 
@@ -61,7 +65,7 @@ auto Course::speed_at(double distance) const -> double
 auto Course::reference_from(double start_distance, int steps, double dt, std::optional<double> measured_speed) const
   -> ReferenceTrajectory
 {
-  ReferenceTrajectory reference{ .points = {}, .track_position = true };
+  ReferenceTrajectory reference{ .points = {}, .tracking = TrackingMode::position };
   double distance = start_distance;
   double previous_yaw = 0.0;
   std::optional<double> ramp = measured_speed.transform([](double speed) { return std::max(0.0, speed); });

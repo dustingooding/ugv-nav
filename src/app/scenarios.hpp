@@ -15,7 +15,7 @@ struct Scenario
   std::string name;
   std::string description;
   std::vector<Waypoint> waypoints;
-  bool closed{};
+  PathClosure closure{ PathClosure::open };
 };
 
 auto scenarios() -> const std::vector<Scenario>&;

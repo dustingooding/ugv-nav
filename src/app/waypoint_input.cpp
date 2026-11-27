@@ -1,56 +1,76 @@
 #include "app/waypoint_input.hpp"
 
 #include <cmath>
-#include <stdexcept>
 #include <string>
 
 namespace control::app {
 
-namespace {
-}// namespace
-
-auto parse_geodetic_position(const nlohmann::json& pair) -> GeodeticPosition
+auto parse_geodetic_position(const nlohmann::json& pair) -> std::expected<GeodeticPosition, std::string>
 {
-    const GeodeticPosition position{ .latitude_deg = pair.at(0).get<double>(), .longitude_deg = pair.at(1).get<double>() };
-    if (not std::isfinite(position.latitude_deg) or std::abs(position.latitude_deg) > 90.0) {
-      throw std::invalid_argument("latitude out of range: " + std::to_string(position.latitude_deg));
-    }
-    if (not std::isfinite(position.longitude_deg) or std::abs(position.longitude_deg) > 180.0) {
-      throw std::invalid_argument("longitude out of range: " + std::to_string(position.longitude_deg));
-    }
-    return position;
+  const GeodeticPosition position{ .latitude_deg = pair.at(0).get<double>(), .longitude_deg = pair.at(1).get<double>() };
+  if (not std::isfinite(position.latitude_deg) or std::abs(position.latitude_deg) > 90.0) {
+    return std::unexpected("latitude out of range: " + std::to_string(position.latitude_deg));
+  }
+  if (not std::isfinite(position.longitude_deg) or std::abs(position.longitude_deg) > 180.0) {
+    return std::unexpected("longitude out of range: " + std::to_string(position.longitude_deg));
+  }
+  return position;
 }
 
 namespace {
-  auto parse_map_point(const nlohmann::json& pair) -> Waypoint
+  auto parse_map_point(const nlohmann::json& pair) -> std::expected<Waypoint, std::string>
   {
     const Waypoint point{ .x = pair.at(0).get<double>(), .y = pair.at(1).get<double>() };
-    if (not std::isfinite(point.x) or not std::isfinite(point.y)) { throw std::invalid_argument("non-finite waypoint"); }
+    if (not std::isfinite(point.x) or not std::isfinite(point.y)) { return std::unexpected("non-finite waypoint"); }
     return point;
   }
 
-  auto parse_frame(const std::string& text) -> WaypointFrame
+  auto parse_frame(const std::string& text) -> std::expected<WaypointFrame, std::string>
   {
     if (text == "map") { return WaypointFrame::map; }
     if (text == "wgs84") { return WaypointFrame::wgs84; }
-    throw std::invalid_argument("frame must be 'map' or 'wgs84'");
+    return std::unexpected("frame must be 'map' or 'wgs84'");
+  }
+
+  // Appends each parsed point to `destination`, stopping at the first point that fails to parse.
+  template<typename Point>
+  auto collect_points(const nlohmann::json& points,
+    std::vector<Point>& destination,
+    auto parse_point) -> std::expected<void, std::string>
+  {
+    for (const auto& pair : points) {
+      auto point = parse_point(pair);
+      if (not point) { return std::unexpected(std::move(point).error()); }
+      destination.push_back(*std::move(point));
+    }
+    return {};
+  }
+
+  auto parse_optional_datum(const nlohmann::json& body) -> std::expected<std::optional<GeodeticPosition>, std::string>
+  {
+    if (not body.contains("datum") or body.at("datum").is_null()) { return std::nullopt; }
+    return parse_geodetic_position(body.at("datum")).transform([](GeodeticPosition datum) { return std::optional{ datum }; });
   }
 }// namespace
 
-auto parse_waypoint_request(const nlohmann::json& body) -> WaypointRequest
+auto parse_waypoint_request(const nlohmann::json& body) -> std::expected<WaypointRequest, std::string>
 {
-  WaypointRequest request;
-  request.frame = parse_frame(body.value("frame", std::string{ "map" }));
-  request.closed = body.value("closed", false);
-  for (const auto& pair : body.at("points")) {
-    if (request.frame == WaypointFrame::map) {
-      request.map_points.push_back(parse_map_point(pair));
-    } else {
-      request.geodetic_points.push_back(parse_geodetic_position(pair));
-    }
-  }
-  if (body.contains("datum") and not body.at("datum").is_null()) { request.datum = parse_geodetic_position(body.at("datum")); }
-  return request;
+  return parse_frame(body.value("frame", std::string{ "map" }))
+    .and_then([&](WaypointFrame frame) -> std::expected<WaypointRequest, std::string> {
+      WaypointRequest request;
+      request.frame = frame;
+      request.closure = path_closure(body.value("closed", false));
+
+      const auto points = frame == WaypointFrame::map
+                            ? collect_points(body.at("points"), request.map_points, parse_map_point)
+                            : collect_points(body.at("points"), request.geodetic_points, parse_geodetic_position);
+      if (not points) { return std::unexpected(points.error()); }
+
+      return parse_optional_datum(body).transform([&](std::optional<GeodeticPosition> datum) {
+        request.datum = datum;
+        return std::move(request);
+      });
+    });
 }
 
 auto resolve_waypoints(const WaypointRequest& request, const MapFrame& current) -> ResolvedWaypoints
