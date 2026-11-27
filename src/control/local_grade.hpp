@@ -22,7 +22,8 @@ template<typename Controller, typename Plant> auto local_grade_hook(bool terrain
     if (terrain_aware) {
       const auto& here = plant.state();
       const auto gradient = plant.terrain().gradient(here.x, here.y);
-      model.terrain = Terrain{ .grade_east = gradient.east, .grade_north = gradient.north, .hills = {} };
+      // Only the local plane; never the sampled DEM, so the controller stays map-blind.
+      model.terrain = Terrain{ .grade_east = gradient.east, .grade_north = gradient.north, .hills = {}, .samples = {} };
     } else {
       model.terrain = Terrain{};
     }

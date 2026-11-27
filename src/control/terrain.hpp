@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <vector>
 
 #include "control/vehicle_body.hpp"
@@ -25,15 +26,37 @@ struct SurfaceGradient
   double north{};
 };
 
-// Height field h(x, y) over the map frame: a constant grade plus a sum of
-// hills. Smooth everywhere with analytic gradients, so it can feed both the
-// plant and the MPC's linearization. Overhangs and contact geometry are out of
-// scope.
+// A regularly spaced height field sampled over the map frame, e.g. baked from a
+// DEM. Row-major: sample (column, row) sits at (origin_x + column * spacing,
+// origin_y + row * spacing) and lives at heights[row * columns + column].
+// Queries bilinearly interpolate within the covered area and clamp to the edge
+// (flat, zero gradient) beyond it.
+struct HeightGrid
+{
+  double origin_x{};
+  double origin_y{};
+  double spacing{ 1.0 };
+  int columns{};
+  int rows{};
+  std::vector<double> heights;
+
+  [[nodiscard]] auto height(double x, double y) const -> double;
+  [[nodiscard]] auto gradient(double x, double y) const -> SurfaceGradient;
+
+  auto operator==(const HeightGrid&) const -> bool = default;
+};
+
+// Height field h(x, y) over the map frame: a constant grade, a sum of hills, and
+// an optional sampled height grid (a DEM) added on top. Smooth everywhere with
+// analytic gradients for the grade and hills; the grid contributes continuous
+// bilinear height and gradient. The sum feeds both the plant and the MPC's
+// linearization. Overhangs and contact geometry are out of scope.
 struct Terrain
 {
   double grade_east{};// dh/dx of the base plane
   double grade_north{};// dh/dy of the base plane
   std::vector<Hill> hills;
+  std::shared_ptr<const HeightGrid> samples{};// optional sampled terrain added to the analytic field
 
   [[nodiscard]] auto height(double x, double y) const -> double;
   [[nodiscard]] auto gradient(double x, double y) const -> SurfaceGradient;

@@ -25,6 +25,13 @@ const COLORS = {
 // Sequential blue ramp (reference palette steps 650 -> 150) for planned speed along the path.
 const SPEED_RAMP = ["#0f4a96", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7", "#b6d5f8"];
 
+// Web Mercator (EPSG:3857) basemap tiles. The world spans [-EXTENT, +EXTENT] metres on each axis.
+const MERCATOR_RADIUS = 6378137;
+const MERCATOR_EXTENT = Math.PI * MERCATOR_RADIUS;
+const TILE_SIZE = 256;
+const MAX_TILE_ZOOM = 19;// OpenStreetMap's deepest raster level
+const MAX_TILE_CACHE = 400;
+
 const state = {
   frame: null,
   course: { version: -1 },
@@ -37,6 +44,7 @@ const state = {
   knobDefaults: {},// per vehicle kind: { key: value }
   terrain: { version: -1, image: null, contours: null, interval: 1 },
   surface: { version: -1, image: null },
+  basemap: { enabled: true, tiles: new Map() },
   vehicle: null,
   lastTime: -1,
 };
@@ -49,9 +57,20 @@ async function api(path, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const json = await response.json();
-  if (!response.ok) throw new Error(json.error || response.statusText);
-  return json;
+  // Read the body as text first: an empty or non-JSON response (e.g. a 404 from an outdated server
+  // that lacks this route) would otherwise fail in response.json() with a cryptic parse error.
+  const text = await response.text();
+  let payload = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      /* leave payload null; handled below */
+    }
+  }
+  if (!response.ok) throw new Error((payload && payload.error) || `${response.status} ${response.statusText}`);
+  if (payload === null) throw new Error(`${path}: expected JSON, got an empty response`);
+  return payload;
 }
 
 // ---------------------------------------------------------------- telemetry stream
@@ -149,6 +168,7 @@ function updateStatus(frame) {
   rows.push(["elevation / grade", `${v.elevation.toFixed(2)} m / ${v.grade.toFixed(1)}%`]);
   rows.push(["grip / lateral slip", `${v.grip.toFixed(2)} / ${v.slip.toFixed(2)} m/s`]);
   rows.push(["lat, lon", `${v.wgs84[0].toFixed(7)}, ${v.wgs84[1].toFixed(7)}`]);
+  rows.push(["elevation", `${v.elevation.toFixed(2)} m`]);
   if (v.kind === "skid_steer") {
     rows.push(["left / right track", `${v.left_track.toFixed(2)} / ${v.right_track.toFixed(2)} m/s`]);
   }
@@ -207,6 +227,7 @@ function drawWorld() {
     state.camera.y += (frame.vehicle.y - state.camera.y) * 0.15;
   }
 
+  drawBasemap(ctx, width, height);
   drawTerrain(ctx);
   drawSurface(ctx);
   drawGrid(ctx, width, height);
@@ -218,6 +239,180 @@ function drawWorld() {
   if (frame.mode === "heading_speed") drawHeadingCommand(ctx, frame);
   drawVehicle(ctx, frame.vehicle);
   drawScaleBar(ctx, height);
+}
+
+// ---------------------------------------------------------------- basemap (OSM raster tiles)
+
+// The datum (WGS-84) anchors the local east/north plane onto Web Mercator. Near the datum one
+// ground metre equals 1/cos(latitude) Mercator metres, a near-constant stretch over a few km.
+function basemapAnchor() {
+  const datum = state.course.datum;
+  if (!datum) return null;
+  const [latitude, longitude] = datum;
+  const lat = (latitude * Math.PI) / 180;
+  return {
+    x: MERCATOR_RADIUS * ((longitude * Math.PI) / 180),
+    y: MERCATOR_RADIUS * Math.log(Math.tan(Math.PI / 4 + lat / 2)),
+    metresPerGround: 1 / Math.cos(lat),// ground metres -> Mercator metres
+  };
+}
+
+function mapToMercator(anchor, east, north) {
+  return [anchor.x + east * anchor.metresPerGround, anchor.y + north * anchor.metresPerGround];
+}
+
+function mercatorToMap(anchor, mx, my) {
+  return [(mx - anchor.x) / anchor.metresPerGround, (my - anchor.y) / anchor.metresPerGround];
+}
+
+// Pick the zoom whose native tile resolution best matches the on-screen metres-per-pixel at the datum.
+function basemapZoom(anchor) {
+  const level = Math.log2((2 * MERCATOR_EXTENT * state.camera.scale) / (TILE_SIZE * anchor.metresPerGround));
+  return Math.max(0, Math.min(MAX_TILE_ZOOM, Math.round(level)));
+}
+
+function basemapTile(z, x, y) {
+  const key = `${z}/${x}/${y}`;
+  let image = state.basemap.tiles.get(key);
+  if (!image) {
+    image = new Image();
+    image.src = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+    state.basemap.tiles.set(key, image);
+    if (state.basemap.tiles.size > MAX_TILE_CACHE) {
+      state.basemap.tiles.delete(state.basemap.tiles.keys().next().value);
+    }
+  }
+  return image;
+}
+
+function drawBasemap(ctx, width, height) {
+  const anchor = state.basemap.enabled ? basemapAnchor() : null;
+  if (!anchor) return;
+
+  const zoom = basemapZoom(anchor);
+  const worldSize = TILE_SIZE * 2 ** zoom;
+  const toPixel = (east, north) => {
+    const [mx, my] = mapToMercator(anchor, east, north);
+    return [((mx + MERCATOR_EXTENT) / (2 * MERCATOR_EXTENT)) * worldSize,
+      ((MERCATOR_EXTENT - my) / (2 * MERCATOR_EXTENT)) * worldSize];
+  };
+
+  const [left, top] = screenToWorld(0, 0);
+  const [right, bottom] = screenToWorld(width, height);
+  let minPx = Infinity, minPy = Infinity, maxPx = -Infinity, maxPy = -Infinity;
+  for (const [east, north] of [[left, top], [right, top], [left, bottom], [right, bottom]]) {
+    const [px, py] = toPixel(east, north);
+    minPx = Math.min(minPx, px); maxPx = Math.max(maxPx, px);
+    minPy = Math.min(minPy, py); maxPy = Math.max(maxPy, py);
+  }
+
+  const count = 2 ** zoom;
+  const pixelToMap = (px, py) => mercatorToMap(anchor,
+    (px / worldSize) * (2 * MERCATOR_EXTENT) - MERCATOR_EXTENT,
+    MERCATOR_EXTENT - (py / worldSize) * (2 * MERCATOR_EXTENT));
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  for (let ty = Math.floor(minPy / TILE_SIZE); ty <= Math.floor(maxPy / TILE_SIZE); ty++) {
+    if (ty < 0 || ty >= count) continue;
+    for (let tx = Math.floor(minPx / TILE_SIZE); tx <= Math.floor(maxPx / TILE_SIZE); tx++) {
+      const image = basemapTile(zoom, ((tx % count) + count) % count, ty);
+      if (!image.complete || image.naturalWidth === 0) continue;
+      const [sx0, sy0] = worldToScreen(...pixelToMap(tx * TILE_SIZE, ty * TILE_SIZE));
+      const [sx1, sy1] = worldToScreen(...pixelToMap((tx + 1) * TILE_SIZE, (ty + 1) * TILE_SIZE));
+      const x = Math.floor(sx0), y = Math.floor(sy0);
+      ctx.drawImage(image, x, y, Math.ceil(sx1) - x, Math.ceil(sy1) - y);// snap to whole pixels to avoid seams
+    }
+  }
+  ctx.restore();
+}
+
+// ---------------------------------------------------------------- elevation (bake a DEM from Terrarium tiles)
+
+// Mapzen/AWS "terrarium" elevation tiles share the basemap's XYZ scheme. One tile pixel decodes to
+// metres above sea level via terrariumHeight(); we resample them into a map-XY grid and POST it.
+const TERRARIUM_MAX_ZOOM = 15;
+const ELEVATION_WINDOW = { x0: -150, y0: -150, x1: 250, y1: 200, spacing: 5 };
+
+const terrariumHeight = (data, index) => data[index] * 256 + data[index + 1] + data[index + 2] / 256 - 32768;
+
+function terrariumZoom(anchor, spacing) {
+  const level = Math.log2((2 * MERCATOR_EXTENT) / (TILE_SIZE * spacing * anchor.metresPerGround));
+  return Math.max(0, Math.min(TERRARIUM_MAX_ZOOM, Math.round(level)));
+}
+
+// Loads one tile and decodes it to RGBA bytes; rejects if the canvas is tainted (tile server blocks CORS).
+function loadTerrariumTile(z, x, y) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.crossOrigin = "anonymous";
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = TILE_SIZE;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      context.drawImage(image, 0, 0);
+      try {
+        resolve(context.getImageData(0, 0, TILE_SIZE, TILE_SIZE).data);
+      } catch {
+        reject(new Error("elevation tiles blocked by CORS"));
+      }
+    };
+    image.onerror = () => reject(new Error(`failed to load elevation tile ${z}/${x}/${y}`));
+    image.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+  });
+}
+
+async function bakeElevation() {
+  const anchor = basemapAnchor();
+  if (!anchor) throw new Error("no datum set");
+  const { x0, y0, x1, y1, spacing } = ELEVATION_WINDOW;
+  const zoom = terrariumZoom(anchor, spacing);
+  const worldSize = TILE_SIZE * 2 ** zoom;
+  const toPixel = (east, north) => {
+    const [mx, my] = mapToMercator(anchor, east, north);
+    return [((mx + MERCATOR_EXTENT) / (2 * MERCATOR_EXTENT)) * worldSize,
+      ((MERCATOR_EXTENT - my) / (2 * MERCATOR_EXTENT)) * worldSize];
+  };
+
+  let minPx = Infinity, minPy = Infinity, maxPx = -Infinity, maxPy = -Infinity;
+  for (const [east, north] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+    const [px, py] = toPixel(east, north);
+    minPx = Math.min(minPx, px); maxPx = Math.max(maxPx, px);
+    minPy = Math.min(minPy, py); maxPy = Math.max(maxPy, py);
+  }
+  const count = 2 ** zoom;
+  const clampTile = (value) => Math.max(0, Math.min(count - 1, value));
+  const tiles = new Map();
+  const jobs = [];
+  for (let ty = clampTile(Math.floor((minPy - 1) / TILE_SIZE)); ty <= clampTile(Math.floor((maxPy + 1) / TILE_SIZE)); ty++) {
+    for (let tx = clampTile(Math.floor((minPx - 1) / TILE_SIZE)); tx <= clampTile(Math.floor((maxPx + 1) / TILE_SIZE)); tx++) {
+      jobs.push(loadTerrariumTile(zoom, tx, ty).then((data) => tiles.set(`${tx},${ty}`, data)));
+    }
+  }
+  await Promise.all(jobs);
+
+  const pixelElevation = (gx, gy) => {
+    const cx = Math.min(Math.max(gx, 0), worldSize - 1), cy = Math.min(Math.max(gy, 0), worldSize - 1);
+    const data = tiles.get(`${Math.floor(cx / TILE_SIZE)},${Math.floor(cy / TILE_SIZE)}`);
+    if (!data) return 0;
+    const lx = Math.floor(cx) % TILE_SIZE, ly = Math.floor(cy) % TILE_SIZE;
+    return terrariumHeight(data, (ly * TILE_SIZE + lx) * 4);
+  };
+  const sample = (east, north) => {
+    const [px, py] = toPixel(east, north);
+    const gx = px - 0.5, gy = py - 0.5;// pixel centres sit at integer+0.5
+    const x = Math.floor(gx), y = Math.floor(gy), tx = gx - x, ty = gy - y;
+    const south = pixelElevation(x, y) * (1 - tx) + pixelElevation(x + 1, y) * tx;
+    const north2 = pixelElevation(x, y + 1) * (1 - tx) + pixelElevation(x + 1, y + 1) * tx;
+    return south * (1 - ty) + north2 * ty;
+  };
+
+  const columns = Math.round((x1 - x0) / spacing) + 1;
+  const rows = Math.round((y1 - y0) / spacing) + 1;
+  const heights = new Array(columns * rows);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < columns; c++) { heights[r * columns + c] = sample(x0 + c * spacing, y0 + r * spacing); }
+  }
+  await api("/api/elevation", { origin_x: x0, origin_y: y0, spacing, columns, rows, heights });
 }
 
 // ---------------------------------------------------------------- terrain
@@ -312,14 +507,21 @@ function drawGridImage(ctx, image, grid) {
 function drawTerrain(ctx) {
   const { image, contours, grid } = state.terrain;
   if (!image) return;
+
+  // The relief is opaque dark gray, tuned for the dark background. Over the basemap it would hide the
+  // map as a solid block, so draw it translucent there — the map shows through as shaded terrain.
+  ctx.save();
+  if (state.basemap.enabled) ctx.globalAlpha = 0.5;
   drawGridImage(ctx, image, grid);
+  ctx.restore();
 
   const scale = state.camera.scale;
   const [originX, originY] = worldToScreen(0, 0);
   const ratio = window.devicePixelRatio || 1;
   ctx.save();
   ctx.setTransform(ratio * scale, 0, 0, -ratio * scale, ratio * originX, ratio * originY);
-  ctx.strokeStyle = "rgba(217, 217, 217, 0.16)";
+  // Light contours read on the dark background; over the bright basemap they need to be dark instead.
+  ctx.strokeStyle = state.basemap.enabled ? "rgba(20, 20, 20, 0.4)" : "rgba(217, 217, 217, 0.16)";
   ctx.lineWidth = 1 / scale;
   ctx.stroke(contours);
   ctx.restore();
@@ -369,19 +571,27 @@ function buildSurface(grid) {
   state.surface.image = canvas;
 }
 
+// Dark-gray lines are tuned for the dark background; over the light basemap they switch to
+// translucent black so the grid stays legible on both.
+function gridColors() {
+  if (!state.basemap.enabled) return { minor: COLORS.grid, major: COLORS.gridMajor };
+  return { minor: "rgba(0, 0, 0, 0.22)", major: "rgba(0, 0, 0, 0.38)" };
+}
+
 function drawGrid(ctx, width, height) {
   const [x0, y1] = screenToWorld(0, 0);
   const [x1, y0] = screenToWorld(width, height);
   const minor = state.camera.scale > 4 ? 5 : 10;
   const major = minor * 5;
+  const colors = gridColors();
   ctx.lineWidth = 1;
   for (let x = Math.floor(x0 / minor) * minor; x <= x1; x += minor) {
-    ctx.strokeStyle = Math.abs(x % major) < 1e-6 ? COLORS.gridMajor : COLORS.grid;
+    ctx.strokeStyle = Math.abs(x % major) < 1e-6 ? colors.major : colors.minor;
     const [px] = worldToScreen(x, 0);
     ctx.beginPath(); ctx.moveTo(Math.round(px) + 0.5, 0); ctx.lineTo(Math.round(px) + 0.5, height); ctx.stroke();
   }
   for (let y = Math.floor(y0 / minor) * minor; y <= y1; y += minor) {
-    ctx.strokeStyle = Math.abs(y % major) < 1e-6 ? COLORS.gridMajor : COLORS.grid;
+    ctx.strokeStyle = Math.abs(y % major) < 1e-6 ? colors.major : colors.minor;
     const [, py] = worldToScreen(0, y);
     ctx.beginPath(); ctx.moveTo(0, Math.round(py) + 0.5); ctx.lineTo(width, Math.round(py) + 0.5); ctx.stroke();
   }
@@ -715,6 +925,37 @@ function setFollow(follow) {
   $("follow").checked = follow;
 }
 $("follow").addEventListener("change", (event) => setFollow(event.target.checked));
+
+$("basemap").checked = state.basemap.enabled;
+$("basemap").addEventListener("change", (event) => {
+  state.basemap.enabled = event.target.checked;
+  $("basemap-attribution").hidden = !event.target.checked;
+});
+
+$("btn-elevation").addEventListener("click", async () => {
+  const button = $("btn-elevation");
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Loading…";
+  try {
+    await bakeElevation();
+    state.trail = [];
+    $("btn-elevation-clear").hidden = false;
+  } catch (error) {
+    alert(`Elevation load failed: ${error.message}`);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+});
+$("btn-elevation-clear").addEventListener("click", async () => {
+  try {
+    await api("/api/elevation", { clear: true });
+    $("btn-elevation-clear").hidden = true;
+  } catch (error) {
+    alert(error.message);
+  }
+});
 
 // ---------------------------------------------------------------- mode & commands
 

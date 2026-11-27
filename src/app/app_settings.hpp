@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -61,6 +62,8 @@ struct AppSettings
   bool terrain_aware_prediction{ true };
   std::string surface{ "dry" };// name of a surface (friction) preset
   double surface_grip_scale{ 1.0 };// scales the whole field's grip (1 = as designed, lower = slicker)
+  // Optional sampled elevation (a DEM) added on top of the named terrain preset; null when unset.
+  std::shared_ptr<const HeightGrid> elevation_samples;
 };
 
 // The active terrain: the named preset, scaled.

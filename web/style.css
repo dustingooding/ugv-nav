@@ -117,6 +117,18 @@ button.active { border-color: var(--series-1); }
 .swatch.sticky { background: rgba(231, 102, 36, 0.5); border-radius: 2px; }
 .swatch.ring { width: 10px; height: 10px; border: 1.5px dashed var(--text-secondary); border-radius: 50%; }
 
+.attribution {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  background: rgba(11, 11, 11, 0.7);
+  color: var(--text-secondary);
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.attribution a { color: var(--text-secondary); }
+
 .readout {
   position: absolute;
   top: 8px;

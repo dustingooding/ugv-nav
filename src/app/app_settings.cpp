@@ -17,7 +17,9 @@ auto parse_vehicle_kind(std::string_view text) -> std::optional<VehicleKind>
 auto active_terrain(const AppSettings& settings) -> Terrain
 {
   const auto preset = find_terrain(settings.terrain);
-  return preset ? scaled(preset->terrain, settings.terrain_scale) : Terrain{};
+  Terrain terrain = preset ? scaled(preset->terrain, settings.terrain_scale) : Terrain{};
+  terrain.samples = settings.elevation_samples;
+  return terrain;
 }
 
 auto active_surface(const AppSettings& settings) -> SurfaceField

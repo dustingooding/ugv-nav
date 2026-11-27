@@ -5,6 +5,7 @@ add_executable(
   test_angles.cpp
   test_geodesy.cpp
   test_terrain.cpp
+  test_height_grid.cpp
   test_terrain_gravity.cpp
   test_surface.cpp
   test_slip.cpp
@@ -21,6 +22,7 @@ add_executable(
   test_mpc_controller.cpp
   test_waypoint_mission.cpp
   test_waypoint_input.cpp
+  test_elevation_input.cpp
   test_simulation_timing.cpp
   test_closed_loop.cpp)
 target_link_libraries(controller_tests PRIVATE control::control app::support Catch2::Catch2WithMain)

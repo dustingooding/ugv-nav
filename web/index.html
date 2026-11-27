@@ -70,6 +70,9 @@
         </div>
 
         <label class="follow"><input type="checkbox" id="follow" checked> follow vehicle (F)</label>
+        <label class="follow"><input type="checkbox" id="basemap" checked> basemap</label>
+        <button id="btn-elevation" title="Fetch real ground elevation (OSM Terrarium tiles) for the current datum and feed it to the simulation">Load elevation</button>
+        <button id="btn-elevation-clear" title="Remove the sampled elevation" hidden>Clear elevation</button>
       </div>
 
       <div class="world-wrap">
@@ -84,6 +87,7 @@
           <span id="surface-legend" hidden><i class="swatch slick"></i>slick <i class="swatch sticky"></i>sticky</span>
         </div>
         <div class="readout" id="readout"></div>
+        <div class="attribution" id="basemap-attribution">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
         <form class="coords-panel" id="coords-panel" hidden>
           <div class="coords-head">
             <strong>Waypoint coordinates</strong>

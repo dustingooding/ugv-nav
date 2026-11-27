@@ -11,6 +11,7 @@
 #include <utility>
 #include <variant>
 
+#include "app/elevation_input.hpp"
 #include "app/surfaces.hpp"
 #include "app/telemetry.hpp"
 #include "app/terrains.hpp"
@@ -325,6 +326,21 @@ void SimulationServer::register_routes()
     const std::scoped_lock lock{ simulation_mutex_ };
     respond_json(response, terrain_to_json(active_terrain(settings_), settings_.terrain, terrain_version_));
   });
+
+  // Installs a sampled elevation grid (a DEM the client baked from map tiles) on top of the active
+  // terrain, or removes it with { "clear": true }.
+  http_.Post("/api/elevation", json_endpoint([this](const json& body, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    if (body.value("clear", false)) {
+      settings_.elevation_samples.reset();
+    } else {
+      auto grid = parse_height_grid(body);
+      if (not grid) { return respond_error(response, 400, grid.error()); }
+      settings_.elevation_samples = std::make_shared<const HeightGrid>(std::move(*grid));
+    }
+    apply_settings();
+    respond_json(response, { { "ok", true }, { "terrain_version", terrain_version_ } });
+  }));
 
   http_.Post("/api/surface", json_endpoint([this](const json& body, httplib::Response& response) {
     const auto name = body.at("name").get<std::string>();

@@ -21,7 +21,7 @@ target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen PRIVATE osqpstatic)
 target_compile_options(vehicle_control PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 
-add_library(app_support app/waypoint_input.cpp)
+add_library(app_support app/waypoint_input.cpp app/elevation_input.cpp)
 add_library(app::support ALIAS app_support)
 target_include_directories(app_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(app_support PUBLIC control::control nlohmann_json::nlohmann_json)
