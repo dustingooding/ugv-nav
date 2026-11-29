@@ -104,7 +104,8 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
     config.speed_profile.ground = GroundCapability{ .terrain = active_terrain(settings),
       .body = setup.plant.body,
       .limits = setup.plant.longitudinal,
-      .surface = active_surface(settings) };
+      .surface = active_surface(settings),
+      .drive_grip_margin = setup.mpc.grip_margin };
   }
   return config;
 }

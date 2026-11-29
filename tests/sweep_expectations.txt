@@ -28,13 +28,13 @@ ackermann circuit ridge mud pass
 ackermann circuit ridge mud_patches pass
 ackermann circuit ridge wet pass
 ackermann circuit rolling_hills dry pass
-ackermann circuit rolling_hills ice pass
+ackermann circuit rolling_hills ice impassable
 ackermann circuit rolling_hills ice_patches pass
 ackermann circuit rolling_hills mud pass
 ackermann circuit rolling_hills mud_patches pass
 ackermann circuit rolling_hills wet pass
 ackermann circuit steep_hill dry pass
-ackermann circuit steep_hill ice pass
+ackermann circuit steep_hill ice impassable
 ackermann circuit steep_hill ice_patches pass
 ackermann circuit steep_hill mud pass
 ackermann circuit steep_hill mud_patches pass
@@ -76,8 +76,8 @@ ackermann figure_eight steep_hill mud impassable
 ackermann figure_eight steep_hill mud_patches impassable
 ackermann figure_eight steep_hill wet impassable
 ackermann hairpins crater dry pass
-ackermann hairpins crater ice impassable
-ackermann hairpins crater ice_patches impassable
+ackermann hairpins crater ice pass
+ackermann hairpins crater ice_patches pass
 ackermann hairpins crater mud pass
 ackermann hairpins crater mud_patches pass
 ackermann hairpins crater wet pass
@@ -182,7 +182,7 @@ ackermann slalom steep_hill ice impassable
 ackermann slalom steep_hill ice_patches pass
 ackermann slalom steep_hill mud impassable
 ackermann slalom steep_hill mud_patches pass
-ackermann slalom steep_hill wet pass
+ackermann slalom steep_hill wet impassable
 skid_steer circuit crater dry pass
 skid_steer circuit crater ice pass
 skid_steer circuit crater ice_patches pass
@@ -208,13 +208,13 @@ skid_steer circuit ridge mud impassable
 skid_steer circuit ridge mud_patches pass
 skid_steer circuit ridge wet pass
 skid_steer circuit rolling_hills dry pass
-skid_steer circuit rolling_hills ice pass
+skid_steer circuit rolling_hills ice impassable
 skid_steer circuit rolling_hills ice_patches pass
 skid_steer circuit rolling_hills mud impassable
 skid_steer circuit rolling_hills mud_patches pass
 skid_steer circuit rolling_hills wet pass
 skid_steer circuit steep_hill dry pass
-skid_steer circuit steep_hill ice pass
+skid_steer circuit steep_hill ice impassable
 skid_steer circuit steep_hill ice_patches pass
 skid_steer circuit steep_hill mud pass
 skid_steer circuit steep_hill mud_patches pass
@@ -234,7 +234,7 @@ skid_steer figure_eight flat wet pass
 skid_steer figure_eight incline dry pass
 skid_steer figure_eight incline ice pass
 skid_steer figure_eight incline ice_patches pass
-skid_steer figure_eight incline mud pass
+skid_steer figure_eight incline mud impassable
 skid_steer figure_eight incline mud_patches pass
 skid_steer figure_eight incline wet pass
 skid_steer figure_eight ridge dry pass
@@ -257,7 +257,7 @@ skid_steer figure_eight steep_hill mud_patches impassable
 skid_steer figure_eight steep_hill wet impassable
 skid_steer hairpins crater dry pass
 skid_steer hairpins crater ice impassable
-skid_steer hairpins crater ice_patches impassable
+skid_steer hairpins crater ice_patches pass
 skid_steer hairpins crater mud impassable
 skid_steer hairpins crater mud_patches pass
 skid_steer hairpins crater wet pass
@@ -281,7 +281,7 @@ skid_steer hairpins ridge mud_patches pass
 skid_steer hairpins ridge wet pass
 skid_steer hairpins rolling_hills dry pass
 skid_steer hairpins rolling_hills ice impassable
-skid_steer hairpins rolling_hills ice_patches pass
+skid_steer hairpins rolling_hills ice_patches impassable
 skid_steer hairpins rolling_hills mud impassable
 skid_steer hairpins rolling_hills mud_patches pass
 skid_steer hairpins rolling_hills wet pass
@@ -342,7 +342,7 @@ skid_steer slalom flat wet pass
 skid_steer slalom incline dry pass
 skid_steer slalom incline ice pass
 skid_steer slalom incline ice_patches pass
-skid_steer slalom incline mud pass
+skid_steer slalom incline mud impassable
 skid_steer slalom incline mud_patches pass
 skid_steer slalom incline wet pass
 skid_steer slalom ridge dry pass
@@ -362,4 +362,4 @@ skid_steer slalom steep_hill ice impassable
 skid_steer slalom steep_hill ice_patches pass
 skid_steer slalom steep_hill mud impassable
 skid_steer slalom steep_hill mud_patches pass
-skid_steer slalom steep_hill wet pass
+skid_steer slalom steep_hill wet impassable

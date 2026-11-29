@@ -62,7 +62,7 @@ namespace {
     csv << "t,x,y,yaw,speed,turn,acceleration,cmd_turn,cmd_acceleration,target_"
            "yaw,target_speed,"
            "lateral_error,heading_error,speed_error,solve_ms,qp_iterations,"
-           "elevation,grade,net_acceleration,estimated_load,estimated_grip\n";
+           "elevation,grade,net_acceleration,estimated_load,estimated_grip,wheel_speed\n";
   }
 
   template<typename Simulation> void write_csv_row(std::ostream& csv, const Simulation& simulation)
@@ -75,7 +75,7 @@ namespace {
     csv << std::format(
       "{:.3f},{:.4f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:"
       ".4f},{:.4f},{:.5f},{:.4f},{:.3f},{},"
-      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f}\n",
+      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f}\n",
       simulation.time(),
       state.x,
       state.y,
@@ -96,7 +96,8 @@ namespace {
       terrain.slope_along(state.x, state.y, state.yaw),
       simulation.plant().net_acceleration(),
       simulation.controller().disturbance(),
-      simulation.controller().grip());
+      simulation.controller().grip(),
+      simulation.plant().wheel_speed());
   }
 
   // Whether the planner judges the course traversable on the ground it knows, and if not, where and why not.

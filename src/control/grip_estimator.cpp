@@ -30,7 +30,10 @@ void GripEstimator::update(const GripObservation& observation, double elapsed)
   sliding_ = sliding;
   const double estimated = estimate();
   if (sliding and delivered < estimated) {
-    evidence_ = estimated + filter_gain(elapsed, params_.drop_time_constant) * (delivered - estimated);
+    // A slide the sensors confirm puts the tyres at their grip: what they delivered is it. A shortfall alone is noisier
+    // evidence, filtered in.
+    const double gain = observation.saturated ? 1.0 : filter_gain(elapsed, params_.drop_time_constant);
+    evidence_ = estimated + gain * (delivered - estimated);
   } else {
     evidence_ += params_.recovery_rate * elapsed;
     if (not sliding) { evidence_ = std::max(evidence_, delivered); }

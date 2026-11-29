@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
+#include <ranges>
 #include <vector>
 
 #include "control/speed_profile.hpp"
@@ -296,6 +298,43 @@ TEST_CASE("A crest that momentum would carry the vehicle over is impassable wher
   const control::Terrain bump_at_start{ .hills = { { .x = 3.0, .y = 0.0, .height = 0.5, .radius = 2.0 } } };
 
   const auto impasse = control::find_impasse(east_path(), ground_on(bump_at_start, 0.1));
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::climb);
+}
+
+TEST_CASE("Surface-aware profile: a side slope pulling out of a corner lowers its planned speed; one pulling in raises it",
+  "[speed_profile][surface]")
+{
+  // The sharp turn bends left from heading east: ground rising north pulls out of it, ground falling north into it.
+  const auto path = sharp_turn_path();
+  const auto points = path.points();
+  const double sharpest = std::ranges::max(points | std::views::transform([](const auto& p) { return std::abs(p.curvature); }));
+  const auto slowest = [&](control::Terrain terrain) {
+    const auto speeds = control::compute_speed_profile(path, ground_on(std::move(terrain), 0.15));
+    double corner_speed = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      if (std::abs(points[i].curvature) > 0.5 * sharpest) { corner_speed = std::min(corner_speed, speeds[i]); }
+    }
+    return corner_speed;
+  };
+
+  const double level = slowest({});
+  const double pulled_out = slowest({ .grade_north = 0.05 });
+  const double pulled_in = slowest({ .grade_north = -0.05 });
+
+  CHECK(pulled_out < 0.9 * level);
+  CHECK(pulled_in > level);
+}
+
+TEST_CASE("A climb that takes nearly all the grip is impassable: the controller keeps a grip margin", "[speed_profile][impasse]")
+{
+  // Ice: a 12% grade with rolling resistance asks over 90% of the grip, past the controller's drive margin.
+  const auto profile = ground_on({ .grade_east = 0.12 }, 0.15);
+  const auto start = control::PathPoint{};
+  REQUIRE(control::available_acceleration(profile, start, 0.5) > 0.0);// the whole grip could still climb it
+
+  const auto impasse = control::find_impasse(east_path(), profile);
 
   REQUIRE(impasse.has_value());
   CHECK(impasse->kind == control::ImpasseKind::climb);

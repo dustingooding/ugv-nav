@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <iterator>
 #include <vector>
 
@@ -30,19 +31,33 @@ namespace {
   // What is left of `total` on the friction circle once `used` of it is spent at right angles.
   auto remaining_grip(double total, double used) -> double { return std::sqrt(std::max(0.0, total * total - used * used)); }
 
-  // Lateral acceleration the plan may use at `point` while holding `speed`: the grip not spent by the drive or
-  // brakes holding speed against the road load, scaled by the grip margin.
+  // Gravity's pull across the path, toward its left: a side slope's share of what the tyres hold [m/s²].
+  auto side_slope_pull(const GroundCapability& ground, const PathPoint& point) -> double
+  {
+    const double rise_to_left = ground.terrain.slope_along(point.x, point.y, point.yaw + std::numbers::pi / 2.0);
+    return -standard_gravity * std::sin(std::atan(rise_to_left));
+  }
+
+  // Tyre force across the path that cornering at `speed` takes, net of the side slope's pull.
+  auto cornering_demand(const GroundCapability& ground, const PathPoint& point, double speed) -> double
+  {
+    return std::abs(speed * speed * point.curvature - side_slope_pull(ground, point));
+  }
+
+  // Centripetal acceleration the plan may corner with: the grip margin of what holding speed leaves, plus the side
+  // slope's pull where it points into the turn (less where it points out).
   auto grip_limited_lateral_acceleration(const GroundCapability& ground, const PathPoint& point, double speed) -> double
   {
     const double hold = road_load(body_at(ground, point), speed, slope_at(ground, point));
-    return ground.grip_margin * remaining_grip(grip_at(ground, point), hold);
+    const double into_turn = point.curvature >= 0.0 ? side_slope_pull(ground, point) : -side_slope_pull(ground, point);
+    return std::max(0.0, ground.grip_margin * remaining_grip(grip_at(ground, point), hold) + into_turn);
   }
 
   // Drive or braking force the ground can take at `point` while cornering at `speed`, out of `fraction` of its grip.
   auto longitudinal_grip(const GroundCapability& ground, const PathPoint& point, double speed, double fraction = 1.0)
     -> double
   {
-    return remaining_grip(fraction * grip_at(ground, point), speed * speed * std::abs(point.curvature));
+    return remaining_grip(fraction * grip_at(ground, point), cornering_demand(ground, point, speed));
   }
 
   // Speed after `distance` at constant `acceleration` (which may be negative), never below zero.
@@ -86,14 +101,17 @@ auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, do
   return speed;
 }
 
-auto available_acceleration(const SpeedProfileParams& params, const PathPoint& point, double speed) -> double
+auto available_acceleration(const SpeedProfileParams& params, const PathPoint& point, double speed, double grip_fraction)
+  -> double
 {
   if (not params.ground) { return params.max_acceleration; }
   const auto& ground = *params.ground;
   const auto body = body_at(ground, point);
   const double slope = slope_at(ground, point);
   const double drive = std::min(
-    { drive_limits(body, speed, slope).max_drive, ground.limits.max_acceleration, longitudinal_grip(ground, point, speed) });
+    { drive_limits(body, speed, slope).max_drive,
+      ground.limits.max_acceleration,
+      longitudinal_grip(ground, point, speed, grip_fraction) });
   return std::min(params.max_acceleration, drive - road_load(body, speed, slope));
 }
 
@@ -165,12 +183,15 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::op
     const auto i = step % unique;
     const auto& previous = points[(step - 1) % unique];
     const double ds = path.length() / static_cast<double>(points.size() - 1);
-    speed = std::min(planned[i], accelerable_speed(params, previous, speed, ds));
+    // Judged rolling: at rest the load leaves out rolling resistance, which a vehicle making headway always pays.
+    const double rolling_speed = std::max(speed, crawl_speed);
+    const double drive = available_acceleration(params, previous, rolling_speed, params.ground->drive_grip_margin);
+    speed = std::min(planned[i], reachable_speed(speed, drive, ds));
     const bool at_end = not path.is_closed() and i == unique - 1;
     if (speed > at_rest or at_end) { continue; }
     const auto& point = points[i];
-    const auto kind =
-      available_acceleration(params, point, crawl_speed) < 0.0 ? ImpasseKind::climb : ImpasseKind::descent;
+    const double drive_at_crawl = available_acceleration(params, point, crawl_speed, params.ground->drive_grip_margin);
+    const auto kind = drive_at_crawl < 0.0 ? ImpasseKind::climb : ImpasseKind::descent;
     return Impasse{ .distance = point.distance, .grade = slope_at(*params.ground, point), .kind = kind };
   }
   return std::nullopt;

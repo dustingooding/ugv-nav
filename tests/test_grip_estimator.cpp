@@ -95,6 +95,16 @@ TEST_CASE("The grip estimate drops to the delivered drive while the wheels slip"
   CHECK(estimator.estimate() == Approx(1.0).margin(0.05));
 }
 
+TEST_CASE("A slide the sensors confirm drops the grip estimate at once to what the tyres delivered", "[grip]")
+{
+  control::GripEstimator estimator{ params };
+  const control::PlanarAcceleration delivered{ .longitudinal = -1.0, .lateral = 0.0 };
+
+  estimator.update({ .demanded = delivered, .delivered = delivered, .saturated = true }, dt);
+
+  CHECK(estimator.estimate() == Approx(1.0));
+}
+
 TEST_CASE("The grip estimate recovers slowly toward nominal once the vehicle grips again", "[grip]")
 {
   control::GripEstimator estimator{ params };

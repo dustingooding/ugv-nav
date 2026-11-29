@@ -21,6 +21,8 @@ struct GroundCapability
   LongitudinalLimits limits;// actuator limits on drive and braking acceleration
   SurfaceField surface{};// grip and rolling-resistance multipliers on `body`
   double grip_margin{ 0.8 };// fraction of the grip left over from holding speed that the plan may use for cornering
+  // Fraction of the grip the controller lets its drive and braking use: what find_impasse judges climbs and descents by.
+  double drive_grip_margin{ 0.9 };
   // Most grip [m/s²] the plan may count on anywhere, whatever the surface: what the vehicle has felt it to be.
   std::optional<double> grip_ceiling{};
 
@@ -39,8 +41,10 @@ struct SpeedProfileParams
 };
 
 // Net acceleration available at `point` heading along the path at `speed`: the comfort cap, further limited by drive
-// against the road load when the ground is known. Negative on slopes the drive cannot climb.
-auto available_acceleration(const SpeedProfileParams& params, const PathPoint& point, double speed) -> double;
+// against the road load when the ground is known, the drive using at most `grip_fraction` of the grip. Negative on
+// slopes the drive cannot climb.
+auto available_acceleration(const SpeedProfileParams& params, const PathPoint& point, double speed, double grip_fraction = 1.0)
+  -> double;
 // Net deceleration available likewise: braking plus the road load. Negative on descents the brakes cannot hold.
 auto available_deceleration(const SpeedProfileParams& params, const PathPoint& point, double speed) -> double;
 
@@ -61,9 +65,9 @@ struct Impasse
 };
 
 // The first place on `path` where a vehicle setting off from rest at its start and driving the speed profile comes to
-// rest short of the end, on known ground: a climb its drive or grip cannot carry it up, even with the momentum it has
-// gathered, or a descent its brakes and grip cannot hold, however slowly it is entered. Closed paths are driven for
-// two laps.
+// rest short of the end, on known ground: a climb its drive cannot carry it up within the drive grip margin, even with the
+// momentum it has gathered, or a descent its brakes cannot hold within it, however slowly it is entered. Closed paths
+// are driven for two laps.
 auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::optional<Impasse>;
 
 // Speed at each path sample: limited by cruise speed and lateral acceleration, then smoothed by forward

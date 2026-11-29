@@ -25,7 +25,7 @@ struct GripObservation
 struct GripEstimatorParams
 {
   double nominal{ std::numeric_limits<double>::infinity() };// the vehicle's own grip on good ground, μ·g [m/s²]
-  double drop_time_constant{ 0.2 };// how fast a slide lowers the estimate [s]
+  double drop_time_constant{ 0.2 };// how fast a cornering shortfall lowers the estimate [s]; a confirmed slide does at once
   double recovery_rate{ 0.05 };// how fast the estimate drifts back up to nominal without a slide [m/s² per s]
   double shortfall_threshold{ 0.15 };// demanded minus delivered [m/s²] below which a shortfall is noise
   // Caution on ground not yet felt, a ceiling on the estimate apart from what slides have shown: it starts at the
