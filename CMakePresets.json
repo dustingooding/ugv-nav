@@ -66,6 +66,11 @@
       "configurePreset": "gcc-debug",
       "output": {
         "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "sweep"
+        }
       }
     },
     {
@@ -73,6 +78,11 @@
       "configurePreset": "gcc-release",
       "output": {
         "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "sweep"
+        }
       }
     },
     {
@@ -80,6 +90,26 @@
       "configurePreset": "gcc-asan",
       "output": {
         "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "sweep"
+        }
+      }
+    },
+    {
+      "name": "gcc-release-sweep",
+      "configurePreset": "gcc-release",
+      "output": {
+        "outputOnFailure": false
+      },
+      "filter": {
+        "include": {
+          "label": "sweep"
+        }
+      },
+      "execution": {
+        "jobs": 0
       }
     }
   ]

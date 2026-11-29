@@ -233,3 +233,70 @@ TEST_CASE("Surface-aware profile: braking leaves the grip margin for the control
     CHECK(std::hypot(longitudinal, lateral) <= params_on_ice.ground->grip_margin * grip + 1e-6);
   }
 }
+
+namespace {
+auto ground_on(control::Terrain terrain, double traction) -> control::SpeedProfileParams
+{
+  auto with_ground = params;
+  with_ground.ground = control::GroundCapability{ .terrain = std::move(terrain),
+    .body = { .rolling_resistance = 0.02, .drag_area = 0.0, .traction_coefficient = traction },
+    .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } };
+  return with_ground;
+}
+
+auto east_path() -> control::Path
+{
+  return control::Path::through_waypoints(std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, control::PathClosure::open);
+}
+}// namespace
+
+TEST_CASE("A route is traversable where the vehicle can climb and hold every grade on it", "[speed_profile][impasse]")
+{
+  const auto impasse = control::find_impasse(east_path(), ground_on({ .grade_east = 0.2 }, 0.9));
+
+  CHECK_FALSE(impasse.has_value());
+}
+
+TEST_CASE("A route is impassable where a climb needs more grip than the ground gives", "[speed_profile][impasse]")
+{
+  // Ice: traction 0.1 cannot climb a 20% grade against gravity and rolling resistance.
+  const auto impasse = control::find_impasse(east_path(), ground_on({ .grade_east = 0.2 }, 0.1));
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::climb);
+  CHECK(impasse->grade == Approx(0.2));
+}
+
+TEST_CASE("A route is impassable where a descent is too steep for the brakes to hold", "[speed_profile][impasse]")
+{
+  const auto impasse = control::find_impasse(east_path(), ground_on({ .grade_east = -0.2 }, 0.1));
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::descent);
+}
+
+TEST_CASE("A short crest too steep to crawl up is traversable with the momentum the profile brings to it",
+  "[speed_profile][impasse]")
+{
+  // A 0.5 m bump on ice: steeper than the grip can climb from rest, lower than cruise speed carries it over.
+  const control::Terrain bump{ .hills = { { .x = 25.0, .y = 0.0, .height = 0.5, .radius = 2.0 } } };
+  const auto profile = ground_on(bump, 0.1);
+  const auto path = east_path();
+  const auto points = path.points();
+  const bool crawl_stalls = std::ranges::any_of(
+    points, [&](const auto& point) { return control::available_acceleration(profile, point, 0.5) < 0.0; });
+  REQUIRE(crawl_stalls);
+
+  CHECK_FALSE(control::find_impasse(path, profile).has_value());
+}
+
+TEST_CASE("A crest that momentum would carry the vehicle over is impassable where it must climb it from rest",
+  "[speed_profile][impasse]")
+{
+  const control::Terrain bump_at_start{ .hills = { { .x = 3.0, .y = 0.0, .height = 0.5, .radius = 2.0 } } };
+
+  const auto impasse = control::find_impasse(east_path(), ground_on(bump_at_start, 0.1));
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::climb);
+}

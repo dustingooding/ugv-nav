@@ -51,6 +51,21 @@ auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& p
 auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, double next_speed, double distance)
   -> double;
 
+enum class ImpasseKind { climb, descent };
+
+struct Impasse
+{
+  double distance{};// along the path [m]
+  double grade{};// rise over run along the path
+  ImpasseKind kind{};
+};
+
+// The first place on `path` where a vehicle setting off from rest at its start and driving the speed profile comes to
+// rest short of the end, on known ground: a climb its drive or grip cannot carry it up, even with the momentum it has
+// gathered, or a descent its brakes and grip cannot hold, however slowly it is entered. Closed paths are driven for
+// two laps.
+auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::optional<Impasse>;
+
 // Speed at each path sample: limited by cruise speed and lateral acceleration, then smoothed by forward
 // (acceleration) and backward (braking) passes using the available acceleration and deceleration. Open paths end
 // at rest.

@@ -150,4 +150,30 @@ auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -
   return speeds;
 }
 
+auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::optional<Impasse>
+{
+  if (not params.ground) { return std::nullopt; }
+  const auto planned = compute_speed_profile(path, params);
+  const auto points = path.points();
+  constexpr double at_rest = 1e-6;
+  constexpr double crawl_speed = 0.5;
+  // Closed paths repeat their first sample as their last: drive the unique samples cyclically.
+  const auto unique = path.is_closed() ? points.size() - 1 : points.size();
+  const auto steps = path.is_closed() ? 2 * unique : unique - 1;
+  double speed = 0.0;
+  for (std::size_t step = 1; step <= steps; ++step) {
+    const auto i = step % unique;
+    const auto& previous = points[(step - 1) % unique];
+    const double ds = path.length() / static_cast<double>(points.size() - 1);
+    speed = std::min(planned[i], accelerable_speed(params, previous, speed, ds));
+    const bool at_end = not path.is_closed() and i == unique - 1;
+    if (speed > at_rest or at_end) { continue; }
+    const auto& point = points[i];
+    const auto kind =
+      available_acceleration(params, point, crawl_speed) < 0.0 ? ImpasseKind::climb : ImpasseKind::descent;
+    return Impasse{ .distance = point.distance, .grade = slope_at(*params.ground, point), .kind = kind };
+  }
+  return std::nullopt;
+}
+
 }// namespace control

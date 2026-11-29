@@ -99,6 +99,19 @@ namespace {
       simulation.controller().grip());
   }
 
+  // Whether the planner judges the course traversable on the ground it knows, and if not, where and why not.
+  void report_route(const Course& course)
+  {
+    const auto impasse = find_impasse(course.path(), course.profile());
+    if (not impasse) {
+      std::cout << "route: traversable\n";
+      return;
+    }
+    const char* kind = impasse->kind == ImpasseKind::climb ? "climb" : "descent";
+    std::cout << std::format(
+      "route: impassable, a {} of {:.1f}% at {:.1f} m\n", kind, 100.0 * std::abs(impasse->grade), impasse->distance);
+  }
+
   template<typename Simulation> auto report_mission(const Simulation& simulation) -> bool
   {
     const auto& mission = *simulation.mission();
@@ -178,6 +191,7 @@ namespace {
       simulation.reset(start_pose(*scenario));
       simulation.follow_waypoints(scenario->waypoints, scenario->closure);
       std::cout << std::format("scenario: {} ({})\n", scenario->name, scenario->description);
+      report_route(simulation.mission()->course());
     }
 
     std::ofstream csv;

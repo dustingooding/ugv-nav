@@ -23,6 +23,7 @@ direnv allow                       # or: source .envrc
 cmake --preset=gcc-release
 cmake --build --preset=gcc-release
 ctest --preset=gcc-release
+ctest --preset=gcc-release-sweep   # every vehicle × scenario × terrain × surface against tests/sweep_expectations.txt
 
 # Real-time visualizer, then open http://127.0.0.1:8080/
 out/build/gcc-release/src/vehicle_sim
