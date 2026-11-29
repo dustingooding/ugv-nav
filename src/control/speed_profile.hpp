@@ -21,6 +21,8 @@ struct GroundCapability
   LongitudinalLimits limits;// actuator limits on drive and braking acceleration
   SurfaceField surface{};// grip and rolling-resistance multipliers on `body`
   double grip_margin{ 0.8 };// fraction of the grip left over from holding speed that the plan may use for cornering
+  // Most grip [m/s²] the plan may count on anywhere, whatever the surface: what the vehicle has felt it to be.
+  std::optional<double> grip_ceiling{};
 
   auto operator==(const GroundCapability&) const -> bool = default;
 };
@@ -41,6 +43,13 @@ struct SpeedProfileParams
 auto available_acceleration(const SpeedProfileParams& params, const PathPoint& point, double speed) -> double;
 // Net deceleration available likewise: braking plus the road load. Negative on descents the brakes cannot hold.
 auto available_deceleration(const SpeedProfileParams& params, const PathPoint& point, double speed) -> double;
+
+// Fastest speed through `point` within the cruise speed, the comfort cap on lateral acceleration and, on known
+// ground, the grip left for cornering.
+auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& params) -> double;
+// Fastest speed at `here` from which the vehicle can brake to `next_speed` over `distance`.
+auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, double next_speed, double distance)
+  -> double;
 
 // Speed at each path sample: limited by cruise speed and lateral acceleration, then smoothed by forward
 // (acceleration) and backward (braking) passes using the available acceleration and deceleration. Open paths end

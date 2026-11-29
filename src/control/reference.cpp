@@ -62,21 +62,30 @@ auto Course::speed_at(double distance) const -> double
   return speeds_[index] + t * (speeds_[index + 1] - speeds_[index]);
 }
 
-auto Course::reference_from(double start_distance,
-  int steps,
-  double dt,
-  std::optional<double> measured_speed,
-  double speed_scale) const -> ReferenceTrajectory
+auto Course::reference_from(double start_distance, int steps, double dt, const VehicleCondition& condition) const
+  -> ReferenceTrajectory
 {
+  const bool replan = condition.learned_grip and profile_.ground;
+  const auto replanned =
+    replan ? speeds_within_grip(start_distance, condition.speed_scale, *condition.learned_grip) : std::vector<double>{};
+  const auto profiled_speed = [&](double distance) {
+    const double scaled = condition.speed_scale * speed_at(distance);
+    if (not replan) { return scaled; }
+    const double ahead = std::max(0.0, distance - start_distance) / path_.spacing();
+    const auto index = std::min(static_cast<std::size_t>(ahead), replanned.size() - 2);
+    const double t = std::clamp(ahead - static_cast<double>(index), 0.0, 1.0);
+    return std::min(scaled, replanned[index] + t * (replanned[index + 1] - replanned[index]));
+  };
+
   ReferenceTrajectory reference{ .points = {}, .tracking = TrackingMode::position };
   double distance = start_distance;
   double previous_yaw = 0.0;
-  std::optional<double> ramp = measured_speed.transform([](double speed) { return std::max(0.0, speed); });
+  std::optional<double> ramp = condition.measured_speed.transform([](double speed) { return std::max(0.0, speed); });
   for (int k = 0; k <= steps; ++k) {
     const auto point = path_.sample(distance);
     const double yaw = k == 0 ? point.yaw : unwrap_near(point.yaw, previous_yaw);
     previous_yaw = yaw;
-    double speed = speed_scale * speed_at(distance);
+    double speed = profiled_speed(distance);
     if (ramp) {
       speed = std::min(speed, *ramp);
       ramp = std::max(0.0, speed + available_acceleration(profile_, point, speed) * dt);
@@ -88,6 +97,31 @@ auto Course::reference_from(double start_distance,
     if (not path_.is_closed()) { distance = std::min(distance, path_.length()); }
   }
   return reference;
+}
+
+auto Course::speeds_within_grip(double start_distance, double speed_scale, double grip) const -> std::vector<double>
+{
+  auto params = profile_;
+  params.ground->grip_ceiling = grip;
+  constexpr double least_planned_braking = 0.05;// [m/s²] keeps the look-ahead finite on ground with no grip felt
+  const double braking = std::max(least_planned_braking, params.ground->grip_margin * grip);
+  const double stopping_distance =
+    std::min(params.cruise_speed * params.cruise_speed / (2.0 * braking), path_.length());
+  const double spacing = path_.spacing();
+  const auto samples = static_cast<std::size_t>(std::ceil(stopping_distance / spacing)) + 2;
+
+  std::vector<PathPoint> points;
+  std::vector<double> speeds;
+  for (std::size_t i = 0; i < samples; ++i) {
+    double distance = start_distance + static_cast<double>(i) * spacing;
+    if (not path_.is_closed()) { distance = std::min(distance, path_.length()); }
+    points.push_back(path_.sample(distance));
+    speeds.push_back(std::min(speed_scale * speed_at(distance), curvature_limited_speed(points.back(), params)));
+  }
+  for (std::size_t i = samples - 1; i-- > 0;) {
+    speeds[i] = std::min(speeds[i], brakeable_speed(params, points[i], speeds[i + 1], spacing));
+  }
+  return speeds;
 }
 
 }// namespace control

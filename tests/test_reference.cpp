@@ -102,7 +102,7 @@ TEST_CASE("Course reference ramps up from the measured speed instead of jumping 
 {
   const auto course = straight_course();
 
-  const auto reference = course.reference_from(0.0, 20, 0.1, 0.0);
+  const auto reference = course.reference_from(0.0, 20, 0.1, { .measured_speed = 0.0 });
 
   const double acceleration_cap = course.profile().max_acceleration;
   CHECK(reference.points.front().speed == Approx(0.0));
@@ -117,7 +117,7 @@ TEST_CASE("Course reference never exceeds the profile when the vehicle is faster
   const auto course = straight_course();
   const double planned = course.speed_at(10.0);
 
-  const auto reference = course.reference_from(10.0, 5, 0.1, planned + 3.0);
+  const auto reference = course.reference_from(10.0, 5, 0.1, { .measured_speed = planned + 3.0 });
 
   CHECK(reference.points.front().speed == Approx(planned));
 }
@@ -128,10 +128,55 @@ TEST_CASE("A speed scale lowers the profiled speed the reference ramps toward, n
   const auto course = straight_course();
   constexpr double scale = 0.25;
 
-  const auto from_rest = course.reference_from(10.0, 40, 0.1, 0.0, scale);
-  const auto from_speed = course.reference_from(10.0, 40, 0.1, 2.0, scale);
+  const auto from_rest = course.reference_from(10.0, 40, 0.1, { .measured_speed = 0.0, .speed_scale = scale });
+  const auto from_speed = course.reference_from(10.0, 40, 0.1, { .measured_speed = 2.0, .speed_scale = scale });
 
   CHECK(from_rest.points.front().speed == Approx(0.0));
   CHECK(from_rest.points.back().speed == Approx(scale * profile.cruise_speed));
   CHECK(from_speed.points.front().speed == Approx(scale * profile.cruise_speed));
+}
+
+namespace {
+auto ground_profile() -> control::SpeedProfileParams
+{
+  return { .cruise_speed = 10.0,
+    .max_lateral_acceleration = 4.0,
+    .max_acceleration = 2.0,
+    .max_deceleration = 5.0,
+    .ground = control::GroundCapability{ .terrain = {},
+      .body = { .rolling_resistance = 0.0, .drag_area = 0.0 },
+      .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } } };
+}
+}// namespace
+
+TEST_CASE("A course reference brakes for the end of the path within the grip the vehicle has learned", "[reference]")
+{
+  // 20 m from the end of the path: the profile, planned for dry ground, still cruises; braking at the grip margin of
+  // a learned 1 m/s² must already be slowing.
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, control::PathClosure::open, ground_profile() };
+  constexpr double learned_grip = 1.0;
+  const double margin = course.profile().ground->grip_margin;
+
+  const auto planned = course.reference_from(30.0, 10, 0.1);
+  const auto cautious = course.reference_from(30.0, 10, 0.1, { .learned_grip = learned_grip });
+
+  CHECK(planned.points.front().speed == Approx(10.0));
+  CHECK(cautious.points.front().speed <= Approx(std::sqrt(2.0 * margin * learned_grip * 20.0)).epsilon(0.02));
+}
+
+TEST_CASE("A course reference corners within the grip the vehicle has learned", "[reference]")
+{
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 30, 0 }, { 30, 30 }, { 0, 30 } },
+    control::PathClosure::closed,
+    ground_profile() };
+  constexpr double learned_grip = 1.0;
+  const double margin = course.profile().ground->grip_margin;
+
+  const auto reference = course.reference_from(20.0, 60, 0.1, { .learned_grip = learned_grip });
+
+  for (const auto& point : reference.points) {
+    if (std::abs(point.curvature) > 1e-3) {
+      CHECK(point.speed * point.speed * std::abs(point.curvature) <= Approx(margin * learned_grip).epsilon(0.05));
+    }
+  }
 }

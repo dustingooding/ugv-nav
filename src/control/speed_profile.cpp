@@ -23,7 +23,8 @@ namespace {
   {
     const auto gradient = ground.terrain.gradient(point.x, point.y);
     const double cos_pitch = 1.0 / std::sqrt(1.0 + gradient.east * gradient.east + gradient.north * gradient.north);
-    return body_at(ground, point).traction_coefficient * standard_gravity * cos_pitch;
+    const double surface_grip = body_at(ground, point).traction_coefficient * standard_gravity * cos_pitch;
+    return std::min(surface_grip, ground.grip_ceiling.value_or(surface_grip));
   }
 
   // What is left of `total` on the friction circle once `used` of it is spent at right angles.
@@ -44,38 +45,10 @@ namespace {
     return remaining_grip(fraction * grip_at(ground, point), speed * speed * std::abs(point.curvature));
   }
 
-  auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& params) -> double
-  {
-    const double magnitude = std::abs(point.curvature);
-    if (magnitude < 1e-9) { return params.cruise_speed; }
-    double speed = std::min(params.cruise_speed, std::sqrt(params.max_lateral_acceleration / magnitude));
-    if (not params.ground) { return speed; }
-    // The road load, and so the grip left for cornering, depends on speed: iterate down to a consistent speed.
-    constexpr int refinements = 4;
-    for (int i = 0; i < refinements; ++i) {
-      speed =
-        std::min(speed, std::sqrt(grip_limited_lateral_acceleration(*params.ground, point, speed) / magnitude));
-    }
-    return speed;
-  }
-
   // Speed after `distance` at constant `acceleration` (which may be negative), never below zero.
   auto reachable_speed(double from_speed, double acceleration, double distance) -> double
   {
     return std::sqrt(std::max(0.0, from_speed * from_speed + 2.0 * acceleration * distance));
-  }
-
-  // Backward pass: the fastest speed at `here` from which the vehicle can brake to `next_speed` over `distance`.
-  auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, double next_speed, double distance)
-    -> double
-  {
-    // The braking available depends on the speed at `here` (cornering and road load): refine from the next speed.
-    constexpr int refinements = 3;
-    double speed = reachable_speed(next_speed, available_deceleration(params, here, next_speed), distance);
-    for (int i = 0; i < refinements; ++i) {
-      speed = std::min(speed, reachable_speed(next_speed, available_deceleration(params, here, speed), distance));
-    }
-    return speed;
   }
 
   // Forward pass: the fastest speed reachable `distance` beyond `previous` when leaving it at `previous_speed`.
@@ -85,6 +58,33 @@ namespace {
     return reachable_speed(previous_speed, available_acceleration(params, previous, previous_speed), distance);
   }
 }// namespace
+
+auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& params) -> double
+{
+  const double magnitude = std::abs(point.curvature);
+  if (magnitude < 1e-9) { return params.cruise_speed; }
+  double speed = std::min(params.cruise_speed, std::sqrt(params.max_lateral_acceleration / magnitude));
+  if (not params.ground) { return speed; }
+  // The road load, and so the grip left for cornering, depends on speed: iterate down to a consistent speed.
+  constexpr int refinements = 4;
+  for (int i = 0; i < refinements; ++i) {
+    speed =
+      std::min(speed, std::sqrt(grip_limited_lateral_acceleration(*params.ground, point, speed) / magnitude));
+  }
+  return speed;
+}
+
+auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, double next_speed, double distance)
+  -> double
+{
+  // The braking available depends on the speed at `here` (cornering and road load): refine from the next speed.
+  constexpr int refinements = 3;
+  double speed = reachable_speed(next_speed, available_deceleration(params, here, next_speed), distance);
+  for (int i = 0; i < refinements; ++i) {
+    speed = std::min(speed, reachable_speed(next_speed, available_deceleration(params, here, speed), distance));
+  }
+  return speed;
+}
 
 auto available_acceleration(const SpeedProfileParams& params, const PathPoint& point, double speed) -> double
 {

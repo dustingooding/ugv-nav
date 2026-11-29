@@ -37,6 +37,14 @@ struct HeadingSpeedCommand
 auto make_heading_reference(const VehicleState& state, const HeadingSpeedCommand& command, int steps, double dt)
   -> ReferenceTrajectory;
 
+// What the vehicle can do now, as measured and learned on board, for a reference to stay within.
+struct VehicleCondition
+{
+  std::optional<double> measured_speed{};
+  double speed_scale{ 1.0 };// fraction of the profiled speed to aim for (see recovery_speed_scale)
+  std::optional<double> learned_grip{};// [m/s²] the grip the controller has felt the ground give
+};
+
 // A path through waypoints together with the speed profile used to traverse it.
 class Course
 {
@@ -55,15 +63,18 @@ public:
 
   // Reference that starts at `start_distance` and advances along the path at the profiled speed. Given the measured
   // speed, the reference speed instead starts there and ramps toward the profile at the available acceleration, so
-  // it is always reachable (and never invites a detour that would gain speed faster). `speed_scale` scales the
-  // profiled speed before the ramp, so a lowered target is still one the ramp climbs to from rest.
-  [[nodiscard]] auto reference_from(double start_distance,
-    int steps,
-    double dt,
-    std::optional<double> measured_speed = std::nullopt,
-    double speed_scale = 1.0) const -> ReferenceTrajectory;
+  // it is always reachable (and never invites a detour that would gain speed faster). The speed scale scales the
+  // profiled speed before the ramp, so a lowered target is still one the ramp climbs to from rest. Given the grip the
+  // vehicle has learned, the profile ahead is replanned within it: corners no faster, and braking for them no
+  // harder, than that grip allows, so a vehicle that has not yet felt the ground brakes early and gently.
+  [[nodiscard]] auto reference_from(double start_distance, int steps, double dt, const VehicleCondition& condition = {}) const
+    -> ReferenceTrajectory;
 
 private:
+  // Profiled speeds from `start_distance` far enough ahead to stop from cruise, replanned within `grip`.
+  [[nodiscard]] auto speeds_within_grip(double start_distance, double speed_scale, double grip) const
+    -> std::vector<double>;
+
   Path path_;
   std::vector<Waypoint> waypoints_;
   std::vector<double> waypoint_distances_;

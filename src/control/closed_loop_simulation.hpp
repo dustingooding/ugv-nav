@@ -163,6 +163,16 @@ private:
     update_errors();
   }
 
+  // The grip the controller has learned, for the reference to plan within, when it learns one.
+  [[nodiscard]] auto learned_grip() const -> std::optional<double>
+  {
+    if constexpr (requires { controller_.grip(); }) {
+      return controller_.grip();
+    } else {
+      return std::nullopt;
+    }
+  }
+
   // The driven wheels' or tracks' surface speed, when the plant senses it.
   [[nodiscard]] auto measure_wheel_speed() -> std::optional<double>
   {
@@ -213,7 +223,8 @@ private:
       const auto& course = mission_->course();
       const double start = course.path().project(measured.x, measured.y, mission_->progress(), projection_window);
       const double scale = recovery_speed_scale(measured, course.path().sample(start));
-      return course.reference_from(start, steps, dt, measured.speed, scale);
+      return course.reference_from(
+        start, steps, dt, { .measured_speed = measured.speed, .speed_scale = scale, .learned_grip = learned_grip() });
     }
     return make_heading_reference(measured, heading_command_, steps, dt);
   }
