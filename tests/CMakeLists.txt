@@ -8,7 +8,6 @@ add_executable(
   test_height_grid.cpp
   test_terrain_gravity.cpp
   test_surface.cpp
-  test_slip.cpp
   test_vehicle_body.cpp
   test_terrain_aware_model.cpp
   test_ackermann_model.cpp
@@ -21,6 +20,7 @@ add_executable(
   test_reference.cpp
   test_disturbance_estimator.cpp
   test_grip_estimator.cpp
+  test_surface_contact.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp
   test_waypoint_input.cpp

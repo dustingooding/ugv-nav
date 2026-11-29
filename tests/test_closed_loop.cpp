@@ -450,3 +450,30 @@ TEST_CASE(
   CHECK(simulation.plant().state().speed < 0.1);
   CHECK(solver_always_usable);
 }
+
+TEST_CASE("Ackermann closed loop: learns the grip of unexpected ice from its wheels spinning at launch",
+  "[closed_loop][grip]")
+{
+  // Straight ahead there is no cornering to fall short: only the wheel-speed sensors show that the tyres are at the grip.
+  auto simulation = make_ackermann_simulation();
+  set_surface(simulation, control::SurfaceField{ .grip = 0.12, .drag = 1.0, .patches = {} });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 8.0 });
+
+  run_for(simulation, 3.0);
+
+  const double ice_grip = control::AckermannDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
+  CHECK(simulation.controller().grip() < 1.3 * ice_grip);
+}
+
+TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its tracks spinning at launch",
+  "[closed_loop][grip][skid_steer]")
+{
+  auto simulation = make_skid_steer_simulation();
+  set_surface(simulation, control::SurfaceField{ .grip = 0.12, .drag = 1.0, .patches = {} });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 3.0 });
+
+  run_for(simulation, 3.0);
+
+  const double ice_grip = control::SkidSteerDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
+  CHECK(simulation.controller().grip() < 1.3 * ice_grip);
+}

@@ -4,6 +4,7 @@
 
 #include "control/skid_steer_model.hpp"
 #include "control/surface.hpp"
+#include "control/surface_contact.hpp"
 #include "control/terrain.hpp"
 #include "control/vehicle_body.hpp"
 #include "control/vehicle_plant.hpp"
@@ -26,6 +27,8 @@ struct SkidSteerPlantParams
     .drag_area = 0.8,
     .traction_coefficient = 0.9,
     .max_drive_power = 8'000.0 };
+  // Tracks grip over a long patch: they keep their grip to a higher slip and lose little of it sliding.
+  TractionCurve tracks{ .peak_slip_ratio = 0.2, .peak_slip_angle = 0.15, .sliding_fraction = 0.9 };
 };
 
 // Skid-steer drive: the drive acceleration command (limited by traction and
@@ -46,9 +49,9 @@ public:
   void step(const ControlInput& command, double dt);
   void reset(const VehicleState& state);
   void set_params(const SkidSteerPlantParams& params) { params_ = params; }
-  void set_terrain(Terrain terrain) { terrain_ = std::move(terrain); }
+  void set_terrain(Terrain terrain);
   void set_surface(SurfaceField surface) { surface_ = std::move(surface); }
-  void displace(double lateral_offset, double yaw_offset) { state_ = displaced(state_, lateral_offset, yaw_offset); }
+  void displace(double lateral_offset, double yaw_offset);
 
   [[nodiscard]] auto state() const -> const VehicleState& { return state_; }
   [[nodiscard]] auto actuators() const -> const ControlInput& { return actuators_; }
@@ -56,10 +59,12 @@ public:
   [[nodiscard]] auto terrain() const -> const Terrain& { return terrain_; }
   [[nodiscard]] auto surface() const -> const SurfaceField& { return surface_; }
   [[nodiscard]] auto net_acceleration() const -> double { return net_acceleration_; }
-  [[nodiscard]] auto lateral_slip() const -> double { return lateral_slip_; }
+  [[nodiscard]] auto lateral_slip() const -> double { return control::lateral_slip(contact_, terrain_); }
   [[nodiscard]] auto imu() const -> ImuReading { return imu_; }
   [[nodiscard]] auto left_track_speed() const -> double { return left_track_speed_; }
   [[nodiscard]] auto right_track_speed() const -> double { return right_track_speed_; }
+  // Mean track speed [m/s], as the track encoders read it: ahead of the ground while the tracks spin.
+  [[nodiscard]] auto wheel_speed() const -> double { return 0.5 * (left_track_speed_ + right_track_speed_); }
 
 private:
   // Returns the drive acceleration actually applied.
@@ -70,12 +75,12 @@ private:
   VehicleState state_;
   Terrain terrain_;
   SurfaceField surface_;
+  ContactState contact_;
   ControlInput actuators_{};// achieved drive acceleration and yaw rate
   double net_acceleration_{};
   double speed_setpoint_{};
   double left_track_speed_{};
   double right_track_speed_{};
-  double lateral_slip_{};
   ImuReading imu_{};
 };
 

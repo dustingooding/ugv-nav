@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <limits>
 
 namespace control {
@@ -16,6 +17,9 @@ struct GripObservation
 {
   PlanarAcceleration demanded;
   PlanarAcceleration delivered;
+  // A sensor shows the tyres at their grip whatever the accelerations say: wheels spinning or locked, or the heading
+  // turning well short of what the steering asks.
+  bool saturated{};
 };
 
 struct GripEstimatorParams
@@ -24,6 +28,14 @@ struct GripEstimatorParams
   double drop_time_constant{ 0.2 };// how fast a slide lowers the estimate [s]
   double recovery_rate{ 0.05 };// how fast the estimate drifts back up to nominal without a slide [m/s² per s]
   double shortfall_threshold{ 0.15 };// demanded minus delivered [m/s²] below which a shortfall is noise
+  // Caution on ground not yet felt, a ceiling on the estimate apart from what slides have shown: it starts at the
+  // initial grip and wears off at the caution rate while the vehicle drives without sliding, or at the probe rate while
+  // it uses at least the probe fraction of the estimate, as a driver pulls away gently and pushes harder as the ground
+  // holds.
+  double initial{ std::numeric_limits<double>::infinity() };// [m/s²]
+  double probe_rate{ 0.0 };// [m/s² per s]
+  double probe_fraction{ 0.75 };
+  double caution_rate{ 0.0 };// [m/s² per s]
 
   auto operator==(const GripEstimatorParams&) const -> bool = default;
 };
@@ -34,16 +46,29 @@ struct GripEstimatorParams
 class GripEstimator
 {
 public:
-  explicit GripEstimator(GripEstimatorParams params) : params_{ params }, estimate_{ params.nominal } {}
+  explicit GripEstimator(GripEstimatorParams params)
+    : params_{ params }, evidence_{ params.nominal }, caution_{ starting_caution() }
+  {}
 
   void update(const GripObservation& observation, double elapsed);
-  void reset() { estimate_ = params_.nominal; }
-  [[nodiscard]] auto estimate() const -> double { return estimate_; }
+  void reset()
+  {
+    evidence_ = params_.nominal;
+    caution_ = starting_caution();
+    sliding_ = false;
+  }
+  [[nodiscard]] auto estimate() const -> double { return std::min(evidence_, caution_); }
+  // The last observation showed the tyres sliding.
+  [[nodiscard]] auto sliding() const -> bool { return sliding_; }
   [[nodiscard]] auto params() const -> const GripEstimatorParams& { return params_; }
 
 private:
+  [[nodiscard]] auto starting_caution() const -> double { return std::min(params_.initial, params_.nominal); }
+
   GripEstimatorParams params_;
-  double estimate_;
+  double evidence_;// the grip the slides felt have shown, recovering slowly toward nominal
+  double caution_;// the ceiling caution sets on ground not yet felt
+  bool sliding_{};
 };
 
 }// namespace control

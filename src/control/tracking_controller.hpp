@@ -17,6 +17,10 @@ struct ControlRequest
   ControlInput previous_command;
   double elapsed{};// seconds since previous_command was issued
   std::optional<ImuReading> imu{};// inertial measurement, when the vehicle has one
+  // Measured position of the turn actuator (steering angle, or the tracks' differential yaw rate), when sensed.
+  std::optional<double> measured_turn{};
+  // Surface speed of the driven wheels or tracks [m/s], from their speed sensors, when sensed.
+  std::optional<double> wheel_speed{};
 };
 
 struct SolverDiagnostics

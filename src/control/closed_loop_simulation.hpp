@@ -24,6 +24,7 @@ struct MeasurementNoise
   double speed{ 0.0 };
   double acceleration{ 0.0 };// IMU acceleration [m/s²]
   double yaw_rate{ 0.0 };// gyro [rad/s]
+  double wheel_speed{ 0.0 };// wheel-speed sensors or track encoders [m/s]
 };
 
 struct SimulationConfig
@@ -155,9 +156,23 @@ private:
       .reference = reference_,
       .previous_command = command_,
       .elapsed = elapsed,
-      .imu = measure_imu() });
+      .imu = measure_imu(),
+      .measured_turn = plant_.actuators().turn,
+      .wheel_speed = measure_wheel_speed() });
     command_ = last_output_.command;
     update_errors();
+  }
+
+  // The driven wheels' or tracks' surface speed, when the plant senses it.
+  [[nodiscard]] auto measure_wheel_speed() -> std::optional<double>
+  {
+    if constexpr (requires { plant_.wheel_speed(); }) {
+      double reading = plant_.wheel_speed();
+      add_noise(reading, config_.noise.wheel_speed);
+      return reading;
+    } else {
+      return std::nullopt;
+    }
   }
 
   // The plant's inertial measurement, when it has an IMU.

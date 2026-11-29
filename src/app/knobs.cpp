@@ -146,6 +146,12 @@ namespace {
         [](auto& s) -> auto& { return s.simulation.noise.yaw; }),
       bind({ "noise_speed", group::plant, "Speed noise σ", "m/s", 0.0, 1.0 },
         [](auto& s) -> auto& { return s.simulation.noise.speed; }),
+      bind({ "noise_acceleration", group::plant, "IMU acceleration noise σ", "m/s²", 0.0, 1.0 },
+        [](auto& s) -> auto& { return s.simulation.noise.acceleration; }),
+      bind({ "noise_yaw_rate", group::plant, "Gyro noise σ", "deg/s", 0.0, 0.1, degrees },
+        [](auto& s) -> auto& { return s.simulation.noise.yaw_rate; }),
+      bind({ "noise_wheel_speed", group::plant, "Wheel-speed noise σ", "m/s", 0.0, 1.0 },
+        [](auto& s) -> auto& { return s.simulation.noise.wheel_speed; }),
     };
   }
 

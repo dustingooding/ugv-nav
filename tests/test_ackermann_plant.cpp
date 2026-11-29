@@ -116,7 +116,7 @@ TEST_CASE(
     vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01);
   }
 
-  CHECK(vehicle.state().speed == Approx(0.0));
+  CHECK(vehicle.state().speed == Approx(0.0).margin(1e-9));
   CHECK(vehicle.state().x == Approx(0.0).margin(1e-9));
   CHECK(vehicle.actuators().acceleration <= Approx(0.3 * control::standard_gravity * std::cos(std::atan(0.5))));
 }
@@ -183,9 +183,8 @@ TEST_CASE(
     grippy.step({ .acceleration = 0.0, .turn = params.geometry.max_steering_angle }, 0.01);
   }
 
-  CHECK(std::abs(icy.lateral_slip()) > 0.5);
-  // Understeer: on ice the vehicle covers more ground straight ahead (less
-  // turned in) than with grip.
+  // Understeer: on ice the vehicle turns in less and covers more ground straight ahead than with grip.
+  CHECK(icy.state().yaw < 0.5 * grippy.state().yaw);
   CHECK(icy.state().x > grippy.state().x);
 }
 
@@ -203,18 +202,24 @@ TEST_CASE("Ackermann plant: its IMU reads the cornering acceleration and yaw rat
   CHECK(vehicle.imu().lateral_acceleration == Approx(speed * yaw_rate).epsilon(0.02));
 }
 
-TEST_CASE("Ackermann plant: on ice its IMU reads only the cornering the tyres can deliver", "[ackermann_plant][imu]")
+TEST_CASE("Ackermann plant: on ice it understeers, turning only as fast as the tyres can carry it",
+  "[ackermann_plant][imu]")
 {
-  const auto params = default_params();
+  auto params = default_params();
+  params.body.drag_area = 0.0;
+  params.body.rolling_resistance = 0.0;
   const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
   control::AckermannPlant icy{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 10.0 }, {}, ice };
 
   for (int i = 0; i < 150; ++i) { icy.step({ .acceleration = 0.0, .turn = params.geometry.max_steering_angle }, 0.01); }
 
   const double grip = params.body.traction_coefficient * 0.12 * control::standard_gravity;
+  const double steered_yaw_rate = icy.state().speed * std::tan(icy.actuators().turn) / params.geometry.wheelbase;
   CHECK(std::abs(icy.imu().lateral_acceleration) <= grip + 1e-9);
   CHECK(std::abs(icy.imu().lateral_acceleration) > 0.9 * grip);
-  CHECK(icy.state().speed * icy.imu().yaw_rate > 2.0 * grip);// the heading turns faster than the vehicle can follow
+  CHECK(icy.imu().yaw_rate < 0.5 * steered_yaw_rate);
+  CHECK(std::abs(icy.lateral_slip()) < 0.1);// the heading follows the path instead of spinning
+  CHECK(icy.state().speed > 9.0);
 }
 
 TEST_CASE("Ackermann plant: parked on a slope its IMU reads no acceleration", "[ackermann_plant][imu]")
@@ -226,4 +231,52 @@ TEST_CASE("Ackermann plant: parked on a slope its IMU reads no acceleration", "[
 
   CHECK(vehicle.imu().longitudinal_acceleration == Approx(0.0).margin(1e-9));
   CHECK(vehicle.imu().lateral_acceleration == Approx(0.0).margin(1e-9));
+}
+
+namespace {
+const control::SurfaceField sheet_ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
+}// namespace
+
+TEST_CASE("Ackermann plant: its wheels roll at the ground speed while they grip", "[ackermann_plant][wheel_speed]")
+{
+  const auto params = default_params();
+  control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 } };
+
+  for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 2.0, .turn = 0.1 }, 0.01); }
+
+  CHECK(vehicle.wheel_speed() == Approx(vehicle.state().speed).margin(1e-9));
+}
+
+TEST_CASE("Ackermann plant: full throttle on ice spins the driven wheels faster than the ground",
+  "[ackermann_plant][wheel_speed]")
+{
+  const auto params = default_params();
+  control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, {}, sheet_ice };
+
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.wheel_speed() > vehicle.state().speed + 1.0);
+  CHECK(vehicle.wheel_speed() <= params.longitudinal.max_speed);
+}
+
+TEST_CASE("Ackermann plant: hard braking on ice locks the wheels", "[ackermann_plant][wheel_speed]")
+{
+  const auto params = default_params();
+  control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 10.0 }, {}, sheet_ice };
+
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = -params.longitudinal.max_deceleration, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.state().speed > 5.0);
+  CHECK(vehicle.wheel_speed() == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE("Ackermann plant: spinning wheels grip again once the throttle eases", "[ackermann_plant][wheel_speed]")
+{
+  const auto params = default_params();
+  control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, {}, sheet_ice };
+
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01); }
+  for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.wheel_speed() == Approx(vehicle.state().speed).margin(1e-9));
 }

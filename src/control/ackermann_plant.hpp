@@ -4,8 +4,8 @@
 
 #include "control/ackermann_model.hpp"
 #include "control/surface.hpp"
+#include "control/surface_contact.hpp"
 #include "control/terrain.hpp"
-#include "control/terrain_aware_model.hpp"
 #include "control/vehicle_body.hpp"
 #include "control/vehicle_plant.hpp"
 
@@ -18,14 +18,17 @@ struct AckermannPlantParams
   double acceleration_time_constant{ 0.25 };
   LongitudinalLimits longitudinal{};
   VehicleBody body{};
+  TractionCurve tyres{};
 };
 
-// Kinematic bicycle on a height field, driven through lagged, rate-limited and
-// saturated steering and drive actuators. Longitudinally a point mass: drive
-// (limited by traction and power) against grade, rolling resistance and drag.
-// Laterally it slides when cornering or a side slope exceeds the friction
-// circle (surface grip × load). The brakes hold it on any slope grade it can
-// grip, so it does not roll back down a fall-line it can hold.
+// Kinematic bicycle steering a point mass on the terrain surface (see
+// step_contact), driven through lagged, rate-limited and saturated steering and
+// drive actuators. The drive is limited by power here and by the friction cone
+// on the ground; gravity, rolling resistance and drag act as forces, and the
+// vehicle slides when cornering, braking or a side slope asks for more grip
+// than the surface has. It does not roll backwards. Drive or braking beyond the
+// grip spins the driven wheels up or locks them; they grip again once the
+// demand falls back within it.
 class AckermannPlant
 {
 public:
@@ -37,9 +40,9 @@ public:
   void step(const ControlInput& command, double dt);
   void reset(const VehicleState& state);
   void set_params(const AckermannPlantParams& params) { params_ = params; }
-  void set_terrain(Terrain terrain) { terrain_ = std::move(terrain); }
+  void set_terrain(Terrain terrain);
   void set_surface(SurfaceField surface) { surface_ = std::move(surface); }
-  void displace(double lateral_offset, double yaw_offset) { state_ = displaced(state_, lateral_offset, yaw_offset); }
+  void displace(double lateral_offset, double yaw_offset);
 
   [[nodiscard]] auto state() const -> const VehicleState& { return state_; }
   [[nodiscard]] auto actuators() const -> const ControlInput& { return actuators_; }
@@ -50,24 +53,25 @@ public:
   [[nodiscard]] auto net_acceleration() const -> double { return net_acceleration_; }
   // Current body-lateral slip velocity [m/s]; nonzero when the tyres have
   // broken loose.
-  [[nodiscard]] auto lateral_slip() const -> double { return lateral_slip_; }
+  [[nodiscard]] auto lateral_slip() const -> double { return control::lateral_slip(contact_, terrain_); }
   [[nodiscard]] auto imu() const -> ImuReading { return imu_; }
+  // Surface speed of the driven wheels [m/s], as their wheel-speed sensors read it.
+  [[nodiscard]] auto wheel_speed() const -> double { return contact_.wheel_speed; }
 
 private:
   void update_steering(double commanded, double dt);
   void update_drive_request(double commanded, double dt);
   [[nodiscard]] auto effective_body() const -> VehicleBody;
-  [[nodiscard]] auto achievable_drive(const VehicleBody& body) const -> double;
-  [[nodiscard]] auto held_by_brakes(const TerrainAwareModel<AckermannModel>& dynamics) const -> bool;
+  [[nodiscard]] auto power_limited(double drive, const VehicleBody& body) const -> double;
 
   AckermannPlantParams params_;
   VehicleState state_;
   Terrain terrain_;
   SurfaceField surface_;
+  ContactState contact_;
   ControlInput actuators_{};// achieved drive acceleration and wheel angle
   double drive_request_{};// lagged actuator demand
   double net_acceleration_{};
-  double lateral_slip_{};
   ImuReading imu_{};
 };
 

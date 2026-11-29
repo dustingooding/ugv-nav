@@ -195,3 +195,25 @@ TEST_CASE("Skid-steer plant: its IMU reads the side slope's pull of gravity from
 
   CHECK(plant.imu().lateral_gravity == Approx(-control::standard_gravity * 0.3 / std::sqrt(1.09)).epsilon(0.01));
 }
+
+TEST_CASE("Skid-steer plant: its track encoders read the ground speed while the tracks grip",
+  "[skid_steer_plant][wheel_speed]")
+{
+  const control::SkidSteerPlantParams params{};
+  control::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 } };
+
+  for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 1.0, .turn = 0.2 }, 0.01); }
+
+  CHECK(vehicle.wheel_speed() == Approx(vehicle.state().speed).margin(1e-6));
+}
+
+TEST_CASE("Skid-steer plant: full drive on ice runs the tracks faster than the ground", "[skid_steer_plant][wheel_speed]")
+{
+  const control::SkidSteerPlantParams params{};
+  const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
+  control::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 }, {}, ice };
+
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.wheel_speed() > vehicle.state().speed + 0.1);
+}

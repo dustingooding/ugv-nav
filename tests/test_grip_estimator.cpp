@@ -83,6 +83,18 @@ TEST_CASE("The grip estimate ignores a shortfall too small to tell from noise", 
   CHECK(estimator.estimate() == Approx(nominal));
 }
 
+TEST_CASE("The grip estimate drops to the delivered drive while the wheels slip", "[grip]")
+{
+  control::GripEstimator estimator{ params };
+  const control::PlanarAcceleration delivered{ .longitudinal = 1.0, .lateral = 0.0 };
+
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    estimator.update({ .demanded = delivered, .delivered = delivered, .saturated = true }, dt);
+  }
+
+  CHECK(estimator.estimate() == Approx(1.0).margin(0.05));
+}
+
 TEST_CASE("The grip estimate recovers slowly toward nominal once the vehicle grips again", "[grip]")
 {
   control::GripEstimator estimator{ params };
@@ -115,4 +127,58 @@ TEST_CASE("Resetting the grip estimate returns it to nominal", "[grip]")
   estimator.reset();
 
   CHECK(estimator.estimate() == nominal);
+}
+
+namespace {
+const control::GripEstimatorParams cautious{ .nominal = nominal,
+  .drop_time_constant = 0.2,
+  .recovery_rate = 0.05,
+  .shortfall_threshold = 0.15,
+  .initial = 2.0,
+  .probe_rate = 1.0,
+  .probe_fraction = 0.75,
+  .caution_rate = 0.1 };
+}// namespace
+
+TEST_CASE("A cautious grip estimate starts below nominal, and resetting returns it there", "[grip]")
+{
+  control::GripEstimator estimator{ cautious };
+  CHECK(estimator.estimate() == Approx(2.0));
+
+  for (int cycle = 0; cycle < 20; ++cycle) { estimator.update(gripping(0.0, 0.5 * estimator.estimate()), dt); }
+  estimator.reset();
+
+  CHECK(estimator.estimate() == Approx(2.0));
+}
+
+TEST_CASE("A cautious grip estimate rises while the vehicle uses most of it without sliding", "[grip]")
+{
+  control::GripEstimator estimator{ cautious };
+
+  for (int cycle = 0; cycle < 20; ++cycle) { estimator.update(gripping(0.8 * estimator.estimate(), 0.0), dt); }
+
+  CHECK(estimator.estimate() == Approx(3.0).margin(0.1));
+}
+
+TEST_CASE("A cautious grip estimate creeps up at the caution rate while the vehicle asks little of it", "[grip]")
+{
+  control::GripEstimator estimator{ cautious };
+
+  for (int cycle = 0; cycle < 20; ++cycle) { estimator.update(gripping(0.5, 0.0), dt); }
+
+  CHECK(estimator.estimate() == Approx(2.1).margin(0.01));
+}
+
+TEST_CASE("Caution wears off as the vehicle drives without sliding; the grip a slide showed recovers slowly", "[grip]")
+{
+  auto params = cautious;
+  params.caution_rate = 0.5;
+  control::GripEstimator estimator{ params };
+
+  for (int cycle = 0; cycle < 200; ++cycle) { estimator.update(gripping(0.5, 0.0), dt); }
+  CHECK(estimator.estimate() == Approx(7.0).margin(0.05));
+
+  for (int cycle = 0; cycle < 40; ++cycle) { estimator.update(sliding(3.0, 1.0), dt); }
+  for (int cycle = 0; cycle < 200; ++cycle) { estimator.update(gripping(0.5, 0.0), dt); }
+  CHECK(estimator.estimate() == Approx(1.5).margin(0.05));
 }

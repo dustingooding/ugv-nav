@@ -23,11 +23,15 @@ auto road_load(const VehicleBody& body, double speed, double slope) -> double
   return gravity + rolling + drag;
 }
 
+auto power_limited_drive(const VehicleBody& body, double speed) -> double
+{
+  return body.max_drive_power / (body.mass * std::max(speed, power_floor_speed));
+}
+
 auto drive_limits(const VehicleBody& body, double speed, double slope) -> DriveLimits
 {
   const double traction = body.traction_coefficient * standard_gravity * std::cos(pitch(slope));
-  const double power = body.max_drive_power / (body.mass * std::max(speed, power_floor_speed));
-  return { .max_drive = std::min(traction, power), .max_brake = traction };
+  return { .max_drive = std::min(traction, power_limited_drive(body, speed)), .max_brake = traction };
 }
 
 }// namespace control

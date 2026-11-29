@@ -3,9 +3,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include "control/slip.hpp"
-#include "control/terrain_aware_model.hpp"
-
 namespace control {
 
 namespace {
@@ -21,7 +18,8 @@ AckermannPlant::AckermannPlant(AckermannPlantParams params,
   VehicleState initial_state,
   Terrain terrain,
   SurfaceField surface)
-  : params_{ params }, state_{ initial_state }, terrain_{ std::move(terrain) }, surface_{ std::move(surface) }
+  : params_{ params }, state_{ initial_state }, terrain_{ std::move(terrain) }, surface_{ std::move(surface) },
+    contact_{ make_contact_state(terrain_, initial_state) }
 {}
 
 void AckermannPlant::step(const ControlInput& command, double dt)
@@ -29,28 +27,20 @@ void AckermannPlant::step(const ControlInput& command, double dt)
   const auto body = effective_body();
   update_steering(command.turn, dt);
   update_drive_request(command.acceleration, dt);
-  actuators_.acceleration = achievable_drive(body);
 
-  const double previous_speed = state_.speed;
-  const double previous_yaw = state_.yaw;
-  const TerrainAwareModel<AckermannModel> dynamics{ .kinematics = params_.geometry, .terrain = terrain_, .body = body };
-  if (not held_by_brakes(dynamics)) { state_ = control::step(dynamics, state_, actuators_, dt); }
+  const double yaw_rate = state_.speed * std::tan(actuators_.turn) / params_.geometry.wheelbase;
   const double max_speed = params_.longitudinal.max_speed;
-  state_.speed = std::clamp(state_.speed, 0.0, max_speed);
-  net_acceleration_ = (state_.speed - previous_speed) / dt;
-
-  // Lateral slip: the tyres may not hold the corner or the side slope. Add the
-  // slip displacement to the grip-case pose.
-  const double yaw_rate = (state_.yaw - previous_yaw) / dt;
-  const VehicleState body_pose{ .x = state_.x, .y = state_.y, .yaw = previous_yaw, .speed = state_.speed };
-  const auto slip =
-    update_lateral_slip(lateral_slip_, body_pose, state_.speed, yaw_rate, actuators_.acceleration, terrain_, body, dt);
-  lateral_slip_ = slip.velocity;
-  state_.x += slip.displacement_east;
-  state_.y += slip.displacement_north;
-  imu_ = { .longitudinal_acceleration = net_acceleration_, .lateral_acceleration = slip.acceleration,
-    .yaw_rate = yaw_rate,
-    .lateral_gravity = lateral_gravity(terrain_, body_pose) };
+  const auto result = step_contact(contact_,
+    { .drive = power_limited(drive_request_, body), .yaw_rate = yaw_rate, .steered = true },
+    terrain_,
+    body,
+    params_.tyres,
+    max_speed,
+    dt);
+  state_ = to_pose(contact_, terrain_);
+  actuators_.acceleration = result.drive;
+  net_acceleration_ = result.net_acceleration;
+  imu_ = result.imu;
 
   // Anti-windup: a demand the vehicle cannot act on (braking at rest, driving
   // at top speed) does not accumulate.
@@ -62,11 +52,23 @@ void AckermannPlant::step(const ControlInput& command, double dt)
 void AckermannPlant::reset(const VehicleState& state)
 {
   state_ = state;
+  contact_ = make_contact_state(terrain_, state);
   actuators_ = {};
   drive_request_ = 0.0;
   net_acceleration_ = 0.0;
-  lateral_slip_ = 0.0;
   imu_ = {};
+}
+
+void AckermannPlant::set_terrain(Terrain terrain)
+{
+  terrain_ = std::move(terrain);
+  contact_ = make_contact_state(terrain_, state_);
+}
+
+void AckermannPlant::displace(double lateral_offset, double yaw_offset)
+{
+  state_ = displaced(state_, lateral_offset, yaw_offset);
+  contact_ = make_contact_state(terrain_, state_);
 }
 
 void AckermannPlant::update_steering(double commanded, double dt)
@@ -86,22 +88,15 @@ void AckermannPlant::update_drive_request(double commanded, double dt)
   drive_request_ += first_order_rate(drive_request_, target, params_.acceleration_time_constant, dt) * dt;
 }
 
-// At rest, a drive too weak to overcome the grade leaves the vehicle parked
-// rather than rolling it backwards.
-auto AckermannPlant::held_by_brakes(const TerrainAwareModel<AckermannModel>& dynamics) const -> bool
-{
-  return state_.speed <= 0.0 and dynamics.derivative(state_, actuators_)[3] <= 0.0;
-}
-
 auto AckermannPlant::effective_body() const -> VehicleBody
 {
   return with_surface(params_.body, surface_.at(state_.x, state_.y));
 }
 
-auto AckermannPlant::achievable_drive(const VehicleBody& body) const -> double
+// The engine's power caps the drive at speed; the ground's grip is applied by the contact.
+auto AckermannPlant::power_limited(double drive, const VehicleBody& body) const -> double
 {
-  const auto limits = drive_limits(body, state_.speed, terrain_.slope_along(state_.x, state_.y, state_.yaw));
-  return std::clamp(drive_request_, -limits.max_brake, limits.max_drive);
+  return std::min(drive, power_limited_drive(body, std::max(state_.speed, contact_.wheel_speed)));
 }
 
 }// namespace control

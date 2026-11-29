@@ -45,6 +45,17 @@ struct MpcConfig
   // The default nominal (infinite) leaves the friction circle out.
   GripEstimatorParams grip{};
   double grip_margin{ 0.9 };
+  // Fraction by which the steering's kinematic yaw rate may overstate the true one (wheelbase, tyre stiffness) before
+  // the shortfall counts toward a slide.
+  double steering_model_tolerance{ 0.25 };
+  // Wheel speed off the ground speed by more than this, plus the slip ratio below of the speed, is a wheel slip: tyres
+  // creep a little under drive, and both speeds are noisy.
+  double wheel_slip_threshold{ 0.2 };// [m/s]
+  double wheel_slip_ratio_threshold{ 0.05 };
+  // Understeer is judged from the gyro against the steering (within steering_model_tolerance) once the steering asks
+  // for a turn this clearly.
+  double understeer_min_speed{ 0.5 };// [m/s]
+  double understeer_min_yaw_rate{ 0.05 };// [rad/s]
 };
 
 // Linear time-varying MPC over any MotionModel. Each solve linearizes the dynamics along a nominal trajectory
@@ -75,6 +86,9 @@ private:
   [[nodiscard]] auto clamp_to_limits(ControlInput input) const -> ControlInput;
   void observe(const VehicleState& measured, const ControlRequest& request);
   void observe_grip(const VehicleState& measured, const ControlRequest& request);
+  [[nodiscard]] auto demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double;
+  [[nodiscard]] auto wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool;
+  [[nodiscard]] auto understeering(const VehicleState& measured, const ControlRequest& request) const -> bool;
   [[nodiscard]] auto friction_limit() const -> double;
   void forget_plan();
 

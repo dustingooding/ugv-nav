@@ -26,14 +26,21 @@ void GripEstimator::update(const GripObservation& observation, double elapsed)
 {
   if (elapsed <= 0.0 or not std::isfinite(params_.nominal)) { return; }
   const double delivered = magnitude(observation.delivered);
-  const bool sliding = shortfall(observation) > params_.shortfall_threshold;
-  if (sliding and delivered < estimate_) {
-    estimate_ += filter_gain(elapsed, params_.drop_time_constant) * (delivered - estimate_);
+  const bool sliding = observation.saturated or shortfall(observation) > params_.shortfall_threshold;
+  sliding_ = sliding;
+  const double estimated = estimate();
+  if (sliding and delivered < estimated) {
+    evidence_ = estimated + filter_gain(elapsed, params_.drop_time_constant) * (delivered - estimated);
   } else {
-    estimate_ += params_.recovery_rate * elapsed;
-    if (not sliding) { estimate_ = std::max(estimate_, delivered); }
+    evidence_ += params_.recovery_rate * elapsed;
+    if (not sliding) { evidence_ = std::max(evidence_, delivered); }
   }
-  estimate_ = std::min(estimate_, params_.nominal);
+  if (not sliding) {
+    const bool probing = delivered >= params_.probe_fraction * estimated;
+    caution_ = std::max(caution_ + (probing ? params_.probe_rate : params_.caution_rate) * elapsed, delivered);
+  }
+  evidence_ = std::min(evidence_, params_.nominal);
+  caution_ = std::min(caution_, params_.nominal);
 }
 
 }// namespace control

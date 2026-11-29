@@ -7,6 +7,11 @@
 
 namespace control {
 
+// Grip the controllers assume on ground they have not yet felt, and how fast they push for more as it holds.
+inline constexpr double cautious_initial_grip = 1.5;// [m/s²]
+inline constexpr double grip_probe_rate = 1.0;// [m/s² per s]
+inline constexpr double grip_caution_rate = 0.5;// [m/s² per s]
+
 // Tuned starting points per vehicle type. Turn weights differ because the turn input differs:
 // steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.
 struct AckermannDefaults
@@ -36,6 +41,9 @@ struct AckermannDefaults
     config.weights.acceleration_rate = 1.0;
     config.weights.speed = 6.0;
     config.grip.nominal = plant().body.traction_coefficient * standard_gravity;
+    config.grip.initial = cautious_initial_grip;
+    config.grip.probe_rate = grip_probe_rate;
+    config.grip.caution_rate = grip_caution_rate;
     return config;
   }
 };
@@ -57,6 +65,9 @@ struct SkidSteerDefaults
     config.weights.turn = 0.5;
     config.weights.turn_rate = 0.5;
     config.grip.nominal = plant().body.traction_coefficient * standard_gravity;
+    config.grip.initial = cautious_initial_grip;
+    config.grip.probe_rate = grip_probe_rate;
+    config.grip.caution_rate = grip_caution_rate;
     return config;
   }
 };

@@ -199,6 +199,116 @@ TEST_CASE("MPC learns the grip from a measured slide and plans its cornering wit
   CHECK(peak_predicted_lateral_acceleration(controller, output) <= controller.grip() + 0.1);
 }
 
+TEST_CASE("MPC learns the grip from an understeering slide, where the steering asks more than the gyro turns",
+  "[mpc][grip]")
+{
+  // Steered at 0.25 rad at 6 m/s asks about 3.8 m/s² of cornering; the tyres deliver 1.0 and the yaw follows them.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dt = 0.05;
+  constexpr double delivered_yaw_rate = 1.0 / 6.0;
+  control::VehicleState state{ .speed = 6.0 };
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    auto request = request_for(state, heading_reference(state.yaw + std::numbers::pi / 2.0, 6.0, controller.horizon_steps()));
+    request.measured_turn = 0.25;
+    request.imu =
+      control::ImuReading{ .longitudinal_acceleration = 0.0, .lateral_acceleration = 1.0, .yaw_rate = delivered_yaw_rate };
+    controller.compute(request);
+    state.x += state.speed * std::cos(state.yaw) * dt;
+    state.y += state.speed * std::sin(state.yaw) * dt;
+    state.yaw += delivered_yaw_rate * dt;
+  }
+
+  CHECK(controller.grip() == Approx(1.0).margin(0.1));
+}
+
+TEST_CASE("MPC learns the grip from understeer at low speed, where the cornering shortfall is small", "[mpc][grip]")
+{
+  // At 1.2 m/s, steered at 0.5 rad, the gyro turns a third as fast as the steering asks: only 0.1 m/s² of cornering
+  // is missing, but the tyres are at their grip, passing the 1 m/s² of drive the IMU measures.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dt = 0.05;
+  constexpr double gyro_yaw_rate = 0.08;
+  control::VehicleState state{ .speed = 1.2 };
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    auto request = request_for(state, heading_reference(state.yaw + std::numbers::pi / 2.0, 3.0, controller.horizon_steps()));
+    request.previous_command = { .acceleration = 1.2, .turn = 0.5 };
+    request.measured_turn = 0.5;
+    request.imu = control::ImuReading{ .longitudinal_acceleration = 1.0,
+      .lateral_acceleration = state.speed * gyro_yaw_rate,
+      .yaw_rate = gyro_yaw_rate };
+    controller.compute(request);
+    state.x += state.speed * std::cos(state.yaw) * dt;
+    state.y += state.speed * std::sin(state.yaw) * dt;
+    state.yaw += gyro_yaw_rate * dt;
+  }
+
+  CHECK(controller.grip() == Approx(1.0).margin(0.1));
+}
+
+TEST_CASE("MPC does not take its steering model's error for a slide", "[mpc][grip]")
+{
+  // The true wheelbase is 15% longer than the model's: the steering asks 15% more cornering than the gyro turns.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  const control::AckermannModel model{};
+  AckermannMpc controller{ model, config };
+  constexpr double dt = 0.05;
+  constexpr double steering = 0.25;
+  control::VehicleState state{ .speed = 6.0 };
+  const double gyro_yaw_rate = state.speed * std::tan(steering) / (1.15 * model.wheelbase);
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    auto request = request_for(state, heading_reference(state.yaw + std::numbers::pi / 2.0, 6.0, controller.horizon_steps()));
+    request.measured_turn = steering;
+    request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0,
+      .lateral_acceleration = state.speed * gyro_yaw_rate,
+      .yaw_rate = gyro_yaw_rate };
+    controller.compute(request);
+    state.x += state.speed * std::cos(state.yaw) * dt;
+    state.y += state.speed * std::sin(state.yaw) * dt;
+    state.yaw += gyro_yaw_rate * dt;
+  }
+
+  CHECK(controller.grip() == Approx(8.8));
+}
+
+namespace {
+// Drives straight ahead for two seconds asking 2.5 m/s² while the IMU measures 1.0 and the wheels read `wheel_lead`
+// faster than the ground.
+auto grip_after_straight_drive(double wheel_lead) -> double
+{
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 3.0 };
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
+    request.previous_command = { .acceleration = 2.5, .turn = 0.0 };
+    request.measured_turn = 0.0;
+    request.wheel_speed = state.speed + wheel_lead;
+    request.imu = control::ImuReading{ .longitudinal_acceleration = 1.0, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
+    controller.compute(request);
+    state.x += state.speed * dt;
+    state.speed += 1.0 * dt;
+  }
+  return controller.grip();
+}
+}// namespace
+
+TEST_CASE("MPC learns the grip from its wheels spinning faster than the ground", "[mpc][grip]")
+{
+  CHECK(grip_after_straight_drive(1.5) == Approx(1.0).margin(0.1));
+}
+
+TEST_CASE("MPC does not take wheel-speed noise for a slip", "[mpc][grip]")
+{
+  CHECK(grip_after_straight_drive(0.1) == Approx(8.8));
+}
+
 TEST_CASE("MPC counts only the braking the IMU measured, not what it commanded, when learning the grip from a slide",
   "[mpc][grip]")
 {

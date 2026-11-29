@@ -24,6 +24,7 @@ namespace {
   }
 
   constexpr int turn_index = 1;
+  constexpr int yaw_index = 2;
   constexpr int speed_index = 3;
 
   // Decision vector: [z_0..z_N, u_0..u_{N-1}, speed slacks for z_1..z_N, friction-limit slacks for
@@ -499,7 +500,8 @@ template<MotionModel Model>
 void MpcController<Model>::observe(const VehicleState& measured, const ControlRequest& request)
 {
   observe_grip(measured, request);
-  if (last_measured_ and request.elapsed > 0.0) {
+  // While the tyres slide, the grip explains what the drive fell short by: it is not learned as a load.
+  if (last_measured_ and request.elapsed > 0.0 and not grip_.sliding()) {
     // The ground cannot transmit more drive or braking than its grip: predict with the command limited to it, so a
     // traction-limited command is not learned as a load.
     auto applied = clamp_to_limits(request.previous_command);
@@ -510,11 +512,12 @@ void MpcController<Model>::observe(const VehicleState& measured, const ControlRe
   last_measured_ = measured;
 }
 
-// Tyre force the cornering asks for (speed times the gyro yaw rate, less the side slope's pull) against what the IMU
+// Tyre force the cornering asks for (speed times the steered yaw rate, less the side slope's pull) against what the IMU
 // measures the tyres delivered.
-// A slide is judged on the cornering alone: a longitudinal shortfall cannot be told apart from a load or from the
-// actuator's lag. The drive that shares the friction circle is what the IMU measured plus the nominal road load, at
-// most what was commanded; an unmodelled load makes it an underestimate, so the grip errs low.
+// A longitudinal shortfall cannot be told apart from a load or from the actuator's lag, so it is no slide by itself;
+// the wheel-speed sensors and the steering (see tyres saturated) say when the tyres are at their grip. The drive that
+// shares the friction circle is what the IMU measured plus the modelled and the learned road load, at most what was
+// commanded.
 template<MotionModel Model>
 void MpcController<Model>::observe_grip(const VehicleState& measured, const ControlRequest& request)
 {
@@ -523,13 +526,48 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
   const auto& imu = *request.imu;
   const auto command = clamp_to_limits(request.previous_command);
   const double nominal_rate = model_.derivative(measured, { .acceleration = 0.0, .turn = command.turn })[speed_index];
-  const double drive = std::clamp(imu.longitudinal_acceleration - nominal_rate,
+  const double drive = std::clamp(imu.longitudinal_acceleration - nominal_rate + disturbance_.estimate(),
     std::min(0.0, command.acceleration),
     std::max(0.0, command.acceleration));
+  const double steered_yaw_rate = demanded_yaw_rate(measured, request);
   // The tyres supply the cornering less what the side slope's gravity already provides.
-  grip_.update({ .demanded = { .longitudinal = drive, .lateral = measured.speed * imu.yaw_rate - imu.lateral_gravity },
-                 .delivered = { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity } },
+  grip_.update({ .demanded = { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
+                 .delivered = { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity },
+                 .saturated = wheels_slipping(measured, request) or understeering(measured, request) },
     request.elapsed);
+}
+
+// Spinning or locked wheels mean the tyres are passing all the grip they have, whatever the IMU says was asked.
+template<MotionModel Model>
+auto MpcController<Model>::wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool
+{
+  if (not request.wheel_speed) { return false; }
+  const double slip = std::abs(*request.wheel_speed - measured.speed);
+  return slip > config_.wheel_slip_threshold + config_.wheel_slip_ratio_threshold * std::abs(measured.speed);
+}
+
+// The yaw rate the turn actuator asks for: an understeering slide turns the gyro only as far as the tyres carry, so
+// the sensed steering, discounted by the kinematic model's own error, counts where it asks for more.
+template<MotionModel Model>
+auto MpcController<Model>::demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double
+{
+  const double gyro = request.imu->yaw_rate;
+  if (not request.measured_turn) { return gyro; }
+  const double steered = model_.derivative(measured, { .acceleration = 0.0, .turn = *request.measured_turn })[yaw_index];
+  const double discounted = (1.0 - config_.steering_model_tolerance) * steered;
+  return std::abs(discounted) > std::abs(gyro) ? discounted : gyro;
+}
+
+// The heading turns well short of what the steering asks: the tyres cannot carry the turn, however little cornering
+// that is at low speed.
+template<MotionModel Model>
+auto MpcController<Model>::understeering(const VehicleState& measured, const ControlRequest& request) const -> bool
+{
+  if (not request.measured_turn or measured.speed < config_.understeer_min_speed) { return false; }
+  const double steered = model_.derivative(measured, { .acceleration = 0.0, .turn = *request.measured_turn })[yaw_index];
+  if (std::abs(steered) < config_.understeer_min_yaw_rate) { return false; }
+  const double turned = request.imu->yaw_rate * (steered > 0.0 ? 1.0 : -1.0);
+  return turned < (1.0 - config_.steering_model_tolerance) * std::abs(steered);
 }
 
 // Radius the plan keeps drive and cornering within: the grip margin of the estimated grip, shrunk so the octagon the

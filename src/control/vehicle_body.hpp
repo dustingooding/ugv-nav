@@ -27,6 +27,9 @@ struct DriveLimits
   double max_brake{};// largest braking deceleration the ground can take
 };
 
+// Largest drive acceleration the powertrain's power allows at `speed`: P / (m·v).
+auto power_limited_drive(const VehicleBody& body, double speed) -> double;
+
 // Traction (μ·g·cos θ) bounds both; power (P / (m·v)) further bounds drive.
 auto drive_limits(const VehicleBody& body, double speed, double slope) -> DriveLimits;
 

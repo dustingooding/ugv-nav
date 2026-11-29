@@ -4,7 +4,7 @@ add_library(
   control/geodesy.cpp
   control/terrain.cpp
   control/surface.cpp
-  control/slip.cpp
+  control/surface_contact.cpp
   control/vehicle_body.cpp
   control/ackermann_model.cpp
   control/skid_steer_model.cpp
