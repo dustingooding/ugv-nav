@@ -22,6 +22,8 @@ struct MeasurementNoise
   double position{ 0.0 };
   double yaw{ 0.0 };
   double speed{ 0.0 };
+  double acceleration{ 0.0 };// IMU acceleration [m/s²]
+  double yaw_rate{ 0.0 };// gyro [rad/s]
 };
 
 struct SimulationConfig
@@ -149,18 +151,37 @@ private:
                              : config_.control_period;
     last_control_step_ = step_count_;
 
-    last_output_ = controller_.compute(
-      ControlRequest{ .state = measured, .reference = reference_, .previous_command = command_, .elapsed = elapsed });
+    last_output_ = controller_.compute(ControlRequest{ .state = measured,
+      .reference = reference_,
+      .previous_command = command_,
+      .elapsed = elapsed,
+      .imu = measure_imu() });
     command_ = last_output_.command;
     update_errors();
+  }
+
+  // The plant's inertial measurement, when it has an IMU.
+  [[nodiscard]] auto measure_imu() -> std::optional<ImuReading>
+  {
+    if constexpr (requires { plant_.imu(); }) {
+      auto reading = plant_.imu();
+      add_noise(reading.longitudinal_acceleration, config_.noise.acceleration);
+      add_noise(reading.lateral_acceleration, config_.noise.acceleration);
+      add_noise(reading.yaw_rate, config_.noise.yaw_rate);
+      return reading;
+    } else {
+      return std::nullopt;
+    }
+  }
+
+  void add_noise(double& value, double standard_deviation)
+  {
+    if (standard_deviation > 0.0) { value += std::normal_distribution<double>{ 0.0, standard_deviation }(random_); }
   }
 
   [[nodiscard]] auto measure() -> VehicleState
   {
     auto measured = plant_.state();
-    const auto add_noise = [this](double& value, double standard_deviation) {
-      if (standard_deviation > 0.0) { value += std::normal_distribution<double>{ 0.0, standard_deviation }(random_); }
-    };
     add_noise(measured.x, config_.noise.position);
     add_noise(measured.y, config_.noise.position);
     add_noise(measured.yaw, config_.noise.yaw);
@@ -176,23 +197,23 @@ private:
       constexpr double projection_window = 5.0;
       const auto& course = mission_->course();
       const double start = course.path().project(measured.x, measured.y, mission_->progress(), projection_window);
-      auto reference = course.reference_from(start, steps, dt, measured.speed);
-      apply_recovery_governor(reference, measured, course.path().sample(start));
-      return reference;
+      const double scale = recovery_speed_scale(measured, course.path().sample(start));
+      return course.reference_from(start, steps, dt, measured.speed, scale);
     }
     return make_heading_reference(measured, heading_command_, steps, dt);
   }
 
-  // Scales the reference speed down as the vehicle's cross-track error grows past a 1 m deadband, reaching a floor at
-  // recovery_distance beyond it. Keeps a vehicle that has slid off its path from chasing a jumping projection faster.
-  void apply_recovery_governor(ReferenceTrajectory& reference, const VehicleState& measured, const PathPoint& nearest) const
+  // Fraction of the profiled speed to plan for: falls as the vehicle's cross-track error grows past a 1 m deadband,
+  // reaching recovery_speed_floor at recovery_distance beyond it. Keeps a vehicle that has slid off its path from
+  // chasing a jumping projection faster. It scales the profile, not the reference ramped from the measured speed,
+  // so a stopped vehicle still has a speed to ramp up to.
+  [[nodiscard]] auto recovery_speed_scale(const VehicleState& measured, const PathPoint& nearest) const -> double
   {
     constexpr double deadband = 1.0;
     const double cross_track = std::hypot(measured.x - nearest.x, measured.y - nearest.y);
-    if (cross_track <= deadband or config_.recovery_distance <= 0.0) { return; }
+    if (cross_track <= deadband or config_.recovery_distance <= 0.0) { return 1.0; }
     const double excess = std::min(1.0, (cross_track - deadband) / config_.recovery_distance);
-    const double scale = 1.0 - excess * (1.0 - config_.recovery_speed_floor);
-    for (auto& point : reference.points) { point.speed *= scale; }
+    return 1.0 - excess * (1.0 - config_.recovery_speed_floor);
   }
 
   void update_errors()

@@ -62,8 +62,11 @@ auto Course::speed_at(double distance) const -> double
   return speeds_[index] + t * (speeds_[index + 1] - speeds_[index]);
 }
 
-auto Course::reference_from(double start_distance, int steps, double dt, std::optional<double> measured_speed) const
-  -> ReferenceTrajectory
+auto Course::reference_from(double start_distance,
+  int steps,
+  double dt,
+  std::optional<double> measured_speed,
+  double speed_scale) const -> ReferenceTrajectory
 {
   ReferenceTrajectory reference{ .points = {}, .tracking = TrackingMode::position };
   double distance = start_distance;
@@ -73,7 +76,7 @@ auto Course::reference_from(double start_distance, int steps, double dt, std::op
     const auto point = path_.sample(distance);
     const double yaw = k == 0 ? point.yaw : unwrap_near(point.yaw, previous_yaw);
     previous_yaw = yaw;
-    double speed = speed_at(distance);
+    double speed = speed_scale * speed_at(distance);
     if (ramp) {
       speed = std::min(speed, *ramp);
       ramp = std::max(0.0, speed + available_acceleration(profile_, point, speed) * dt);

@@ -35,6 +35,7 @@ struct AckermannDefaults
     config.weights.turn_rate = 6.0;
     config.weights.acceleration_rate = 1.0;
     config.weights.speed = 6.0;
+    config.grip.nominal = plant().body.traction_coefficient * standard_gravity;
     return config;
   }
 };
@@ -55,6 +56,7 @@ struct SkidSteerDefaults
     config.longitudinal = plant().longitudinal;
     config.weights.turn = 0.5;
     config.weights.turn_rate = 0.5;
+    config.grip.nominal = plant().body.traction_coefficient * standard_gravity;
     return config;
   }
 };

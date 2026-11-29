@@ -21,6 +21,17 @@ struct VehicleState
   double speed{};
 };
 
+// What an inertial unit reports: the body's acceleration in the ground plane (as a navigation filter outputs it),
+// along the heading and to its left [m/s²]; the gyro yaw rate [rad/s]; and, from its attitude, the cross-slope pull
+// of gravity to the left [m/s²].
+struct ImuReading
+{
+  double longitudinal_acceleration{};
+  double lateral_acceleration{};
+  double yaw_rate{};
+  double lateral_gravity{};
+};
+
 // `turn` is the model's turning input: steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.
 struct ControlInput
 {

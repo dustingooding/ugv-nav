@@ -48,6 +48,9 @@ void AckermannPlant::step(const ControlInput& command, double dt)
   lateral_slip_ = slip.velocity;
   state_.x += slip.displacement_east;
   state_.y += slip.displacement_north;
+  imu_ = { .longitudinal_acceleration = net_acceleration_, .lateral_acceleration = slip.acceleration,
+    .yaw_rate = yaw_rate,
+    .lateral_gravity = lateral_gravity(terrain_, body_pose) };
 
   // Anti-windup: a demand the vehicle cannot act on (braking at rest, driving
   // at top speed) does not accumulate.
@@ -63,6 +66,7 @@ void AckermannPlant::reset(const VehicleState& state)
   drive_request_ = 0.0;
   net_acceleration_ = 0.0;
   lateral_slip_ = 0.0;
+  imu_ = {};
 }
 
 void AckermannPlant::update_steering(double commanded, double dt)

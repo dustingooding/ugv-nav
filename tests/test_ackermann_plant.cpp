@@ -188,3 +188,42 @@ TEST_CASE(
   // turned in) than with grip.
   CHECK(icy.state().x > grippy.state().x);
 }
+
+TEST_CASE("Ackermann plant: its IMU reads the cornering acceleration and yaw rate when the tyres grip",
+  "[ackermann_plant][imu]")
+{
+  const auto params = default_params();
+  auto vehicle = control::AckermannPlant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 6.0 } };
+
+  for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.2 }, 0.01); }
+
+  const double speed = vehicle.state().speed;
+  const double yaw_rate = speed * std::tan(vehicle.actuators().turn) / params.geometry.wheelbase;
+  CHECK(vehicle.imu().yaw_rate == Approx(yaw_rate).epsilon(0.02));
+  CHECK(vehicle.imu().lateral_acceleration == Approx(speed * yaw_rate).epsilon(0.02));
+}
+
+TEST_CASE("Ackermann plant: on ice its IMU reads only the cornering the tyres can deliver", "[ackermann_plant][imu]")
+{
+  const auto params = default_params();
+  const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
+  control::AckermannPlant icy{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 10.0 }, {}, ice };
+
+  for (int i = 0; i < 150; ++i) { icy.step({ .acceleration = 0.0, .turn = params.geometry.max_steering_angle }, 0.01); }
+
+  const double grip = params.body.traction_coefficient * 0.12 * control::standard_gravity;
+  CHECK(std::abs(icy.imu().lateral_acceleration) <= grip + 1e-9);
+  CHECK(std::abs(icy.imu().lateral_acceleration) > 0.9 * grip);
+  CHECK(icy.state().speed * icy.imu().yaw_rate > 2.0 * grip);// the heading turns faster than the vehicle can follow
+}
+
+TEST_CASE("Ackermann plant: parked on a slope its IMU reads no acceleration", "[ackermann_plant][imu]")
+{
+  const control::Terrain uphill_east{ .grade_east = 0.2 };
+  control::AckermannPlant vehicle{ default_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 0.0 }, uphill_east, {} };
+
+  for (int i = 0; i < 50; ++i) { vehicle.step({ .acceleration = -1.0, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.imu().longitudinal_acceleration == Approx(0.0).margin(1e-9));
+  CHECK(vehicle.imu().lateral_acceleration == Approx(0.0).margin(1e-9));
+}

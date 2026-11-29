@@ -5,6 +5,12 @@
 
 namespace control {
 
+auto lateral_gravity(const Terrain& terrain, const VehicleState& pose) -> double
+{
+  const auto gravity = in_plane_gravity(terrain, pose.x, pose.y);
+  return -gravity.east * std::sin(pose.yaw) + gravity.north * std::cos(pose.yaw);
+}
+
 auto update_lateral_slip(double lateral_velocity,
   const VehicleState& pose,
   double longitudinal_speed,
@@ -22,8 +28,7 @@ auto update_lateral_slip(double lateral_velocity,
   const double budget = body.traction_coefficient * standard_gravity * cos_pitch;
   const double lateral_budget = std::sqrt(std::max(0.0, budget * budget - tractive_accel * tractive_accel));
 
-  const auto gravity = in_plane_gravity(terrain, pose.x, pose.y);
-  const double gravity_lateral = gravity.east * left_east + gravity.north * left_north;
+  const double gravity_lateral = lateral_gravity(terrain, pose);
   const double centripetal = yaw_rate * longitudinal_speed;
 
   // Tyre force wanted to curve the velocity with the heading, cancel the
@@ -35,7 +40,8 @@ auto update_lateral_slip(double lateral_velocity,
 
   return { .velocity = velocity,
     .displacement_east = velocity * left_east * dt,
-    .displacement_north = velocity * left_north * dt };
+    .displacement_north = velocity * left_north * dt,
+    .acceleration = actual };
 }
 
 }// namespace control

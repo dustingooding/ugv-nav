@@ -129,3 +129,107 @@ TEST_CASE("Grade-aware profile: braking for the end of a downhill course starts 
 
   CHECK(speed_at_distance(path, downhill, 190.0) < speed_at_distance(path, flat, 190.0));
 }
+namespace {
+auto on_surface(control::SurfaceField surface) -> control::SpeedProfileParams
+{
+  auto surface_aware = with_ground({});
+  surface_aware.ground->surface = std::move(surface);
+  return surface_aware;
+}
+
+auto max_lateral_acceleration(const control::Path& path, const std::vector<double>& speeds) -> double
+{
+  const auto points = path.points();
+  double largest = 0.0;
+  for (std::size_t i = 0; i < speeds.size(); ++i) {
+    largest = std::max(largest, speeds[i] * speeds[i] * std::abs(points[i].curvature));
+  }
+  return largest;
+}
+}// namespace
+
+TEST_CASE("Surface-aware profile: on slick ground the corner speed stays within the grip it offers", "[speed_profile][surface]")
+{
+  // μ = 0.9 × 0.1: about 0.88 m/s² of grip, below the 2 m/s² comfort cap.
+  const auto path = sharp_turn_path();
+  const auto params_on_ice = on_surface({ .grip = 0.1, .drag = 1.0, .patches = {} });
+  const double grip = 0.9 * 0.1 * control::standard_gravity;
+
+  const auto speeds = control::compute_speed_profile(path, params_on_ice);
+
+  CHECK(max_lateral_acceleration(path, speeds) <= params_on_ice.ground->grip_margin * grip + 1e-9);
+}
+
+TEST_CASE("Surface-aware profile: grip the drive spends holding speed against the road load is not planned for cornering",
+  "[speed_profile][surface]")
+{
+  // μ = 0.3 (2.94 m/s²) with a 1.96 m/s² rolling load: about 2.19 m/s² is left for cornering while holding speed.
+  const auto path = sharp_turn_path();
+  auto params_on_mud = on_surface({ .grip = 0.3 / 0.9, .drag = 1.0, .patches = {} });
+  params_on_mud.ground->body.rolling_resistance = 0.2;
+  params_on_mud.ground->limits.max_acceleration = 4.0;
+  const double grip = 0.3 * control::standard_gravity;
+  const double load = 0.2 * control::standard_gravity;
+
+  const auto speeds = control::compute_speed_profile(path, params_on_mud);
+
+  CHECK(max_lateral_acceleration(path, speeds)
+        <= params_on_mud.ground->grip_margin * std::sqrt(grip * grip - load * load) + 1e-9);
+}
+
+TEST_CASE("Surface-aware profile: a sticky patch slows the planned acceleration across it", "[speed_profile][surface]")
+{
+  // The straight after the sharp turn heads north through the patch, accelerating out of the turn.
+  const auto path = sharp_turn_path();
+  auto params_with_patch =
+    on_surface({ .grip = 1.0, .drag = 1.0, .patches = { { .x = 50.0, .y = 30.0, .radius = 15.0, .grip = 1.0, .drag = 20.0 } } });
+  params_with_patch.ground->body.rolling_resistance = 0.01;
+  auto params_dry = with_ground({});
+  params_dry.ground->body.rolling_resistance = 0.01;
+
+  const auto sticky = control::compute_speed_profile(path, params_with_patch);
+  const auto dry = control::compute_speed_profile(path, params_dry);
+
+  const auto points = path.points();
+  const auto in_patch = std::ranges::find_if(points, [](const control::PathPoint& point) { return point.y >= 30.0; });
+  const auto index = static_cast<std::size_t>(std::distance(points.begin(), in_patch));
+  CHECK(sticky[index] < dry[index] - 0.5);
+}
+
+TEST_CASE("Surface-aware profile: speed changes in a corner stay within the grip the cornering leaves over",
+  "[speed_profile][surface]")
+{
+  // Ice (about 0.88 m/s² of grip): the cornering and the speed change share the friction circle.
+  const auto path = sharp_turn_path();
+  const auto params_on_ice = on_surface({ .grip = 0.1, .drag = 1.0, .patches = {} });
+  const double grip = 0.9 * 0.1 * control::standard_gravity;
+
+  const auto speeds = control::compute_speed_profile(path, params_on_ice);
+
+  const auto points = path.points();
+  for (std::size_t i = 0; i + 1 < speeds.size(); ++i) {
+    const double distance = points[i + 1].distance - points[i].distance;
+    const double longitudinal = (speeds[i + 1] * speeds[i + 1] - speeds[i] * speeds[i]) / (2.0 * distance);
+    const double lateral = speeds[i] * speeds[i] * std::abs(points[i].curvature);
+    CHECK(std::hypot(longitudinal, lateral) <= grip + 1e-6);
+  }
+}
+
+TEST_CASE("Surface-aware profile: braking leaves the grip margin for the controller's corrections",
+  "[speed_profile][surface]")
+{
+  const auto path = sharp_turn_path();
+  const auto params_on_ice = on_surface({ .grip = 0.1, .drag = 1.0, .patches = {} });
+  const double grip = 0.9 * 0.1 * control::standard_gravity;
+
+  const auto speeds = control::compute_speed_profile(path, params_on_ice);
+
+  const auto points = path.points();
+  for (std::size_t i = 0; i + 1 < speeds.size(); ++i) {
+    const double distance = points[i + 1].distance - points[i].distance;
+    const double longitudinal = (speeds[i + 1] * speeds[i + 1] - speeds[i] * speeds[i]) / (2.0 * distance);
+    if (longitudinal >= 0.0) { continue; }
+    const double lateral = speeds[i] * speeds[i] * std::abs(points[i].curvature);
+    CHECK(std::hypot(longitudinal, lateral) <= params_on_ice.ground->grip_margin * grip + 1e-6);
+  }
+}

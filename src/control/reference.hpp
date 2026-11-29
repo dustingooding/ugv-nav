@@ -55,11 +55,13 @@ public:
 
   // Reference that starts at `start_distance` and advances along the path at the profiled speed. Given the measured
   // speed, the reference speed instead starts there and ramps toward the profile at the available acceleration, so
-  // it is always reachable (and never invites a detour that would gain speed faster).
+  // it is always reachable (and never invites a detour that would gain speed faster). `speed_scale` scales the
+  // profiled speed before the ramp, so a lowered target is still one the ramp climbs to from rest.
   [[nodiscard]] auto reference_from(double start_distance,
     int steps,
     double dt,
-    std::optional<double> measured_speed = std::nullopt) const -> ReferenceTrajectory;
+    std::optional<double> measured_speed = std::nullopt,
+    double speed_scale = 1.0) const -> ReferenceTrajectory;
 
 private:
   Path path_;

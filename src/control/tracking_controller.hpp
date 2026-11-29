@@ -1,6 +1,7 @@
 #pragma once
 
 #include <concepts>
+#include <optional>
 #include <vector>
 
 #include "control/qp_solver.hpp"
@@ -15,6 +16,7 @@ struct ControlRequest
   ReferenceTrajectory reference;
   ControlInput previous_command;
   double elapsed{};// seconds since previous_command was issued
+  std::optional<ImuReading> imu{};// inertial measurement, when the vehicle has one
 };
 
 struct SolverDiagnostics

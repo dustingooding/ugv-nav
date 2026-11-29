@@ -12,7 +12,11 @@ struct LateralSlip
                     // the left of the heading
   double displacement_east{};// map-frame slip displacement this step [m]
   double displacement_north{};
+  double acceleration{};// body-lateral acceleration the ground delivered: tyre force plus cross-slope gravity [m/s²]
 };
+
+// The in-plane pull of gravity across the heading of `pose`, positive to the left [m/s²].
+auto lateral_gravity(const Terrain& terrain, const VehicleState& pose) -> double;
 
 // One step of point-mass lateral slip under a friction circle. The tyres must
 // supply the lateral force to curve the velocity with the heading (`yaw_rate *

@@ -121,3 +121,17 @@ TEST_CASE("Course reference never exceeds the profile when the vehicle is faster
 
   CHECK(reference.points.front().speed == Approx(planned));
 }
+
+TEST_CASE("A speed scale lowers the profiled speed the reference ramps toward, not the measured speed it starts from",
+  "[reference]")
+{
+  const auto course = straight_course();
+  constexpr double scale = 0.25;
+
+  const auto from_rest = course.reference_from(10.0, 40, 0.1, 0.0, scale);
+  const auto from_speed = course.reference_from(10.0, 40, 0.1, 2.0, scale);
+
+  CHECK(from_rest.points.front().speed == Approx(0.0));
+  CHECK(from_rest.points.back().speed == Approx(scale * profile.cruise_speed));
+  CHECK(from_speed.points.front().speed == Approx(scale * profile.cruise_speed));
+}

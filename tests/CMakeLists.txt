@@ -19,6 +19,8 @@ add_executable(
   test_speed_profile.cpp
   test_qp_solver.cpp
   test_reference.cpp
+  test_disturbance_estimator.cpp
+  test_grip_estimator.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp
   test_waypoint_input.cpp

@@ -98,12 +98,13 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
 {
   auto config = settings.simulation;
   config.speed_profile = setup.speed_profile;
-  // The planner knows what the controller knows: with terrain-aware prediction,
-  // speeds are planned for the grade.
+  // The planner holds the map: with terrain-aware prediction, speeds are planned
+  // for the grade and for the surface's grip and rolling resistance.
   if (settings.terrain_aware_prediction) {
-    config.speed_profile.ground = GroundCapability{
-      .terrain = active_terrain(settings), .body = setup.plant.body, .limits = setup.plant.longitudinal
-    };
+    config.speed_profile.ground = GroundCapability{ .terrain = active_terrain(settings),
+      .body = setup.plant.body,
+      .limits = setup.plant.longitudinal,
+      .surface = active_surface(settings) };
   }
   return config;
 }

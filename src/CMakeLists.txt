@@ -14,6 +14,8 @@ add_library(
   control/speed_profile.cpp
   control/qp_solver.cpp
   control/reference.cpp
+  control/disturbance_estimator.cpp
+  control/grip_estimator.cpp
   control/mpc_controller.cpp
   control/waypoint_mission.cpp)
 add_library(control::control ALIAS vehicle_control)

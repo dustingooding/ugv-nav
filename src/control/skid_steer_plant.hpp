@@ -18,12 +18,13 @@ struct SkidSteerPlantParams
   // Fraction of the kinematic yaw rate actually achieved; < 1 models track slip
   // while skidding.
   double turn_efficiency{ 0.9 };
-  LongitudinalLimits longitudinal{ .max_acceleration = 3.0, .max_deceleration = 3.0, .max_speed = 4.0 };
-  // Tracked vehicles: high rolling resistance, low top speed, modest power.
+  LongitudinalLimits longitudinal{ .max_acceleration = 5.0, .max_deceleration = 3.0, .max_speed = 4.0 };
+  // Tracked vehicles: high rolling resistance, low top speed, modest power. Tracks grip loose ground well, so the
+  // drive can still climb on mud, where rolling resistance takes most of the traction.
   VehicleBody body{ .mass = 600.0,
     .rolling_resistance = 0.06,
     .drag_area = 0.8,
-    .traction_coefficient = 0.7,
+    .traction_coefficient = 0.9,
     .max_drive_power = 8'000.0 };
 };
 
@@ -56,6 +57,7 @@ public:
   [[nodiscard]] auto surface() const -> const SurfaceField& { return surface_; }
   [[nodiscard]] auto net_acceleration() const -> double { return net_acceleration_; }
   [[nodiscard]] auto lateral_slip() const -> double { return lateral_slip_; }
+  [[nodiscard]] auto imu() const -> ImuReading { return imu_; }
   [[nodiscard]] auto left_track_speed() const -> double { return left_track_speed_; }
   [[nodiscard]] auto right_track_speed() const -> double { return right_track_speed_; }
 
@@ -74,6 +76,7 @@ private:
   double left_track_speed_{};
   double right_track_speed_{};
   double lateral_slip_{};
+  ImuReading imu_{};
 };
 
 static_assert(VehiclePlant<SkidSteerPlant>);

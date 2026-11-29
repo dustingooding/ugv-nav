@@ -191,6 +191,36 @@ TEST_CASE(
   CHECK(max_lateral_error < 0.5);
 }
 
+TEST_CASE("Ackermann closed loop: slows but keeps moving to rejoin a path it is well beside", "[closed_loop]")
+{
+  // Well past the recovery governor's distance: the reference speed is cut to a floor fraction of the planned speed,
+  // which must still keep the vehicle moving rather than bring it to a stop.
+  auto simulation = make_ackermann_simulation();
+  simulation.reset({ .x = 0.0, .y = -6.0, .yaw = 0.0, .speed = 5.0 });
+  simulation.follow_waypoints({ { 0, 0 }, { 100, 0 }, { 200, 0 } }, control::PathClosure::open);
+
+  run_for(simulation, 30.0);
+
+  CHECK(std::abs(simulation.mission()->lateral_error()) < 0.5);
+  CHECK(simulation.plant().state().x > 30.0);
+}
+
+TEST_CASE("Ackermann closed loop: recovers from a stop wide of a hairpin apex", "[closed_loop]")
+{
+  // Slid 6.7 m wide of the apex at (94, 20), facing back across the path, at rest.
+  const std::vector<control::Waypoint> loop{
+    { 5, 13 }, { 78, 13 }, { 91, 16 }, { 94, 20 }, { 91, 24 }, { 78, 27 }, { 5, 27 }, { -8, 24 }, { -11, 20 }, { -8, 16 }
+  };
+  auto simulation = make_ackermann_simulation();
+  simulation.reset({ .x = 100.6, .y = 18.9, .yaw = 1.727, .speed = 0.0 });
+  simulation.follow_waypoints(loop, control::PathClosure::closed);
+
+  run_for(simulation, 15.0);
+
+  CHECK(std::abs(simulation.mission()->lateral_error()) < 0.5);
+  CHECK(simulation.plant().state().x < 70.0);
+}
+
 TEST_CASE(
   "Ackermann closed loop: laps a closed course repeatedly hitting "
   "every waypoint",
@@ -253,6 +283,36 @@ TEST_CASE("Skid-steer closed loop: pivots in place to a new heading at zero spee
   CHECK(std::hypot(state.x, state.y) < 0.3);
 }
 
+TEST_CASE("Skid-steer closed loop: keeps accelerating on mud whose rolling resistance it does not model",
+  "[closed_loop][skid_steer]")
+{
+  // Mud quintuples rolling resistance: nearly all of the 3 m/s² drive. The controller predicts dry ground and must
+  // learn the extra load from what it measures, or it settles at a crawl where the unmodelled load cancels its plan.
+  auto simulation = make_skid_steer_simulation();
+  set_surface(simulation, control::SurfaceField{ .grip = 0.45, .drag = 5.0, .patches = {} });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 3.0 });
+
+  run_for(simulation, 40.0);
+
+  CHECK(simulation.plant().state().speed > 1.5);
+}
+
+TEST_CASE("Skid-steer closed loop: slows to a lower commanded speed on mud whose rolling resistance it does not model",
+  "[closed_loop][skid_steer]")
+{
+  auto simulation = make_skid_steer_simulation();
+  set_surface(simulation, control::SurfaceField{ .grip = 0.45, .drag = 5.0, .patches = {} });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 3.0 });
+  run_for(simulation, 40.0);
+
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 1.5 });
+  run_for(simulation, 5.0);
+
+  CHECK(simulation.plant().state().speed == Approx(1.5).margin(0.15));
+
+  CHECK(simulation.plant().state().speed == Approx(1.5).margin(0.15));
+}
+
 TEST_CASE("Skid-steer closed loop: settles on a commanded heading and speed", "[closed_loop][skid_steer]")
 {
   auto simulation = make_skid_steer_simulation();
@@ -313,20 +373,17 @@ TEST_CASE(
 }
 
 TEST_CASE(
-  "Ackermann closed loop: holds speed up a constant incline from the "
-  "current grade alone",
+  "Ackermann closed loop: holds speed up a constant incline, from the current grade or by learning it as a load",
   "[closed_loop][terrain]")
 {
-  // On a constant grade the honest "current grade, held over the horizon"
-  // estimate is exact. Feeding it forward (from a local IMU reading, no map)
-  // drives the steady-state speed error to near zero; without it, the grade is
-  // an unmodelled disturbance the finite-weight speed loop cannot fully reject,
-  // leaving a persistent deficit.
+  // On a constant grade the honest "current grade, held over the horizon" estimate is exact, so feeding it forward
+  // (from a local IMU reading, no map) holds speed. Without it the grade is an unmodelled load, which the controller
+  // learns from its own speed measurements (offset-free tracking), so speed holds too rather than sagging.
   const double with_grade = max_speed_error_crossing({ .grade_east = 0.1 }, true, 8.0);
   const double without_grade = max_speed_error_crossing({ .grade_east = 0.1 }, false, 8.0);
 
   CHECK(with_grade < 0.1);
-  CHECK(without_grade > 3.0 * with_grade);
+  CHECK(without_grade < 0.1);
 }
 
 TEST_CASE(

@@ -139,3 +139,114 @@ TEST_CASE("Skid-steer MPC respects the yaw rate limit", "[mpc]")
     CHECK(std::abs(input.turn) <= Approx(controller.model().max_yaw_rate));
   }
 }
+
+TEST_CASE("MPC holds a commanded speed against a road load it does not model", "[mpc][disturbance]")
+{
+  auto controller = make_ackermann_mpc();
+  constexpr double unmodelled_load = 1.0;// e.g. mud, payload, headwind: the bare bicycle model predicts none of it
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 2.0 };
+  control::ControlInput command{};
+
+  for (int cycle = 0; cycle < 200; ++cycle) {
+    const auto output = controller.compute({ .state = state,
+      .reference = heading_reference(0.0, 2.0, controller.horizon_steps()),
+      .previous_command = command,
+      .elapsed = dt });
+    command = output.command;
+    state.speed += (command.acceleration - unmodelled_load) * dt;
+  }
+
+  CHECK(state.speed == Approx(2.0).margin(0.05));
+  CHECK(command.acceleration == Approx(unmodelled_load).margin(0.05));
+}
+
+namespace {
+// Largest |v · yaw rate| over a solved horizon, as the controller's own model predicts it.
+template<typename Controller> auto peak_predicted_lateral_acceleration(const Controller& controller,
+  const control::ControllerOutput& output) -> double
+{
+  double peak = 0.0;
+  for (std::size_t k = 0; k < output.predicted_inputs.size(); ++k) {
+    const auto& state = output.predicted_states[k];
+    const double yaw_rate = controller.model().derivative(state, output.predicted_inputs[k])[2];
+    peak = std::max(peak, std::abs(state.speed * yaw_rate));
+  }
+  return peak;
+}
+}// namespace
+
+TEST_CASE("MPC learns the grip from a measured slide and plans its cornering within it", "[mpc][grip]")
+{
+  // Turning at 0.3 rad/s at 6 m/s asks 1.8 m/s² of the tyres; the IMU measures only 1.0: a slide.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 6.0 };
+  control::ControllerOutput output;
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    auto request = request_for(state, heading_reference(state.yaw + std::numbers::pi / 2.0, 6.0, controller.horizon_steps()));
+    request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0, .lateral_acceleration = 1.0, .yaw_rate = 0.3 };
+    output = controller.compute(request);
+    state.x += state.speed * std::cos(state.yaw) * dt;
+    state.y += state.speed * std::sin(state.yaw) * dt;
+    state.yaw += 0.3 * dt;
+  }
+
+  CHECK(controller.grip() == Approx(1.0).margin(0.1));
+  REQUIRE(control::is_usable(output.diagnostics.status));
+  CHECK(peak_predicted_lateral_acceleration(controller, output) <= controller.grip() + 0.1);
+}
+
+TEST_CASE("MPC counts only the braking the IMU measured, not what it commanded, when learning the grip from a slide",
+  "[mpc][grip]")
+{
+  // Braking hard on ice into a turn: 3 m/s² commanded, 1 m/s² measured, and 0.5 of the 1.8 m/s² cornering.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 6.0 };
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    auto request = request_for(state, heading_reference(state.yaw + std::numbers::pi / 2.0, 6.0, controller.horizon_steps()));
+    request.previous_command = { .acceleration = -3.0, .turn = 0.3 };
+    request.imu = control::ImuReading{ .longitudinal_acceleration = -1.0, .lateral_acceleration = 0.5, .yaw_rate = 0.3 };
+    controller.compute(request);
+    state.x += state.speed * std::cos(state.yaw) * dt;
+    state.y += state.speed * std::sin(state.yaw) * dt;
+    state.yaw += 0.3 * dt;
+  }
+
+  CHECK(controller.grip() == Approx(std::hypot(1.0, 0.5)).margin(0.1));
+}
+
+TEST_CASE("MPC on a side slope keeps cornering plus the slope's pull within the grip", "[mpc][grip]")
+{
+  // 2 m/s² of grip; the slope pulls 1 m/s² to the right, so a left turn has only the rest of the tyre force to use.
+  auto config = control::MpcConfig{};
+  config.grip = { .nominal = 2.0 };
+  config.grip_margin = 1.0;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  auto request = request_for({ .speed = 6.0 }, heading_reference(std::numbers::pi / 2.0, 6.0, controller.horizon_steps()));
+  request.imu = control::ImuReading{ .lateral_gravity = -1.0 };
+
+  const auto output = controller.compute(request);
+
+  REQUIRE(control::is_usable(output.diagnostics.status));
+  const double inradius = 2.0 * std::cos(std::numbers::pi / 8.0);
+  CHECK(peak_predicted_lateral_acceleration(controller, output) <= inradius - 1.0 + 0.1);
+}
+
+TEST_CASE("MPC without a measured slide corners as hard as its steering allows", "[mpc][grip]")
+{
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  const auto output = controller.compute(
+    request_for({ .speed = 6.0 }, heading_reference(std::numbers::pi / 2.0, 6.0, controller.horizon_steps())));
+
+  CHECK(controller.grip() == Approx(8.8));
+  CHECK(peak_predicted_lateral_acceleration(controller, output) > 3.0);
+}

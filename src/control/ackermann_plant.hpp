@@ -51,6 +51,7 @@ public:
   // Current body-lateral slip velocity [m/s]; nonzero when the tyres have
   // broken loose.
   [[nodiscard]] auto lateral_slip() const -> double { return lateral_slip_; }
+  [[nodiscard]] auto imu() const -> ImuReading { return imu_; }
 
 private:
   void update_steering(double commanded, double dt);
@@ -67,6 +68,7 @@ private:
   double drive_request_{};// lagged actuator demand
   double net_acceleration_{};
   double lateral_slip_{};
+  ImuReading imu_{};
 };
 
 static_assert(VehiclePlant<AckermannPlant>);

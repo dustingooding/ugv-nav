@@ -31,6 +31,7 @@ void SkidSteerPlant::reset(const VehicleState& state)
   left_track_speed_ = state.speed;
   right_track_speed_ = state.speed;
   lateral_slip_ = 0.0;
+  imu_ = {};
 }
 
 auto SkidSteerPlant::update_speed_setpoint(const VehicleBody& body, double commanded_acceleration, double dt) -> double
@@ -97,6 +98,9 @@ void SkidSteerPlant::step(const ControlInput& command, double dt)
 
   actuators_ = { .acceleration = drive, .turn = yaw_rate };
   net_acceleration_ = (speed - previous_speed) / dt;
+  imu_ = { .longitudinal_acceleration = net_acceleration_, .lateral_acceleration = slip.acceleration,
+    .yaw_rate = yaw_rate,
+    .lateral_gravity = lateral_gravity(terrain_, body_pose) };
 }
 
 }// namespace control

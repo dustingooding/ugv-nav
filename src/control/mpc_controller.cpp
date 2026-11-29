@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <numbers>
 #include <utility>
 
 #include "control/angles.hpp"
+#include "control/disturbed_model.hpp"
 
 namespace control {
 
@@ -24,8 +26,8 @@ namespace {
   constexpr int turn_index = 1;
   constexpr int speed_index = 3;
 
-  // Decision vector: [z_0..z_N, u_0..u_{N-1}, speed slacks for z_1..z_N, coupled-limit slacks for k = 0..N-1].
-  // Coupled-limit slacks exist only for models with coupled limits.
+  // Decision vector: [z_0..z_N, u_0..u_{N-1}, speed slacks for z_1..z_N, friction-limit slacks for
+  // k = 0..N-1, coupled-limit slacks for k = 0..N-1]. Coupled-limit slacks exist only for models with coupled limits.
   struct HorizonLayout
   {
     int steps;
@@ -35,8 +37,9 @@ namespace {
     [[nodiscard]] auto input_offset(int k) const -> int { return state_size * (steps + 1) + input_size * k; }
     // k = 1..N
     [[nodiscard]] auto speed_slack_offset(int k) const -> int { return input_offset(steps) + k - 1; }
-    [[nodiscard]] auto coupled_slack_offset(int k) const -> int { return input_offset(steps) + steps + k; }
-    [[nodiscard]] auto slack_count() const -> int { return steps * (has_coupled_slacks ? 2 : 1); }
+    [[nodiscard]] auto friction_slack_offset(int k) const -> int { return input_offset(steps) + steps + k; }
+    [[nodiscard]] auto coupled_slack_offset(int k) const -> int { return input_offset(steps) + 2 * steps + k; }
+    [[nodiscard]] auto slack_count() const -> int { return steps * (has_coupled_slacks ? 3 : 2); }
     [[nodiscard]] auto variable_count() const -> int { return input_offset(steps) + slack_count(); }
   };
 
@@ -352,6 +355,61 @@ namespace {
     }
   }
 
+  // Drive a_x = u_k.acceleration and lateral tyre force a_y = v_k ω_k - g_lat (ω the model's yaw rate, linearized
+  // along the nominal trajectory; g_lat the side slope's pull, held over the horizon) kept within an octagon of inradius `limit` (|a_x|, |a_y| <= limit, |a_x ± a_y| <= √2·limit), softened
+  // by a slack s_k >= 0 shared by its rows. The rows are present even without a limit, so the QP structure does not
+  // depend on it.
+  template<MotionModel Model>
+  void add_friction_limit(ConstraintBuilder& constraints,
+    const HorizonLayout& layout,
+    const Model& model,
+    const std::vector<VehicleState>& nominal_states,
+    const std::vector<ControlInput>& nominal_inputs,
+    double lateral_gravity,
+    double limit)
+  {
+    constexpr int acceleration_index = 0;
+    for (int k = 0; k < layout.steps; ++k) {
+      const auto index = static_cast<std::size_t>(k);
+      const auto& state = nominal_states[index];
+      const auto& input = nominal_inputs[index];
+      const double yaw_rate = model.derivative(state, input)[2];
+      const auto jacobians = model.jacobians(state, input);
+      // a_y ≈ state_gradient · z_k + input_gradient · u_k + offset
+      StateVector state_gradient = state.speed * jacobians.state.row(2).transpose();
+      state_gradient[speed_index] += yaw_rate;
+      const InputVector input_gradient = state.speed * jacobians.input.row(2).transpose();
+      const double offset = state.speed * yaw_rate - state_gradient.dot(to_vector(state))
+                            - input_gradient.dot(to_vector(input)) - lateral_gravity;
+
+      const int slack = layout.friction_slack_offset(k);
+      // lateral_sign · a_y + drive_sign · a_x within ±bound
+      const auto add_band = [&](double lateral_sign, double drive_sign, double bound) {
+        const double shift = lateral_sign * offset;
+        const double upper = std::isfinite(bound) ? bound - shift : qp_infinity;
+        const double lower = std::isfinite(bound) ? -bound - shift : -qp_infinity;
+        const auto add_terms = [&](int row, double slack_sign) {
+          for (int i = 0; i < state_size; ++i) {
+            constraints.matrix().add(row, layout.state_offset(k) + i, lateral_sign * state_gradient[i]);
+          }
+          for (int i = 0; i < input_size; ++i) {
+            const double drive = i == acceleration_index ? drive_sign : 0.0;
+            constraints.matrix().add(row, layout.input_offset(k) + i, lateral_sign * input_gradient[i] + drive);
+          }
+          constraints.matrix().add(row, slack, slack_sign);
+        };
+        add_terms(constraints.add_row(-qp_infinity, upper), -1.0);
+        add_terms(constraints.add_row(lower, qp_infinity), 1.0);
+      };
+      add_band(1.0, 0.0, limit);
+      add_band(0.0, 1.0, limit);
+      add_band(1.0, 1.0, std::numbers::sqrt2 * limit);
+      add_band(1.0, -1.0, std::numbers::sqrt2 * limit);
+      const int nonnegative = constraints.add_row(0.0, qp_infinity);
+      constraints.matrix().add(nonnegative, slack, 1.0);
+    }
+  }
+
   auto shift_inputs(const std::vector<ControlInput>& inputs, double shift_steps) -> std::vector<ControlInput>
   {
     std::vector<ControlInput> shifted;
@@ -376,6 +434,21 @@ namespace {
     return inputs;
   }
 
+  template<MotionModel Model>
+  auto rollout(const Model& model, const VehicleState& start, const std::vector<ControlInput>& inputs, double dt)
+    -> std::vector<VehicleState>
+  {
+    std::vector<VehicleState> states{ start };
+    for (const auto& input : inputs) { states.push_back(step(model, states.back(), input, dt)); }
+    return states;
+  }
+
+  auto disturbance_bound(const LongitudinalLimits& limits) -> double
+  {
+    // A load beyond the whole drive-to-brake range cannot be acted on anyway.
+    return limits.max_acceleration + limits.max_deceleration;
+  }
+
   auto clamp_speed(VehicleState state, const LongitudinalLimits& limits) -> VehicleState
   {
     state.speed = std::clamp(state.speed, 0.0, limits.max_speed);
@@ -385,10 +458,20 @@ namespace {
 
 template<MotionModel Model>
 MpcController<Model>::MpcController(Model model, MpcConfig config)
-  : model_{ std::move(model) }, config_{ std::move(config) }
+  : model_{ std::move(model) }, config_{ std::move(config) },
+    disturbance_{ config_.disturbance_time_constant, disturbance_bound(config_.longitudinal) }, grip_{ config_.grip }
 {}
 
 template<MotionModel Model> void MpcController<Model>::reset()
+{
+  forget_plan();
+  disturbance_.reset();
+  grip_.reset();
+  lateral_gravity_ = 0.0;
+  last_measured_.reset();
+}
+
+template<MotionModel Model> void MpcController<Model>::forget_plan()
 {
   previous_inputs_.clear();
   previous_solution_.reset();
@@ -398,8 +481,63 @@ template<MotionModel Model> void MpcController<Model>::reset()
 template<MotionModel Model> void MpcController<Model>::set_config(const MpcConfig& config)
 {
   const bool dimensions_changed = config.horizon_steps != config_.horizon_steps or config.step_dt != config_.step_dt;
+  const bool estimator_changed = config.disturbance_time_constant != config_.disturbance_time_constant
+                                 or disturbance_bound(config.longitudinal) != disturbance_bound(config_.longitudinal);
+  const bool grip_changed = config.grip != config_.grip;
   config_ = config;
+  if (grip_changed) { grip_ = GripEstimator{ config_.grip }; }
+  if (estimator_changed) {
+    disturbance_ = LongitudinalDisturbanceEstimator{ config_.disturbance_time_constant,
+      disturbance_bound(config_.longitudinal) };
+  }
   if (dimensions_changed) { reset(); }
+}
+
+// The speed the model predicted over the last interval (from the previous measurement, with the command that was
+// applied) against the speed now measured: the gap is the load the model does not account for.
+template<MotionModel Model>
+void MpcController<Model>::observe(const VehicleState& measured, const ControlRequest& request)
+{
+  observe_grip(measured, request);
+  if (last_measured_ and request.elapsed > 0.0) {
+    // The ground cannot transmit more drive or braking than its grip: predict with the command limited to it, so a
+    // traction-limited command is not learned as a load.
+    auto applied = clamp_to_limits(request.previous_command);
+    applied.acceleration = std::clamp(applied.acceleration, -grip_.estimate(), grip_.estimate());
+    const auto predicted = step(model_, *last_measured_, applied, request.elapsed);
+    disturbance_.update(std::max(0.0, predicted.speed), measured.speed, request.elapsed);
+  }
+  last_measured_ = measured;
+}
+
+// Tyre force the cornering asks for (speed times the gyro yaw rate, less the side slope's pull) against what the IMU
+// measures the tyres delivered.
+// A slide is judged on the cornering alone: a longitudinal shortfall cannot be told apart from a load or from the
+// actuator's lag. The drive that shares the friction circle is what the IMU measured plus the nominal road load, at
+// most what was commanded; an unmodelled load makes it an underestimate, so the grip errs low.
+template<MotionModel Model>
+void MpcController<Model>::observe_grip(const VehicleState& measured, const ControlRequest& request)
+{
+  lateral_gravity_ = request.imu ? request.imu->lateral_gravity : 0.0;
+  if (not request.imu or request.elapsed <= 0.0) { return; }
+  const auto& imu = *request.imu;
+  const auto command = clamp_to_limits(request.previous_command);
+  const double nominal_rate = model_.derivative(measured, { .acceleration = 0.0, .turn = command.turn })[speed_index];
+  const double drive = std::clamp(imu.longitudinal_acceleration - nominal_rate,
+    std::min(0.0, command.acceleration),
+    std::max(0.0, command.acceleration));
+  // The tyres supply the cornering less what the side slope's gravity already provides.
+  grip_.update({ .demanded = { .longitudinal = drive, .lateral = measured.speed * imu.yaw_rate - imu.lateral_gravity },
+                 .delivered = { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity } },
+    request.elapsed);
+}
+
+// Radius the plan keeps drive and cornering within: the grip margin of the estimated grip, shrunk so the octagon the
+// QP uses fits inside the circle.
+template<MotionModel Model> auto MpcController<Model>::friction_limit() const -> double
+{
+  constexpr double octagon_inradius = 0.9238795325112867;// cos(π/8)
+  return config_.grip_margin * grip_.estimate() * octagon_inradius;
 }
 
 template<MotionModel Model> auto MpcController<Model>::clamp_to_limits(ControlInput input) const -> ControlInput
@@ -427,15 +565,6 @@ auto MpcController<Model>::initial_nominal_inputs(const ControlRequest& request,
   return inputs;
 }
 
-template<MotionModel Model>
-auto MpcController<Model>::rollout(const VehicleState& start, const std::vector<ControlInput>& inputs) const
-  -> std::vector<VehicleState>
-{
-  std::vector<VehicleState> states{ start };
-  for (const auto& input : inputs) { states.push_back(step(model_, states.back(), input, config_.step_dt)); }
-  return states;
-}
-
 template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequest& request) -> ControllerOutput
 {
   const double compute_start_ms = thread_cpu_ms();
@@ -443,8 +572,11 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   const HorizonLayout layout{ .steps = config_.horizon_steps, .has_coupled_slacks = not coupled_limits.empty() };
   const auto turn_limits = model_.turn_limits();
   const auto measured = clamp_speed(request.state, config_.longitudinal);
+  observe(measured, request);
+  // Plan with the load observed so far: predicted in the dynamics and fed forward in the acceleration reference.
+  const WithLongitudinalDisturbance predictor{ .model = model_, .deceleration = disturbance_.estimate() };
   const auto previous_command = clamp_to_limits(request.previous_command);
-  const auto reference = prepare_reference(request, model_, config_);
+  const auto reference = prepare_reference(request, predictor, config_);
   const double first_dt = request.elapsed > 0.0 ? std::min(request.elapsed, config_.step_dt) : config_.step_dt;
 
   auto nominal_inputs = initial_nominal_inputs(request, reference.points);
@@ -452,7 +584,7 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   bool solved_once = false;
 
   for (int iteration = 0; iteration < std::max(1, config_.sqp_iterations); ++iteration) {
-    const auto nominal_states = rollout(measured, nominal_inputs);
+    const auto nominal_states = rollout(predictor, measured, nominal_inputs, config_.step_dt);
 
     CostTerms cost{ .hessian = {}, .gradient = Eigen::VectorXd::Zero(layout.variable_count()) };
     add_tracking_cost(cost, layout, reference, config_.weights);
@@ -462,11 +594,12 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
 
     ConstraintBuilder constraints;
     add_initial_state_constraint(constraints, layout, to_vector(measured));
-    add_dynamics_constraints(constraints, layout, model_, nominal_states, nominal_inputs, config_.step_dt);
+    add_dynamics_constraints(constraints, layout, predictor, nominal_states, nominal_inputs, config_.step_dt);
     add_input_bounds(constraints, layout, config_.longitudinal, turn_limits);
     add_turn_rate_bounds(constraints, layout, turn_limits, previous_command.turn, first_dt, config_.step_dt);
     add_speed_bounds(constraints, layout, config_.longitudinal);
     add_coupled_limits(constraints, layout, coupled_limits);
+    add_friction_limit(constraints, layout, predictor, nominal_states, nominal_inputs, lateral_gravity_, friction_limit());
 
     const QpProblem problem{ .hessian = cost.hessian.build(layout.variable_count(), layout.variable_count()),
       .gradient = cost.gradient,
@@ -494,20 +627,21 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   diagnostics.assembly_time_ms = (thread_cpu_ms() - compute_start_ms) - diagnostics.solve_time_ms;
 
   if (not solved_once) {
-    // Safe fallback: brake gently with the model's safe turn input, and forget the stale warm start.
-    reset();
+    // Safe fallback: brake gently with the model's safe turn input, and forget the stale warm start (but keep the
+    // observed load, which is still true of the ground).
+    forget_plan();
     const ControlInput fallback{ .acceleration = -0.5 * config_.longitudinal.max_deceleration,
       .turn = model_.fallback_turn(previous_command.turn) };
     return ControllerOutput{ .command = fallback,
       .predicted_states =
-        rollout(measured, std::vector<ControlInput>(static_cast<std::size_t>(layout.steps), fallback)),
+        rollout(predictor, measured, std::vector<ControlInput>(static_cast<std::size_t>(layout.steps), fallback), config_.step_dt),
       .predicted_inputs = {},
       .diagnostics = diagnostics };
   }
 
   previous_inputs_ = nominal_inputs;
   return ControllerOutput{ .command = nominal_inputs.front(),
-    .predicted_states = rollout(measured, nominal_inputs),
+    .predicted_states = rollout(predictor, measured, nominal_inputs, config_.step_dt),
     .predicted_inputs = nominal_inputs,
     .diagnostics = diagnostics };
 }

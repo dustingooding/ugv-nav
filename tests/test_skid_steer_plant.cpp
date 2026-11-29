@@ -161,3 +161,37 @@ TEST_CASE("Skid-steer plant: a grippy side slope holds the contour", "[skid_stee
 
   CHECK(plant.state().y == Approx(0.0).margin(1e-6));
 }
+
+TEST_CASE("Skid-steer plant: its IMU reads the cornering and drive acceleration when the tracks grip",
+  "[skid_steer_plant][imu]")
+{
+  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 } };
+
+  run(plant, { .acceleration = 0.5, .turn = 0.5 }, 1.0);
+
+  CHECK(plant.imu().yaw_rate == Approx(plant.actuators().turn));
+  CHECK(plant.imu().lateral_acceleration == Approx(plant.state().speed * plant.imu().yaw_rate).epsilon(0.02));
+  CHECK(plant.imu().longitudinal_acceleration == Approx(0.5).epsilon(0.02));
+}
+
+TEST_CASE("Skid-steer plant: on a grippy side slope its IMU reads no sideways acceleration",
+  "[skid_steer_plant][imu]")
+{
+  const control::Terrain side_slope{ .grade_north = 0.3 };
+  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
+
+  run(plant, { .acceleration = 0.0, .turn = 0.0 }, 3.0);
+
+  CHECK(plant.imu().lateral_acceleration == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE("Skid-steer plant: its IMU reads the side slope's pull of gravity from its attitude", "[skid_steer_plant][imu]")
+{
+  // Heading east across a slope rising to the north: gravity pulls to the right (south).
+  const control::Terrain side_slope{ .grade_north = 0.3 };
+  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
+
+  run(plant, { .acceleration = 0.0, .turn = 0.0 }, 0.1);
+
+  CHECK(plant.imu().lateral_gravity == Approx(-control::standard_gravity * 0.3 / std::sqrt(1.09)).epsilon(0.01));
+}

@@ -4,19 +4,23 @@
 #include <vector>
 
 #include "control/path.hpp"
+#include "control/surface.hpp"
 #include "control/terrain.hpp"
 #include "control/vehicle_body.hpp"
 #include "control/vehicle_state.hpp"
 
 namespace control {
 
-// Terrain and vehicle capability along the path. With it, the profile only plans acceleration the drive can deliver
-// against the grade and braking the brakes can deliver with it.
+// Terrain, surface and vehicle capability along the path. With it, the profile only plans acceleration the drive can
+// deliver against the grade and road load, braking the brakes can deliver with it, and cornering within the grip left
+// over from holding speed.
 struct GroundCapability
 {
   Terrain terrain;
   VehicleBody body;
   LongitudinalLimits limits;// actuator limits on drive and braking acceleration
+  SurfaceField surface{};// grip and rolling-resistance multipliers on `body`
+  double grip_margin{ 0.8 };// fraction of the grip left over from holding speed that the plan may use for cornering
 
   auto operator==(const GroundCapability&) const -> bool = default;
 };
