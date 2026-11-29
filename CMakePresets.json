@@ -12,7 +12,7 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": {
-        "FETCHCONTENT_BASE_DIR": "${sourceDir}/out/deps"
+        "FETCHCONTENT_BASE_DIR": "${sourceDir}/out/build/${presetName}/_deps"
       }
     },
     {

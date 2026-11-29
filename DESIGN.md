@@ -19,7 +19,8 @@ avoidance and a global replanner. These are called out as roadmap items in §16.
 
 - **Language/compiler:** C++23, system GCC 13. `and`/`or` spellings, trailing return types, concepts over inheritance.
 - **Build:** CMake + Ninja. Presets `gcc-debug`, `gcc-release`, `gcc-asan` (Debug + `-fsanitize=address,undefined`).
-  Binary dir `out/build/<preset>`; deps fetched into `out/deps`.
+  Binary dir `out/build/<preset>`; deps fetched and built per preset in `out/build/<preset>/_deps`. (A shared deps
+  dir let presets overwrite each other's OSQP build, so release could link a `-O0` solver.)
 - **Toolchain source:** a Spack environment named `ugv-nav` (see `spack.yaml`, activated by `.envrc`) supplies
   cmake, ninja, and LLVM 19 (clang-tidy/clang-format). It does **not** supply the compiler (system g++). This mirrors
   the neighbouring `radix-relay` project; do not use uv/pip for build tools.
