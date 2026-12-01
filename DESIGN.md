@@ -375,6 +375,13 @@ double that verifies control scheduling.
   pose* every planner tick (bounded "aggressiveness" rate), handed to the controller over a **lock-free double-buffer**
   so the control loop never blocks. This is the proper fix for the off-path "go faster" behavior (no stale path to
   lose) and gives **obstacle avoidance for free** (the planner routes around obstacles; the controller is unchanged).
+- **Impasse evidence from the drive (trigger for replanning):** `find_impasse` judges a route from the map before it
+  is driven; nothing reports when the drive itself shows the route cannot be made. The closed loop should report, from
+  local measurements only, a **stall** (no progress for some seconds while asking for drive, with the path distance,
+  grade and learned grip there) and a **slide off** (cross-track error still growing at the recovery speed floor).
+  For now the report is all: a future replanner takes it as the trigger to re-judge the rest of the route with
+  `find_impasse` under the learned grip and route around it. Today a stalled vehicle sits silent at the foot of the
+  climb until the run ends.
 - **Friction anticipation:** the controller should slow *before* a slick corner. Needs (a) online μ̂ estimation from
   observed slip and (b) a soft **friction-circle constraint** in the QP (`|ω·v| ≤ μ̂·g·cosθ`, linearized per step).
   Deferred because the current QP has no consumer of μ — an estimate alone would be dead code.

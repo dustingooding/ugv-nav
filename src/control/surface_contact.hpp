@@ -32,13 +32,15 @@ struct ContactState
   bool wheels_slipping{};// torque-driven wheels spinning or locked against the ground
 };
 
-// Force-slip curve of a tyre or track. It grips without slipping up to the friction cone; past it, the force follows
-// the slip, normalised by the slip at which it grips hardest, and falls from the peak toward its sliding grip as the
-// slip grows.
+// Force-slip curve of a tyre or track, a brush model. A force needs slip: the stiffness sets how much while the force
+// is light, the same on any ground, and the curve bends over as the force nears the grip, peaking at a slip of
+// 3μ/stiffness, so on slick ground sooner. Past the peak the force falls toward its sliding grip as the slip grows.
+// Slips combine as their fractions of the peak slips; the slip angle is not carried (the body follows its heading
+// while it grips).
 struct TractionCurve
 {
-  double peak_slip_ratio{ 0.1 };// wheel minus ground speed, over the speed
-  double peak_slip_angle{ 0.1 };// [rad]
+  double longitudinal_stiffness{ 27.0 };// force per unit normal load, per unit slip ratio (wheel minus ground speed, over the speed)
+  double cornering_stiffness{ 27.0 };// force per unit normal load, per radian of slip angle
   double sliding_fraction{ 0.75 };// of the peak grip, once fully sliding
   // Rotating mass of torque-driven wheels and drivetrain, as a fraction of the vehicle's: how fast drive or braking
   // beyond the grip spins them up or locks them.
@@ -72,8 +74,9 @@ struct ContactStep
 
 // One step of the point mass on the surface. Forces per unit mass, as vectors: gravity, the normal reaction, rolling
 // resistance (∝ normal load) and drag, and the tyre force in the contact plane. While the force that stops all slip
-// fits in the friction cone μN the wheels or tracks grip: they roll with the ground and the mass follows its heading.
-// Past it they slide, with the force given by `traction` from the slip along and across the heading, so the vehicle
+// across the heading, together with the drive, fits in the friction cone μN the wheels or tracks grip: the mass
+// follows its heading, and the wheels turn ahead of the ground (or tracks run ahead of it) by the slip that drive
+// needs on `traction`'s curve, behind it when braking. Past it they slide, with the force given by `traction` from the slip along and across the heading, so the vehicle
 // spins its wheels, locks them, or slides when cornering or a side slope asks for more grip than the ground has. The
 // mass never rolls backwards (brakes or drive hold it) and never exceeds `max_speed` along the heading. `body` is
 // the surface-effective body (grip and rolling resistance of the ground under it).

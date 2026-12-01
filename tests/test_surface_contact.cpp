@@ -138,13 +138,60 @@ TEST_CASE("Braking hard on ice locks the wheels, leaving little grip to turn wit
   CHECK(std::abs(step.imu.lateral_acceleration) < 0.25 * 0.1 * control::standard_gravity);
 }
 
-TEST_CASE("Wheels roll with the ground while they grip", "[contact]")
+TEST_CASE("Wheels roll with the ground while they neither drive nor brake", "[contact]")
 {
   auto state = control::make_contact_state({}, { .speed = 3.0 });
 
-  run(state, { .drive = 2.0, .yaw_rate = 0.2 }, {}, grippy, 1.0);
+  run(state, { .drive = 0.0, .yaw_rate = 0.2 }, {}, grippy, 1.0);
 
   CHECK(state.wheel_speed == Approx(control::forward_speed(state, {})).margin(1e-9));
+}
+
+TEST_CASE("Below the grip a driven tyre turns faster than the ground, by a slip that grows faster than the drive near "
+          "the grip",
+  "[contact]")
+{
+  auto ice = grippy;
+  ice.traction_coefficient = 0.15;
+  const double grip = 0.15 * control::standard_gravity;
+  auto lightly = control::make_contact_state({}, { .speed = 5.0 });
+  auto hard = lightly;
+
+  control::step_contact(lightly, { .drive = 0.25 * grip }, {}, ice, wheels, 20.0, dt);
+  control::step_contact(hard, { .drive = 0.9 * grip }, {}, ice, wheels, 20.0, dt);
+
+  const double light_slip = lightly.wheel_speed / control::forward_speed(lightly, {}) - 1.0;
+  const double hard_slip = hard.wheel_speed / control::forward_speed(hard, {}) - 1.0;
+  CHECK(light_slip > 0.0);
+  CHECK(hard_slip > 1.3 * (0.9 / 0.25) * light_slip);// a linear tyre would slip 3.6 times as much
+  CHECK_FALSE(hard.wheels_slipping);
+}
+
+TEST_CASE("A light drive slips a tyre by the same ratio on any ground: its stiffness, not the grip, sets the slip",
+  "[contact]")
+{
+  auto ice = grippy;
+  ice.traction_coefficient = 0.15;
+  auto on_dry = control::make_contact_state({}, { .speed = 5.0 });
+  auto on_ice = on_dry;
+
+  control::step_contact(on_dry, { .drive = 0.2 }, {}, grippy, wheels, 20.0, dt);
+  control::step_contact(on_ice, { .drive = 0.2 }, {}, ice, wheels, 20.0, dt);
+
+  const double dry_slip = on_dry.wheel_speed / control::forward_speed(on_dry, {}) - 1.0;
+  const double ice_slip = on_ice.wheel_speed / control::forward_speed(on_ice, {}) - 1.0;
+  CHECK(dry_slip > 0.0);
+  CHECK(ice_slip == Approx(dry_slip).epsilon(0.1));
+}
+
+TEST_CASE("A braking tyre turns slower than the ground", "[contact]")
+{
+  auto state = control::make_contact_state({}, { .speed = 5.0 });
+
+  control::step_contact(state, { .drive = -2.0 }, {}, grippy, wheels, 20.0, dt);
+
+  CHECK(state.wheel_speed < control::forward_speed(state, {}));
+  CHECK_FALSE(state.wheels_slipping);
 }
 
 TEST_CASE("Drive beyond the grip spins the wheels up ahead of the ground, driving with less than the peak grip",
@@ -193,17 +240,17 @@ TEST_CASE("A slick side slope slides the mass downhill; a grippy one holds the c
 
 TEST_CASE("Tracks creeping a little ahead of the ground keep most of their grip across a side slope", "[contact]")
 {
-  // Ice across a side slope that takes half the grip, with the tracks 5% ahead of the ground: a quarter of the slip
-  // at which a track grips hardest.
+  // Ice across a side slope that takes half the grip, with the tracks 1% ahead of the ground: under half the slip at
+  // which a track grips hardest there.
   const control::Terrain rising_north{ .grade_north = 0.05 };
   auto ice = grippy;
   ice.traction_coefficient = 0.1;
-  const control::TractionCurve tracks{ .peak_slip_ratio = 0.2, .peak_slip_angle = 0.15, .sliding_fraction = 0.9 };
+  const control::TractionCurve tracks{ .longitudinal_stiffness = 13.5, .cornering_stiffness = 18.0, .sliding_fraction = 0.9 };
   auto state = control::make_contact_state(rising_north, { .speed = 3.0 });
 
   for (int i = 0; i < 100; ++i) {
     const double ground = control::forward_speed(state, rising_north);
-    control::step_contact(state, { .forward_speed = 1.05 * ground, .yaw_rate = 0.0 }, rising_north, ice, tracks, 20.0, dt);
+    control::step_contact(state, { .forward_speed = 1.01 * ground, .yaw_rate = 0.0 }, rising_north, ice, tracks, 20.0, dt);
   }
 
   CHECK(control::lateral_slip(state, rising_north) > -0.1);// drifting downhill (right) at a crawl, not sliding away
@@ -238,14 +285,18 @@ TEST_CASE("Rolling resistance scales with the normal load", "[contact]")
   CHECK(steep_step.net_acceleration == Approx(-0.1 * control::standard_gravity / std::numbers::sqrt2).epsilon(1e-3));
 }
 
-TEST_CASE("A speed target is reached at once when the grip allows it", "[contact]")
+TEST_CASE("A track speed target pulls the ground up to it at once, short by the track's slip", "[contact]")
 {
   auto state = control::make_contact_state({}, { .speed = 2.0 });
 
   const auto step = control::step_contact(state, { .forward_speed = 2.05 }, {}, grippy, wheels, 20.0, dt);
 
-  CHECK(control::forward_speed(state, {}) == Approx(2.05));
-  CHECK(step.drive == Approx(5.0));
+  const double ground = control::forward_speed(state, {});
+  CHECK(state.wheel_speed == Approx(2.05));
+  CHECK(ground < 2.05);
+  CHECK(ground > 2.0);
+  CHECK(step.drive == Approx((ground - 2.0) / dt));
+  CHECK_FALSE(state.wheels_slipping);
 }
 
 TEST_CASE("Braking at the edge of the grip never pushes the mass forward", "[contact]")
@@ -262,4 +313,52 @@ TEST_CASE("Braking at the edge of the grip never pushes the mass forward", "[con
   }
 
   CHECK(most_forward_drive <= 0.0);
+}
+
+TEST_CASE("A tyre tipping into a slide passes its full grip until its slip passes the peak", "[contact]")
+{
+  auto ice = grippy;
+  ice.traction_coefficient = 0.15;
+  const double grip = 0.15 * control::standard_gravity;
+  auto state = control::make_contact_state({}, { .speed = 6.0 });
+  control::step_contact(state, { .drive = -0.9 * grip }, {}, ice, wheels, 20.0, dt);
+
+  const auto step = control::step_contact(state, { .drive = -1.05 * grip }, {}, ice, wheels, 20.0, dt);
+
+  CHECK(step.drive == Approx(-grip).epsilon(0.01));
+}
+
+namespace {
+// Moving forward at `speed` while sliding sideways (to the left) at `slide`.
+auto sliding_sideways(double speed, double slide) -> control::ContactState
+{
+  auto state = control::make_contact_state({}, { .speed = speed });
+  state.velocity.y() = slide;
+  return state;
+}
+}// namespace
+
+TEST_CASE("Wheels on a body sliding sideways pass the drive asked of them, rolling rather than locking", "[contact]")
+{
+  auto state = sliding_sideways(5.0, 2.0);
+
+  const auto step = control::step_contact(state, { .drive = -1.0 }, {}, grippy, wheels, 20.0, dt);
+
+  CHECK(step.drive == Approx(-1.0).epsilon(1e-6));
+  CHECK_FALSE(state.wheels_slipping);
+  CHECK(state.wheel_speed > 4.0);
+}
+
+TEST_CASE("Wheels left without drive on a body sliding sideways neither brake nor drive it", "[contact]")
+{
+  auto state = sliding_sideways(5.0, 2.0);
+  state.wheel_speed = 4.8;// a slip left over from braking
+
+  double largest_drive = 0.0;
+  for (int i = 0; i < 20; ++i) {
+    const auto step = control::step_contact(state, { .drive = 0.0 }, {}, grippy, wheels, 20.0, dt);
+    largest_drive = std::max(largest_drive, std::abs(step.drive));
+  }
+
+  CHECK(largest_drive < 1e-6);
 }

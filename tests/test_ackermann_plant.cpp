@@ -64,7 +64,9 @@ TEST_CASE(
   for (int i = 0; i < 3000; ++i) { vehicle.step({ .acceleration = 50.0, .turn = 0.0 }, 0.01); }
 
   CHECK(vehicle.actuators().acceleration <= Approx(params.longitudinal.max_acceleration));
-  CHECK(vehicle.state().speed == Approx(params.longitudinal.max_speed));
+  // At top speed the anti-windup cycles the drive on and off, holding the speed within a hair of the limit.
+  CHECK(vehicle.state().speed == Approx(params.longitudinal.max_speed).margin(0.01));
+  CHECK(vehicle.state().speed <= params.longitudinal.max_speed);
 }
 
 TEST_CASE(
@@ -237,14 +239,16 @@ namespace {
 const control::SurfaceField sheet_ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
 }// namespace
 
-TEST_CASE("Ackermann plant: its wheels roll at the ground speed while they grip", "[ackermann_plant][wheel_speed]")
+TEST_CASE("Ackermann plant: its driven wheels turn a little ahead of the ground while they grip",
+  "[ackermann_plant][wheel_speed]")
 {
   const auto params = default_params();
   control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 } };
 
   for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 2.0, .turn = 0.1 }, 0.01); }
 
-  CHECK(vehicle.wheel_speed() == Approx(vehicle.state().speed).margin(1e-9));
+  CHECK(vehicle.wheel_speed() > vehicle.state().speed);
+  CHECK(vehicle.wheel_speed() < 1.02 * vehicle.state().speed);
 }
 
 TEST_CASE("Ackermann plant: full throttle on ice spins the driven wheels faster than the ground",
@@ -276,7 +280,8 @@ TEST_CASE("Ackermann plant: spinning wheels grip again once the throttle eases",
   control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, {}, sheet_ice };
 
   for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01); }
-  for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.0 }, 0.01); }
+  // The tyre's drag spins the wheels back down to the ground over a couple of seconds.
+  for (int i = 0; i < 400; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.0 }, 0.01); }
 
-  CHECK(vehicle.wheel_speed() == Approx(vehicle.state().speed).margin(1e-9));
+  CHECK(vehicle.wheel_speed() == Approx(vehicle.state().speed).epsilon(0.01));
 }

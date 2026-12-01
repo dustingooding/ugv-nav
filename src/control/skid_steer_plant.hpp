@@ -28,7 +28,7 @@ struct SkidSteerPlantParams
     .traction_coefficient = 0.9,
     .max_drive_power = 8'000.0 };
   // Tracks grip over a long patch: they keep their grip to a higher slip and lose little of it sliding.
-  TractionCurve tracks{ .peak_slip_ratio = 0.2, .peak_slip_angle = 0.15, .sliding_fraction = 0.9 };
+  TractionCurve tracks{ .longitudinal_stiffness = 13.5, .cornering_stiffness = 18.0, .sliding_fraction = 0.9 };
 };
 
 // Skid-steer drive: the drive acceleration command (limited by traction and
