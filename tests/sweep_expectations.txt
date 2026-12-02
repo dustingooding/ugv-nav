@@ -163,7 +163,7 @@ ackermann slalom flat mud pass
 ackermann slalom flat mud_patches pass
 ackermann slalom flat wet pass
 ackermann slalom incline dry pass
-ackermann slalom incline ice pass
+ackermann slalom incline ice marginal
 ackermann slalom incline ice_patches pass
 ackermann slalom incline mud pass
 ackermann slalom incline mud_patches pass
@@ -187,7 +187,7 @@ ackermann slalom steep_hill mud impassable
 ackermann slalom steep_hill mud_patches pass
 ackermann slalom steep_hill wet impassable
 skid_steer circuit crater dry pass
-skid_steer circuit crater ice pass
+skid_steer circuit crater ice marginal
 skid_steer circuit crater ice_patches pass
 skid_steer circuit crater mud pass
 skid_steer circuit crater mud_patches pass

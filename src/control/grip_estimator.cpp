@@ -105,14 +105,17 @@ void GripEstimator::update(const GripObservation& observation, double elapsed)
   }
   if (not sliding) {
     const bool probing = delivered >= params_.probe_fraction * estimated;
-    // Once the slip has read the grip, only using most of it without sliding, or reading it again, shows more.
-    const double creep_rate = probing ? params_.probe_rate : (slip_measured_ ? 0.0 : params_.caution_rate);
+    // Once the slip has read the grip, neither time nor using most of it shows more: only what is delivered, or the
+    // slip read again.
+    const double creep_rate = slip_measured_ ? 0.0 : (probing ? params_.probe_rate : params_.caution_rate);
     caution_ = std::max(caution_ + creep_rate * elapsed, delivered);
-    // A tyre surely bending over its curve shows how near its grip it is: caution takes the grip the slip reads. One
-    // that may be slipping only in proportion to its drive shows only that there is at least the least it allows.
+    // A tyre surely bending over its curve shows how near its grip it is: caution takes the grip the slip reads, and
+    // so does the evidence, which a slide may have left at the lower grip of sliding tyres. One that may be slipping
+    // only in proportion to its drive shows only that there is at least the least it allows.
     if (const auto interval = slip_evidence(observation, params_)) {
       const bool bending = std::isfinite(interval->upper);
       caution_ = bending ? std::max(interval->likely, delivered) : std::max(caution_, interval->lower);
+      if (bending) { evidence_ = std::max(evidence_, interval->likely); }
       slip_measured_ = slip_measured_ or bending;
     }
   }

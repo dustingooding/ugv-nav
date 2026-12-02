@@ -327,3 +327,35 @@ TEST_CASE("Once the slip has read the grip, a heavier drive the tyres pass witho
 
   CHECK(estimator.estimate() > 2.0);
 }
+
+TEST_CASE("After a slide shows only the sliding grip, tyres gripping again read the peak grip from their slip", "[grip]")
+{
+  auto params = slip_sensed;
+  params.initial = nominal;
+  control::GripEstimator estimator{ params };
+  constexpr double ice = 1.47;
+  const control::PlanarAcceleration sliding_grip{ .longitudinal = 0.75 * ice, .lateral = 0.0 };
+  estimator.update({ .demanded = sliding_grip, .delivered = sliding_grip, .saturated = true }, dt);
+
+  estimator.update(driving(1.1, brush_slip(1.1, ice)), dt);
+
+  CHECK(estimator.estimate() == Approx(ice).epsilon(0.01));
+}
+
+TEST_CASE("Once the slip has read the grip, cornering on most of it raises it no further than what is delivered",
+  "[grip]")
+{
+  auto params = slip_sensed;
+  params.initial = nominal;
+  control::GripEstimator estimator{ params };
+  constexpr double ice = 1.47;
+  estimator.update(driving(1.1, brush_slip(1.1, ice)), dt);
+
+  // Cornering at 1.2 m/s² with a light drive: the slip cannot be read, and the tyres are near their grip.
+  auto cornering = driving(0.3, brush_slip(std::hypot(0.3, 1.2), ice) * 0.3 / std::hypot(0.3, 1.2));
+  cornering.demanded.lateral = 1.2;
+  cornering.delivered.lateral = 1.2;
+  for (int cycle = 0; cycle < 20; ++cycle) { estimator.update(cornering, dt); }
+
+  CHECK(estimator.estimate() == Approx(ice).epsilon(0.01));
+}
