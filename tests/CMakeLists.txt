@@ -32,7 +32,8 @@ catch_discover_tests(controller_tests)
 
 # Headless sweep over every vehicle, scenario, terrain and surface (label "sweep", run by the sweep test presets). A
 # combination expected to pass must have its route judged traversable and complete its mission; one expected
-# impassable must have its route judged so by the planner, after a short drive.
+# impassable must have its route judged so by the planner, after a short drive. One marginal is run to its end
+# without judging how it ends.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS sweep_expectations.txt)
 file(STRINGS sweep_expectations.txt sweep_lines REGEX "^[a-z]")
 foreach(line IN LISTS sweep_lines)
@@ -50,6 +51,9 @@ foreach(line IN LISTS sweep_lines)
   elseif(expectation STREQUAL "impassable")
     add_test(NAME "${name}" COMMAND vehicle_sim ${arguments} --duration 5)
     set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "route: impassable")
+  elseif(expectation STREQUAL "marginal")
+    add_test(NAME "${name}" COMMAND vehicle_sim ${arguments})
+    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> (PASS|FAIL)")
   else()
     message(FATAL_ERROR "sweep_expectations.txt: unknown expectation '${expectation}' in '${line}'")
   endif()

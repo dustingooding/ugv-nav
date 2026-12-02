@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -45,6 +46,15 @@ struct MpcConfig
   // The default nominal (infinite) leaves the friction circle out.
   GripEstimatorParams grip{};
   double grip_margin{ 0.9 };
+  // How far off the drive may be when inferred (the IMU less the modelled and learned road load) for want of a drive
+  // measurement [m/s²]. Unbounded by default: an unmodelled load (mud) puts the inferred drive off by more than the
+  // drive itself until it is learned, and the learned load also soaks up actuator lag, so the slip is read for grip
+  // only against a measured drive.
+  double inferred_drive_tolerance{ std::numeric_limits<double>::infinity() };
+  // How far off the wheels' slip ratio may be, apart from the speeds: the tyres' rolling radius.
+  double slip_ratio_tolerance{ 0.0 };
+  // How far off the measured ground speed and wheel speed may each be [m/s]: at low speed it hides more of the slip.
+  double speed_sensing_tolerance{ 0.0 };
   // Fraction by which the steering's kinematic yaw rate may overstate the true one (wheelbase, tyre stiffness) before
   // the shortfall counts toward a slide.
   double steering_model_tolerance{ 0.25 };

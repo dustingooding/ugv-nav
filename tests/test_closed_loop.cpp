@@ -248,6 +248,10 @@ TEST_CASE(
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
   simulation.set_config(config);
+  // The controller is told how far off its noisy speed measurement may be (three standard deviations).
+  auto controller_config = simulation.controller().config();
+  controller_config.speed_sensing_tolerance = 0.15;
+  simulation.controller().set_config(controller_config);
   simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   run_for(simulation, 60.0);
@@ -365,6 +369,10 @@ TEST_CASE(
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
   simulation.set_config(config);
+  // The controller is told how far off its noisy speed measurement may be (three standard deviations).
+  auto controller_config = simulation.controller().config();
+  controller_config.speed_sensing_tolerance = 0.15;
+  simulation.controller().set_config(controller_config);
   simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   run_for(simulation, 90.0);
@@ -463,6 +471,28 @@ TEST_CASE("Ackermann closed loop: learns the grip of unexpected ice from its whe
 
   const double ice_grip = control::AckermannDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
   CHECK(simulation.controller().grip() < 1.3 * ice_grip);
+}
+
+TEST_CASE("Ackermann closed loop: with its drive sensed, learns the grip of slick ground from its wheels' slip before "
+          "they spin",
+  "[closed_loop][grip]")
+{
+  // Slick enough that the cautious launch uses most of the grip, but not all: the tyres bend over their curve without
+  // spinning, and the slip shows how near the grip they are.
+  auto simulation = make_ackermann_simulation();
+  set_surface(simulation, control::SurfaceField{ .grip = 0.2, .drag = 1.0, .patches = {} });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 8.0 });
+
+  bool spun = false;
+  for (int step = 0; step < 500; ++step) {
+    simulation.step();
+    const double speed = simulation.plant().state().speed;
+    spun = spun or simulation.plant().wheel_speed() - speed > 0.2 + 0.05 * speed;
+  }
+
+  const double slick_grip = control::AckermannDefaults::plant().body.traction_coefficient * 0.2 * control::standard_gravity;
+  CHECK_FALSE(spun);
+  CHECK(simulation.controller().grip() == Approx(slick_grip).epsilon(0.02));
 }
 
 TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its tracks spinning at launch",

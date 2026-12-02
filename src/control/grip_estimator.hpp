@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 
 namespace control {
 
@@ -12,6 +13,17 @@ struct PlanarAcceleration
   double lateral{};
 };
 
+// Slip ratio of the driven wheels or tracks (wheel minus ground speed, over the speed), and the drive [m/s²] the tyres
+// passed meanwhile, each known to within its tolerance: the ratio's from the speed sensors' accuracy and the tyres'
+// rolling radius, the drive's tight from a drive torque sensor, loose when inferred.
+struct TyreSlip
+{
+  double ratio{};
+  double ratio_tolerance{};
+  double drive{};
+  double drive_tolerance{};// [m/s²]
+};
+
 // What the controller asked of the ground over one control interval, and what it measurably got.
 struct GripObservation
 {
@@ -20,6 +32,8 @@ struct GripObservation
   // A sensor shows the tyres at their grip whatever the accelerations say: wheels spinning or locked, or the heading
   // turning well short of what the steering asks.
   bool saturated{};
+  // How far the driven wheels or tracks slipped to pass the drive, when sensed.
+  std::optional<TyreSlip> slip{};
 };
 
 struct GripEstimatorParams
@@ -36,6 +50,12 @@ struct GripEstimatorParams
   double probe_rate{ 0.0 };// [m/s² per s]
   double probe_fraction{ 0.75 };
   double caution_rate{ 0.0 };// [m/s² per s]
+  // With the wheels' slip sensed, caution also follows the tyres' brush curve: a tyre of this stiffness (force per
+  // unit normal load per unit slip ratio) slips in proportion to a light drive on any ground, and more as the drive
+  // nears the grip, so how far past the proportion it slips shows how much of the grip the drive used. Where the slip
+  // and drive are too uncertain to tell, caution wears off with time as without them. Unset (0), the slip is not used.
+  double tyre_stiffness{ 0.0 };
+  double slip_min_drive{ 0.0 };// [m/s²] lighter drives are not read for grip
 
   auto operator==(const GripEstimatorParams&) const -> bool = default;
 };
@@ -56,6 +76,7 @@ public:
     evidence_ = params_.nominal;
     caution_ = starting_caution();
     sliding_ = false;
+    slip_measured_ = false;
   }
   [[nodiscard]] auto estimate() const -> double { return std::min(evidence_, caution_); }
   // The last observation showed the tyres sliding.
@@ -69,6 +90,7 @@ private:
   double evidence_;// the grip the slides felt have shown, recovering slowly toward nominal
   double caution_;// the ceiling caution sets on ground not yet felt
   bool sliding_{};
+  bool slip_measured_{};// the tyres' slip has read the grip: time alone no longer wears caution off
 };
 
 }// namespace control

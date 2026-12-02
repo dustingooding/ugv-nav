@@ -65,6 +65,9 @@ public:
   [[nodiscard]] auto right_track_speed() const -> double { return right_track_speed_; }
   // Mean track speed [m/s], as the track encoders read it: ahead of the ground while the tracks spin.
   [[nodiscard]] auto wheel_speed() const -> double { return 0.5 * (left_track_speed_ + right_track_speed_); }
+  // Drive the track motors apply, per unit mass [m/s²], as their torque sensors read it: running at the speed asked,
+  // they apply what the tracks pass to the ground.
+  [[nodiscard]] auto applied_drive() const -> double { return applied_drive_; }
 
 private:
   // Returns the drive acceleration actually applied.
@@ -81,6 +84,7 @@ private:
   double speed_setpoint_{};
   double left_track_speed_{};
   double right_track_speed_{};
+  double applied_drive_{};
   ImuReading imu_{};
 };
 

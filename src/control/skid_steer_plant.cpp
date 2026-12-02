@@ -31,6 +31,7 @@ void SkidSteerPlant::reset(const VehicleState& state)
   left_track_speed_ = state.speed;
   right_track_speed_ = state.speed;
   contact_ = make_contact_state(terrain_, state);
+  applied_drive_ = 0.0;
   imu_ = {};
 }
 
@@ -96,6 +97,7 @@ void SkidSteerPlant::step(const ControlInput& command, double dt)
     dt);
   state_ = to_pose(contact_, terrain_);
   actuators_ = { .acceleration = drive, .turn = yaw_rate };
+  applied_drive_ = result.drive;
   net_acceleration_ = result.net_acceleration;
   imu_ = result.imu;
 }

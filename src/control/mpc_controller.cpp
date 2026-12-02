@@ -357,7 +357,8 @@ namespace {
   }
 
   // Drive a_x = u_k.acceleration and lateral tyre force a_y = v_k ω_k - g_lat (ω the model's yaw rate, linearized
-  // along the nominal trajectory; g_lat the side slope's pull, held over the horizon) kept within an octagon of inradius `limit` (|a_x|, |a_y| <= limit, |a_x ± a_y| <= √2·limit), softened
+  // along the nominal trajectory; g_lat the side slope's pull, held over the horizon) kept within a 16-sided polygon whose
+  // faces lie `limit` from the centre (|a_x cos θ + a_y sin θ| <= limit, θ = 11.25° + k·22.5°), softened
   // by a slack s_k >= 0 shared by its rows. The rows are present even without a limit, so the QP structure does not
   // depend on it.
   template<MotionModel Model>
@@ -402,10 +403,14 @@ namespace {
         add_terms(constraints.add_row(-qp_infinity, upper), -1.0);
         add_terms(constraints.add_row(lower, qp_infinity), 1.0);
       };
-      add_band(1.0, 0.0, limit);
-      add_band(0.0, 1.0, limit);
-      add_band(1.0, 1.0, std::numbers::sqrt2 * limit);
-      add_band(1.0, -1.0, std::numbers::sqrt2 * limit);
+      // Faces at 11.25° + k·22.5° from straight ahead: the corners lie on the circle straight ahead, behind and to either
+      // side, so pure drive, braking and cornering may use the whole circle; combined they give up at most 2%. Fewer
+      // faces cut in fast beside the corners: an octagon's left a climb across a side slope 5% short of the drive.
+      constexpr int face_pairs = 8;
+      for (int face = 0; face < face_pairs; ++face) {
+        const double normal = (std::numbers::pi / face_pairs) * (face + 0.5);
+        add_band(std::sin(normal), std::cos(normal), limit);
+      }
       const int nonnegative = constraints.add_row(0.0, qp_infinity);
       constraints.matrix().add(nonnegative, slack, 1.0);
     }
@@ -515,7 +520,8 @@ void MpcController<Model>::observe(const VehicleState& measured, const ControlRe
 // Tyre force the cornering asks for (speed times the steered yaw rate, less the side slope's pull) against what the IMU
 // measures the tyres delivered.
 // A longitudinal shortfall cannot be told apart from a load or from the actuator's lag, so it is no slide by itself;
-// the wheel-speed sensors and the steering (see tyres saturated) say when the tyres are at their grip. The drive that
+// the wheel-speed sensors and the steering (see tyres saturated) say when the tyres are at their grip, and the slip
+// the wheel-speed sensors show while the tyres grip tells how near the grip the drive is. The drive that
 // shares the friction circle is what the IMU measured plus the modelled and the learned road load, at most what was
 // commanded.
 template<MotionModel Model>
@@ -526,14 +532,24 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
   const auto& imu = *request.imu;
   const auto command = clamp_to_limits(request.previous_command);
   const double nominal_rate = model_.derivative(measured, { .acceleration = 0.0, .turn = command.turn })[speed_index];
-  const double drive = std::clamp(imu.longitudinal_acceleration - nominal_rate + disturbance_.estimate(),
-    std::min(0.0, command.acceleration),
-    std::max(0.0, command.acceleration));
+  const double tyre_drive = imu.longitudinal_acceleration - nominal_rate + disturbance_.estimate();
+  const double drive =
+    std::clamp(tyre_drive, std::min(0.0, command.acceleration), std::max(0.0, command.acceleration));
   const double steered_yaw_rate = demanded_yaw_rate(measured, request);
   // The tyres supply the cornering less what the side slope's gravity already provides.
   grip_.update({ .demanded = { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
                  .delivered = { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity },
-                 .saturated = wheels_slipping(measured, request) or understeering(measured, request) },
+                 .saturated = wheels_slipping(measured, request) or understeering(measured, request),
+                 .slip = request.wheel_speed.transform([&](double wheel_speed) {
+                   // The drive the wheels' torque applies, as measured, or failing that as inferred.
+                   const auto drive_applied =
+                     request.drive.value_or(DriveMeasurement{ .value = tyre_drive, .tolerance = config_.inferred_drive_tolerance });
+                   const double reference_speed = std::max(measured.speed, 1.0);
+                   return TyreSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
+                     .ratio_tolerance = config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
+                     .drive = drive_applied.value,
+                     .drive_tolerance = drive_applied.tolerance };
+                 }) },
     request.elapsed);
 }
 
@@ -570,12 +586,12 @@ auto MpcController<Model>::understeering(const VehicleState& measured, const Con
   return turned < (1.0 - config_.steering_model_tolerance) * std::abs(steered);
 }
 
-// Radius the plan keeps drive and cornering within: the grip margin of the estimated grip, shrunk so the octagon the
-// QP uses fits inside the circle.
+// Distance from the centre to the faces of the polygon the QP keeps drive and cornering within: its corners on the
+// circle of the grip margin of the estimated grip.
 template<MotionModel Model> auto MpcController<Model>::friction_limit() const -> double
 {
-  constexpr double octagon_inradius = 0.9238795325112867;// cos(π/8)
-  return config_.grip_margin * grip_.estimate() * octagon_inradius;
+  constexpr double polygon_inradius = 0.9807852804032304;// cos(π/16)
+  return config_.grip_margin * grip_.estimate() * polygon_inradius;
 }
 
 template<MotionModel Model> auto MpcController<Model>::clamp_to_limits(ControlInput input) const -> ControlInput

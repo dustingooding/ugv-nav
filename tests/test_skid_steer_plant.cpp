@@ -218,3 +218,15 @@ TEST_CASE("Skid-steer plant: full drive on ice runs the tracks faster than the g
 
   CHECK(vehicle.wheel_speed() > vehicle.state().speed + 0.1);
 }
+
+TEST_CASE("Skid-steer plant: its drive sensor reads the drive the tracks pass", "[skid_steer_plant][drive]")
+{
+  const control::SkidSteerPlantParams params{};
+  control::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 } };
+
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = 1.0, .turn = 0.0 }, 0.01); }
+
+  const double road_load = control::road_load(params.body, vehicle.state().speed, 0.0);
+  CHECK(vehicle.applied_drive() == Approx(vehicle.net_acceleration() + road_load).margin(0.02));
+  CHECK(vehicle.applied_drive() > 0.5);
+}

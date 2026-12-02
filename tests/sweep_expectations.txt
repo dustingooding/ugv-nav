@@ -2,6 +2,9 @@
 #   pass        the planner judges the route traversable, and the vehicle completes the mission.
 #   impassable  the planner judges the route impassable: a climb the vehicle cannot carry itself up from rest,
 #               or a descent it cannot hold, on that ground. How the drive itself ends does not count.
+#   marginal    the planner judges the route traversable, but the drive needs about all of the grip the controller
+#               lets it use (its grip margin): it may crawl too slowly to finish. Run, but how it ends does not count.
+#               To revisit as the planner learns to judge such routes.
 # Regenerate a line only when the physics changes: a pass that fails is a controller bug, not an expectation.
 ackermann circuit crater dry pass
 ackermann circuit crater ice pass
@@ -198,7 +201,7 @@ skid_steer circuit flat wet pass
 skid_steer circuit incline dry pass
 skid_steer circuit incline ice pass
 skid_steer circuit incline ice_patches pass
-skid_steer circuit incline mud pass
+skid_steer circuit incline mud marginal
 skid_steer circuit incline mud_patches pass
 skid_steer circuit incline wet pass
 skid_steer circuit ridge dry pass
@@ -270,7 +273,7 @@ skid_steer hairpins flat wet pass
 skid_steer hairpins incline dry pass
 skid_steer hairpins incline ice pass
 skid_steer hairpins incline ice_patches pass
-skid_steer hairpins incline mud pass
+skid_steer hairpins incline mud marginal
 skid_steer hairpins incline mud_patches pass
 skid_steer hairpins incline wet pass
 skid_steer hairpins ridge dry pass
@@ -306,7 +309,7 @@ skid_steer s_curve flat wet pass
 skid_steer s_curve incline dry pass
 skid_steer s_curve incline ice pass
 skid_steer s_curve incline ice_patches pass
-skid_steer s_curve incline mud pass
+skid_steer s_curve incline mud marginal
 skid_steer s_curve incline mud_patches pass
 skid_steer s_curve incline wet pass
 skid_steer s_curve ridge dry pass

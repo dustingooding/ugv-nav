@@ -25,6 +25,7 @@ struct MeasurementNoise
   double acceleration{ 0.0 };// IMU acceleration [m/s²]
   double yaw_rate{ 0.0 };// gyro [rad/s]
   double wheel_speed{ 0.0 };// wheel-speed sensors or track encoders [m/s]
+  double drive{ 0.0 };// drive torque sensors, as force per unit mass [m/s²]
 };
 
 struct SimulationConfig
@@ -34,6 +35,8 @@ struct SimulationConfig
   SpeedProfileParams speed_profile{};
   double waypoint_tolerance{ 1.0 };
   MeasurementNoise noise{};
+  // How far off the drive torque sensors say their reading may be [m/s²]; none when the vehicle has no such sensor.
+  std::optional<double> drive_sensor_tolerance{ 0.05 };
   std::uint32_t seed{ 7 };
   // Recovery governor: beyond this cross-track error [m] the speed reference is cut to recovery_speed_floor, so a
   // vehicle flung off its path (e.g. sliding on ice) slows and rejoins instead of sprinting after a jumping reference.
@@ -158,7 +161,8 @@ private:
       .elapsed = elapsed,
       .imu = measure_imu(),
       .measured_turn = plant_.actuators().turn,
-      .wheel_speed = measure_wheel_speed() });
+      .wheel_speed = measure_wheel_speed(),
+      .drive = measure_drive() });
     command_ = last_output_.command;
     update_errors();
   }
@@ -180,6 +184,19 @@ private:
       double reading = plant_.wheel_speed();
       add_noise(reading, config_.noise.wheel_speed);
       return reading;
+    } else {
+      return std::nullopt;
+    }
+  }
+
+  // The drive the plant's motors apply, when it senses it, with the tolerance its sensors state.
+  [[nodiscard]] auto measure_drive() -> std::optional<DriveMeasurement>
+  {
+    if constexpr (requires { plant_.applied_drive(); }) {
+      if (not config_.drive_sensor_tolerance) { return std::nullopt; }
+      double reading = plant_.applied_drive();
+      add_noise(reading, config_.noise.drive);
+      return DriveMeasurement{ .value = reading, .tolerance = *config_.drive_sensor_tolerance };
     } else {
       return std::nullopt;
     }

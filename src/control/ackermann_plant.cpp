@@ -30,8 +30,9 @@ void AckermannPlant::step(const ControlInput& command, double dt)
 
   const double yaw_rate = state_.speed * std::tan(actuators_.turn) / params_.geometry.wheelbase;
   const double max_speed = params_.longitudinal.max_speed;
+  applied_drive_ = power_limited(drive_request_, body);
   const auto result = step_contact(contact_,
-    { .drive = power_limited(drive_request_, body), .yaw_rate = yaw_rate, .steered = true },
+    { .drive = applied_drive_, .yaw_rate = yaw_rate, .steered = true },
     terrain_,
     body,
     params_.tyres,
@@ -55,6 +56,7 @@ void AckermannPlant::reset(const VehicleState& state)
   contact_ = make_contact_state(terrain_, state);
   actuators_ = {};
   drive_request_ = 0.0;
+  applied_drive_ = 0.0;
   net_acceleration_ = 0.0;
   imu_ = {};
 }

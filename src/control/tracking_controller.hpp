@@ -10,6 +10,15 @@
 
 namespace control {
 
+// Drive [m/s²] the driven wheels or tracks apply, as force per unit vehicle mass (positive forward), and how far off it
+// may be. The vehicle's interface reports its best source: a torque sensor or motor current, or the engine's own
+// torque estimate on CAN, each with its own tolerance.
+struct DriveMeasurement
+{
+  double value{};
+  double tolerance{};
+};
+
 struct ControlRequest
 {
   VehicleState state;
@@ -21,6 +30,8 @@ struct ControlRequest
   std::optional<double> measured_turn{};
   // Surface speed of the driven wheels or tracks [m/s], from their speed sensors, when sensed.
   std::optional<double> wheel_speed{};
+  // Drive the wheels or tracks apply, when sensed.
+  std::optional<DriveMeasurement> drive{};
 };
 
 struct SolverDiagnostics

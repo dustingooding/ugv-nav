@@ -11,6 +11,12 @@ namespace control {
 inline constexpr double cautious_initial_grip = 1.5;// [m/s²]
 inline constexpr double grip_probe_rate = 1.0;// [m/s² per s]
 inline constexpr double grip_caution_rate = 0.5;// [m/s² per s]
+// How the slip the wheel-speed sensors show is read for grip (see GripEstimatorParams::tyre_stiffness).
+inline constexpr double slip_ratio_tolerance = 0.0005;// the tyres' rolling radius
+// [m/s] ground and wheel speed: the simulator's sensors are exact unless given noise. A real vehicle states its own
+// sensors' accuracy; with GNSS-grade ground speed (a few cm/s) the slip is readable only well above walking pace.
+inline constexpr double speed_sensing_tolerance = 0.0;
+inline constexpr double slip_min_drive = 0.2;// [m/s²]
 
 // Tuned starting points per vehicle type. Turn weights differ because the turn input differs:
 // steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.
@@ -44,6 +50,10 @@ struct AckermannDefaults
     config.grip.initial = cautious_initial_grip;
     config.grip.probe_rate = grip_probe_rate;
     config.grip.caution_rate = grip_caution_rate;
+    config.grip.tyre_stiffness = plant().tyres.longitudinal_stiffness;
+    config.slip_ratio_tolerance = slip_ratio_tolerance;
+    config.speed_sensing_tolerance = speed_sensing_tolerance;
+    config.grip.slip_min_drive = slip_min_drive;
     return config;
   }
 };
@@ -68,6 +78,10 @@ struct SkidSteerDefaults
     config.grip.initial = cautious_initial_grip;
     config.grip.probe_rate = grip_probe_rate;
     config.grip.caution_rate = grip_caution_rate;
+    config.grip.tyre_stiffness = plant().tracks.longitudinal_stiffness;
+    config.slip_ratio_tolerance = slip_ratio_tolerance;
+    config.speed_sensing_tolerance = speed_sensing_tolerance;
+    config.grip.slip_min_drive = slip_min_drive;
     return config;
   }
 };

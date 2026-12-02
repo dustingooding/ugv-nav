@@ -57,6 +57,9 @@ public:
   [[nodiscard]] auto imu() const -> ImuReading { return imu_; }
   // Surface speed of the driven wheels [m/s], as their wheel-speed sensors read it.
   [[nodiscard]] auto wheel_speed() const -> double { return contact_.wheel_speed; }
+  // Drive the motor applies at the driven wheels, per unit mass [m/s²], as its torque sensor reads it: what the tyres
+  // pass while they grip, more while they spin.
+  [[nodiscard]] auto applied_drive() const -> double { return applied_drive_; }
 
 private:
   void update_steering(double commanded, double dt);
@@ -71,6 +74,7 @@ private:
   ContactState contact_;
   ControlInput actuators_{};// achieved drive acceleration and wheel angle
   double drive_request_{};// lagged actuator demand
+  double applied_drive_{};
   double net_acceleration_{};
   ImuReading imu_{};
 };

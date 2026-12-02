@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <optional>
 #include <numbers>
 #include <utility>
 
@@ -309,6 +310,67 @@ TEST_CASE("MPC does not take wheel-speed noise for a slip", "[mpc][grip]")
   CHECK(grip_after_straight_drive(0.1) == Approx(8.8));
 }
 
+namespace {
+constexpr double slip_test_stiffness = 27.0;
+constexpr double slip_test_ice = 1.47;
+constexpr double slip_test_drive = 1.1;
+
+// Drives straight ahead for half a second with the wheels slipping as a brush-model tyre passing 1.1 m/s² on ice does,
+// well short of its peak, while the IMU reads `imu_drive` and the drive sensor, if any, reads `measured`.
+auto grip_after_slipping_on_ice(double imu_drive,
+  std::optional<control::DriveMeasurement> measured,
+  double speed_tolerance = 0.0) -> double
+{
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  config.grip.tyre_stiffness = slip_test_stiffness;
+  config.grip.slip_min_drive = 0.2;
+  config.slip_ratio_tolerance = 0.0005;
+  config.speed_sensing_tolerance = speed_tolerance;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  const double slip_ratio = (1.0 - std::cbrt(1.0 - slip_test_drive / slip_test_ice)) * 3.0 * slip_test_ice
+                            / (control::standard_gravity * slip_test_stiffness);
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 3.0 };
+  for (int cycle = 0; cycle < 10; ++cycle) {
+    auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
+    request.previous_command = { .acceleration = slip_test_drive, .turn = 0.0 };
+    request.measured_turn = 0.0;
+    request.wheel_speed = state.speed * (1.0 + slip_ratio);
+    request.drive = measured;
+    request.imu = control::ImuReading{ .longitudinal_acceleration = imu_drive, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
+    controller.compute(request);
+    state.x += state.speed * dt;
+    state.speed += slip_test_drive * dt;
+  }
+  return controller.grip();
+}
+}// namespace
+
+TEST_CASE("MPC learns the grip from wheels slipping more than a measured drive explains, before they slide",
+  "[mpc][grip]")
+{
+  // The IMU, through the load model, would put the drive at 0.5; the drive sensor measures it at 1.1.
+  const double grip = grip_after_slipping_on_ice(0.5, control::DriveMeasurement{ .value = 1.1, .tolerance = 0.02 });
+
+  CHECK(grip == Approx(slip_test_ice).epsilon(0.02));
+}
+
+TEST_CASE("MPC does not read for grip a slip its speed sensors' noise could explain", "[mpc][grip]")
+{
+  // Ground and wheel speeds each good to 0.2 m/s: at 3 m/s that hides a slip ratio of over 10%.
+  const auto measured = control::DriveMeasurement{ .value = 1.1, .tolerance = 0.02 };
+
+  CHECK(grip_after_slipping_on_ice(slip_test_drive, measured, 0.2) == Approx(8.8));
+}
+
+TEST_CASE("MPC without a drive measurement reads the slip only within the wide tolerance of the drive it infers",
+  "[mpc][grip]")
+{
+  // The inferred drive is right, but known too loosely to tell the tyre's bend from it.
+  CHECK(grip_after_slipping_on_ice(slip_test_drive, std::nullopt) == Approx(8.8));
+}
+
 TEST_CASE("MPC counts only the braking the IMU measured, not what it commanded, when learning the grip from a slide",
   "[mpc][grip]")
 {
@@ -344,8 +406,47 @@ TEST_CASE("MPC on a side slope keeps cornering plus the slope's pull within the 
   const auto output = controller.compute(request);
 
   REQUIRE(control::is_usable(output.diagnostics.status));
-  const double inradius = 2.0 * std::cos(std::numbers::pi / 8.0);
-  CHECK(peak_predicted_lateral_acceleration(controller, output) <= inradius - 1.0 + 0.1);
+  CHECK(peak_predicted_lateral_acceleration(controller, output) <= 2.0 - 1.0 + 0.1);
+}
+
+TEST_CASE("MPC drives straight ahead with the whole of its grip margin", "[mpc][grip]")
+{
+  // 2 m/s² of grip with a 0.9 margin: a climb or a hard launch may use 1.8 m/s² of drive.
+  auto config = control::MpcConfig{};
+  config.grip = { .nominal = 2.0 };
+  config.grip_margin = 0.9;
+  config.longitudinal.max_acceleration = 5.0;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  const auto output =
+    controller.compute(request_for({ .speed = 5.0 }, heading_reference(0.0, 15.0, controller.horizon_steps())));
+
+  REQUIRE(control::is_usable(output.diagnostics.status));
+  double most_drive = 0.0;
+  for (const auto& input : output.predicted_inputs) { most_drive = std::max(most_drive, input.acceleration); }
+  CHECK(most_drive == Approx(1.8).margin(0.03));
+}
+
+TEST_CASE("MPC climbing across a side slope drives with nearly all the grip the slope's pull leaves", "[mpc][grip]")
+{
+  // 2 m/s² of grip with a 0.9 margin, 0.3 m/s² of it holding the vehicle against the slope: a circle leaves
+  // sqrt(1.8² - 0.3²) ≈ 1.77 m/s² for the drive. The wheels are held straight, so the vehicle cannot turn down the
+  // slope to let the slope's pull turn it instead of the tyres.
+  auto config = control::MpcConfig{};
+  config.grip = { .nominal = 2.0 };
+  config.grip_margin = 0.9;
+  config.longitudinal.max_acceleration = 5.0;
+  AckermannMpc controller{ control::AckermannModel{ .max_steering_angle = 1e-6 }, config };
+  auto request = request_for({ .speed = 5.0 }, heading_reference(0.0, 15.0, controller.horizon_steps()));
+  request.imu = control::ImuReading{ .lateral_gravity = -0.3 };
+
+  const auto output = controller.compute(request);
+
+  REQUIRE(control::is_usable(output.diagnostics.status));
+  double most_drive = 0.0;
+  for (const auto& input : output.predicted_inputs) { most_drive = std::max(most_drive, input.acceleration); }
+  CHECK(most_drive >= 0.98 * std::sqrt(1.8 * 1.8 - 0.3 * 0.3));
+  CHECK(most_drive <= std::sqrt(1.8 * 1.8 - 0.3 * 0.3) + 0.03);
 }
 
 TEST_CASE("MPC without a measured slide corners as hard as its steering allows", "[mpc][grip]")

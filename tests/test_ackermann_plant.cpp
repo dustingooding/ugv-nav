@@ -285,3 +285,25 @@ TEST_CASE("Ackermann plant: spinning wheels grip again once the throttle eases",
 
   CHECK(vehicle.wheel_speed() == Approx(vehicle.state().speed).epsilon(0.01));
 }
+
+TEST_CASE("Ackermann plant: its drive sensor reads the drive the tyres pass while they grip", "[ackermann_plant][drive]")
+{
+  const auto params = default_params();
+  control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 } };
+
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = 1.0, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.applied_drive() == Approx(vehicle.actuators().acceleration).margin(1e-9));
+  CHECK(vehicle.applied_drive() > 0.9);
+}
+
+TEST_CASE("Ackermann plant: its drive sensor reads the motor's drive, more than the tyres pass while they spin",
+  "[ackermann_plant][drive]")
+{
+  const auto params = default_params();
+  control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, {}, sheet_ice };
+
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.applied_drive() > vehicle.actuators().acceleration + 0.5);
+}
