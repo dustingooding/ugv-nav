@@ -71,6 +71,8 @@ public:
     -> ReferenceTrajectory;
 
 private:
+  // How far ahead of `start_distance` the vehicle could need to stop from cruise, braking as `params` allow.
+  [[nodiscard]] auto stopping_distance(const SpeedProfileParams& params, double start_distance) const -> double;
   // Profiled speeds from `start_distance` far enough ahead to stop from cruise, replanned within `grip`.
   [[nodiscard]] auto speeds_within_grip(double start_distance, double speed_scale, double grip) const
     -> std::vector<double>;

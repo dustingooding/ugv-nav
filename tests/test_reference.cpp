@@ -164,6 +164,23 @@ TEST_CASE("A course reference brakes for the end of the path within the grip the
   CHECK(cautious.points.front().speed <= Approx(std::sqrt(2.0 * margin * learned_grip * 20.0)).epsilon(0.02));
 }
 
+TEST_CASE("A course reference looks far enough ahead to brake on a descent within the grip the vehicle has learned",
+  "[reference]")
+{
+  // Down a 10% grade gravity takes most of the braking a learned 1.5 m/s² of grip allows, so stopping from cruise
+  // takes far longer than on the level: 100 m from the end of the path the reference must already be slowing.
+  auto profile = ground_profile();
+  profile.ground->terrain = control::Terrain{ .grade_east = -0.1 };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 200, 0 } }, control::PathClosure::open, profile };
+  constexpr double learned_grip = 1.5;
+  const double margin = course.profile().ground->grip_margin;
+  const double braking = margin * learned_grip - control::standard_gravity * std::sin(std::atan(0.1));
+
+  const auto reference = course.reference_from(100.0, 10, 0.1, { .measured_speed = 10.0, .learned_grip = learned_grip });
+
+  CHECK(reference.points.front().speed <= Approx(std::sqrt(2.0 * braking * 100.0)).epsilon(0.03));
+}
+
 TEST_CASE("A course reference corners within the grip the vehicle has learned", "[reference]")
 {
   const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 30, 0 }, { 30, 30 }, { 0, 30 } },

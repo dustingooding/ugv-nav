@@ -99,16 +99,29 @@ auto Course::reference_from(double start_distance, int steps, double dt, const V
   return reference;
 }
 
+// How far ahead the vehicle could need to stop from cruise: its speed's energy spent against the braking each stretch
+// of the path allows, which a descent's gravity takes much of.
+auto Course::stopping_distance(const SpeedProfileParams& params, double start_distance) const -> double
+{
+  constexpr double least_planned_braking = 0.05;// [m/s²] keeps the look-ahead finite where no braking is left
+  const double spacing = path_.spacing();
+  double energy = 0.5 * params.cruise_speed * params.cruise_speed;
+  double distance = 0.0;
+  while (energy > 0.0 and distance < path_.length()) {
+    const auto point = path_.sample(start_distance + distance);
+    const double speed = std::sqrt(2.0 * energy);
+    energy -= std::max(least_planned_braking, available_deceleration(params, point, speed)) * spacing;
+    distance += spacing;
+  }
+  return std::min(distance, path_.length());
+}
+
 auto Course::speeds_within_grip(double start_distance, double speed_scale, double grip) const -> std::vector<double>
 {
   auto params = profile_;
   params.ground->grip_ceiling = grip;
-  constexpr double least_planned_braking = 0.05;// [m/s²] keeps the look-ahead finite on ground with no grip felt
-  const double braking = std::max(least_planned_braking, params.ground->grip_margin * grip);
-  const double stopping_distance =
-    std::min(params.cruise_speed * params.cruise_speed / (2.0 * braking), path_.length());
   const double spacing = path_.spacing();
-  const auto samples = static_cast<std::size_t>(std::ceil(stopping_distance / spacing)) + 2;
+  const auto samples = static_cast<std::size_t>(std::ceil(stopping_distance(params, start_distance) / spacing)) + 2;
 
   std::vector<PathPoint> points;
   std::vector<double> speeds;
