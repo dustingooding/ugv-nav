@@ -235,6 +235,16 @@ TEST_CASE("Ackermann plant: parked on a slope its IMU reads no acceleration", "[
   CHECK(vehicle.imu().lateral_acceleration == Approx(0.0).margin(1e-9));
 }
 
+TEST_CASE("Ackermann plant: on a slope its IMU senses less gravity pressing it onto the ground", "[ackermann_plant][imu]")
+{
+  const control::Terrain uphill_east{ .grade_east = 0.3 };
+  control::AckermannPlant vehicle{ default_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 0.0 }, uphill_east, {} };
+
+  vehicle.step({ .acceleration = -1.0, .turn = 0.0 }, 0.01);
+
+  CHECK(vehicle.imu().normal_gravity == Approx(control::standard_gravity * std::cos(std::atan(0.3))));
+}
+
 namespace {
 const control::SurfaceField sheet_ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
 }// namespace

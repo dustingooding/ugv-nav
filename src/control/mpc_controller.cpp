@@ -544,11 +544,13 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
                    // The drive the wheels' torque applies, as measured, or failing that as inferred.
                    const auto drive_applied =
                      request.drive.value_or(DriveMeasurement{ .value = tyre_drive, .tolerance = config_.inferred_drive_tolerance });
-                   const double reference_speed = std::max(measured.speed, 1.0);
+                   // As tyres slip: over the faster of wheel and ground, the wheel's while driving, the ground's braking.
+                   const double reference_speed = std::max({ measured.speed, wheel_speed, 1.0 });
                    return TyreSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
                      .ratio_tolerance = config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
                      .drive = drive_applied.value,
-                     .drive_tolerance = drive_applied.tolerance };
+                     .drive_tolerance = drive_applied.tolerance,
+                     .normal_gravity = imu.normal_gravity };
                  }) },
     request.elapsed);
 }

@@ -359,3 +359,21 @@ TEST_CASE("Once the slip has read the grip, cornering on most of it raises it no
 
   CHECK(estimator.estimate() == Approx(ice).epsilon(0.01));
 }
+
+TEST_CASE("On a slope, tyres pressed less onto the ground slip more for a drive, and still read its grip", "[grip]")
+{
+  auto params = slip_sensed;
+  params.initial = nominal;
+  control::GripEstimator estimator{ params };
+  constexpr double grip = 7.0;
+  // On a 35% grade gravity presses the tyres onto the ground with 0.94 g: their stiffness passes less per unit slip.
+  const double normal_gravity = 0.94 * control::standard_gravity;
+  const double drive = 2.4;
+  const double slip = (1.0 - std::cbrt(1.0 - drive / grip)) * 3.0 * grip / (normal_gravity * stiffness);
+  auto climbing = driving(drive, slip);
+  climbing.slip->normal_gravity = normal_gravity;
+
+  estimator.update(climbing, dt);
+
+  CHECK(estimator.estimate() == Approx(grip).epsilon(0.02));
+}

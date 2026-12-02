@@ -351,7 +351,8 @@ auto step_contact(ContactState& state,
     .imu = { .longitudinal_acceleration = delivered.dot(frame.forward),
       .lateral_acceleration = delivered.dot(frame.left),
       .yaw_rate = yaw_rate,
-      .lateral_gravity = gravity_in_plane.dot(frame.left) } };
+      .lateral_gravity = gravity_in_plane.dot(frame.left),
+      .normal_gravity = normal_load } };
 }
 
 }// namespace control

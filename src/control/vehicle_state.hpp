@@ -2,6 +2,8 @@
 
 #include <Eigen/Dense>
 
+#include "control/vehicle_body.hpp"
+
 namespace control {
 
 inline constexpr int state_size = 4;
@@ -30,6 +32,8 @@ struct ImuReading
   double lateral_acceleration{};
   double yaw_rate{};
   double lateral_gravity{};
+  // Gravity pressing the vehicle onto the ground [m/s²]: all of it on the level, less on a slope.
+  double normal_gravity{ standard_gravity };
 };
 
 // `turn` is the model's turning input: steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.

@@ -347,6 +347,32 @@ auto grip_after_slipping_on_ice(double imu_drive,
 }
 }// namespace
 
+TEST_CASE("MPC reads the slip of driven wheels against their own speed, as tyres slip", "[mpc][grip]")
+{
+  // Driving, a tyre's slip is the wheel's lead over the ground as a fraction of the wheel's speed.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  config.grip.tyre_stiffness = slip_test_stiffness;
+  config.grip.slip_min_drive = 0.2;
+  config.slip_ratio_tolerance = 0.0005;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dry = 7.0;
+  constexpr double drive = 2.4;
+  const double slip_ratio =
+    (1.0 - std::cbrt(1.0 - drive / dry)) * 3.0 * dry / (control::standard_gravity * slip_test_stiffness);
+  const control::VehicleState state{ .speed = 3.0 };
+  auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
+  request.previous_command = { .acceleration = drive, .turn = 0.0 };
+  request.measured_turn = 0.0;
+  request.wheel_speed = state.speed / (1.0 - slip_ratio);
+  request.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.0 };
+  request.imu = control::ImuReading{ .longitudinal_acceleration = drive, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
+
+  controller.compute(request);
+
+  CHECK(controller.grip() == Approx(dry).epsilon(0.02));
+}
+
 TEST_CASE("MPC learns the grip from wheels slipping more than a measured drive explains, before they slide",
   "[mpc][grip]")
 {

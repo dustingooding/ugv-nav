@@ -5,7 +5,6 @@
 #include <limits>
 #include <optional>
 
-#include "control/vehicle_body.hpp"
 
 namespace control {
 
@@ -71,7 +70,7 @@ namespace {
     if (std::abs(observation.delivered.lateral) > std::abs(drive)) { return std::nullopt; }
     // Slip a linear tyre would need for the drive, which is itself known only to within its tolerance.
     const auto linear_slip = [&](double tyre_drive) {
-      return std::max(tyre_drive, 1e-9) / (standard_gravity * params.tyre_stiffness);
+      return std::max(tyre_drive, 1e-9) / (observation.slip->normal_gravity * params.tyre_stiffness);
     };
     const double lightest = std::abs(drive) - observation.slip->drive_tolerance;
     const double heaviest = std::abs(drive) + observation.slip->drive_tolerance;

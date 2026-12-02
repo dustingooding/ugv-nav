@@ -4,6 +4,8 @@
 #include <limits>
 #include <optional>
 
+#include "control/vehicle_body.hpp"
+
 namespace control {
 
 // Acceleration in the vehicle's frame of travel [m/s²].
@@ -15,13 +17,15 @@ struct PlanarAcceleration
 
 // Slip ratio of the driven wheels or tracks (wheel minus ground speed, over the speed), and the drive [m/s²] the tyres
 // passed meanwhile, each known to within its tolerance: the ratio's from the speed sensors' accuracy and the tyres'
-// rolling radius, the drive's tight from a drive torque sensor, loose when inferred.
+// rolling radius, the drive's tight from a drive torque sensor, loose when inferred. The tyres' stiffness passes force
+// in proportion to the gravity pressing them onto the ground, less than all of it on a slope.
 struct TyreSlip
 {
   double ratio{};
   double ratio_tolerance{};
   double drive{};
   double drive_tolerance{};// [m/s²]
+  double normal_gravity{ standard_gravity };// [m/s²]
 };
 
 // What the controller asked of the ground over one control interval, and what it measurably got.
