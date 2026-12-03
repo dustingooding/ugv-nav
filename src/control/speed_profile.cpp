@@ -148,6 +148,7 @@ auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -
       const double ds = points[i].distance - points[i - 1].distance;
       speeds[i] = std::min(speeds[i], accelerable_speed(params, points[i - 1], speeds[i - 1], ds));
     }
+    allow_for_drive_swing(params, points, speeds, path.spacing(), false);
     return speeds;
   }
 
@@ -165,7 +166,32 @@ auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -
     speeds[i] = std::min(speeds[i], accelerable_speed(params, points[previous], speeds[previous], ds));
   }
   speeds.back() = speeds.front();
+  allow_for_drive_swing(params, points, speeds, path.spacing(), true);
+  speeds.back() = speeds.front();
   return speeds;
+}
+
+void allow_for_drive_swing(const SpeedProfileParams& params,
+  std::span<const PathPoint> points,
+  std::vector<double>& speeds,
+  double spacing,
+  bool closed)
+{
+  if (not params.ground or params.drive_swing_rate <= 0.0 or speeds.size() < 2) { return; }
+  const auto& ground = *params.ground;
+  const auto planned = speeds;
+  // Closed paths repeat their first sample as their last: look ahead over the unique samples cyclically.
+  const auto unique = closed ? planned.size() - 1 : planned.size();
+  for (std::size_t i = 0; i < unique; ++i) {
+    const double holding = road_load(body_at(ground, points[i]), planned[i], slope_at(ground, points[i]));
+    if (holding <= 0.0) { continue; }
+    const double swing_distance = planned[i] * holding / params.drive_swing_rate;
+    const auto ahead = static_cast<std::size_t>(std::ceil(swing_distance / spacing));
+    for (std::size_t step = 1; step <= ahead; ++step) {
+      const auto j = closed ? (i + step) % unique : std::min(i + step, unique - 1);
+      speeds[i] = std::min(speeds[i], planned[j]);
+    }
+  }
 }
 
 auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::optional<Impasse>

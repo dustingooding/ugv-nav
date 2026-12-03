@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "control/path.hpp"
@@ -35,6 +36,10 @@ struct SpeedProfileParams
   double max_lateral_acceleration{ 2.5 };
   double max_acceleration{ 1.5 };// comfort cap on net acceleration
   double max_deceleration{ 2.0 };// comfort cap on net deceleration
+  // How fast the controller swings its drive toward braking [m/s³]. Holding speed up a climb takes drive that must
+  // swing to braking before the vehicle slows, so braking is planned that much earlier there. Zero plans an instant
+  // swing.
+  double drive_swing_rate{ 0.0 };
   std::optional<GroundCapability> ground;// flat ground with unlimited drive when absent
 
   auto operator==(const SpeedProfileParams&) const -> bool = default;
@@ -51,6 +56,13 @@ auto available_deceleration(const SpeedProfileParams& params, const PathPoint& p
 // Fastest speed through `point` within the cruise speed, the comfort cap on lateral acceleration and, on known
 // ground, the grip left for cornering.
 auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& params) -> double;
+// Lowers each of `speeds` (planned at `points`, `spacing` apart) to the slowest the plan asks for while the drive
+// holding speed there swings to braking at params.drive_swing_rate, so braking can start where the plan needs it.
+void allow_for_drive_swing(const SpeedProfileParams& params,
+  std::span<const PathPoint> points,
+  std::vector<double>& speeds,
+  double spacing,
+  bool closed);
 // Fastest speed at `here` from which the vehicle can brake to `next_speed` over `distance`.
 auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, double next_speed, double distance)
   -> double;

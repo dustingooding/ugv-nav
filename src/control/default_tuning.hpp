@@ -17,6 +17,9 @@ inline constexpr double slip_ratio_tolerance = 0.0005;// the tyres' rolling radi
 // sensors' accuracy; with GNSS-grade ground speed (a few cm/s) the slip is readable only well above walking pace.
 inline constexpr double speed_sensing_tolerance = 0.0;
 inline constexpr double slip_min_drive = 0.2;// [m/s²]
+// [m/s³] How fast the Ackermann MPC, with its jerk weight, swings from driving up a climb to braking: about 2.9 in the
+// headless sweep, planned conservatively.
+inline constexpr double ackermann_drive_swing_rate = 2.5;
 
 // Tuned starting points per vehicle type. Turn weights differ because the turn input differs:
 // steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.
@@ -32,6 +35,7 @@ struct AckermannDefaults
       .max_lateral_acceleration = 1.6,
       .max_acceleration = 1.1,
       .max_deceleration = 1.4,
+      .drive_swing_rate = ackermann_drive_swing_rate,
       .ground = {} };
   }
   static auto mpc() -> MpcConfig

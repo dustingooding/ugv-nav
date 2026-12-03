@@ -134,6 +134,7 @@ auto Course::speeds_within_grip(double start_distance, double speed_scale, doubl
   for (std::size_t i = samples - 1; i-- > 0;) {
     speeds[i] = std::min(speeds[i], brakeable_speed(params, points[i], speeds[i + 1], spacing));
   }
+  allow_for_drive_swing(params, points, speeds, spacing, false);
   return speeds;
 }
 

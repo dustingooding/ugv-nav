@@ -131,6 +131,27 @@ TEST_CASE("Grade-aware profile: braking for the end of a downhill course starts 
 
   CHECK(speed_at_distance(path, downhill, 190.0) < speed_at_distance(path, flat, 190.0));
 }
+TEST_CASE("Grade-aware profile: on a climb, braking is planned to start early enough for the drive to swing to it",
+  "[speed_profile][terrain]")
+{
+  // Up a 10% grade the drive holding speed must swing to braking for the end of the path, which takes time at the
+  // rate the controller swings it: each planned speed must still be no faster than the plan without the swing asks
+  // for where the vehicle will be by the time it brakes.
+  const auto path = straight_east(200.0);
+  auto swinging = with_ground({ .grade_east = 0.1 });
+  swinging.drive_swing_rate = 2.5;
+  const auto instant = control::compute_speed_profile(path, with_ground({ .grade_east = 0.1 }));
+  const auto planned = control::compute_speed_profile(path, swinging);
+
+  for (const double distance : { 170.0, 180.0, 190.0 }) {
+    const double speed = speed_at_distance(path, planned, distance);
+    const double holding = control::road_load(swinging.ground->body, speed, 0.1);
+    const double swing_time = holding / swinging.drive_swing_rate;
+    CHECK(speed <= Approx(speed_at_distance(path, instant, distance + speed * swing_time)).epsilon(0.01));
+  }
+  CHECK(speed_at_distance(path, planned, 190.0) < speed_at_distance(path, instant, 190.0));
+}
+
 namespace {
 auto on_surface(control::SurfaceField surface) -> control::SpeedProfileParams
 {

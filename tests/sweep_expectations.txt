@@ -157,13 +157,13 @@ ackermann slalom crater mud pass
 ackermann slalom crater mud_patches pass
 ackermann slalom crater wet pass
 ackermann slalom flat dry pass
-ackermann slalom flat ice marginal
+ackermann slalom flat ice pass
 ackermann slalom flat ice_patches pass
 ackermann slalom flat mud pass
 ackermann slalom flat mud_patches pass
 ackermann slalom flat wet pass
 ackermann slalom incline dry pass
-ackermann slalom incline ice marginal
+ackermann slalom incline ice pass
 ackermann slalom incline ice_patches pass
 ackermann slalom incline mud pass
 ackermann slalom incline mud_patches pass
