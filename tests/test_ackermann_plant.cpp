@@ -204,6 +204,48 @@ TEST_CASE("Ackermann plant: its IMU reads the cornering acceleration and yaw rat
   CHECK(vehicle.imu().lateral_acceleration == Approx(speed * yaw_rate).epsilon(0.02));
 }
 
+namespace {
+// Across an icy slope, heading east with the ground rising to the north: gravity pulls the vehicle to its right with
+// about 0.78 m/s², against about 1.06 m/s² of grip.
+auto across_an_icy_slope() -> control::AckermannPlant
+{
+  auto params = default_params();
+  params.body.drag_area = 0.0;
+  params.body.rolling_resistance = 0.0;
+  const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
+  return control::AckermannPlant{
+    params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 5.0 }, control::Terrain{ .grade_north = 0.08 }, ice
+  };
+}
+
+auto steered_yaw_rate(const control::AckermannPlant& vehicle) -> double
+{
+  return vehicle.state().speed * std::tan(vehicle.actuators().turn) / vehicle.params().geometry.wheelbase;
+}
+}// namespace
+
+TEST_CASE("Ackermann plant: turning down a slope, its tyres carry a turn gravity helps beyond their grip alone",
+  "[ackermann_plant][imu]")
+{
+  // Turning right at 1.5 m/s²: gravity supplies 0.78 of it, the tyres the other 0.72, within their grip.
+  auto vehicle = across_an_icy_slope();
+
+  for (int i = 0; i < 60; ++i) { vehicle.step({ .acceleration = 0.0, .turn = -0.16 }, 0.01); }
+
+  CHECK(vehicle.imu().yaw_rate == Approx(steered_yaw_rate(vehicle)).epsilon(0.05));
+}
+
+TEST_CASE("Ackermann plant: turning up a slope, it understeers once the turn and the slope together pass the grip",
+  "[ackermann_plant][imu]")
+{
+  // Turning left at 0.6 m/s², within the grip alone: the tyres must also hold the 0.78 the slope pulls the other way.
+  auto vehicle = across_an_icy_slope();
+
+  for (int i = 0; i < 60; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.065 }, 0.01); }
+
+  CHECK(vehicle.imu().yaw_rate < 0.9 * steered_yaw_rate(vehicle));
+}
+
 TEST_CASE("Ackermann plant: on ice it understeers, turning only as fast as the tyres can carry it",
   "[ackermann_plant][imu]")
 {

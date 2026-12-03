@@ -227,13 +227,18 @@ namespace {
   // Friction stops a slip; it never drives it the other way within a step.
   auto at_most(double force, double wanted) -> double { return std::clamp(force, std::min(0.0, wanted), std::max(0.0, wanted)); }
 
-  auto steered_yaw_rate(const ContactInput& input, double grip, double speed) -> double
+  // The tyres turn the body's velocity with their cornering force, which a side slope's pull (`lateral_gravity`,
+  // positive to the left) adds to: turning down the slope they need less than the turn, turning up it more.
+  auto steered_yaw_rate(const ContactInput& input, double grip, double speed, double lateral_gravity) -> double
   {
     if (not input.steered) { return input.yaw_rate; }
     const double drive = std::clamp(input.drive, -grip, grip);
     const double cornering = std::sqrt(std::max(0.0, grip * grip - drive * drive));
-    const double max_yaw_rate = cornering / std::max(speed, 1e-6);
-    return std::clamp(input.yaw_rate, -max_yaw_rate, max_yaw_rate);
+    const double moving = std::max(speed, 1e-6);
+    const double fastest_right = (lateral_gravity - cornering) / moving;
+    const double fastest_left = (lateral_gravity + cornering) / moving;
+    // A turn the slope alone pulls harder than: the tyres hold back what they can, and the body slides.
+    return std::clamp(input.yaw_rate, std::min(fastest_right, 0.0), std::max(fastest_left, 0.0));
   }
 }// namespace
 
@@ -283,10 +288,12 @@ auto step_contact(ContactState& state,
 {
   const double previous_speed = forward_speed(state, terrain);
   const Eigen::Vector3d& velocity = state.velocity;
-  const double normal_load = -gravity.dot(frame_at(state, terrain).normal);
+  const auto frame_before = frame_at(state, terrain);
+  const double normal_load = -gravity.dot(frame_before.normal);
   const double grip = body.traction_coefficient * normal_load;
 
-  const double yaw_rate = steered_yaw_rate(input, grip, velocity.norm());
+  const double lateral_gravity = tangential(gravity, frame_before.normal).dot(frame_before.left);
+  const double yaw_rate = steered_yaw_rate(input, grip, velocity.norm(), lateral_gravity);
   state.yaw += yaw_rate * dt;
   const auto frame = frame_at(state, terrain);
   const Eigen::Vector3d gravity_in_plane = tangential(gravity, frame.normal);
