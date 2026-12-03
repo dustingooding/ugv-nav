@@ -177,20 +177,39 @@ void allow_for_drive_swing(const SpeedProfileParams& params,
   double spacing,
   bool closed)
 {
-  if (not params.ground or params.drive_swing_rate <= 0.0 or speeds.size() < 2) { return; }
+  if (not params.ground or params.drive_swing_rate <= 0.0 or speeds.size() < 2 or spacing <= 0.0) { return; }
   const auto& ground = *params.ground;
   const auto planned = speeds;
   // Closed paths repeat their first sample as their last: look ahead over the unique samples cyclically.
   const auto unique = closed ? planned.size() - 1 : planned.size();
+  const auto ahead_of = [&](std::size_t i, std::size_t step) {
+    return closed ? (i + step) % unique : std::min(i + step, unique - 1);
+  };
+  // The drive the plan has the vehicle apply at each sample: its acceleration to the next plus the road load.
+  std::vector<double> holding(unique);
+  std::vector<double> braking(unique);
   for (std::size_t i = 0; i < unique; ++i) {
-    const double holding = road_load(body_at(ground, points[i]), planned[i], slope_at(ground, points[i]));
-    if (holding <= 0.0) { continue; }
-    const double swing_distance = planned[i] * holding / params.drive_swing_rate;
-    const auto ahead = static_cast<std::size_t>(std::ceil(swing_distance / spacing));
-    for (std::size_t step = 1; step <= ahead; ++step) {
-      const auto j = closed ? (i + step) % unique : std::min(i + step, unique - 1);
-      speeds[i] = std::min(speeds[i], planned[j]);
+    const double load = road_load(body_at(ground, points[i]), planned[i], slope_at(ground, points[i]));
+    const double next = planned[ahead_of(i, 1)];
+    const double acceleration = (next * next - planned[i] * planned[i]) / (2.0 * spacing);
+    holding[i] = std::max(0.0, load);
+    braking[i] = std::max(0.0, -(acceleration + load));
+  }
+  const double hardest_anywhere = *std::ranges::max_element(braking);
+  for (std::size_t i = 0; i < unique; ++i) {
+    // Before braking can start, the drive swings from holding speed here to the hardest braking the plan asks for
+    // while it swings: found by narrowing the reach from the swing to the hardest braking anywhere.
+    const auto reach_for = [&](double hardest) {
+      return static_cast<std::size_t>(std::ceil(planned[i] * (holding[i] + hardest) / params.drive_swing_rate / spacing));
+    };
+    std::size_t reach = reach_for(hardest_anywhere);
+    constexpr int narrowings = 4;
+    for (int narrowing = 0; narrowing < narrowings; ++narrowing) {
+      double hardest = 0.0;
+      for (std::size_t step = 0; step <= reach; ++step) { hardest = std::max(hardest, braking[ahead_of(i, step)]); }
+      reach = reach_for(hardest);
     }
+    for (std::size_t step = 1; step <= reach; ++step) { speeds[i] = std::min(speeds[i], planned[ahead_of(i, step)]); }
   }
 }
 
