@@ -54,12 +54,15 @@ auto make_skid_steer_simulation(control::SkidSteerPlantParams plant = control::S
 // learns the *current* local grade, through the local-grade hook (an IMU
 // surrogate), never the terrain map. The planner keeps the map.
 template<typename Simulation>
-void set_terrain(Simulation& simulation, const control::Terrain& terrain, bool terrain_aware = true)
+void set_terrain(Simulation& simulation,
+  const control::Terrain& terrain,
+  bool terrain_aware = true,
+  bool follow_grade_trend = true)
 {
   using Controller = std::decay_t<decltype(simulation.controller())>;
   using Plant = std::decay_t<decltype(simulation.plant())>;
   simulation.plant().set_terrain(terrain);
-  simulation.set_control_hook(control::local_grade_hook<Controller, Plant>(terrain_aware));
+  simulation.set_control_hook(control::local_grade_hook<Controller, Plant>(terrain_aware, follow_grade_trend));
   auto config = simulation.config();
   if (terrain_aware) {
     config.speed_profile.ground = control::GroundCapability{
@@ -99,10 +102,13 @@ template<typename Simulation> void run_for(Simulation& simulation, double second
 
 // Largest speed error while driving east at 8 m/s across the given terrain,
 // ignoring the first `settle` seconds.
-auto max_speed_error_crossing(const control::Terrain& terrain, bool terrain_aware, double settle = 0.5) -> double
+auto max_speed_error_crossing(const control::Terrain& terrain,
+  bool terrain_aware,
+  double settle = 0.5,
+  bool follow_grade_trend = true) -> double
 {
   auto simulation = make_ackermann_simulation();
-  set_terrain(simulation, terrain, terrain_aware);
+  set_terrain(simulation, terrain, terrain_aware, follow_grade_trend);
   simulation.reset({ .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 8.0 });
   simulation.command_heading_speed({ .heading = 0.0, .speed = 8.0 });
 
@@ -408,6 +414,17 @@ TEST_CASE(
 
   CHECK(aware < unaware);
   CHECK(unaware - aware > 0.4);
+}
+
+TEST_CASE("Ackermann closed loop: following the grade's trend from its pitch rate, it holds speed over a ridge better",
+  "[closed_loop][terrain]")
+{
+  // Over the crest the grade falls away: held, the climb's grade has the controller keep driving into the descent;
+  // followed as the IMU's pitch rate shows it changing, the controller eases off as the ground does.
+  const double following = max_speed_error_crossing(ridge, true, 0.5, true);
+  const double holding = max_speed_error_crossing(ridge, true, 0.5, false);
+
+  CHECK(following < 0.7 * holding);
 }
 
 TEST_CASE(

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "control/motion_model.hpp"
@@ -8,6 +10,17 @@
 #include "control/vehicle_body.hpp"
 
 namespace control {
+
+// How the grade along a heading changes as the vehicle travels from where it was measured: an IMU's pitch rate over
+// the speed. The ground's local curve, not the map ahead.
+struct GradeTrend
+{
+  double x{};
+  double y{};
+  double yaw{};
+  double change_per_metre{};// rise-over-run per metre travelled along `yaw` from (x, y)
+  double extent{ std::numeric_limits<double>::infinity() };// [m] travelled along `yaw` beyond which it holds no more
+};
 
 // Wraps a planar kinematic model with the effects of driving over terrain:
 //   - the acceleration input is drive acceleration; the road load (grade, rolling resistance, drag) is subtracted;
@@ -18,6 +31,7 @@ template<MotionModel Kinematics> struct TerrainAwareModel
   Kinematics kinematics{};
   Terrain terrain{};
   VehicleBody body{};
+  GradeTrend grade_trend{};
 
   [[nodiscard]] auto derivative(const VehicleState& state, const ControlInput& input) const -> StateVector
   {
@@ -61,7 +75,10 @@ template<MotionModel Kinematics> struct TerrainAwareModel
 
   [[nodiscard]] auto slope(const VehicleState& state) const -> double
   {
-    return terrain.slope_along(state.x, state.y, state.yaw);
+    const double along = (state.x - grade_trend.x) * std::cos(grade_trend.yaw)
+                         + (state.y - grade_trend.y) * std::sin(grade_trend.yaw);
+    const double travelled = std::clamp(along, -grade_trend.extent, grade_trend.extent);
+    return terrain.slope_along(state.x, state.y, state.yaw) + grade_trend.change_per_metre * travelled;
   }
 
 private:
