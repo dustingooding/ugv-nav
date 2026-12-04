@@ -6,6 +6,7 @@ add_library(
   control/surface.cpp
   control/surface_contact.cpp
   control/vehicle_body.cpp
+  control/drivetrain.cpp
   control/ackermann_model.cpp
   control/skid_steer_model.cpp
   control/ackermann_plant.cpp

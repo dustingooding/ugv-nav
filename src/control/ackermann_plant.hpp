@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "control/ackermann_model.hpp"
+#include "control/drivetrain.hpp"
 #include "control/surface.hpp"
 #include "control/surface_contact.hpp"
 #include "control/terrain.hpp"
@@ -19,6 +20,7 @@ struct AckermannPlantParams
   LongitudinalLimits longitudinal{};
   VehicleBody body{};
   TractionCurve tires{};
+  Drivetrain drivetrain{};
 };
 
 // Kinematic bicycle steering that moves a point mass on the terrain surface (see step_contact).

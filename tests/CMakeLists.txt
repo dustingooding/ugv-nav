@@ -9,6 +9,7 @@ add_executable(
   test_terrain_gravity.cpp
   test_surface.cpp
   test_vehicle_body.cpp
+  test_drivetrain.cpp
   test_terrain_aware_model.cpp
   test_ackermann_model.cpp
   test_skid_steer_model.cpp
