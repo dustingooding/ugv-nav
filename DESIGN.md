@@ -62,9 +62,13 @@ Frames:
 |---|---|---|
 | `wgs84` / `earth` | latitude/longitude on the WGS-84 ellipsoid (ECEF internally) | waypoint input, telemetry |
 | `map` | ENU plane tangent to the ellipsoid at a datum: x east, y north [m], yaw CCW from east | planning, control, simulation |
-| `base_link` | vehicle reference point (rear axle for the Ackermann, center for the skid-steer) | vehicle state |
+| `base_link` | vehicle reference point (on the ground below the middle of the rear axle for the Ackermann, center for the skid-steer); x forward, y left, z up | vehicle state |
 
 All numeric work occurs in `map`. `control::MapFrame` is the only translation between `map` and `wgs84`.
+
+Vehicle geometry is a set of poses (`Eigen::Isometry3d`) in `base_link`, not loose distances: the center of mass with
+its inertia tensor, the IMU mount and the axle contacts (`chassis.hpp`). Lever arms, the wheelbase, the static weight
+split and the height of the center of mass all come from these poses. A payload can later add a mass at its own pose.
 
 ### 3a. Closed-loop data flow (with interface types on the edges)
 
@@ -76,7 +80,7 @@ flowchart TD
   C["<b>CONTROLLER</b> — MpcController&lt;Model&gt;<br/>compute(): linearize nominal → assemble QP →<br/>warm-start → apply u0 (fallback if unusable)"]
   Q["QpSolver<br/>persistent, in-place OSQP"]
   HK["local_grade_hook<br/>prediction terrain = current local gradient<br/>+ easing grade trend (IMU), no map"]
-  PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>3D surface contact: brush-model tire slip"]
+  PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>Ackermann: two-axle rigid body · skid-steer: point mass<br/>brush-model tire slip"]
   GT["Terrain h(x,y) + SurfaceField μ(x,y)<br/><i>ground truth — controller never sees these</i>"]
   TEL["telemetry JSON → SSE /api/stream → browser / CSV"]
 
@@ -100,7 +104,7 @@ The controller sees only a reference and a measured state.
 flowchart TD
   VS["vehicle_state · angles<br/>shared types"]
   MODELS["motion_model (concept, step, linearize)<br/>ackermann_model · skid_steer_model"]
-  PHYS["terrain · surface · vehicle_body · surface_contact<br/>terrain_aware_model · local_grade"]
+  PHYS["terrain · surface · vehicle_body · tire · surface_contact<br/>chassis · drivetrain · wheeled_body<br/>terrain_aware_model · local_grade"]
   QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;<br/>grip_estimator · disturbance_estimator"]
   GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission"]
   PLANT["vehicle_plant (concept)<br/>ackermann_plant · skid_steer_plant"]
@@ -234,11 +238,11 @@ body as it behaves locally (`μ·grip`, `C_rr·drag`). The surface field and the
 
 The surface is ground truth in the plant. The controller learns it (§7).
 
-**Surface contact** (`surface_contact.hpp`, `step_contact`): each plant is a point mass that rides the terrain surface
-in 3D. Gravity, the normal reaction, rolling resistance (proportional to the normal load), drag and the tire force act
+**Surface contact** (`surface_contact.hpp`, `step_contact`): the skid-steer plant is a point mass that rides the
+terrain surface in 3D. (The Ackermann plant is a rigid body on two axles; see below. The tire behavior is the same.) Gravity, the normal reaction, rolling resistance (proportional to the normal load), drag and the tire force act
 as vectors. The grip is `μ·N`, so it decreases with `cos θ` on a slope.
 
-- **Brush-model slip curve** (`TractionCurve`): a tire passes force only when it slips.
+- **Brush-model slip curve** (`TractionCurve`, `tire.hpp`): a tire passes force only when it slips.
   - At a light force the slip is proportional to the force. The stiffness `C` (force per unit normal load per unit
     slip) is the same on all ground.
   - As the force approaches the grip, the curve bends over. It peaks at a slip of `3μ/C`, so the peak comes sooner on
@@ -265,11 +269,39 @@ as vectors. The grip is `μ·N`, so it decreases with `cos θ` on a slope.
 - **Driver aids:** the plants model neither traction control nor ABS, so the controller manages spin and lockup itself.
   The brakes and the drive hold the mass on any slope that they can grip. The mass never rolls backward.
 
+**Two-axle rigid body** (`wheeled_body.hpp`, `step_wheeled_body`; the Ackermann plant): a rigid body in the tangent
+plane of the surface, with a yaw rate of its own, carried by wheel contacts (one lumped wheel for each axle).
+
+- **Grip as a constraint:** a gripping wheel leaves its contact no velocity across the wheel heading at the end of the
+  step. One linear solve gives the lateral forces of all gripping wheels together, through the mass and the yaw
+  inertia. The heading at the end of the step turns with the new yaw rate. A short fixed-point iteration on that turn
+  makes the constraint exact. With all wheels gripping, the yaw rate is the kinematic `v·tanδ/L`.
+- **Slide:** the wheel furthest past its friction circle (μ times its load) slides with the brush-model sliding force.
+  The solve runs again for the others. A sliding front axle turns the body less than the steering asks
+  (understeer). A sliding rear axle (locked, spinning, or past its cornering grip) lets it turn more (oversteer).
+- **Axle loads** (`chassis.hpp`, `axle_loads`): the static split by the position of the center of mass, plus the load
+  transfer from the ground forces of the last step at the height of the center of mass. Drive and climbs move load
+  to the rear axle; braking moves it to the front axle.
+- **Drivetrain** (`drivetrain.hpp`, `split_drive`): front, rear or all-wheel drive. The center differential is open
+  (half each), limited-slip (up to the torque bias ratio) or locked (by load, with the torque an axle cannot pass sent
+  to the other). The default is all-wheel drive with a locked center differential. The brakes split by
+  `front_brake_share` (0.6), whatever the drivetrain.
+- **Ground under each axle:** each axle samples the surface field at its own contact, so one axle can be on ice and the
+  other on dry ground.
+- **Held at rest:** where `base_link` would roll back, the brakes or the drive hold it. With all wheels gripping,
+  nothing else can move, so the body is at rest.
+- Left and right are one lumped wheel per axle, so an open and a locked axle differential act the same. Per-wheel
+  contacts come later (§16).
+
 **Plant sensors** (what a real vehicle reports over CAN):
 
 - an IMU: longitudinal and lateral acceleration, yaw rate, the gravity component across the slope, and the gravity
-  component that pushes the vehicle onto the ground
-- the wheel or track speed
+  component that pushes the vehicle onto the ground. The Ackermann plant reports the acceleration at the IMU mount
+  (`Chassis::imu`). The controller reads it as the motion of `base_link` and does not yet correct for the mount, so the
+  default mount is above `base_link` (§16).
+- the wheel or track speed. For the Ackermann, the mean of the driven axles, with the steered wheels taken along the
+  body (`speed·cos δ`): without slip it is the speed of `base_link`. The raw front wheels roll faster than the rear in
+  a turn, and the grip estimator would read that as slip.
 - the steering position
 - the drive that the motors apply (a torque sensor).
 
@@ -285,7 +317,8 @@ things:
 A `GradeTrend` lets it predict a change of slope ahead (§9). The trend is the change of the grade along the heading per
 meter, and the distance over which that rate holds.
 
-Both plants (`ackermann_plant.*`, `skid_steer_plant.*`) wrap `step_contact` with their actuators:
+The plants wrap the contact with their actuators (`ackermann_plant.*` wraps `step_wheeled_body`, `skid_steer_plant.*`
+wraps `step_contact`):
 
 - actuator lag and power limits
 - steering-rate limits (Ackermann)
@@ -547,6 +580,14 @@ This section records why the design is as it is, and which approaches it replace
   tolerance. An inferred drive has an unbounded tolerance, so the estimator never acts on a reading that it can
   explain. An earlier inferred drive put the learned mud load into the slip, and the grip estimate dropped falsely.
 - **Plants have no driver aids.** The plants model neither TCS nor ABS. The controller manages the grip itself.
+- **Grip as a velocity constraint, not slip angles.** The two-axle body keeps the no-slip-angle choice of the point
+  mass: a gripping axle has no lateral velocity, and the rigid-body solve finds the force for it. This stays exact and
+  stable at rest and at `dt = 0.01`. It has no linear-range understeer gradient; understeer starts only when an axle
+  saturates.
+- **Geometry as frames.** The center of mass, the inertia, the IMU and the axle contacts are poses in `base_link`. The
+  plant derives lever arms and heights from them, so a payload is a pose and a mass, not new scalars.
+- **The wheel-speed signal along the body.** Raw steered wheel speeds read as slip in every tight turn and drove the
+  learned grip toward zero.
 - **The plan allows for the controller's lag.** The drive cannot swing to braking instantly, so the plan starts
   braking early enough for the swing. The controller predicts the grade trend only toward level.
 - **Rate cost relative to the imposed feedforward.** A rate cost on the full input damps grade and curvature
@@ -579,6 +620,17 @@ This section records why the design is as it is, and which approaches it replace
   measurement (§12).
 
 ## 16. Roadmap and deferred work
+
+- **Steering rate within the learned grip:** on the two-axle plant, a quick steering reversal on ice needs more yaw
+  acceleration than the front axle can carry. The front axle slides and the learned grip falls. The controller should
+  limit its steering rate to the yaw acceleration that the learned grip carries. The sweep marks the Ackermann slalom
+  on flat and incline ice, and the hairpins in the crater on ice, `marginal` until then.
+- **IMU at its real mount:** the IMU never sits at the center of mass. Mount it at a realistic pose and transform the
+  reading to `base_link` (lever arm and orientation) before the controller uses it. With an uncorrected mount 1.35 m
+  ahead of the rear axle, steering transients read as sliding.
+- **Contact fidelity, continued:** a two-track skid-steer (a force and grip for each track, a scrub moment that resists
+  turning), then per-wheel Ackermann contacts with roll load transfer and axle differentials (split μ, one wheel
+  spinning on an open axle).
 
 - **Receding-horizon replanner (next):** a supervisor owns the waypoints and the goal. Each planner tick, it plans a new
   path from the current pose, at a bounded "aggressiveness" rate. A **lock-free double buffer** hands the path to the

@@ -4,9 +4,12 @@ add_library(
   control/geodesy.cpp
   control/terrain.cpp
   control/surface.cpp
+  control/tire.cpp
   control/surface_contact.cpp
+  control/wheeled_body.cpp
   control/vehicle_body.cpp
   control/drivetrain.cpp
+  control/chassis.cpp
   control/ackermann_model.cpp
   control/skid_steer_model.cpp
   control/ackermann_plant.cpp

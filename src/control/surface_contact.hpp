@@ -5,6 +5,7 @@
 #include <Eigen/Dense>
 
 #include "control/terrain.hpp"
+#include "control/tire.hpp"
 #include "control/vehicle_body.hpp"
 #include "control/vehicle_state.hpp"
 
@@ -30,23 +31,6 @@ struct ContactState
   double yaw{};
   double wheel_speed{};// surface speed of the driven wheels or tracks along the heading
   bool wheels_slipping{};// true when torque-driven wheels spin or lock
-};
-
-// Force-slip curve of a tire or track (a brush model):
-// - A force needs slip. At a light force the stiffness sets the slip, the same on all ground.
-// - Near the grip the curve bends. The force peaks at a slip of 3μ/stiffness, so the peak comes sooner on slick ground.
-// - Past the peak the force falls toward the sliding grip as the slip increases.
-// - Slips combine as fractions of their peak slips. The model keeps no slip angle: the body follows its heading
-//   while it grips.
-struct TractionCurve
-{
-  // Force per unit normal load, per unit slip ratio. Slip ratio = (wheel speed − ground speed) / speed.
-  double longitudinal_stiffness{ 27.0 };
-  double cornering_stiffness{ 27.0 };// force per unit normal load, per radian of slip angle
-  double sliding_fraction{ 0.75 };// fraction of the peak grip during a full slide
-  // Rotating mass of torque-driven wheels and drivetrain, as a fraction of the vehicle mass. It sets how fast a drive
-  // or brake force that is larger than the grip spins the wheels or locks them.
-  double wheel_inertia_ratio{ 0.1 };
 };
 
 auto make_contact_state(const Terrain& terrain, const VehicleState& pose) -> ContactState;

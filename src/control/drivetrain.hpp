@@ -1,5 +1,7 @@
 #pragma once
 
+#include "control/chassis.hpp"
+
 namespace control {
 
 enum class DrivenAxles { front, rear, all };
@@ -17,15 +19,6 @@ struct Drivetrain
   double torque_bias_ratio{ 3.0 };
 
   auto operator==(const Drivetrain&) const -> bool = default;
-};
-
-// A value for each axle. Forces are per unit mass of the vehicle.
-struct AxlePair
-{
-  double front{};
-  double rear{};
-
-  auto operator==(const AxlePair&) const -> bool = default;
 };
 
 // The normal load on an axle and the largest force that its tires pass (μ times the load). Both are per unit mass of

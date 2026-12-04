@@ -93,8 +93,8 @@ out/build/gcc-release/src/vehicle_sim --headless --waypoints examples/wgs84_s_cu
 ## Terrain
 
 Terrain is a smooth height field `h(x, y)` over the `map` frame: a constant grade plus Gaussian hills and hollows
-(`control::Terrain`). It has analytic gradients, so the plant and the MPC linearization can both use it. Each vehicle
-is a point mass that rides the surface in 3D.
+(`control::Terrain`). It has analytic gradients, so the plant and the MPC linearization can both use it. The
+Ackermann vehicle is a rigid body on two axles, and the skid-steer is a point mass. Both ride the surface in 3D.
 
 | Effect | Plant (true vehicle) | MPC prediction (`TerrainAwareModel<Kinematics>`) |
 |---|---|---|
@@ -140,7 +140,10 @@ Friction is a property of the surface: a field of grip and rolling-resistance mu
 grip. **Grip limits the vehicle only when something demands force:** drive, braking or cornering. A vehicle that coasts
 straight on flat ice keeps its speed. The ice affects it when it brakes or turns.
 
-The plant models the contact as a tire or track force on a point mass (`control::step_contact`):
+The skid-steer plant models the contact as a track force on a point mass (`control::step_contact`). The Ackermann
+plant is a rigid body on two axles (`control::step_wheeled_body`): each axle has its own load, the grip of the ground
+under it and its own wheel speed. The drivetrain splits the drive between the axles, and the yaw rate comes from the
+moments of the axle forces. Both use the same tire behavior:
 
 - **Brush-model slip curve.** A tire passes force only when it slips. A light force needs a slip proportional to the
   force. Near the grip limit μN the curve bends over, and past its peak the force decreases toward a sliding fraction
@@ -150,6 +153,9 @@ The plant models the contact as a tire or track force on a point mass (`control:
   corner, or drifts downhill across a side slope.
 - **Wheel spin and lockup.** Torque-driven wheels spin or lock when the drive is more than the slide can pass. The
   plants have no traction control and no ABS.
+- **Understeer and oversteer (Ackermann).** A front axle that cannot carry its cornering force slides, and the vehicle
+  turns less than its steering asks. A rear axle that locks, spins or passes its grip slides out, and the vehicle turns
+  more. The vehicle geometry (center of mass, inertia, IMU mount, axle contacts) is a set of poses in `base_link`.
 
 The controller learns the surface from local sensors (`control::GripEstimator`):
 
@@ -205,14 +211,18 @@ src/control/              library: no I/O, fully unit tested
   terrain                 height field: constant grade + Gaussian hills, analytic gradient, slope, in-plane gravity
   surface                 grip and rolling-resistance field; with_surface() gives the local body
   vehicle_body            point-mass longitudinal physics: road load (grade, rolling, drag), traction/power limits
-  surface_contact         3D point-mass contact: brush-model tire and track force, slip, spin and lockup
+  tire                    brush-model tire and track force: slip curve, sliding force, wheel spin and lockup
+  surface_contact         3D point-mass contact (skid-steer): tire and track force on the surface
+  chassis                 vehicle geometry as poses in base_link; axle loads with load transfer; yaw inertia
+  drivetrain              driven axles and center differential (open, limited-slip, locked): splits the drive
+  wheeled_body            3D rigid body on wheel contacts: grip as a lateral constraint, slides, yaw dynamics
   terrain_aware_model     TerrainAwareModel<Kinematics>: wraps a kinematic model with terrain + body; a MotionModel
   disturbed_model         a MotionModel with a learned constant longitudinal load
   local_grade             local_grade_hook: gives the controller only the current gradient and its trend (IMU)
   grip_estimator          learns the grip from slides and wheel slip, with caution on new ground
   disturbance_estimator   learns the unmodeled longitudinal load from the speed error
   vehicle_plant           VehiclePlant concept for the "true" simulated vehicles
-  ackermann_plant         steering and drive lags, limits, power, surface contact, brake hold
+  ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
   skid_steer_plant        track mixer: per-track lag, saturation, turn efficiency, surface contact
   default_tuning          tuned starting configuration for each vehicle type
   path                    centripetal Catmull-Rom spline through waypoints, arc-length sampled; projection

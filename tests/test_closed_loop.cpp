@@ -161,7 +161,7 @@ TEST_CASE(
 
   CHECK(heading_error(simulation.plant().state(), std::numbers::pi / 2.0) < two_degrees);
   CHECK(simulation.plant().state().speed == Approx(6.0).margin(0.2));
-  CHECK(peak_steering <= Approx(simulation.plant().params().geometry.max_steering_angle));
+  CHECK(peak_steering <= Approx(simulation.plant().params().steering.max_steering_angle));
 }
 
 TEST_CASE("Ackermann closed loop: completes a U-turn to reverse direction of travel", "[closed_loop]")
@@ -265,7 +265,7 @@ TEST_CASE(
   "[closed_loop]")
 {
   auto plant = control::AckermannDefaults::plant();
-  plant.geometry.wheelbase = 3.1;
+  plant.axles.front = control::pose_at(3.1, 0.0, 0.0);
   plant.steering_time_constant = 0.3;
   auto simulation = make_ackermann_simulation(plant);
   auto config = simulation.config();

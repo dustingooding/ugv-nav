@@ -12,7 +12,7 @@ using Catch::Approx;
 namespace {
 auto default_params() -> control::AckermannPlantParams
 {
-  return control::AckermannPlantParams{ .geometry = control::AckermannModel{},
+  return control::AckermannPlantParams{ .steering = control::SteeringLimits{},
     .steering_time_constant = 0.1,
     .acceleration_time_constant = 0.2,
     .longitudinal = control::LongitudinalLimits{} };
@@ -42,8 +42,8 @@ TEST_CASE(
     previous = current;
   }
 
-  CHECK(max_observed_rate <= Approx(params.geometry.max_steering_rate));
-  CHECK(vehicle.actuators().turn == Approx(params.geometry.max_steering_angle));
+  CHECK(max_observed_rate <= Approx(params.steering.max_steering_rate));
+  CHECK(vehicle.actuators().turn == Approx(params.steering.max_steering_angle));
 }
 
 TEST_CASE("Ackermann plant: braking at rest does not roll the vehicle backwards", "[ackermann_plant]")
@@ -76,7 +76,7 @@ TEST_CASE(
 {
   auto params = default_params();
   params.steering_time_constant = 0.0;
-  params.geometry.max_steering_rate = 100.0;
+  params.steering.max_steering_rate = 100.0;
   auto vehicle = stationary_vehicle(params);
 
   vehicle.step({ .acceleration = 0.0, .turn = 0.2 }, 0.01);
@@ -181,8 +181,8 @@ TEST_CASE(
   control::AckermannPlant grippy{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 10.0 }, {}, {} };
 
   for (int i = 0; i < 150; ++i) {
-    icy.step({ .acceleration = 0.0, .turn = params.geometry.max_steering_angle }, 0.01);
-    grippy.step({ .acceleration = 0.0, .turn = params.geometry.max_steering_angle }, 0.01);
+    icy.step({ .acceleration = 0.0, .turn = params.steering.max_steering_angle }, 0.01);
+    grippy.step({ .acceleration = 0.0, .turn = params.steering.max_steering_angle }, 0.01);
   }
 
   // Understeer: on ice the vehicle turns less and goes farther straight ahead than with grip.
@@ -199,7 +199,7 @@ TEST_CASE("Ackermann plant: its IMU reads the cornering acceleration and yaw rat
   for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.2 }, 0.01); }
 
   const double speed = vehicle.state().speed;
-  const double yaw_rate = speed * std::tan(vehicle.actuators().turn) / params.geometry.wheelbase;
+  const double yaw_rate = speed * std::tan(vehicle.actuators().turn) / control::wheelbase(params.axles);
   CHECK(vehicle.imu().yaw_rate == Approx(yaw_rate).epsilon(0.02));
   CHECK(vehicle.imu().lateral_acceleration == Approx(speed * yaw_rate).epsilon(0.02));
 }
@@ -220,17 +220,19 @@ auto across_an_icy_slope() -> control::AckermannPlant
 
 auto steered_yaw_rate(const control::AckermannPlant& vehicle) -> double
 {
-  return vehicle.state().speed * std::tan(vehicle.actuators().turn) / vehicle.params().geometry.wheelbase;
+  return vehicle.state().speed * std::tan(vehicle.actuators().turn) / control::wheelbase(vehicle.params().axles);
 }
 }// namespace
 
 TEST_CASE("Ackermann plant: turning down a slope, its tires carry a turn gravity helps beyond their grip alone",
   "[ackermann_plant][imu]")
 {
-  // Right turn at 1.5 m/s². Gravity supplies 0.78 m/s² of it and the tires supply 0.72 m/s², within their grip.
+  // Right turn at 1.5 m/s². Gravity supplies 0.78 m/s² of it and the tires supply 0.72 m/s², within their grip. While
+  // the steering moves, the yaw inertia asks more of the front tires than they have. They slide, and the turn catches
+  // up in about a second.
   auto vehicle = across_an_icy_slope();
 
-  for (int i = 0; i < 60; ++i) { vehicle.step({ .acceleration = 0.0, .turn = -0.16 }, 0.01); }
+  for (int i = 0; i < 150; ++i) { vehicle.step({ .acceleration = 0.0, .turn = -0.16 }, 0.01); }
 
   CHECK(vehicle.imu().yaw_rate == Approx(steered_yaw_rate(vehicle)).epsilon(0.05));
 }
@@ -246,7 +248,7 @@ TEST_CASE("Ackermann plant: turning up a slope, it understeers once the turn and
   CHECK(vehicle.imu().yaw_rate < 0.9 * steered_yaw_rate(vehicle));
 }
 
-TEST_CASE("Ackermann plant: on ice it understeers, turning only as fast as the tires can carry it",
+TEST_CASE("Ackermann plant: on ice it understeers: its front tires slide, and it corners with their sliding grip",
   "[ackermann_plant][imu]")
 {
   auto params = default_params();
@@ -255,12 +257,15 @@ TEST_CASE("Ackermann plant: on ice it understeers, turning only as fast as the t
   const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
   control::AckermannPlant icy{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 10.0 }, {}, ice };
 
-  for (int i = 0; i < 150; ++i) { icy.step({ .acceleration = 0.0, .turn = params.geometry.max_steering_angle }, 0.01); }
+  for (int i = 0; i < 150; ++i) { icy.step({ .acceleration = 0.0, .turn = params.steering.max_steering_angle }, 0.01); }
 
   const double grip = params.body.traction_coefficient * 0.12 * control::standard_gravity;
-  const double steered_yaw_rate = icy.state().speed * std::tan(icy.actuators().turn) / params.geometry.wheelbase;
+  const double steered_yaw_rate = icy.state().speed * std::tan(icy.actuators().turn) / control::wheelbase(params.axles);
   CHECK(std::abs(icy.imu().lateral_acceleration) <= grip + 1e-9);
-  CHECK(std::abs(icy.imu().lateral_acceleration) > 0.9 * grip);
+  // The front axle slides and passes the sliding fraction of its grip, across its steered wheels. The rear axle carries
+  // what balances the yaw.
+  const double front_lateral_share = params.tires.sliding_fraction * std::cos(params.steering.max_steering_angle);
+  CHECK(std::abs(icy.imu().lateral_acceleration) > 0.9 * front_lateral_share * grip);
   CHECK(icy.imu().yaw_rate < 0.5 * steered_yaw_rate);
   CHECK(std::abs(icy.lateral_slip()) < 0.1);// the heading follows the path with no spin
   CHECK(icy.state().speed > 9.0);

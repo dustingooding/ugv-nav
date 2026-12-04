@@ -2,35 +2,48 @@
 
 #include <utility>
 
-#include "control/ackermann_model.hpp"
+#include "control/chassis.hpp"
 #include "control/drivetrain.hpp"
 #include "control/surface.hpp"
-#include "control/surface_contact.hpp"
 #include "control/terrain.hpp"
+#include "control/tire.hpp"
 #include "control/vehicle_body.hpp"
 #include "control/vehicle_plant.hpp"
+#include "control/wheeled_body.hpp"
 
 namespace control {
 
+struct SteeringLimits
+{
+  double max_steering_angle{ 0.55 };
+  double max_steering_rate{ 0.7 };
+};
+
 struct AckermannPlantParams
 {
-  AckermannModel geometry{};// true wheelbase and steering limits
+  SteeringLimits steering{};
+  Axles axles{};// the true wheelbase
+  Chassis chassis{};
   double steering_time_constant{ 0.15 };
   double acceleration_time_constant{ 0.25 };
   LongitudinalLimits longitudinal{};
   VehicleBody body{};
   TractionCurve tires{};
   Drivetrain drivetrain{};
+  double front_brake_share{ 0.6 };// fraction of the brake force on the front axle
 };
 
-// Kinematic bicycle steering that moves a point mass on the terrain surface (see step_contact).
-// - Lagged, rate-limited and saturated actuators drive the steering and the drive.
-// - Power and the friction cone of the ground limit the drive.
+// A rigid body on two axles (a bicycle model) that rides the terrain surface (see step_wheeled_body).
+// - Lagged, rate-limited and saturated actuators drive the steering, the drive and the brakes.
+// - The drivetrain splits the drive between the axles. The brake balance splits the braking. Power limits the drive.
+// - Each axle has its own normal load (the static weight split and the load transfer from the tire forces), the grip
+//   of the ground under it, and its own wheel speed.
 // - Gravity, rolling resistance and drag act as forces.
-// - The vehicle slides when cornering, braking or a side slope needs more grip than the surface has.
+// - The tire forces turn the body. An axle that cannot carry its force slides: the front axle understeers, the rear
+//   axle oversteers.
 // - The vehicle moves forward only.
-// - Drive or braking that is larger than the grip spins or locks the driven wheels. They grip again when the demand is
-//   within the grip.
+// - Drive or braking that is larger than the grip of an axle spins or locks its wheels. They grip again when the demand
+//   is within the grip.
 class AckermannPlant
 {
 public:
@@ -54,10 +67,13 @@ public:
   // Rate of change of speed over the last step, with the road load.
   [[nodiscard]] auto net_acceleration() const -> double { return net_acceleration_; }
   // [m/s] Lateral slip velocity of the body. It is not zero when the tires slide.
-  [[nodiscard]] auto lateral_slip() const -> double { return control::lateral_slip(contact_, terrain_); }
+  [[nodiscard]] auto lateral_slip() const -> double { return control::lateral_slip(body_, terrain_); }
   [[nodiscard]] auto imu() const -> ImuReading { return imu_; }
-  // [m/s] Surface speed of the driven wheels, as their wheel-speed sensors read it.
-  [[nodiscard]] auto wheel_speed() const -> double { return contact_.wheel_speed; }
+  // [m/s] Speed of the vehicle that its driven wheels show, as the wheel-speed sensors give it: the mean of the driven
+  // axles, with the speed of the steered wheels taken along the body. Without slip it is the speed of base_link.
+  [[nodiscard]] auto wheel_speed() const -> double;
+  // [m/s] Surface speed of the wheels of each axle.
+  [[nodiscard]] auto axle_wheel_speeds() const -> AxlePair;
   // [m/s²] Drive that the motor applies at the driven wheels, per unit mass, as its torque sensor reads it. While the
   // tires grip, this is the force that they pass. While the wheels spin, it is more.
   [[nodiscard]] auto applied_drive() const -> double { return applied_drive_; }
@@ -65,18 +81,21 @@ public:
 private:
   void update_steering(double commanded, double dt);
   void update_drive_request(double commanded, double dt);
-  [[nodiscard]] auto effective_body() const -> VehicleBody;
-  [[nodiscard]] auto power_limited(double drive, const VehicleBody& body) const -> double;
+  [[nodiscard]] auto ground_under(const Eigen::Isometry3d& contact) const -> VehicleBody;
+  [[nodiscard]] auto power_limited(double drive) const -> double;
+  [[nodiscard]] auto axle_torques(double drive, const AxleContacts& axles) const -> AxlePair;
+  [[nodiscard]] auto body_geometry() const -> BodyGeometry;
 
   AckermannPlantParams params_;
   VehicleState state_;
   Terrain terrain_;
   SurfaceField surface_;
-  ContactState contact_;
+  WheeledBodyState body_;
   ControlInput actuators_{};// drive acceleration and wheel angle that the actuators give
   double drive_request_{};// lagged actuator demand
   double applied_drive_{};
   double net_acceleration_{};
+  double longitudinal_force_{};// ground force along the body in the last step, for the load transfer
   ImuReading imu_{};
 };
 

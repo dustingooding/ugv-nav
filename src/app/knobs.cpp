@@ -35,6 +35,9 @@ namespace {
     const std::string terrain = "Terrain";
   }// namespace group
 
+  // A coordinate of the position of a pose (0 = x, 1 = y, 2 = z), as a reference that a knob can bind to.
+  template<typename Pose> auto position_coordinate(Pose& pose, int axis) -> auto& { return pose.matrix()(axis, 3); }
+
   // Binds a knob to a numeric field. `access` is a generic lambda that works with const and mutable settings.
   template<typename Access> auto bind(KnobSpec spec, Access access) -> Knob
   {
@@ -223,13 +226,19 @@ namespace {
       bind_limit(
         { "max_steering_angle", group::limits, "Max steering angle", "deg", 0.1, 0.8, degrees },
         [](auto& s) -> auto& { return s.ackermann.controller_model.max_steering_angle; },
-        [](auto& s) -> auto& { return s.ackermann.plant.geometry.max_steering_angle; }),
+        [](auto& s) -> auto& { return s.ackermann.plant.steering.max_steering_angle; }),
       bind_limit(
         { "max_steering_rate", group::limits, "Max steering rate", "deg/s", 0.1, 3.0, degrees },
         [](auto& s) -> auto& { return s.ackermann.controller_model.max_steering_rate; },
-        [](auto& s) -> auto& { return s.ackermann.plant.geometry.max_steering_rate; }),
+        [](auto& s) -> auto& { return s.ackermann.plant.steering.max_steering_rate; }),
       bind({ "plant_wheelbase", group::plant, "True wheelbase", "m", 1.5, 5.0 },
-        [](auto& s) -> auto& { return s.ackermann.plant.geometry.wheelbase; }),
+        [](auto& s) -> auto& { return position_coordinate(s.ackermann.plant.axles.front, 0); }),
+      bind({ "center_of_mass_x", group::plant, "Center of mass ahead of rear axle", "m", 0.0, 5.0 },
+        [](auto& s) -> auto& { return position_coordinate(s.ackermann.plant.chassis.center_of_mass, 0); }),
+      bind({ "center_of_mass_height", group::plant, "Center of mass height", "m", 0.1, 2.0 },
+        [](auto& s) -> auto& { return position_coordinate(s.ackermann.plant.chassis.center_of_mass, 2); }),
+      bind({ "front_brake_share", group::plant, "Front brake share", "", 0.0, 1.0 },
+        [](auto& s) -> auto& { return s.ackermann.plant.front_brake_share; }),
       bind({ "steering_lag", group::plant, "Steering lag τ", "s", 0.0, 1.0 },
         [](auto& s) -> auto& { return s.ackermann.plant.steering_time_constant; }),
       bind({ "acceleration_lag", group::plant, "Drive/brake lag τ", "s", 0.0, 1.0 },

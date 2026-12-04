@@ -10,6 +10,7 @@ add_executable(
   test_surface.cpp
   test_vehicle_body.cpp
   test_drivetrain.cpp
+  test_chassis.cpp
   test_terrain_aware_model.cpp
   test_ackermann_model.cpp
   test_skid_steer_model.cpp
@@ -23,6 +24,7 @@ add_executable(
   test_disturbance_estimator.cpp
   test_grip_estimator.cpp
   test_surface_contact.cpp
+  test_wheeled_body.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp
   test_waypoint_input.cpp

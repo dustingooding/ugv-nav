@@ -103,12 +103,12 @@ namespace {
 
   auto vehicle_details(const AckermannPlant& plant) -> json
   {
-    const auto& geometry = plant.params().geometry;
+    const auto& params = plant.params();
     return { { "kind", "ackermann" },
-      { "wheelbase", geometry.wheelbase },
+      { "wheelbase", wheelbase(params.axles) },
       { "turn_label", "Steering angle" },
       { "turn_unit", "deg" },
-      { "turn_limit", geometry.max_steering_angle * radians_to_degrees } };
+      { "turn_limit", params.steering.max_steering_angle * radians_to_degrees } };
   }
 
   auto vehicle_details(const SkidSteerPlant& plant) -> json
