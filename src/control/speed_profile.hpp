@@ -22,6 +22,9 @@ struct GroundCapability
   LongitudinalLimits limits;// actuator limits on drive and braking acceleration
   SurfaceField surface{};// grip and rolling-resistance multipliers on `body`
   double grip_margin{ 0.8 };// fraction of the grip left over from holding speed that the plan may use for cornering
+  // Fraction of the brakes' limit the plan may brake with, leaving the rest for the controller to catch up with the
+  // plan when it arrives faster: down a descent that takes most of the brakes, it has nothing else to slow with.
+  double brake_margin{ 0.8 };
   // Fraction of the grip the controller lets its drive and braking use: what find_impasse judges climbs and descents by.
   double drive_grip_margin{ 0.9 };
   // Most grip [m/s²] the plan may count on anywhere, whatever the surface: what the vehicle has felt it to be.
@@ -40,6 +43,9 @@ struct SpeedProfileParams
   // swing to braking before the vehicle slows, so braking is planned that much earlier there. Zero plans an instant
   // swing.
   double drive_swing_rate{ 0.0 };
+  // The tightest turn [m] planned to bring a vehicle that is off its path and facing away from it back onto it. Zero
+  // plans none: the vehicle heads for the nearest point of the path, which it may never reach.
+  double turning_radius{ 0.0 };
   std::optional<GroundCapability> ground;// flat ground with unlimited drive when absent
 
   auto operator==(const SpeedProfileParams&) const -> bool = default;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 #include "control/ackermann_plant.hpp"
 #include "control/mpc_controller.hpp"
 #include "control/skid_steer_plant.hpp"
@@ -21,6 +23,15 @@ inline constexpr double slip_min_drive = 0.2;// [m/s²]
 // headless sweep, planned conservatively.
 inline constexpr double ackermann_drive_swing_rate = 2.5;
 
+// [m] The Ackermann vehicle's rejoining turns, steered to 80% of full lock to leave the controller room to correct.
+inline auto ackermann_rejoin_turning_radius() -> double
+{
+  const AckermannModel model{};
+  return model.wheelbase / std::tan(0.8 * model.max_steering_angle);
+}
+// [m] The skid-steer could pivot, but rejoins at a walking-pace turn rather than spinning on the spot.
+inline constexpr double skid_steer_rejoin_turning_radius = 2.0;
+
 // Tuned starting points per vehicle type. Turn weights differ because the turn input differs:
 // steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.
 struct AckermannDefaults
@@ -36,6 +47,7 @@ struct AckermannDefaults
       .max_acceleration = 1.1,
       .max_deceleration = 1.4,
       .drive_swing_rate = ackermann_drive_swing_rate,
+      .turning_radius = ackermann_rejoin_turning_radius(),
       .ground = {} };
   }
   static auto mpc() -> MpcConfig
@@ -69,7 +81,8 @@ struct SkidSteerDefaults
   static auto speed_profile() -> SpeedProfileParams
   {
     return SpeedProfileParams{
-      .cruise_speed = 3.5, .max_lateral_acceleration = 1.5, .max_acceleration = 1.0, .max_deceleration = 1.5, .ground = {}
+      .cruise_speed = 3.5, .max_lateral_acceleration = 1.5, .max_acceleration = 1.0, .max_deceleration = 1.5,
+      .turning_radius = skid_steer_rejoin_turning_radius, .ground = {}
     };
   }
   static auto mpc() -> MpcConfig

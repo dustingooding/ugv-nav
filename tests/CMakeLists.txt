@@ -15,6 +15,7 @@ add_executable(
   test_ackermann_plant.cpp
   test_skid_steer_plant.cpp
   test_path.cpp
+  test_dubins.cpp
   test_speed_profile.cpp
   test_qp_solver.cpp
   test_reference.cpp

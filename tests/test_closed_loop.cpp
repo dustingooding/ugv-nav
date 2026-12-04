@@ -227,6 +227,26 @@ TEST_CASE("Ackermann closed loop: recovers from a stop wide of a hairpin apex", 
   CHECK(simulation.plant().state().x < 70.0);
 }
 
+TEST_CASE("Ackermann closed loop: recovers from a stop wide of a hairpin apex, facing away from the path",
+  "[closed_loop]")
+{
+  // At rest 6.7 m wide of the apex at (94, 20), facing away from it: heading for the nearest point of the path only
+  // drives the vehicle further off it, so it must turn around and rejoin further along.
+  const std::vector<control::Waypoint> loop{
+    { 5, 13 }, { 78, 13 }, { 91, 16 }, { 94, 20 }, { 91, 24 }, { 78, 27 }, { 5, 27 }, { -8, 24 }, { -11, 20 }, { -8, 16 }
+  };
+  for (const double yaw : { 0.6, -1.0 }) {
+    auto simulation = make_ackermann_simulation();
+    simulation.reset({ .x = 100.6, .y = 18.9, .yaw = yaw, .speed = 0.0 });
+    simulation.follow_waypoints(loop, control::PathClosure::closed);
+
+    run_for(simulation, 30.0);
+
+    CHECK(std::abs(simulation.mission()->lateral_error()) < 0.5);
+    CHECK(simulation.plant().state().x < 70.0);
+  }
+}
+
 TEST_CASE(
   "Ackermann closed loop: laps a closed course repeatedly hitting "
   "every waypoint",

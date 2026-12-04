@@ -11,6 +11,7 @@ add_library(
   control/ackermann_plant.cpp
   control/skid_steer_plant.cpp
   control/path.cpp
+  control/dubins.cpp
   control/speed_profile.cpp
   control/qp_solver.cpp
   control/reference.cpp

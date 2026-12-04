@@ -197,3 +197,76 @@ TEST_CASE("A course reference corners within the grip the vehicle has learned", 
     }
   }
 }
+
+TEST_CASE("A rejoining reference starts at the vehicle beside its path, facing the vehicle's heading", "[reference]")
+{
+  const control::Pose vehicle{ .x = 10.0, .y = -6.0, .yaw = 0.6 };
+
+  const auto reference = straight_course().rejoining_reference(vehicle, 10.0, 4.0, 20, 0.1);
+
+  const auto& first = reference.points.front();
+  CHECK(first.x == Approx(vehicle.x));
+  CHECK(first.y == Approx(vehicle.y));
+  CHECK(first.yaw == Approx(vehicle.yaw));
+}
+
+TEST_CASE("A rejoining reference joins the path ahead and then follows it", "[reference]")
+{
+  const control::Pose vehicle{ .x = 5.0, .y = -6.0, .yaw = std::numbers::pi };
+
+  const auto reference = straight_course().rejoining_reference(vehicle, 5.0, 4.0, 200, 0.1);
+
+  const auto& last = reference.points.back();
+  CHECK(last.x > 5.0);
+  CHECK(last.y == Approx(0.0).margin(1e-6));
+  CHECK(std::remainder(last.yaw, 2.0 * std::numbers::pi) == Approx(0.0).margin(1e-6));
+}
+
+TEST_CASE("A rejoining reference turns no tighter than the turning radius, and no faster than that turn allows",
+  "[reference]")
+{
+  constexpr double radius = 4.0;
+  const control::Pose vehicle{ .x = 5.0, .y = -6.0, .yaw = std::numbers::pi };
+
+  const auto reference = straight_course().rejoining_reference(vehicle, 5.0, radius, 200, 0.1);
+
+  for (const auto& point : reference.points) {
+    CHECK(std::abs(point.curvature) <= Approx(1.0 / radius));
+    CHECK(point.speed * point.speed * std::abs(point.curvature) <= Approx(profile.max_lateral_acceleration));
+  }
+}
+
+TEST_CASE("A rejoining reference sets a vehicle at rest facing away from its path moving", "[reference]")
+{
+  const control::Pose vehicle{ .x = 5.0, .y = -6.0, .yaw = -std::numbers::pi / 2.0 };
+
+  const auto reference =
+    straight_course().rejoining_reference(vehicle, 5.0, 4.0, 20, 0.1, { .measured_speed = 0.0 });
+
+  CHECK(reference.points.back().speed > 0.5);
+  CHECK(std::hypot(reference.points.back().x - vehicle.x, reference.points.back().y - vehicle.y) > 0.5);
+}
+
+TEST_CASE("A course reference never slows faster than the brakes can hold on a descent too steep for them",
+  "[reference]")
+{
+  // Down an 80% grade gravity pulls harder than the brakes can hold, so however hard they brake the vehicle gathers
+  // speed. A reference cut below that (here by a lowered speed scale) asks for a speed the vehicle can only reach by
+  // turning off the path, across the slope.
+  auto profile = ground_profile();
+  profile.ground->terrain = control::Terrain{ .grade_east = -0.8 };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 200, 0 } }, control::PathClosure::open, profile };
+
+  auto full_brakes = profile;
+  full_brakes.ground->brake_margin = 1.0;
+
+  const auto reference = course.reference_from(50.0, 20, 0.1, { .measured_speed = 3.0, .speed_scale = 0.15 });
+
+  for (std::size_t k = 0; k + 1 < reference.points.size(); ++k) {
+    const auto& point = reference.points[k];
+    const control::PathPoint here{ .x = point.x, .y = point.y, .yaw = point.yaw };
+    const double unheld = -control::available_deceleration(full_brakes, here, point.speed);
+    REQUIRE(unheld > 0.0);
+    CHECK(reference.points[k + 1].speed >= Approx(point.speed + unheld * 0.1));
+  }
+}

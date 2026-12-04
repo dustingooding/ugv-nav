@@ -1,8 +1,10 @@
 #pragma once
 
+#include <functional>
 #include <optional>
 #include <vector>
 
+#include "control/dubins.hpp"
 #include "control/path.hpp"
 #include "control/speed_profile.hpp"
 #include "control/vehicle_state.hpp"
@@ -70,7 +72,23 @@ public:
   [[nodiscard]] auto reference_from(double start_distance, int steps, double dt, const VehicleCondition& condition = {}) const
     -> ReferenceTrajectory;
 
+  // Reference for a vehicle off its path: the shortest path forwards that turns no tighter than `turning_radius` from
+  // the vehicle's pose to the course a little ahead of `start_distance` (its projection there), then on along the
+  // course. Heading for the nearest point of the path instead can only lead a vehicle facing away from it further off,
+  // and stall it where standing still costs least. Speeds are planned as for reference_from, and no faster than the
+  // rejoining turns allow.
+  [[nodiscard]] auto rejoining_reference(const Pose& pose,
+    double start_distance,
+    double turning_radius,
+    int steps,
+    double dt,
+    const VehicleCondition& condition = {}) const -> ReferenceTrajectory;
+
 private:
+  // The speed planned at each distance along the path for a reference starting at `start_distance`.
+  [[nodiscard]] auto planned_speed_from(double start_distance, const VehicleCondition& condition) const
+    -> std::function<double(double)>;
+
   // How far ahead of `start_distance` the vehicle could need to stop from cruise, braking as `params` allow.
   [[nodiscard]] auto stopping_distance(const SpeedProfileParams& params, double start_distance) const -> double;
   // Profiled speeds from `start_distance` far enough ahead to stop from cruise, replanned within `grip`.

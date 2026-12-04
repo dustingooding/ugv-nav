@@ -95,7 +95,7 @@ flowchart TD
   MODELS["motion_model (concept, step, linearize)<br/>ackermann_model · skid_steer_model"]
   PHYS["terrain · surface · vehicle_body · surface_contact<br/>terrain_aware_model · local_grade"]
   QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;<br/>grip_estimator · disturbance_estimator"]
-  GUID["path · speed_profile · reference (Course)<br/>waypoint_mission"]
+  GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission"]
   PLANT["vehicle_plant (concept)<br/>ackermann_plant · skid_steer_plant"]
   SIM["closed_loop_simulation<br/>geodesy (MapFrame) · default_tuning"]
   APP["app/ — variant sim, knobs, telemetry,<br/>server, headless"]
@@ -317,7 +317,10 @@ turn weights because the turn input is a yaw rate, and a lower cruise speed).
   road load and the side slope's pull, and it **allows for the drive's swing**: braking cannot start until the
   controller has swung its drive from holding speed to the braking the plan asks for, at `drive_swing_rate` (the rate
   its jerk weight allows), so each speed is no faster than the plan asks for where the vehicle will be by then. Up a
-  climb into a crest that swing is long.
+  climb into a crest that swing is long. Braking keeps a **brake margin** (`brake_margin`, 0.8 of the brakes' limit)
+  for the controller to catch up with the plan when it arrives faster. Where only the whole of the brakes can hold a
+  descent the plan holds speed there, and where even they cannot it speeds up by what gravity outpulls them, so the
+  margin never makes a passable descent look impassable.
 - **Impasse check** (`find_impasse`): drives the profile from rest within `drive_grip_margin` (the controller's own grip
   margin) and reports the first climb the drive cannot carry it up, momentum included, or descent the brakes cannot
   hold. The headless runner prints the verdict.
@@ -326,9 +329,19 @@ turn weights because the turn input is a yaw rate, and a lower cruise speed).
   - **Reachable-speed ramp:** the reference speed starts at the measured speed and ramps toward the profile at the
     available acceleration. Without it an unreachable speed target made the MPC *detour across slopes* to gain speed
     faster, using its own terrain model to do so.
+  - **Gravity floor:** where gravity outpulls the whole of the brakes, the reference gathers speed at least as fast
+    as gravity forces. A slower reference is one the vehicle could meet only by turning across the slope to shed
+    speed, which a lowered speed scale or learned-grip replan would otherwise ask for.
   - **Recovery governor** (in `ClosedLoopSimulation::build_reference`): past a 1 m cross-track deadband the reference
     speed is scaled down toward a floor at `recovery_distance`, so a vehicle flung off its path (e.g. sliding on ice)
     slows and rejoins instead of chasing a jumping projection faster. (This is a mitigation. The full fix is §16.)
+  - **Rejoining path** (`Course::rejoining_reference`, `dubins.hpp`): past the deadband and facing away from the
+    nearest point of the path, the reference instead follows the shortest forward path (Dubins) from the vehicle's
+    pose to the course `2R + cross-track` ahead, turning no tighter than the speed profile's `turning_radius` R, then
+    continues along the course. The speed along it is the planned speed at the join, no faster than its turns allow.
+    A reference starting at the nearest point only leads a vehicle facing away further off, so the MPC found holding
+    still cheapest and never moved. Facing the path, the ordinary reference already brings it back, so it is kept.
+    R is 80% of full lock for the Ackermann (about 5.7 m) and 2 m for the skid-steer.
   - **Replanned within the learned grip:** each cycle the speeds ahead are replanned with the controller's grip
     estimate as a ceiling, so the vehicle corners and brakes within what it has felt the ground to be. The window
     reaches as far as stopping from cruise takes, walked along the path so a descent's gravity lengthens it.
@@ -365,7 +378,7 @@ accepts `{"frame":"map"|"wgs84", "points":[...], "closed":bool, "datum":[lat,lon
 `ClosedLoopSimulation<Plant, Controller>` (`closed_loop_simulation.hpp`): plant integrates at `physics_dt`; controller
 runs ZOH every `control_period`; measurement noise (position/yaw/speed/IMU/wheel speed/drive) optional, and the drive sensor can
 be left out (`drive_sensor_tolerance` unset); guidance modes `heading_speed` and
-`waypoints`; the optional control hook (§9); the recovery governor (§8). `reset()` restarts an active mission on the same
+`waypoints`; the optional control hook (§9); the recovery governor and the rejoining path (§8). `reset()` restarts an active mission on the same
 course (watch the emplace-before-copy use-after-free: copy the course out before `emplace`).
 
 ## 12. Real-time execution (timing)
@@ -451,6 +464,9 @@ The **headless sweep** (`ctest --preset=gcc-release-sweep`) runs every vehicle �
   early enough for the swing; the grade's trend is predicted only toward level.
 - **Rate cost relative to the imposed feedforward** — otherwise grade/curvature compensation is wrongly damped as jerk.
 - **Soft speed bounds and soft coupled limits** — hard versions go infeasible on steep/slick ground near a stop.
+- **Rejoin forwards along a Dubins path, only when facing away** — the controller is unchanged and still tracks a
+  reference; guidance gives it one it can reach by driving forwards. Used for every cross-track error, its full-lock
+  arcs would brake a vehicle that is merely wide of its line, so it is used only where the ordinary reference fails.
 - **Controller holds no map** — only the current local gradient; the planner has the map. Adaptive MPC.
 - **Instrument before optimizing; measure the tail in CPU time** — the first two guesses about where the millisecond
   went were both wrong, and wall-clock timing and CPU frequency both distorted the measurement.
@@ -468,12 +484,15 @@ The **headless sweep** (`ctest --preset=gcc-release-sweep`) runs every vehicle �
   For now the report is all: a future replanner takes it as the trigger to re-judge the rest of the route with
   `find_impasse` under the learned grip and route around it. Today a stalled vehicle sits silent at the foot of the
   climb until the run ends.
+- **Braking late into a steepening descent:** the controller feels only the grade where it is and follows only
+  easing trends, so as a descent steepens it brakes a little late. Down a flank beyond the brakes (the skid-steer over
+  `steep_hill`) that lateness cannot be shed and it turns across the slope, 7–8 m off its path. The fix is to predict
+  steepening trends in the controller too, limited so it does not swerve around hills, rather than hand it the grade
+  ahead from the map.
 - **Judging marginal routes:** `find_impasse` calls a route traversable on momentum where the vehicle cannot carry it
   (a slalom gate at the foot of a climb beyond the drive), on climbs that need about all of the grip margin, and on
   side slopes steeper than the grip; it also misses descents the brakes cannot hold once entered at speed. The sweep
   marks these `marginal` until it can judge them.
-- **Getting moving again off the path:** stopped well off its path at full lock, the MPC can find holding still
-  cheapest and never move. A vehicle must not get stuck just because it is off course.
 - **Condensed QP (inputs-only dense) — top priority for the embedded target (§18):** eliminate the state variables via
   the dynamics for a small fixed-size dense QP. Everything becomes stack-allocated fixed-size Eigen (no sparse
   machinery, no `std::vector` assembly allocation, NEON-friendly), and the WCET becomes nearly hand-computable. This is

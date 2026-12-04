@@ -239,11 +239,28 @@ private:
       constexpr double projection_window = 5.0;
       const auto& course = mission_->course();
       const double start = course.path().project(measured.x, measured.y, mission_->progress(), projection_window);
-      const double scale = recovery_speed_scale(measured, course.path().sample(start));
-      return course.reference_from(
-        start, steps, dt, { .measured_speed = measured.speed, .speed_scale = scale, .learned_grip = learned_grip() });
+      const auto nearest = course.path().sample(start);
+      const VehicleCondition condition{ .measured_speed = measured.speed,
+        .speed_scale = recovery_speed_scale(measured, nearest),
+        .learned_grip = learned_grip() };
+      const double turning_radius = course.profile().turning_radius;
+      if (turning_radius > 0.0 and facing_away_from_path(measured, nearest)) {
+        return course.rejoining_reference(
+          { .x = measured.x, .y = measured.y, .yaw = measured.yaw }, start, turning_radius, steps, dt, condition);
+      }
+      return course.reference_from(start, steps, dt, condition);
     }
     return make_heading_reference(measured, heading_command_, steps, dt);
+  }
+
+  // Beyond the cross-track deadband, and heading away from the nearest point of the path: driving on only takes the
+  // vehicle further off, so a reference starting at that point leaves it nowhere better to go than standing still.
+  [[nodiscard]] static auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) -> bool
+  {
+    const double to_path_x = nearest.x - measured.x;
+    const double to_path_y = nearest.y - measured.y;
+    const bool off_path = std::hypot(to_path_x, to_path_y) > cross_track_deadband;
+    return off_path and std::cos(measured.yaw) * to_path_x + std::sin(measured.yaw) * to_path_y < 0.0;
   }
 
   // Fraction of the profiled speed to plan for: falls as the vehicle's cross-track error grows past a 1 m deadband,
@@ -252,10 +269,9 @@ private:
   // so a stopped vehicle still has a speed to ramp up to.
   [[nodiscard]] auto recovery_speed_scale(const VehicleState& measured, const PathPoint& nearest) const -> double
   {
-    constexpr double deadband = 1.0;
     const double cross_track = std::hypot(measured.x - nearest.x, measured.y - nearest.y);
-    if (cross_track <= deadband or config_.recovery_distance <= 0.0) { return 1.0; }
-    const double excess = std::min(1.0, (cross_track - deadband) / config_.recovery_distance);
+    if (cross_track <= cross_track_deadband or config_.recovery_distance <= 0.0) { return 1.0; }
+    const double excess = std::min(1.0, (cross_track - cross_track_deadband) / config_.recovery_distance);
     return 1.0 - excess * (1.0 - config_.recovery_speed_floor);
   }
 
@@ -267,6 +283,8 @@ private:
       .heading = wrap_angle(state.yaw - target.yaw),
       .speed = state.speed - target.speed };
   }
+
+  static constexpr double cross_track_deadband = 1.0;// [m] off the path by no more than this is on it
 
   SimulationConfig config_;
   Plant plant_;

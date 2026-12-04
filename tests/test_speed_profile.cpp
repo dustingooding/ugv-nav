@@ -131,6 +131,41 @@ TEST_CASE("Grade-aware profile: braking for the end of a downhill course starts 
 
   CHECK(speed_at_distance(path, downhill, 190.0) < speed_at_distance(path, flat, 190.0));
 }
+TEST_CASE("Grade-aware profile: braking leaves a margin of the brakes for the controller's corrections",
+  "[speed_profile][terrain]")
+{
+  // Down a 30% grade gravity takes most of the 4 m/s² of braking. The plan brakes with only brake_margin of it, so a
+  // vehicle arriving faster than planned still has braking left to get back to the plan.
+  const auto descent = with_ground({ .grade_east = -0.3 });
+  const double gravity = control::standard_gravity * std::sin(std::atan(0.3));
+
+  const double planned = control::available_deceleration(descent, control::PathPoint{}, 1.0);
+
+  CHECK(planned == Approx(descent.ground->brake_margin * descent.ground->limits.max_deceleration - gravity));
+  CHECK(descent.ground->brake_margin < 1.0);
+}
+
+TEST_CASE("Grade-aware profile: a descent only the whole of the brakes can hold is planned at a steady speed",
+  "[speed_profile][terrain]")
+{
+  // Down a 40% grade gravity takes all but about 0.36 m/s² of the 4 m/s² of braking: more than the plan's share of
+  // the brakes, less than all of them. The vehicle can hold its speed there, so the plan neither slows nor speeds up.
+  const auto descent = with_ground({ .grade_east = -0.4 });
+
+  CHECK(control::available_deceleration(descent, control::PathPoint{}, 1.0) == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE("Grade-aware profile: a descent beyond the whole of the brakes speeds up by what gravity outpulls them",
+  "[speed_profile][terrain]")
+{
+  const auto descent = with_ground({ .grade_east = -0.6 });
+  const double gravity = control::standard_gravity * std::sin(std::atan(0.6));
+
+  const double planned = control::available_deceleration(descent, control::PathPoint{}, 1.0);
+
+  CHECK(planned == Approx(descent.ground->limits.max_deceleration - gravity));
+}
+
 TEST_CASE("Grade-aware profile: on a climb, braking is planned to start early enough for the drive to swing to it",
   "[speed_profile][terrain]")
 {

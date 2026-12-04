@@ -123,10 +123,14 @@ auto available_deceleration(const SpeedProfileParams& params, const PathPoint& p
   const double slope = slope_at(ground, point);
   // Braking keeps the grip margin: arriving at a corner faster than planned is what slides a vehicle off it. Drive
   // may use all the grip, as falling behind the plan is safe.
-  const double brake = std::min({ drive_limits(body, speed, slope).max_brake,
-    ground.limits.max_deceleration,
-    longitudinal_grip(ground, point, speed, ground.grip_margin) });
-  return std::min(params.max_deceleration, brake + road_load(body, speed, slope));
+  const double brakes = std::min(drive_limits(body, speed, slope).max_brake, ground.limits.max_deceleration);
+  const double grip = longitudinal_grip(ground, point, speed, ground.grip_margin);
+  const double load = road_load(body, speed, slope);
+  const double held = std::min(brakes, grip) + load;
+  // Where even the whole of the brakes cannot hold the descent, gravity speeds the vehicle up by what it outpulls
+  // them; where they can, the plan brakes with its share of them, or at least holds its speed.
+  const double planned = held <= 0.0 ? held : std::max(0.0, std::min(ground.brake_margin * brakes, grip) + load);
+  return std::min(params.max_deceleration, planned);
 }
 
 auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -> std::vector<double>
