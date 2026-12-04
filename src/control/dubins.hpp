@@ -14,8 +14,8 @@ struct Pose
   double yaw{};
 };
 
-// The shortest path between two poses for a vehicle that drives forwards and turns no tighter than a radius: at most
-// three segments, each a turn at that radius or a straight line (Dubins, 1957).
+// The shortest path between two poses for a vehicle that drives forward and turns no tighter than a radius (Dubins,
+// 1957). It has at most three segments. Each segment is a turn at that radius or a straight line.
 class DubinsPath
 {
 public:
@@ -24,7 +24,7 @@ public:
   DubinsPath(Pose start, double turning_radius, std::array<Segment, 3> segments, std::array<double, 3> lengths);
 
   [[nodiscard]] auto length() const -> double;
-  // The point `distance` along the path, clamped to its ends, with its heading and curvature.
+  // The point at `distance` along the path, clamped to its ends, with its heading and curvature.
   [[nodiscard]] auto sample(double distance) const -> PathPoint;
 
 private:

@@ -27,7 +27,7 @@ namespace {
     double sum_setup_ms{ 0.0 };
     double max_solve_ms{ 0.0 };
     double sum_solve_ms{ 0.0 };
-    double max_compute_ms{ 0.0 };// worst-case end-to-end controller time: the real-time WCET
+    double max_compute_ms{ 0.0 };// worst-case total controller time: the real-time WCET
     int deadline_misses{ 0 };
     int solver_failures{ 0 };
     int control_samples{ 0 };
@@ -100,7 +100,7 @@ namespace {
       simulation.plant().wheel_speed());
   }
 
-  // Whether the planner judges the course traversable on the ground it knows, and if not, where and why not.
+  // Whether the planner judges the course traversable on the ground that it knows. If not, where and why.
   void report_route(const Course& course)
   {
     const auto impasse = find_impasse(course.path(), course.profile());
@@ -143,8 +143,7 @@ namespace {
     return std::abs(errors.heading) < 2.0 / radians_to_degrees and std::abs(errors.speed) < 0.2;
   }
 
-  // Reads a waypoint file in the /api/waypoints JSON format and prints the points
-  // in both frames.
+  // Reads a waypoint file in the /api/waypoints JSON format and prints the points in both frames.
   auto load_waypoint_file(const std::string& path, const GeodeticPosition& default_datum) -> std::optional<Scenario>
   {
     std::ifstream file{ path };

@@ -11,21 +11,23 @@
 
 namespace control {
 
-// How the grade along a heading changes as the vehicle travels from where it was measured: an IMU's pitch rate over
-// the speed. The ground's local curve, not the map ahead.
+// How the grade along a heading changes as the vehicle moves from the point of measurement: the IMU pitch rate divided
+// by the speed. This is the local curve of the ground. It is not the map ahead.
 struct GradeTrend
 {
   double x{};
   double y{};
   double yaw{};
-  double change_per_metre{};// rise-over-run per metre travelled along `yaw` from (x, y)
-  double extent{ std::numeric_limits<double>::infinity() };// [m] travelled along `yaw` beyond which it holds no more
+  double change_per_meter{};// change of rise over run per meter along `yaw` from (x, y)
+  // [m] Distance along `yaw` after which the grade stays constant.
+  double extent{ std::numeric_limits<double>::infinity() };
 };
 
 // Wraps a planar kinematic model with the effects of driving over terrain:
-//   - the acceleration input is drive acceleration; the road load (grade, rolling resistance, drag) is subtracted;
-//   - speed is along the surface, so map-frame velocity is scaled by cos θ for pitch θ along the heading.
-// It satisfies MotionModel itself, so MpcController<TerrainAwareModel<...>> predicts grade loads with no QP changes.
+// - The acceleration input is the drive acceleration. The model subtracts the road load (grade, rolling resistance,
+//   drag).
+// - Speed is along the surface, so the map-frame velocity is scaled by cos θ, for pitch θ along the heading.
+// It satisfies MotionModel, so MpcController<TerrainAwareModel<...>> predicts grade loads with no change to the QP.
 template<MotionModel Kinematics> struct TerrainAwareModel
 {
   Kinematics kinematics{};
@@ -43,7 +45,7 @@ template<MotionModel Kinematics> struct TerrainAwareModel
     return rate;
   }
 
-  // Kinematic Jacobians analytically; the terrain factors' dependence on the state by central differences.
+  // Kinematic Jacobians are analytic. The dependence of the terrain factors on the state uses central differences.
   [[nodiscard]] auto jacobians(const VehicleState& state, const ControlInput& input) const -> ContinuousJacobians
   {
     auto jacobians = kinematics.jacobians(state, input);
@@ -67,7 +69,7 @@ template<MotionModel Kinematics> struct TerrainAwareModel
     return kinematics.feedforward_turn(curvature, speed);
   }
   [[nodiscard]] auto fallback_turn(double previous) const -> double { return kinematics.fallback_turn(previous); }
-  // Drive needed to achieve `desired` net acceleration: the road load is fed forward.
+  // The drive for a `desired` net acceleration: the road load is fed forward.
   [[nodiscard]] auto feedforward_acceleration(const VehicleState& reference, double desired) const -> double
   {
     return kinematics.feedforward_acceleration(reference, desired) + load(reference);
@@ -77,8 +79,8 @@ template<MotionModel Kinematics> struct TerrainAwareModel
   {
     const double along = (state.x - grade_trend.x) * std::cos(grade_trend.yaw)
                          + (state.y - grade_trend.y) * std::sin(grade_trend.yaw);
-    const double travelled = std::clamp(along, -grade_trend.extent, grade_trend.extent);
-    return terrain.slope_along(state.x, state.y, state.yaw) + grade_trend.change_per_metre * travelled;
+    const double traveled = std::clamp(along, -grade_trend.extent, grade_trend.extent);
+    return terrain.slope_along(state.x, state.y, state.yaw) + grade_trend.change_per_meter * traveled;
   }
 
 private:

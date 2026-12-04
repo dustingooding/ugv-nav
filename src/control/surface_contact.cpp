@@ -7,7 +7,8 @@
 namespace control {
 
 namespace {
-  // Rolling resistance ramps in over this speed instead of switching on, keeping the dynamics smooth at rest.
+  // Rolling resistance increases linearly from zero to its full value over this speed. This keeps the dynamics smooth
+  // at rest.
   constexpr double rolling_onset_speed = 0.1;
 
   const Eigen::Vector3d gravity{ 0.0, 0.0, -standard_gravity };
@@ -22,14 +23,14 @@ namespace {
     return vector - vector.dot(normal) * normal;
   }
 
-  // Forward-only, within the top speed.
+  // Forward only, within the top speed.
   auto limit_forward_speed(Eigen::Vector3d velocity, const Eigen::Vector3d& forward, double max_speed) -> Eigen::Vector3d
   {
     const double speed = velocity.dot(forward);
     return velocity + (std::clamp(speed, 0.0, max_speed) - speed) * forward;
   }
 
-  // Below this speed slip is measured against it, so that slip ratios and angles stay finite at rest.
+  // Below this speed, slip is measured against this speed, so slip ratios and angles stay finite at rest.
   constexpr double slip_reference_speed = 1.0;
 
   auto slip_reference(double ground_speed, double wheel_speed) -> double
@@ -37,13 +38,13 @@ namespace {
     return std::max({ std::abs(ground_speed), std::abs(wheel_speed), slip_reference_speed });
   }
 
-  struct TyreForce
+  struct TireForce
   {
     double drive{};
     double lateral{};
   };
 
-  // Slip ratio and slip angle at which the tyre grips hardest on ground of friction coefficient `mu`.
+  // Slip ratio and slip angle at which the tire grips hardest on ground with friction coefficient `mu`.
   struct PeakSlip
   {
     double ratio{};
@@ -55,18 +56,18 @@ namespace {
     return { .ratio = 3.0 * mu / traction.longitudinal_stiffness, .angle = 3.0 * mu / traction.cornering_stiffness };
   }
 
-  // Fraction of the grip a sliding tyre passes at `slip`, the slip as a fraction of the peak slip. A slide begins only
-  // once the tyre is asked for more than its grip, so it holds the peak until its slip passes the peak slip (below it,
-  // the gripping tyre's brush curve applies), then falls toward the sliding grip.
+  // The fraction of the grip that a sliding tire passes at `slip` (a fraction of the peak slip). A slide starts only
+  // when the demand is more than the grip. Thus the force stays at the peak until the slip passes the peak slip (below
+  // that, the brush curve of a gripping tire applies). Then it falls toward the sliding grip.
   auto sliding_fraction_at(double slip, const TractionCurve& traction) -> double
   {
     if (slip <= 1.0) { return 1.0; }
     return traction.sliding_fraction + (1.0 - traction.sliding_fraction) / slip;
   }
 
-  // Slip velocity along the heading (wheel minus ground speed) a gripping tyre needs to pass `force`: the inverse of
-  // the brush curve, shared out along the force's direction.
-  auto gripping_slip(const TyreForce& force, double grip, const PeakSlip& peak, double reference) -> double
+  // The slip velocity along the heading (wheel speed − ground speed) that a gripping tire needs to pass `force`. This
+  // is the inverse of the brush curve, applied along the force direction.
+  auto gripping_slip(const TireForce& force, double grip, const PeakSlip& peak, double reference) -> double
   {
     const double magnitude = std::hypot(force.drive, force.lateral);
     if (magnitude < 1e-12 or grip <= 0.0) { return 0.0; }
@@ -75,17 +76,17 @@ namespace {
     return slip * (force.drive / magnitude) * peak.ratio * reference;
   }
 
-  // The sliding force of spinning or locked wheels, or of tracks: the slip along and across the heading, each over the
-  // slip at which the tyre grips hardest, sets the force's direction, and how far past that peak it slides sets how
-  // much of the grip it passes. With no slip to point it, the force takes the direction of the one that would stop
-  // the slide.
+  // The sliding force of spinning or locked wheels, or of tracks:
+  // - Each slip (along and across the heading) is divided by its peak slip. Together they set the force direction.
+  // - How far the slip is past the peak sets the fraction of the grip that the tire passes.
+  // - With no slip, the force points in the direction that stops the slide.
   auto sliding_force(double ground_speed,
     double wheel_speed,
     double lateral_speed,
-    const TyreForce& wanted,
+    const TireForce& wanted,
     double grip,
     const PeakSlip& peak,
-    const TractionCurve& traction) -> TyreForce
+    const TractionCurve& traction) -> TireForce
   {
     const double reference = slip_reference(ground_speed, wheel_speed);
     const double along = (wheel_speed - ground_speed) / (reference * peak.ratio);
@@ -99,18 +100,19 @@ namespace {
     return { .drive = strength * grip * along / slip, .lateral = strength * grip * across / slip };
   }
 
-  // A body sliding sideways on wheels that still roll: the wheels' small inertia balances their torque at once, so they
-  // find the slip along the heading at which the sliding tyre passes just the drive asked of it, and the rest of the
-  // sliding force acts across. Empty when the drive asks more than the sliding tyre can pass: the wheels spin or lock.
+  // A body that slides sideways on wheels that still roll. The small inertia of the wheels balances their torque at
+  // once. Thus they find the slip along the heading at which the sliding tire passes exactly the drive. The rest of the
+  // sliding force acts across. Returns nothing when the drive is more than the sliding tire can pass: the wheels spin
+  // or lock.
   struct RollingSlide
   {
-    TyreForce force;
+    TireForce force;
     double slip_velocity{};// wheel minus ground speed
   };
 
   auto rolling_slide(double lateral_speed,
     double reference,
-    const TyreForce& wanted,
+    const TireForce& wanted,
     double grip,
     const PeakSlip& peak,
     const TractionCurve& traction) -> std::optional<RollingSlide>
@@ -118,17 +120,19 @@ namespace {
     const double request = wanted.drive;
     const double across = -lateral_speed / (reference * std::tan(peak.angle));
     if (std::abs(across) < 1e-9) {
-      // No sideways slip yet to point the force: the drive takes what it asks, the rest goes where the slide is wanted.
+      // No sideways slip points the force yet. The drive gets the force it asks for. The rest acts toward the wanted
+      // slide.
       if (std::abs(request) >= grip) { return std::nullopt; }
       const double lateral = std::copysign(std::sqrt(grip * grip - request * request), wanted.lateral);
       return RollingSlide{ .force = { .drive = request, .lateral = lateral }, .slip_velocity = 0.0 };
     }
-    // Force along the heading at a slip `along` (a fraction of the peak slip) on top of the slip across.
+    // The force along the heading at the slip `along` (a fraction of the peak slip), with the given slip across.
     const auto along_force = [&](double along) {
       const double slip = std::hypot(along, across);
       return sliding_fraction_at(slip, traction) * grip * along / slip;
     };
-    // The force along rises with the slip along to a most, then falls toward the sliding grip: find the most.
+    // The force along the heading rises with the slip to a maximum, then falls toward the sliding grip. Find the
+    // maximum.
     constexpr int samples = 200;
     constexpr double widest = 1e3;
     double strongest_slip = 0.0;
@@ -154,8 +158,8 @@ namespace {
       .slip_velocity = along * peak.ratio * reference };
   }
 
-  // Drive a speed-driven track passes while gripping: the ground speed it reaches in the step falls short of the track
-  // speed by the slip that drive needs. Empty when no drive within the grip can satisfy that.
+  // The drive that a speed-driven track passes while it grips. In one step the ground speed reaches the track speed
+  // minus the slip that the drive needs. Returns nothing when no drive within the grip agrees with that.
   auto gripping_track_drive(double ground_speed,
     double track_speed,
     double other_forward,
@@ -182,14 +186,16 @@ namespace {
     return 0.5 * (low + high);
   }
 
-  // Torque-driven wheels turn ahead of or behind the ground by the slip their force needs while they grip, or roll at
-  // the slip a sideways slide balances them at. Torque the tyre cannot pass spins them up past the peak slip, or down
-  // to a lock, until the tyre's drag brings them back under it and they roll again.
+  // Torque-driven wheels:
+  // - While they grip, they turn faster or slower than the ground by the slip that their force needs.
+  // - In a sideways slide, they roll at the slip that balances them.
+  // - Torque that the tire cannot pass spins them past the peak slip, or slows them to a lock. They roll again when the
+  //   drag of the tire brings them back below it.
   void update_wheel_speed(ContactState& state,
     double previous_slip,
     bool grips,
     std::optional<double> rolling_slip,
-    const TyreForce& passed,
+    const TireForce& passed,
     double unpassed_drive,
     double grip,
     const PeakSlip& peak,
@@ -216,7 +222,7 @@ namespace {
     const double spun_slip = previous_slip + unpassed_drive / traction.wheel_inertia_ratio * dt;
     state.wheel_speed = std::clamp(ground_speed + spun_slip, 0.0, max_speed);
     const double slip = state.wheel_speed - ground_speed;
-    // A slide under way that the tyre's drag has carried back through zero slip is over.
+    // A slide ends when the drag of the tire brings the slip back through zero.
     const bool reversed = state.wheels_slipping and previous_slip * slip < 0.0;
     const bool past_peak = std::abs(slip) > peak.ratio * slip_reference(ground_speed, state.wheel_speed);
     const bool spinning_further = std::abs(slip) > std::abs(previous_slip);
@@ -224,11 +230,11 @@ namespace {
     if (not state.wheels_slipping) { grip_again(); }
   }
 
-  // Friction stops a slip; it never drives it the other way within a step.
+  // Friction stops a slip. Within one step it cannot reverse the slip.
   auto at_most(double force, double wanted) -> double { return std::clamp(force, std::min(0.0, wanted), std::max(0.0, wanted)); }
 
-  // The tyres turn the body's velocity with their cornering force, which a side slope's pull (`lateral_gravity`,
-  // positive to the left) adds to: turning down the slope they need less than the turn, turning up it more.
+  // The tires turn the velocity of the body with their cornering force. The pull of a side slope (`lateral_gravity`,
+  // positive to the left) adds to this force. Thus a turn down the slope needs less tire force, and a turn up it more.
   auto steered_yaw_rate(const ContactInput& input, double grip, double speed, double lateral_gravity) -> double
   {
     if (not input.steered) { return input.yaw_rate; }
@@ -237,7 +243,7 @@ namespace {
     const double moving = std::max(speed, 1e-6);
     const double fastest_right = (lateral_gravity - cornering) / moving;
     const double fastest_left = (lateral_gravity + cornering) / moving;
-    // A turn the slope alone pulls harder than: the tyres hold back what they can, and the body slides.
+    // The slope alone pulls harder than the turn. The tires hold back what they can, and the body slides.
     return std::clamp(input.yaw_rate, std::min(fastest_right, 0.0), std::max(fastest_left, 0.0));
   }
 }// namespace
@@ -300,7 +306,7 @@ auto step_contact(ContactState& state,
   const double rolling =
     body.rolling_resistance * normal_load * std::tanh(std::max(0.0, velocity.dot(frame.forward)) / rolling_onset_speed);
   const Eigen::Vector3d drag = -0.5 * air_density * body.drag_area * velocity.norm() * velocity / body.mass;
-  // Everything but the tyre force.
+  // All forces except the tire force.
   const Eigen::Vector3d other = gravity_in_plane - rolling * frame.forward + drag;
 
   const double ground_speed = velocity.dot(frame.forward);
@@ -309,11 +315,11 @@ auto step_contact(ContactState& state,
   const bool tracks = input.forward_speed.has_value();
   if (tracks) { state.wheel_speed = *input.forward_speed; }
   const double previous_slip = state.wheel_speed - ground_speed;
-  // The lateral force that would leave no slip across the heading at the end of the step.
+  // The lateral force that leaves no slip across the heading at the end of the step.
   const double wanted_lateral = -lateral_speed / dt - other.dot(frame.left);
 
   bool grips = false;
-  TyreForce wanted{ .drive = input.drive, .lateral = wanted_lateral };
+  TireForce wanted{ .drive = input.drive, .lateral = wanted_lateral };
   if (tracks) {
     const auto track_drive =
       gripping_track_drive(ground_speed, state.wheel_speed, other.dot(frame.forward), wanted_lateral, grip, peak, dt);
@@ -323,22 +329,22 @@ auto step_contact(ContactState& state,
     grips = not state.wheels_slipping and std::hypot(wanted.drive, wanted.lateral) <= grip;
   }
 
-  TyreForce tyre = wanted;
+  TireForce tire = wanted;
   std::optional<double> rolling_slip;
   if (not grips) {
     const auto rolling = tracks or state.wheels_slipping
                            ? std::nullopt
                            : rolling_slide(lateral_speed, slip_reference(ground_speed, ground_speed), wanted, grip, peak, traction);
     if (rolling) {
-      tyre = rolling->force;
+      tire = rolling->force;
       rolling_slip = rolling->slip_velocity;
     } else {
-      tyre = sliding_force(ground_speed, state.wheel_speed, lateral_speed, wanted, grip, peak, traction);
+      tire = sliding_force(ground_speed, state.wheel_speed, lateral_speed, wanted, grip, peak, traction);
     }
-    tyre.lateral = at_most(tyre.lateral, wanted.lateral);
-    if (tracks) { tyre.drive = at_most(tyre.drive, wanted.drive); }
+    tire.lateral = at_most(tire.lateral, wanted.lateral);
+    if (tracks) { tire.drive = at_most(tire.drive, wanted.drive); }
   }
-  const auto [drive, lateral] = tyre;
+  const auto [drive, lateral] = tire;
 
   const Eigen::Vector3d acceleration = other + drive * frame.forward + lateral * frame.left;
   const Eigen::Vector3d new_velocity =
@@ -350,7 +356,7 @@ auto step_contact(ContactState& state,
   state.velocity = tangential(new_velocity, frame_at(state, terrain).normal);
   if (not tracks) {
     update_wheel_speed(
-      state, previous_slip, grips, rolling_slip, tyre, input.drive - drive, grip, peak, traction, max_speed, terrain, dt);
+      state, previous_slip, grips, rolling_slip, tire, input.drive - drive, grip, peak, traction, max_speed, terrain, dt);
   }
 
   return { .drive = drive,

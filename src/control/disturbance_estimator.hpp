@@ -2,15 +2,16 @@
 
 namespace control {
 
-// Estimates the longitudinal acceleration the prediction model does not account for (mud, payload, headwind, an
-// unsensed grade): each control interval, the speed the model predicted from the last measurement and the applied
-// command, minus the speed measured, per second; low-pass filtered with the given time constant. Positive is an
-// unmodelled deceleration. Feeding it back into the prediction makes speed tracking offset-free.
-// Uses only the controller's own speed measurement (wheel speed), never a map or a surface model.
+// Estimates the longitudinal acceleration that the prediction model does not include (mud, payload, headwind, a grade
+// that no sensor shows).
+// - At each control interval: the speed that the model predicted from the last measurement and the applied command,
+//   minus the measured speed, per second. A low-pass filter with the given time constant smooths it.
+// - Positive values are an unmodeled deceleration. The prediction uses the estimate, so speed tracking has no offset.
+// - It uses only the speed measurement of the controller (wheel speed). It uses no map and no surface model.
 class LongitudinalDisturbanceEstimator
 {
 public:
-  // time_constant <= 0 disables estimation (the estimate stays 0); |estimate| <= bound.
+  // A time_constant <= 0 disables the estimate (it stays 0). |estimate| <= bound.
   LongitudinalDisturbanceEstimator(double time_constant, double bound);
 
   void update(double predicted_speed, double measured_speed, double elapsed);

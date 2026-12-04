@@ -64,7 +64,7 @@ TEST_CASE(
   for (int i = 0; i < 3000; ++i) { vehicle.step({ .acceleration = 50.0, .turn = 0.0 }, 0.01); }
 
   CHECK(vehicle.actuators().acceleration <= Approx(params.longitudinal.max_acceleration));
-  // At top speed the anti-windup cycles the drive on and off, holding the speed within a hair of the limit.
+  // At top speed the anti-windup switches the drive on and off, so the speed stays very near the limit.
   CHECK(vehicle.state().speed == Approx(params.longitudinal.max_speed).margin(0.01));
   CHECK(vehicle.state().speed <= params.longitudinal.max_speed);
 }
@@ -185,12 +185,12 @@ TEST_CASE(
     grippy.step({ .acceleration = 0.0, .turn = params.geometry.max_steering_angle }, 0.01);
   }
 
-  // Understeer: on ice the vehicle turns in less and covers more ground straight ahead than with grip.
+  // Understeer: on ice the vehicle turns less and goes farther straight ahead than with grip.
   CHECK(icy.state().yaw < 0.5 * grippy.state().yaw);
   CHECK(icy.state().x > grippy.state().x);
 }
 
-TEST_CASE("Ackermann plant: its IMU reads the cornering acceleration and yaw rate when the tyres grip",
+TEST_CASE("Ackermann plant: its IMU reads the cornering acceleration and yaw rate when the tires grip",
   "[ackermann_plant][imu]")
 {
   const auto params = default_params();
@@ -205,8 +205,8 @@ TEST_CASE("Ackermann plant: its IMU reads the cornering acceleration and yaw rat
 }
 
 namespace {
-// Across an icy slope, heading east with the ground rising to the north: gravity pulls the vehicle to its right with
-// about 0.78 m/s², against about 1.06 m/s² of grip.
+// Across an icy slope, heading east, with the ground rising to the north. Gravity pulls the vehicle to its right with
+// about 0.78 m/s². The grip is about 1.06 m/s².
 auto across_an_icy_slope() -> control::AckermannPlant
 {
   auto params = default_params();
@@ -224,10 +224,10 @@ auto steered_yaw_rate(const control::AckermannPlant& vehicle) -> double
 }
 }// namespace
 
-TEST_CASE("Ackermann plant: turning down a slope, its tyres carry a turn gravity helps beyond their grip alone",
+TEST_CASE("Ackermann plant: turning down a slope, its tires carry a turn gravity helps beyond their grip alone",
   "[ackermann_plant][imu]")
 {
-  // Turning right at 1.5 m/s²: gravity supplies 0.78 of it, the tyres the other 0.72, within their grip.
+  // Right turn at 1.5 m/s². Gravity supplies 0.78 m/s² of it and the tires supply 0.72 m/s², within their grip.
   auto vehicle = across_an_icy_slope();
 
   for (int i = 0; i < 60; ++i) { vehicle.step({ .acceleration = 0.0, .turn = -0.16 }, 0.01); }
@@ -238,7 +238,7 @@ TEST_CASE("Ackermann plant: turning down a slope, its tyres carry a turn gravity
 TEST_CASE("Ackermann plant: turning up a slope, it understeers once the turn and the slope together pass the grip",
   "[ackermann_plant][imu]")
 {
-  // Turning left at 0.6 m/s², within the grip alone: the tyres must also hold the 0.78 the slope pulls the other way.
+  // Left turn at 0.6 m/s², within the grip alone. The tires also hold the 0.78 m/s² that the slope pulls the other way.
   auto vehicle = across_an_icy_slope();
 
   for (int i = 0; i < 60; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.065 }, 0.01); }
@@ -246,7 +246,7 @@ TEST_CASE("Ackermann plant: turning up a slope, it understeers once the turn and
   CHECK(vehicle.imu().yaw_rate < 0.9 * steered_yaw_rate(vehicle));
 }
 
-TEST_CASE("Ackermann plant: on ice it understeers, turning only as fast as the tyres can carry it",
+TEST_CASE("Ackermann plant: on ice it understeers, turning only as fast as the tires can carry it",
   "[ackermann_plant][imu]")
 {
   auto params = default_params();
@@ -262,7 +262,7 @@ TEST_CASE("Ackermann plant: on ice it understeers, turning only as fast as the t
   CHECK(std::abs(icy.imu().lateral_acceleration) <= grip + 1e-9);
   CHECK(std::abs(icy.imu().lateral_acceleration) > 0.9 * grip);
   CHECK(icy.imu().yaw_rate < 0.5 * steered_yaw_rate);
-  CHECK(std::abs(icy.lateral_slip()) < 0.1);// the heading follows the path instead of spinning
+  CHECK(std::abs(icy.lateral_slip()) < 0.1);// the heading follows the path with no spin
   CHECK(icy.state().speed > 9.0);
 }
 
@@ -332,13 +332,13 @@ TEST_CASE("Ackermann plant: spinning wheels grip again once the throttle eases",
   control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, {}, sheet_ice };
 
   for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01); }
-  // The tyre's drag spins the wheels back down to the ground over a couple of seconds.
+  // The drag of the tire slows the wheels to the ground speed in about two seconds.
   for (int i = 0; i < 400; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.0 }, 0.01); }
 
   CHECK(vehicle.wheel_speed() == Approx(vehicle.state().speed).epsilon(0.01));
 }
 
-TEST_CASE("Ackermann plant: its drive sensor reads the drive the tyres pass while they grip", "[ackermann_plant][drive]")
+TEST_CASE("Ackermann plant: its drive sensor reads the drive the tires pass while they grip", "[ackermann_plant][drive]")
 {
   const auto params = default_params();
   control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 } };
@@ -349,7 +349,7 @@ TEST_CASE("Ackermann plant: its drive sensor reads the drive the tyres pass whil
   CHECK(vehicle.applied_drive() > 0.9);
 }
 
-TEST_CASE("Ackermann plant: its drive sensor reads the motor's drive, more than the tyres pass while they spin",
+TEST_CASE("Ackermann plant: its drive sensor reads the motor's drive, more than the tires pass while they spin",
   "[ackermann_plant][drive]")
 {
   const auto params = default_params();

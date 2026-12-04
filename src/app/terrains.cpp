@@ -5,8 +5,8 @@
 namespace control::app {
 
 namespace {
-  // A row of overlapping hills along y reads as a continuous ridge running
-  // north-south at x = 50 m, straight across the middle of every track.
+  // A row of overlapping hills along y makes a continuous ridge from north to south at x = 50 m, across the middle of
+  // every track.
   auto ridge() -> Terrain
   {
     Terrain terrain;
@@ -17,8 +17,8 @@ namespace {
 
 auto terrain_presets() -> const std::vector<TerrainPreset>&
 {
-  // Hills and hollows sit over the shared track footprint (core band x 0..100 m,
-  // y 0..40 m) so each closed course runs through the terrain, not beside it.
+  // Hills and hollows are on the shared track footprint (core band x 0..100 m, y 0..40 m). Thus each closed course goes
+  // through the terrain.
   static const std::vector<TerrainPreset> all{
     { "flat", "Flat ground", {} },
     { "rolling_hills",
@@ -32,7 +32,7 @@ auto terrain_presets() -> const std::vector<TerrainPreset>&
           { .x = 30, .y = 42, .height = 2.5, .radius = 10 } } } },
     { "ridge", "North-south ridge across the middle at x = 50 m, ~18% flanks", ridge() },
     { "incline", "Constant 6% grade rising to the east, 3% to the north", { .grade_east = 0.06, .grade_north = 0.03, .hills = {} } },
-    { "crater", "Bowl 6 m deep centred on the course at (50, 20)", { .hills = { { .x = 50, .y = 20, .height = -6.0, .radius = 18 } } } },
+    { "crater", "Bowl 6 m deep centered on the course at (50, 20)", { .hills = { { .x = 50, .y = 20, .height = -6.0, .radius = 18 } } } },
     { "steep_hill",
       "12 m hill on the course at (50, 20) with ~35% flanks: beyond the drive limits",
       { .hills = { { .x = 50, .y = 20, .height = 12.0, .radius = 12 } } } },

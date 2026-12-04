@@ -35,8 +35,7 @@ namespace {
     const std::string terrain = "Terrain";
   }// namespace group
 
-  // Binds a knob to a numeric field; `access` is a generic lambda usable with
-  // const and mutable settings.
+  // Binds a knob to a numeric field. `access` is a generic lambda that works with const and mutable settings.
   template<typename Access> auto bind(KnobSpec spec, Access access) -> Knob
   {
     return Knob{ .key = std::move(spec.key),
@@ -56,14 +55,13 @@ namespace {
         } };
   }
 
-  // Binds to a field of whichever vehicle setup is active.
+  // Binds to a field of the active vehicle setup.
   template<typename Field> auto bind_active(KnobSpec spec, Field field) -> Knob
   {
     return bind(std::move(spec), [field](auto& settings) -> auto& { return with_active_setup(settings, field); });
   }
 
-  // Physical limits: the plant enforces them and the controller plans within
-  // them, so both are set together.
+  // Physical limits: the plant applies them and the controller plans within them, so both use the same value.
   template<typename ControllerAccess, typename PlantAccess>
   auto bind_limit(KnobSpec spec, ControllerAccess controller_access, PlantAccess plant_access) -> Knob
   {
@@ -155,7 +153,7 @@ namespace {
     };
   }
 
-  // True body properties. The controller's prediction model uses the same values.
+  // True body properties. The prediction model of the controller uses the same values.
   auto shared_body_knobs() -> std::vector<Knob>
   {
     return {
@@ -269,8 +267,7 @@ namespace {
   {
     std::vector<Knob> knobs;
     for (auto& part : parts) { std::ranges::move(part, std::back_inserter(knobs)); }
-    // Keep groups contiguous for presentation, preserving the order within each
-    // group.
+    // Keep each group together for display, with the order in each group unchanged.
     const std::vector<std::string> order{ group::horizon,
       group::weights,
       group::limits,

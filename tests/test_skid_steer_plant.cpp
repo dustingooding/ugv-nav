@@ -187,7 +187,7 @@ TEST_CASE("Skid-steer plant: on a grippy side slope its IMU reads no sideways ac
 
 TEST_CASE("Skid-steer plant: its IMU reads the side slope's pull of gravity from its attitude", "[skid_steer_plant][imu]")
 {
-  // Heading east across a slope rising to the north: gravity pulls to the right (south).
+  // Heading east across a slope that rises to the north. Gravity pulls to the right (south).
   const control::Terrain side_slope{ .grade_north = 0.3 };
   control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
 

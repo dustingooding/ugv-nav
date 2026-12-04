@@ -61,14 +61,14 @@ TEST_CASE("Terrain-aware model: coasting uphill decelerates by gravity along the
   CHECK(downhill[3] == Approx(g * std::sin(std::atan(0.1))));
 }
 
-TEST_CASE("Terrain-aware model: a grade trend changes the slope it predicts with the distance travelled along it",
+TEST_CASE("Terrain-aware model: a grade trend changes the slope it predicts with the distance traveled along it",
   "[terrain_aware_model]")
 {
-  // On a 10% climb easing by 2% a metre, as a crest does, 10 m on it is a 10% descent.
+  // A 10% climb that decreases by 2% per meter, as on a crest, is a 10% descent after 10 m.
   const AckermannOnTerrain model{ .kinematics = {},
     .terrain = { .grade_east = 0.1 },
     .body = frictionless,
-    .grade_trend = { .x = 0.0, .y = 0.0, .yaw = 0.0, .change_per_metre = -0.02 } };
+    .grade_trend = { .x = 0.0, .y = 0.0, .yaw = 0.0, .change_per_meter = -0.02 } };
 
   const auto here = model.derivative({ .x = 0, .y = 0, .yaw = 0.0, .speed = 5.0 }, {});
   const auto ahead = model.derivative({ .x = 10, .y = 0, .yaw = 0.0, .speed = 5.0 }, {});
@@ -79,11 +79,11 @@ TEST_CASE("Terrain-aware model: a grade trend changes the slope it predicts with
 
 TEST_CASE("Terrain-aware model: a grade trend holds only over its extent", "[terrain_aware_model]")
 {
-  // A 10% climb easing by 2% a metre levels off 5 m on, and stays level beyond.
+  // A 10% climb that decreases by 2% per meter is level after 5 m, and stays level after that.
   const AckermannOnTerrain model{ .kinematics = {},
     .terrain = { .grade_east = 0.1 },
     .body = frictionless,
-    .grade_trend = { .x = 0.0, .y = 0.0, .yaw = 0.0, .change_per_metre = -0.02, .extent = 5.0 } };
+    .grade_trend = { .x = 0.0, .y = 0.0, .yaw = 0.0, .change_per_meter = -0.02, .extent = 5.0 } };
 
   const auto beyond = model.derivative({ .x = 10, .y = 0, .yaw = 0.0, .speed = 5.0 }, {});
 

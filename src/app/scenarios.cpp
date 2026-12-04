@@ -7,8 +7,8 @@
 namespace control::app {
 
 namespace {
-  // All presets are closed loops sharing one footprint (core band x 0..100 m,
-  // y 0..40 m) so the terrain and surface presets can be laid over any of them.
+  // All presets are closed loops on one footprint (core band x 0..100 m, y 0..40 m). Thus the terrain and surface
+  // presets apply to all of them.
   auto figure_eight() -> std::vector<Waypoint>
   {
     std::vector<Waypoint> points;
@@ -20,7 +20,7 @@ namespace {
     return points;
   }
 
-  // Alternating gates along the south run; a smooth sweep closes it on the north.
+  // Alternating gates along the south run. A smooth curve closes the loop on the north.
   auto slalom() -> std::vector<Waypoint>
   {
     std::vector<Waypoint> points{ { -5.0, 0.0 } };

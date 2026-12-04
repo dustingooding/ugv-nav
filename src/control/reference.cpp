@@ -16,9 +16,9 @@ auto make_heading_reference(const VehicleState& state, const HeadingSpeedCommand
 {
   ReferenceTrajectory reference{ .points = {}, .tracking = TrackingMode::heading_speed };
   for (int k = 0; k <= steps; ++k) {
-    const double travelled = command.speed * dt * k;
-    reference.points.push_back({ .x = state.x + travelled * std::cos(command.heading),
-      .y = state.y + travelled * std::sin(command.heading),
+    const double traveled = command.speed * dt * k;
+    reference.points.push_back({ .x = state.x + traveled * std::cos(command.heading),
+      .y = state.y + traveled * std::sin(command.heading),
       .yaw = command.heading,
       .speed = command.speed,
       .curvature = 0.0 });
@@ -64,10 +64,11 @@ auto Course::speed_at(double distance) const -> double
 }
 
 namespace {
-  // A reference along a route given by its points and planned speeds at each distance along it, starting from the
-  // measured speed (when known) and ramping toward the plan at the acceleration available. Where gravity outpulls the
-  // brakes it gathers speed at least as fast as gravity forces: a slower reference is one the vehicle could meet only
-  // by turning off the path, across the slope, to shed speed.
+  // A reference along a route, from its points and its planned speed at each distance.
+  // - With a measured speed, the reference starts at that speed and increases toward the plan at the available
+  //   acceleration.
+  // - Where gravity pulls harder than the full brakes, the reference speed increases at least as fast as gravity
+  //   forces. A slower reference could make the vehicle turn across the slope to lose speed.
   auto walk_reference(const std::function<PathPoint(double)>& point_at,
     const std::function<double(double)>& planned_speed,
     const SpeedProfileParams& profile,
@@ -79,8 +80,8 @@ namespace {
     double distance = 0.0;
     double previous_yaw = 0.0;
     std::optional<double> ramp = measured_speed.transform([](double speed) { return std::max(0.0, speed); });
-    std::optional<double> slowest = ramp;// the slowest the brakes can bring the vehicle to by here
-    auto full_brakes = profile;// what gravity outpulls is the brakes' whole limit, not the share the plan brakes with
+    std::optional<double> slowest = ramp;// the lowest speed that the brakes can give at this point
+    auto full_brakes = profile;// the full brake limit, without the plan's brake margin
     if (full_brakes.ground) { full_brakes.ground->brake_margin = 1.0; }
     for (int k = 0; k <= steps; ++k) {
       const auto point = point_at(distance);
@@ -120,13 +121,13 @@ auto Course::planned_speed_from(double start_distance, const VehicleCondition& c
 auto Course::reference_from(double start_distance, int steps, double dt, const VehicleCondition& condition) const
   -> ReferenceTrajectory
 {
-  const auto along_path = [this, start_distance](double travelled) {
-    const double distance = start_distance + travelled;
+  const auto along_path = [this, start_distance](double traveled) {
+    const double distance = start_distance + traveled;
     return path_.is_closed() ? distance : std::min(distance, path_.length());
   };
   const auto planned_speed = planned_speed_from(start_distance, condition);
-  return walk_reference([&](double travelled) { return path_.sample(along_path(travelled)); },
-    [&](double travelled) { return planned_speed(along_path(travelled)); },
+  return walk_reference([&](double traveled) { return path_.sample(along_path(traveled)); },
+    [&](double traveled) { return planned_speed(along_path(traveled)); },
     profile_,
     condition.measured_speed,
     steps,
@@ -147,20 +148,20 @@ auto Course::rejoining_reference(const Pose& pose,
   const auto join = path_.sample(join_distance);
   const auto rejoin = shortest_dubins_path(pose, { .x = join.x, .y = join.y, .yaw = join.yaw }, turning_radius);
 
-  const auto along_path = [this, join_distance, &rejoin](double travelled) {
-    const double distance = join_distance + travelled - rejoin.length();
+  const auto along_path = [this, join_distance, &rejoin](double traveled) {
+    const double distance = join_distance + traveled - rejoin.length();
     return path_.is_closed() ? distance : std::min(distance, path_.length());
   };
   auto params = profile_;
   if (condition.learned_grip and params.ground) { params.ground->grip_ceiling = *condition.learned_grip; }
   const auto planned_speed = planned_speed_from(join_distance, condition);
   return walk_reference(
-    [&](double travelled) {
-      return travelled < rejoin.length() ? rejoin.sample(travelled) : path_.sample(along_path(travelled));
+    [&](double traveled) {
+      return traveled < rejoin.length() ? rejoin.sample(traveled) : path_.sample(along_path(traveled));
     },
-    [&](double travelled) {
-      if (travelled >= rejoin.length()) { return planned_speed(along_path(travelled)); }
-      return std::min(planned_speed(join_distance), curvature_limited_speed(rejoin.sample(travelled), params));
+    [&](double traveled) {
+      if (traveled >= rejoin.length()) { return planned_speed(along_path(traveled)); }
+      return std::min(planned_speed(join_distance), curvature_limited_speed(rejoin.sample(traveled), params));
     },
     profile_,
     condition.measured_speed,
@@ -168,8 +169,8 @@ auto Course::rejoining_reference(const Pose& pose,
     dt);
 }
 
-// How far ahead the vehicle could need to stop from cruise: its speed's energy spent against the braking each stretch
-// of the path allows, which a descent's gravity takes much of.
+// The distance in which the vehicle can need to stop from cruise. The walk spends the kinetic energy at cruise against
+// the braking that each part of the path allows. On a descent, gravity takes much of that braking.
 auto Course::stopping_distance(const SpeedProfileParams& params, double start_distance) const -> double
 {
   constexpr double least_planned_braking = 0.05;// [m/s²] keeps the look-ahead finite where no braking is left

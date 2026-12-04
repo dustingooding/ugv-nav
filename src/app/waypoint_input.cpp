@@ -32,7 +32,7 @@ namespace {
     return std::unexpected("frame must be 'map' or 'wgs84'");
   }
 
-  // Appends each parsed point to `destination`, stopping at the first point that fails to parse.
+  // Adds each parsed point to `destination`. Stops at the first point that does not parse.
   template<typename Point>
   auto collect_points(const nlohmann::json& points,
     std::vector<Point>& destination,

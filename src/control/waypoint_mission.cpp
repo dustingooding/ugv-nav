@@ -17,10 +17,10 @@ WaypointMission::WaypointMission(Course course, double tolerance) : course_{ std
 auto WaypointMission::laps() const -> int
 {
   if (not course_.path().is_closed()) { return 0; }
-  return static_cast<int>(std::floor(travelled_ / course_.path().length()));
+  return static_cast<int>(std::floor(traveled_ / course_.path().length()));
 }
 
-// Targets form an unbounded sequence for closed courses: waypoint (target mod n) on lap (target / n).
+// On a closed course the targets have no end: target t is waypoint (t mod n) on lap (t / n).
 auto WaypointMission::target_distance(std::size_t target) const -> double
 {
   const auto count = course_.waypoints().size();
@@ -36,8 +36,8 @@ auto WaypointMission::is_final_target(std::size_t target) const -> bool
 void WaypointMission::initialize(const VehicleState& state)
 {
   progress_ = course_.path().project(state.x, state.y);
-  travelled_ = progress_;
-  while (target_distance(next_target_) < travelled_ - pass_margin and not is_final_target(next_target_)) { ++next_target_; }
+  traveled_ = progress_;
+  while (target_distance(next_target_) < traveled_ - pass_margin and not is_final_target(next_target_)) { ++next_target_; }
   initialized_ = true;
 }
 
@@ -47,7 +47,7 @@ void WaypointMission::advance_progress(const VehicleState& state)
   const double projected = path.project(state.x, state.y, progress_, projection_window);
   double delta = projected - progress_;
   if (path.is_closed()) { delta = std::remainder(delta, path.length()); }
-  travelled_ += delta;
+  traveled_ += delta;
   progress_ = projected;
 
   const auto point = path.sample(progress_);
@@ -63,8 +63,8 @@ void WaypointMission::record_passed_waypoints(const VehicleState& state, double 
 
     const bool passed = is_final_target(next_target_)
                           ? (distance <= tolerance_ and state.speed < stopped_speed)
-                              or travelled_ >= course_.path().length() - 1e-3
-                          : travelled_ >= target_distance(next_target_);
+                              or traveled_ >= course_.path().length() - 1e-3
+                          : traveled_ >= target_distance(next_target_);
     if (not passed) { return; }
 
     const auto count = course_.waypoints().size();

@@ -16,12 +16,11 @@ struct SurfacePreset
   SurfaceField surface;
 };
 
-// Friction fields over the scenario area, independent of the height field.
+// Friction fields over the scenario area. They do not depend on the height field.
 auto surface_presets() -> const std::vector<SurfacePreset>&;
 auto find_surface(std::string_view name) -> std::optional<SurfacePreset>;
 
-// Scales grip toward slicker (scale < 1) or grippier (> 1), base field and
-// patches alike.
+// Scales the grip of the base field and of the patches: < 1 is more slick, > 1 gives more grip.
 auto grip_scaled(SurfaceField surface, double scale) -> SurfaceField;
 
 }// namespace control::app

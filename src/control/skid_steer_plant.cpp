@@ -7,8 +7,7 @@
 namespace control {
 
 namespace {
-  // How far the drive's velocity setpoint may run ahead of the actual speed
-  // (anti-windup).
+  // The maximum amount by which the velocity setpoint of the drive can be ahead of the actual speed (anti-windup).
   constexpr double setpoint_lead_limit = 1.0;
 }// namespace
 
@@ -39,7 +38,7 @@ auto SkidSteerPlant::update_speed_setpoint(const VehicleBody& body, double comma
 {
   const auto& limits = params_.longitudinal;
   const double slope = terrain_.slope_along(state_.x, state_.y, state_.yaw);
-  // The track drives run at the speed asked of them, within their power; the ground decides how much of it carries.
+  // The track drives run at the commanded speed, within their power. The ground sets how much of that drive it takes.
   const double drive = std::clamp(commanded_acceleration,
     -limits.max_deceleration,
     std::min(limits.max_acceleration, power_limited_drive(body, wheel_speed())));

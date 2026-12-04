@@ -25,7 +25,7 @@ const COLORS = {
 // Sequential blue ramp (reference palette steps 650 -> 150) for planned speed along the path.
 const SPEED_RAMP = ["#0f4a96", "#1757ac", "#2370cd", "#338ced", "#6aabf1", "#9dc8f7", "#b6d5f8"];
 
-// Web Mercator (EPSG:3857) basemap tiles. The world spans [-EXTENT, +EXTENT] metres on each axis.
+// Web Mercator (EPSG:3857) basemap tiles. The world spans [-EXTENT, +EXTENT] meters on each axis.
 const MERCATOR_RADIUS = 6378137;
 const MERCATOR_EXTENT = Math.PI * MERCATOR_RADIUS;
 const TILE_SIZE = 256;
@@ -57,15 +57,15 @@ async function api(path, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  // Read the body as text first: an empty or non-JSON response (e.g. a 404 from an outdated server
-  // that lacks this route) would otherwise fail in response.json() with a cryptic parse error.
+  // Read the body as text first. An empty or non-JSON response (for example a 404 from an old server without this
+  // route) then gives a clear error, not a parse error from response.json().
   const text = await response.text();
   let payload = null;
   if (text) {
     try {
       payload = JSON.parse(text);
     } catch {
-      /* leave payload null; handled below */
+      /* payload stays null. The code below handles it. */
     }
   }
   if (!response.ok) throw new Error((payload && payload.error) || `${response.status} ${response.statusText}`);
@@ -243,8 +243,8 @@ function drawWorld() {
 
 // ---------------------------------------------------------------- basemap (OSM raster tiles)
 
-// The datum (WGS-84) anchors the local east/north plane onto Web Mercator. Near the datum one
-// ground metre equals 1/cos(latitude) Mercator metres, a near-constant stretch over a few km.
+// The datum (WGS-84) places the local east/north plane on Web Mercator. Near the datum, one ground meter is
+// 1/cos(latitude) Mercator meters. This stretch is almost constant over a few km.
 function basemapAnchor() {
   const datum = state.course.datum;
   if (!datum) return null;
@@ -253,21 +253,21 @@ function basemapAnchor() {
   return {
     x: MERCATOR_RADIUS * ((longitude * Math.PI) / 180),
     y: MERCATOR_RADIUS * Math.log(Math.tan(Math.PI / 4 + lat / 2)),
-    metresPerGround: 1 / Math.cos(lat),// ground metres -> Mercator metres
+    metersPerGround: 1 / Math.cos(lat),// ground meters -> Mercator meters
   };
 }
 
 function mapToMercator(anchor, east, north) {
-  return [anchor.x + east * anchor.metresPerGround, anchor.y + north * anchor.metresPerGround];
+  return [anchor.x + east * anchor.metersPerGround, anchor.y + north * anchor.metersPerGround];
 }
 
 function mercatorToMap(anchor, mx, my) {
-  return [(mx - anchor.x) / anchor.metresPerGround, (my - anchor.y) / anchor.metresPerGround];
+  return [(mx - anchor.x) / anchor.metersPerGround, (my - anchor.y) / anchor.metersPerGround];
 }
 
-// Pick the zoom whose native tile resolution best matches the on-screen metres-per-pixel at the datum.
+// Choose the zoom whose native tile resolution is nearest to the on-screen meters per pixel at the datum.
 function basemapZoom(anchor) {
-  const level = Math.log2((2 * MERCATOR_EXTENT * state.camera.scale) / (TILE_SIZE * anchor.metresPerGround));
+  const level = Math.log2((2 * MERCATOR_EXTENT * state.camera.scale) / (TILE_SIZE * anchor.metersPerGround));
   return Math.max(0, Math.min(MAX_TILE_ZOOM, Math.round(level)));
 }
 
@@ -328,19 +328,19 @@ function drawBasemap(ctx, width, height) {
 
 // ---------------------------------------------------------------- elevation (bake a DEM from Terrarium tiles)
 
-// Mapzen/AWS "terrarium" elevation tiles share the basemap's XYZ scheme. One tile pixel decodes to
-// metres above sea level via terrariumHeight(); we resample them into a map-XY grid and POST it.
+// Mapzen/AWS "terrarium" elevation tiles use the same XYZ scheme as the basemap. terrariumHeight() decodes one tile
+// pixel to meters above sea level. The code resamples the tiles into a map-XY grid and POSTs it.
 const TERRARIUM_MAX_ZOOM = 15;
 const ELEVATION_WINDOW = { x0: -150, y0: -150, x1: 250, y1: 200, spacing: 5 };
 
 const terrariumHeight = (data, index) => data[index] * 256 + data[index + 1] + data[index + 2] / 256 - 32768;
 
 function terrariumZoom(anchor, spacing) {
-  const level = Math.log2((2 * MERCATOR_EXTENT) / (TILE_SIZE * spacing * anchor.metresPerGround));
+  const level = Math.log2((2 * MERCATOR_EXTENT) / (TILE_SIZE * spacing * anchor.metersPerGround));
   return Math.max(0, Math.min(TERRARIUM_MAX_ZOOM, Math.round(level)));
 }
 
-// Loads one tile and decodes it to RGBA bytes; rejects if the canvas is tainted (tile server blocks CORS).
+// Loads one tile and decodes it to RGBA bytes. Rejects when the canvas is tainted (the tile server blocks CORS).
 function loadTerrariumTile(z, x, y) {
   return new Promise((resolve, reject) => {
     const image = new Image();
@@ -399,7 +399,7 @@ async function bakeElevation() {
   };
   const sample = (east, north) => {
     const [px, py] = toPixel(east, north);
-    const gx = px - 0.5, gy = py - 0.5;// pixel centres sit at integer+0.5
+    const gx = px - 0.5, gy = py - 0.5;// pixel centers sit at integer+0.5
     const x = Math.floor(gx), y = Math.floor(gy), tx = gx - x, ty = gy - y;
     const south = pixelElevation(x, y) * (1 - tx) + pixelElevation(x + 1, y) * tx;
     const north2 = pixelElevation(x, y + 1) * (1 - tx) + pixelElevation(x + 1, y + 1) * tx;
@@ -426,7 +426,7 @@ async function refreshTerrain(version) {
   }
 }
 
-// Neutral-gray shaded relief (lit from the north-west) plus contour lines, so terrain stays behind the data colors.
+// Neutral-gray shaded relief (lit from the north-west) and contour lines, so the terrain stays behind the data colors.
 function buildTerrain(grid) {
   const flat = grid.max - grid.min < 0.05;
   $("terrain-legend").hidden = flat;
@@ -508,8 +508,8 @@ function drawTerrain(ctx) {
   const { image, contours, grid } = state.terrain;
   if (!image) return;
 
-  // The relief is opaque dark gray, tuned for the dark background. Over the basemap it would hide the
-  // map as a solid block, so draw it translucent there — the map shows through as shaded terrain.
+  // The relief is opaque dark gray for the dark background. Over the basemap it is translucent, so the map shows
+  // through as shaded terrain.
   ctx.save();
   if (state.basemap.enabled) ctx.globalAlpha = 0.5;
   drawGridImage(ctx, image, grid);
@@ -520,14 +520,14 @@ function drawTerrain(ctx) {
   const ratio = window.devicePixelRatio || 1;
   ctx.save();
   ctx.setTransform(ratio * scale, 0, 0, -ratio * scale, ratio * originX, ratio * originY);
-  // Light contours read on the dark background; over the bright basemap they need to be dark instead.
+  // Light contours suit the dark background. Over the bright basemap they are dark.
   ctx.strokeStyle = state.basemap.enabled ? "rgba(20, 20, 20, 0.4)" : "rgba(217, 217, 217, 0.16)";
   ctx.lineWidth = 1 / scale;
   ctx.stroke(contours);
   ctx.restore();
 }
 
-// Tints slick ground blue and sticky (muddy) ground orange, keyed off grip < 1 and rolling resistance > 1.
+// Tints slick ground blue and sticky (muddy) ground orange, from grip < 1 and rolling resistance > 1.
 function drawSurface(ctx) {
   const { image, grid } = state.surface;
   if (image) drawGridImage(ctx, image, grid);
@@ -560,7 +560,7 @@ function buildSurface(grid) {
       const slick = Math.max(0, 1 - grip[i]);// 0 (full grip) .. ~0.9 (ice)
       const sticky = Math.min(1, Math.max(0, (drag[i] - 1) / 5));// 0 .. 1 (mud)
       const index = ((rows - 1 - r) * columns + c) * 4;// image rows run north to south
-      // Blue for slick, orange for sticky; alpha scales with severity.
+      // Blue for slick, orange for sticky. Alpha increases with severity.
       pixels.data[index] = Math.round(51 + sticky * 180);
       pixels.data[index + 1] = Math.round(140 - slick * 40 - sticky * 38);
       pixels.data[index + 2] = Math.round(237 * slick + 36 * sticky);
@@ -571,8 +571,8 @@ function buildSurface(grid) {
   state.surface.image = canvas;
 }
 
-// Dark-gray lines are tuned for the dark background; over the light basemap they switch to
-// translucent black so the grid stays legible on both.
+// Dark-gray lines suit the dark background. Over the light basemap they change to translucent black, so the grid is
+// legible on both.
 function gridColors() {
   if (!state.basemap.enabled) return { minor: COLORS.grid, major: COLORS.gridMajor };
   return { minor: "rgba(0, 0, 0, 0.22)", major: "rgba(0, 0, 0, 0.38)" };
@@ -741,7 +741,7 @@ function bodyFrame(vehicle) {
   return (lx, ly) => worldToScreen(vehicle.x + lx * cos - ly * sin, vehicle.y + lx * sin + ly * cos);
 }
 
-// Body centered on the reference point, two tracks, and an arrow per track showing its speed.
+// Body centered on the reference point, two tracks, and an arrow for each track that shows its speed.
 function drawSkidSteer(ctx, vehicle) {
   const toScreen = bodyFrame(vehicle);
   const halfLength = 1.1, halfTrack = vehicle.track_width / 2, trackWidth = 0.3;
@@ -782,7 +782,7 @@ function drawSkidSteer(ctx, vehicle) {
   ctx.beginPath(); ctx.arc(cx, cy, 3, 0, 2 * Math.PI); ctx.fill();
 }
 
-// Body outline relative to the rear axle (the model's reference point), with steered front wheels.
+// Body outline relative to the rear axle (the reference point of the model), with steered front wheels.
 function drawAckermann(ctx, vehicle) {
   const wheelbase = vehicle.wheelbase;
   const steering = vehicle.turn / DEG;
@@ -1019,11 +1019,11 @@ $("btn-drive").addEventListener("click", async () => {
 // ---------------------------------------------------------------- coordinate entry (map / wgs84 frames)
 
 const COORD_FORMAT = {
-  map: { digits: 2, hint: "One point per line: x, y in metres (x east, y north from the datum)." },
+  map: { digits: 2, hint: "One point per line: x, y in meters (x east, y north from the datum)." },
   wgs84: { digits: 8, hint: "One point per line: latitude, longitude in degrees. Points over 20 km from the datum re-anchor it at the first point." },
 };
 
-// Prefill with the active course in the chosen frame, so the conversion is visible and editable.
+// Fill in the active course in the chosen frame, so the conversion is visible and editable.
 function fillCoordinates() {
   const frame = $("coords-frame").value;
   const points = (frame === "wgs84" ? state.course.wgs84_waypoints : state.course.waypoints) || [];

@@ -21,10 +21,9 @@ enum class VehicleKind { ackermann, skid_steer };
 auto to_string(VehicleKind kind) -> const char*;
 auto parse_vehicle_kind(std::string_view text) -> std::optional<VehicleKind>;
 
-// Everything that is specific to one vehicle type: the controller's kinematic
-// model (its belief about the geometry), the true plant, MPC tuning and the
-// speed profile it can sensibly follow. The controller assumes the plant's body
-// (mass, rolling resistance, drag) is known.
+// All settings for one vehicle type: the kinematic model of the controller (its model of the geometry), the true plant,
+// the MPC tuning and the speed profile for it. The controller knows the body of the plant (mass, rolling resistance,
+// drag).
 template<typename Model, typename PlantParams> struct VehicleSetup
 {
   Model controller_model;
@@ -49,20 +48,18 @@ struct AppSettings
   VehicleKind vehicle{ VehicleKind::ackermann };
   AckermannSetup ackermann{ default_setup<AckermannDefaults, AckermannSetup>() };
   SkidSteerSetup skid_steer{ default_setup<SkidSteerDefaults, SkidSteerSetup>() };
-  SimulationConfig simulation{};// shared timing, tolerance and noise;
-                                // speed_profile comes from the active setup
+  // Shared timing, tolerance and noise. The speed_profile comes from the active setup.
+  SimulationConfig simulation{};
   double time_scale{ 1.0 };
-  // Geodetic origin of the local east/north frame (default: the Royal
-  // Observatory, Greenwich).
+  // Geodetic origin of the local east/north frame (default: the Royal Observatory, Greenwich).
   GeodeticPosition datum{ .latitude_deg = 51.4778, .longitude_deg = -0.0015 };
   std::string terrain{ "flat" };// name of a terrain preset
   double terrain_scale{ 1.0 };
-  // When false, the controller predicts on flat ground while the plant drives
-  // the real terrain.
+  // When false, the controller predicts flat ground while the plant drives the real terrain.
   bool terrain_aware_prediction{ true };
   std::string surface{ "dry" };// name of a surface (friction) preset
-  double surface_grip_scale{ 1.0 };// scales the whole field's grip (1 = as designed, lower = slicker)
-  // Optional sampled elevation (a DEM) added on top of the named terrain preset; null when unset.
+  double surface_grip_scale{ 1.0 };// scales the grip of the full field (1 = as designed, lower = slicker)
+  // Optional sampled elevation (a DEM) added to the named terrain preset. Null when not set.
   std::shared_ptr<const HeightGrid> elevation_samples;
 };
 
@@ -71,8 +68,7 @@ auto active_terrain(const AppSettings& settings) -> Terrain;
 // The active surface friction field: the named preset with its grip scaled.
 auto active_surface(const AppSettings& settings) -> SurfaceField;
 
-// Calls `function` with the active vehicle's setup. Both setups share member
-// names, so generic code works.
+// Calls `function` with the setup of the active vehicle. Both setups have the same member names, so generic code works.
 template<typename Settings, typename Function> decltype(auto) with_active_setup(Settings& settings, Function&& function)
 {
   if (settings.vehicle == VehicleKind::ackermann) { return function(settings.ackermann); }
@@ -98,8 +94,8 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
 {
   auto config = settings.simulation;
   config.speed_profile = setup.speed_profile;
-  // The planner holds the map: with terrain-aware prediction, speeds are planned
-  // for the grade and for the surface's grip and rolling resistance.
+  // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling
+  // resistance of the surface.
   if (settings.terrain_aware_prediction) {
     config.speed_profile.ground = GroundCapability{ .terrain = active_terrain(settings),
       .body = setup.plant.body,
@@ -110,16 +106,14 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
   return config;
 }
 
-// The controller's prediction model: its kinematic belief and the plant's body,
-// on a flat plane. The grade is filled in each control cycle by the local-grade
-// hook (an IMU surrogate) — the controller never holds the terrain map.
+// The prediction model of the controller: its kinematic model and the body of the plant, on a flat plane. The
+// local-grade hook (an IMU surrogate) sets the grade at each control cycle. The controller holds no terrain map.
 template<typename Setup> auto prediction_model(const Setup& setup)
 {
   return TerrainAwareModel{ .kinematics = setup.controller_model, .terrain = Terrain{}, .body = setup.plant.body };
 }
 
-// Installs the hook that feeds the controller only the current local gradient
-// (honest, map-free grade anticipation).
+// Installs the hook that gives the controller only the current local gradient (grade anticipation with no map).
 template<typename Simulation> void install_control_hook(Simulation& simulation, const AppSettings& settings)
 {
   using Controller = std::decay_t<decltype(simulation.controller())>;
@@ -127,7 +121,7 @@ template<typename Simulation> void install_control_hook(Simulation& simulation, 
   simulation.set_control_hook(local_grade_hook<Controller, Plant>(settings.terrain_aware_prediction));
 }
 
-// Pushes the current settings into a running simulation of either type.
+// Applies the current settings to a running simulation of either type.
 template<typename Simulation> void apply_settings(Simulation& simulation, const AppSettings& settings)
 {
   const auto& setup = setup_for<Simulation>(settings);
@@ -140,7 +134,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   install_control_hook(simulation, settings);
 }
 
-// Builds a simulation of the settings' active vehicle type at rest at `pose`.
+// Builds a simulation of the active vehicle type of the settings, at rest at `pose`.
 auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> AnySimulation;
 
 }// namespace control::app

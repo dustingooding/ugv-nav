@@ -8,7 +8,7 @@
 #include <string>
 #include <thread>
 
-// Eigen-based headers must precede httplib.h: it includes <resolv.h>, whose `_res` macro breaks Eigen.
+// Include Eigen-based headers before httplib.h. httplib.h includes <resolv.h>, and its `_res` macro breaks Eigen.
 #include "app/app_settings.hpp"
 #include "app/knobs.hpp"
 #include "app/scenarios.hpp"
@@ -19,8 +19,8 @@
 
 namespace control::app {
 
-// Runs the closed-loop simulation in real time on a background thread and serves the browser UI:
-// static files, a Server-Sent-Events telemetry stream, and JSON endpoints for knobs and commands.
+// Runs the closed-loop simulation in real time on a background thread and serves the browser UI: static files, a
+// Server-Sent-Events telemetry stream, and JSON endpoints for knobs and commands.
 class SimulationServer
 {
 public:

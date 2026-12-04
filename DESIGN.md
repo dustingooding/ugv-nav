@@ -1,43 +1,50 @@
 # Design and reconstruction guide
 
-This document describes the structure, the key algorithms, and the decisions behind ugv-nav in
-enough depth that another engineer could rebuild it. The [README](README.md) is the user-facing
-quickstart; this is the architecture spec and rationale. Where a decision cost iterations to get right, the reasoning is
-recorded so it does not have to be rediscovered.
+This document describes the structure, the key algorithms and the decisions of ugv-nav. It gives enough detail for
+another engineer to rebuild the project. The [README](README.md) is the quickstart for users. This document is the
+architecture specification and its rationale. The decision log (§15) records the reasons for decisions that took
+several attempts, so that nobody has to find them again.
 
 ## 1. Purpose and scope
 
-Low-level trajectory-tracking control for **Ackermann** (car-like) and **skid-steer** (differential/tracked) vehicles,
-driving a simulated plant to a commanded heading+speed or along waypoints, over **terrain** (grade) and **variable
-surface friction** (wet/icy/muddy), with a **browser visualizer** and a **headless** mode. The controller is linear
-time-varying MPC solved as a sparse QP.
+ugv-nav is low-level trajectory-tracking control for **Ackermann** (car-like) and **skid-steer** (differential or
+tracked) vehicles. It drives a simulated plant to a commanded heading and speed, or along waypoints. The ground has
+**terrain** (grade) and **variable surface friction** (wet, icy, muddy). A **browser visualizer** and a **headless**
+mode show the results. The controller is linear time-varying MPC, solved as a sparse QP.
 
-Tyre and track contact is modelled quasi-statically (a brush-model slip curve, §6), enough for the controller to learn
-the grip from the wheels' slip. Deliberately out of scope: transient tyre dynamics, suspension, load transfer, reverse
-driving, and (so far) obstacle avoidance and a global replanner. These are called out as roadmap items in §16.
+The tire and track contact model is quasi-static (a brush-model slip curve, §6). The controller uses it to learn the
+grip from the slip of the wheels. These items are out of scope for now:
+
+- transient tire dynamics
+- suspension and load transfer
+- reverse driving
+- obstacle avoidance and a global replanner.
+
+§16 lists them as roadmap items.
 
 ## 2. Build and toolchain
 
-- **Language/compiler:** C++23, system GCC 13. `and`/`or` spellings, trailing return types, concepts over inheritance.
-- **Build:** CMake + Ninja. Presets `gcc-debug`, `gcc-release`, `gcc-asan` (Debug + `-fsanitize=address,undefined`).
-  Binary dir `out/build/<preset>`; deps fetched and built per preset in `out/build/<preset>/_deps`. (A shared deps
-  dir let presets overwrite each other's OSQP build, so release could link a `-O0` solver.)
-- **Toolchain source:** a Spack environment named `ugv-nav` (see `spack.yaml`, activated by `.envrc`) supplies
-  cmake, ninja, and LLVM 19 (clang-tidy/clang-format). It does **not** supply the compiler (system g++). This mirrors
-  the neighbouring `radix-relay` project; do not use uv/pip for build tools.
+- **Language and compiler:** C++23 with the system GCC 13. The code uses the `and`/`or` spellings, trailing return
+  types, and concepts for polymorphism.
+- **Build:** CMake and Ninja. The presets are `gcc-debug`, `gcc-release` and `gcc-asan` (Debug with
+  `-fsanitize=address,undefined`). The binary directory is `out/build/<preset>`. Each preset fetches and builds its
+  own dependencies in `out/build/<preset>/_deps`.
+- **Toolchain source:** a Spack environment named `ugv-nav` (see `spack.yaml`, activated by `.envrc`). It supplies
+  cmake, ninja and LLVM 19 (clang-tidy and clang-format). The compiler is the system g++. The neighboring
+  `radix-relay` project uses the same arrangement. Use Spack for build tools, not uv or pip.
 - **Dependencies (FetchContent):** Eigen 3.4, OSQP 1.0.0 (`OSQPInt = long long`, `osqpstatic`), nlohmann_json 3.11.3,
   cpp-httplib 0.18.3, Catch2 3.7.1.
-- **Gotcha:** cpp-httplib includes `<resolv.h>`, whose `_res` macro breaks Eigen. Any translation unit using both must
-  include the Eigen-based headers **before** `httplib.h`.
-- **Build discipline:** redirect build/test output to a temp file, check the exit code, and only read the file on
-  failure (keeps logs out of the way). Never delete `out/` — rebuilds are expensive.
-- **Formatting:** the repo has no checked-in `.clang-format`; the de-facto style is `radix-relay`'s config with
-  `PointerAlignment: Left` (`auto&`), 120 columns, Allman braces for functions/classes. An editor-side linter may
-  reformat on save.
+- **Header order:** cpp-httplib includes `<resolv.h>`. Its `_res` macro breaks Eigen. A translation unit that uses
+  both must include the Eigen-based headers **before** `httplib.h`.
+- **Build discipline:** send build and test output to a temporary file and check the exit code. Read the file only on
+  failure. Do not delete `out/`, because a rebuild takes a long time.
+- **Formatting:** the repository has no `.clang-format` file. The style follows the `radix-relay` configuration with
+  `PointerAlignment: Left` (`auto&`), 120 columns, and Allman braces for functions and classes. An editor linter can
+  reformat a file on save.
 
 ## 3. Layered architecture
 
-Three layers, following ROS conventions (REP-103 axes, REP-105 frame names):
+There are three layers. They follow ROS conventions (REP-103 axes, REP-105 frame names):
 
 ```mermaid
 flowchart TD
@@ -55,9 +62,9 @@ Frames:
 |---|---|---|
 | `wgs84` / `earth` | latitude/longitude on the WGS-84 ellipsoid (ECEF internally) | waypoint input, telemetry |
 | `map` | ENU plane tangent to the ellipsoid at a datum: x east, y north [m], yaw CCW from east | planning, control, simulation |
-| `base_link` | vehicle reference point (rear axle Ackermann, centre skid-steer) | vehicle state |
+| `base_link` | vehicle reference point (rear axle for the Ackermann, center for the skid-steer) | vehicle state |
 
-Everything numeric happens in `map`. `control::MapFrame` is the only translation to/from `wgs84`.
+All numeric work occurs in `map`. `control::MapFrame` is the only translation between `map` and `wgs84`.
 
 ### 3a. Closed-loop data flow (with interface types on the edges)
 
@@ -69,7 +76,7 @@ flowchart TD
   C["<b>CONTROLLER</b> — MpcController&lt;Model&gt;<br/>compute(): linearize nominal → assemble QP →<br/>warm-start → apply u0 (fallback if unusable)"]
   Q["QpSolver<br/>persistent, in-place OSQP"]
   HK["local_grade_hook<br/>prediction terrain = current local gradient<br/>+ easing grade trend (IMU), no map"]
-  PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>3D surface contact: brush-model tyre slip"]
+  PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>3D surface contact: brush-model tire slip"]
   GT["Terrain h(x,y) + SurfaceField μ(x,y)<br/><i>ground truth — controller never sees these</i>"]
   TEL["telemetry JSON → SSE /api/stream → browser / CSV"]
 
@@ -84,10 +91,10 @@ flowchart TD
   PL --> TEL
 ```
 
-The seams — `ReferenceTrajectory` in, `ControlInput` out, `VehicleState` back — are the only things crossing between
-layers. The controller sees a reference and a measured state; it never sees waypoints, the map, or the surface.
+The seams are `ReferenceTrajectory` in, `ControlInput` out and `VehicleState` back. Only these cross between layers.
+The controller sees only a reference and a measured state.
 
-### 3b. Module hierarchy (library `src/control/`; an arrow means "depends on")
+### 3b. Module hierarchy (library `src/control/`, an arrow means "depends on")
 
 ```mermaid
 flowchart TD
@@ -139,7 +146,7 @@ classDiagram
 ```
 
 The app instantiates `ClosedLoopSimulation<AckermannPlant, MpcController<TerrainAwareModel<AckermannModel>>>` and the
-skid-steer equivalent, and wraps the two in `std::variant` (`AnySimulation`), dispatched with `std::visit`.
+skid-steer equivalent. `AnySimulation` holds the two in a `std::variant`, and `std::visit` dispatches to them.
 
 ### 3d. Runtime (app / server / web)
 
@@ -156,32 +163,35 @@ flowchart LR
   H -->|"drives the same ClosedLoopSimulation"| V
 ```
 
-> A hard-real-time build would replace the server's mutex with a lock-free handoff so the control loop never blocks on
-> the planner or telemetry.
+> A hard-real-time build replaces the server's mutex with a lock-free handoff. Then the control loop does not wait for
+> the planner or the telemetry.
 
 ## 4. Core abstractions (the spine of the design)
 
-Three C++ concepts decouple the pieces; there is no inheritance. Adding a vehicle = writing a model + a plant; the QP
-code is untouched.
+Three C++ concepts connect the pieces, and dispatch occurs at compile time. To add a vehicle, write a model and a
+plant. The QP code stays the same.
 
-- **`MotionModel`** (`motion_model.hpp`) — the controller's *prediction* model. Requires: `derivative(state,input)`,
-  `jacobians(state,input)` (continuous ∂/∂state, ∂/∂input), `turn_limits()`, `coupled_limits()`,
-  `feedforward_turn(curvature,speed)`, `feedforward_acceleration(reference,desired)`, `fallback_turn(previous)`. Free
-  templates `step()` (RK4) and `linearize()` (A = I+dt·J_z, B = dt·J_u, with the affine term c chosen so the linear
-  model reproduces `step()` exactly at the operating point) work for any model.
-- **`VehiclePlant`** (`vehicle_plant.hpp`) — the true simulated vehicle. Requires `step(command,dt)`, `reset(state)`,
-  `displace(lateral,yaw)`, `state()`, `actuators()`.
-- **`TrackingController`** (`tracking_controller.hpp`) — anything that turns a `ControlRequest` into a
-  `ControllerOutput`. Requires `compute(request)`, `reset()`, `horizon_steps()`, `step_dt()`.
+- **`MotionModel`** (`motion_model.hpp`) is the *prediction* model of the controller. It requires
+  `derivative(state,input)`, `jacobians(state,input)` (continuous ∂/∂state and ∂/∂input), `turn_limits()`,
+  `coupled_limits()`, `feedforward_turn(curvature,speed)`, `feedforward_acceleration(reference,desired)` and
+  `fallback_turn(previous)`. Two free templates work for any model:
+  - `step()` integrates with RK4.
+  - `linearize()` gives A = I+dt·J_z and B = dt·J_u. It chooses the affine term c so that the linear model gives the
+    same result as `step()` at the operating point.
+- **`VehiclePlant`** (`vehicle_plant.hpp`) is the true simulated vehicle. It requires `step(command,dt)`,
+  `reset(state)`, `displace(lateral,yaw)`, `state()` and `actuators()`.
+- **`TrackingController`** (`tracking_controller.hpp`) turns a `ControlRequest` into a `ControllerOutput`. It requires
+  `compute(request)`, `reset()`, `horizon_steps()` and `step_dt()`.
 
-`MpcController<Model>` is written once and explicitly instantiated for `AckermannModel`, `SkidSteerModel`, and their
-`TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller>` composes any plant with any controller.
+`MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
+`SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller>` composes any
+plant with any controller.
 
 ## 5. State and models
 
-Shared state/input for both vehicles (`vehicle_state.hpp`): state `z = [x, y, ψ, v]` (4), input `u = [a, turn]` (2).
-`turn` is reinterpreted per vehicle. `state_size`/`input_size` are compile-time constants so per-step blocks are
-fixed-size Eigen.
+Both vehicles share one state type and one input type (`vehicle_state.hpp`). The state is `z = [x, y, ψ, v]` (4) and
+the input is `u = [a, turn]` (2). Each vehicle gives its own meaning to `turn`. `state_size` and `input_size` are
+compile-time constants, so the blocks of each step are fixed-size Eigen.
 
 | | Ackermann | Skid-steer |
 |---|---|---|
@@ -193,365 +203,477 @@ fixed-size Eigen.
 | pivot at v=0 | no | yes |
 | solver-failure fallback | hold steering | ω = 0 |
 
-Both share `ẋ = v cosψ`, `ẏ = v sinψ`, `v̇ = a`. A planar kinematic model's `feedforward_acceleration` returns the
-desired acceleration unchanged (no road load); the terrain wrapper (§6) overrides it.
+Both share `ẋ = v cosψ`, `ẏ = v sinψ` and `v̇ = a`. The `feedforward_acceleration` of a planar kinematic model returns
+the desired acceleration unchanged, because the model has no road load. The terrain wrapper (§6) overrides it.
 
 ## 6. Physics (plant and prediction)
 
-The controlling principle: **grip only bites when something demands force.** Model the two consequences separately.
+The main principle: **grip limits the vehicle only when something demands force.** The model treats the two
+consequences separately.
 
-**Height field** (`terrain.hpp`): `h(x,y)` = constant grade + a sum of Gaussian hills/hollows. Provides `height`,
-`gradient` (∇h), `slope_along(x,y,yaw)` = ∇h·heading (rise/run along travel), and `in_plane_gravity` = the horizontal
-map-plane gravitational pull, magnitude `g·sinθ` (θ = atan|∇h|), pointing downhill. Analytic gradients so both plant and
-MPC-linearization can use it.
+**Height field** (`terrain.hpp`): `h(x,y)` is a constant grade plus a sum of Gaussian hills and hollows. It provides:
 
-**Point-mass longitudinal body** (`vehicle_body.hpp`): `road_load(body, speed, slope)` = gravity-along-slope + rolling
-resistance (ramped in with `tanh` near rest) + aero drag, all per unit mass. `drive_limits` = `{max_drive =
-min(μ·g·cosθ, P/(m·v)), max_brake = μ·g·cosθ}` — traction and power caps.
+- `height`
+- `gradient` (∇h)
+- `slope_along(x,y,yaw)` = ∇h·heading (rise over run along the direction of travel)
+- `in_plane_gravity`: the horizontal pull of gravity in the map plane. Its magnitude is `g·sinθ` (θ = atan|∇h|), and
+  it points downhill.
 
-**Surface friction field** (`surface.hpp`): `SurfaceField` = base + Gaussian patches, each giving a `grip` multiplier on
-μ and a `drag` multiplier on rolling resistance. `with_surface(body, condition)` returns the body as it behaves locally
-(`μ·grip`, `C_rr·drag`). Independent of the height field: flat ground can be slick; mud is sticky (high drag) and
-slippery (low grip). The surface is plant-side ground truth; the controller only learns it (§7).
+The gradients are analytic, so the plant and the MPC linearization can both use them.
 
-**Surface contact** (`surface_contact.hpp`, `step_contact`): both plants are a point mass riding the terrain surface in
-3D. Gravity, the normal reaction, rolling resistance (∝ normal load), drag and the tyre force act as vectors; the
-grip is `μ·N`, so it falls with `cos θ` on a slope.
+**Point-mass longitudinal body** (`vehicle_body.hpp`): `road_load(body, speed, slope)` is the sum of gravity along the
+slope, rolling resistance and aero drag, per unit mass. A `tanh` ramp brings in the rolling resistance near rest.
+`drive_limits` gives the traction and power caps: `{max_drive = min(μ·g·cosθ, P/(m·v)), max_brake = μ·g·cosθ}`.
 
-- **Brush-model slip curve** (`TractionCurve`): a tyre passes force only by slipping. At light force the slip is
-  proportional to it, with a stiffness `C` (force per unit normal load per unit slip) that is the same on any ground;
-  as the force nears the grip the curve bends over, peaking at a slip of `3μ/C`, so on slick ground sooner. The used
-  fraction `u = F/μN` and the slip relative to the peak `s` follow `u = 1 − (1 − s)³`. Past the peak the force falls
-  toward the sliding fraction of the grip. Slips along and across the heading combine as fractions of their peaks.
-- **Gripping:** while the force that stops all slip across the heading, together with the drive, fits within the
-  grip, the mass follows its heading and the wheels run ahead of the ground (behind it braking) by exactly the slip the
-  drive needs. The slip ratio is taken over the faster of wheel and ground speed, as tyres define it.
-- **Sliding:** past the grip the force comes from the slip along and across the heading. Wheels on a body sliding
-  sideways balance their torque (they pass the drive asked, at the slip that takes); torque-driven wheels spin or lock
-  only past what the slide can pass, at a rate set by the wheels' rotating mass.
-- **Tracks** are speed-controlled: the tracks run at the speed asked and the quasi-static drive is solved by bisection.
-  They keep their grip to a higher slip and lose little of it sliding.
-- **Steering** turns the body only as fast as the cornering force left after the drive can turn its velocity. A side
-  slope's pull adds to that force: turning down the slope the tyres carry more turn than their grip alone, turning up
-  it less. Past that the vehicle understeers instead of spinning.
-- **No driver aids:** no traction control, no ABS. Brakes and drive hold the mass on any slope they can grip; it never
-  rolls backwards.
+**Surface friction field** (`surface.hpp`): `SurfaceField` is a base condition plus Gaussian patches. Each patch gives
+a `grip` multiplier on μ and a `drag` multiplier on rolling resistance. `with_surface(body, condition)` returns the
+body as it behaves locally (`μ·grip`, `C_rr·drag`). The surface field and the height field are independent:
 
-**Plant sensors** (what a real vehicle reports over CAN): an IMU (longitudinal and lateral acceleration, yaw rate, and
-the gravity components across the slope and pressing the vehicle onto the ground), wheel or track speed, the steering
-position, and the drive the motors apply (a torque sensor).
+- flat ground can be slick
+- mud is sticky (high drag) and slippery (low grip).
 
-**`TerrainAwareModel<Kinematics>`** (`terrain_aware_model.hpp`) wraps a kinematic model with a terrain + body and itself
-satisfies `MotionModel`, so `MpcController<TerrainAwareModel<…>>` predicts grade with no QP change. It: subtracts the
-road load from the acceleration derivative; scales map-frame velocity by cosθ (surface speed → horizontal); adjusts the
-Jacobians (kinematic analytically, the terrain factors by central differences); and makes `feedforward_acceleration`
-add the road load back so climbing a grade is *planned*, not corrected after the fact. A `GradeTrend` (how fast the
-grade along the heading changes per metre, and how far that holds) lets it predict the slope changing ahead (§9).
+The surface is ground truth in the plant. The controller learns it (§7).
 
-Both plants (`ackermann_plant.*`, `skid_steer_plant.*`) wrap `step_contact` with their actuators: actuator lag, power
-limits, steering-rate limits (Ackermann), and lagged track drives (skid-steer).
+**Surface contact** (`surface_contact.hpp`, `step_contact`): each plant is a point mass that rides the terrain surface
+in 3D. Gravity, the normal reaction, rolling resistance (proportional to the normal load), drag and the tire force act
+as vectors. The grip is `μ·N`, so it decreases with `cos θ` on a slope.
+
+- **Brush-model slip curve** (`TractionCurve`): a tire passes force only when it slips.
+  - At a light force the slip is proportional to the force. The stiffness `C` (force per unit normal load per unit
+    slip) is the same on all ground.
+  - As the force approaches the grip, the curve bends over. It peaks at a slip of `3μ/C`, so the peak comes sooner on
+    slick ground.
+  - The used fraction `u = F/μN` and the slip relative to the peak `s` follow `u = 1 − (1 − s)³`.
+  - Past the peak, the force decreases toward the sliding fraction of the grip.
+  - Slips along and across the heading combine as fractions of their peaks.
+- **Gripping:** the grip holds two forces together: the force that stops all slip across the heading, and the drive.
+  While it holds them, the mass follows its heading. The wheels then run ahead of the ground (behind it when braking)
+  by exactly the slip that the drive needs. The slip ratio uses the faster of the wheel speed and the ground speed, as
+  the tire convention defines it.
+- **Sliding:** past the grip, the force comes from the slip along and across the heading. The wheels on a body that
+  slides sideways balance their torque. They pass the drive that the controller asks for, at the slip that it takes.
+  Torque-driven wheels spin or lock only when the drive is more than the slide can pass. The rotating mass of the
+  wheels sets how fast they spin or lock.
+- **Tracks** are speed-controlled. They run at the speed that the controller asks for, and a bisection solves the
+  quasi-static drive. Tracks keep their grip to a higher slip, and they lose little of it when they slide.
+- **Steering** turns the body only as fast as the cornering force can turn its velocity. The cornering force is the
+  grip that remains after the drive. The pull of a side slope adds to that force:
+  - when the vehicle turns down the slope, the tires carry more turn than their grip alone
+  - when it turns up the slope, they carry less.
+
+  Past that limit the vehicle understeers.
+- **Driver aids:** the plants model neither traction control nor ABS, so the controller manages spin and lockup itself.
+  The brakes and the drive hold the mass on any slope that they can grip. The mass never rolls backward.
+
+**Plant sensors** (what a real vehicle reports over CAN):
+
+- an IMU: longitudinal and lateral acceleration, yaw rate, the gravity component across the slope, and the gravity
+  component that pushes the vehicle onto the ground
+- the wheel or track speed
+- the steering position
+- the drive that the motors apply (a torque sensor).
+
+**`TerrainAwareModel<Kinematics>`** (`terrain_aware_model.hpp`) wraps a kinematic model with a terrain and a body. It
+satisfies `MotionModel` itself, so `MpcController<TerrainAwareModel<…>>` predicts grade with the same QP. It does these
+things:
+
+- It subtracts the road load from the acceleration derivative.
+- It scales the map-frame velocity by cosθ (surface speed to horizontal speed).
+- It adjusts the Jacobians: the kinematic part analytically, the terrain factors by central differences.
+- Its `feedforward_acceleration` adds the road load back. The controller thus *plans* a climb in advance.
+
+A `GradeTrend` lets it predict a change of slope ahead (§9). The trend is the change of the grade along the heading per
+meter, and the distance over which that rate holds.
+
+Both plants (`ackermann_plant.*`, `skid_steer_plant.*`) wrap `step_contact` with their actuators:
+
+- actuator lag and power limits
+- steering-rate limits (Ackermann)
+- lagged track drives (skid-steer).
 
 ## 7. The MPC
 
-Sparse **LTV-MPC** (`mpc_controller.cpp`), one QP per SQP iteration (default 1 → real-time-iteration). Decision vector:
-`[z_0..z_N, u_0..u_{N-1}, speed slacks (z_1..z_N), coupled-limit slacks (k=0..N-1 for models that have them)]`.
+The sparse **LTV-MPC** (`mpc_controller.cpp`) solves one QP per SQP iteration. The default is one iteration, which is
+the real-time iteration scheme. The decision vector is `[z_0..z_N, u_0..u_{N-1}, speed slacks (z_1..z_N),
+coupled-limit slacks (k=0..N-1 for models that have them)]`.
 
-Each control cycle:
+Each control cycle has these steps:
 
-1. **Reference** (§8) gives N+1 target points with yaw unwrapped continuous with the vehicle, plus feedforward inputs
-   (curvature feedforward and `a_ff` = road load + planned Δv/dt). The *imposed* part of the feedforward (road load,
-   curvature) is tracked separately from the speed-plan part.
-2. **Nominal trajectory:** previous optimal inputs shifted by elapsed time, rolled out from the measured state with the
-   nonlinear model (feedforward on the first solve).
+1. **Reference** (§8): it gives N+1 target points. Their yaw is unwrapped to be continuous with the vehicle. It also
+   gives the feedforward inputs: the curvature feedforward and `a_ff` = road load + planned Δv/dt. The controller
+   tracks the *imposed* part of the feedforward (road load, curvature) separately from the speed-plan part.
+2. **Nominal trajectory:** the previous optimal inputs, shifted by the elapsed time, rolled out from the measured state
+   with the nonlinear model. The first solve uses the feedforward.
 3. **Linearize** along the nominal: `z_{k+1} = A_k z_k + B_k u_k + c_k`.
-4. **Cost:** position error split into along-track (`w_lon`) and cross-track (`w_lat`) via the reference tangent/normal;
-   heading `w_heading`; speed `w_speed`; terminal states ×`terminal_factor`; input effort vs feedforward; **input-rate
-   cost measured against the *imposed* feedforward rate** so planned changes (grade over a crest, curvature into a bend)
-   are not penalized as jerk, only speed-plan changes and feedback corrections are; slack penalties (L1+L2).
-5. **Constraints:** initial state; dynamics; input bounds; turn-rate bounds; **soft** `0 ≤ v ≤ v_max` (slack, so the QP
-   stays feasible when the prediction exceeds the range on a steep slope); soft coupled limits (skid tracks); and a
-   **soft friction polygon**: the drive and the tyres' lateral force (`v·ψ̇` linearized along the nominal, less the
-   side slope's pull) within `grip_margin` of the learned grip. It is a 16-sided polygon with its corners straight
-   ahead, behind and to either side, so pure drive, braking and cornering may use the whole margin; combined
-   directions lose at most 2%. (An octagon lost 8%, enough to stall a climb across a side slope.)
-6. **Solve** (§12), warm-started; apply `u_0` (ZOH). On an unusable solve: fallback (`fallback_turn`, gentle brake,
-   drop warm start).
+4. **Cost:**
+   - position error, split into along-track (`w_lon`) and cross-track (`w_lat`) parts by the tangent and normal of the
+     reference
+   - heading `w_heading` and speed `w_speed`
+   - terminal states multiplied by `terminal_factor`
+   - input effort relative to the feedforward
+   - **input-rate cost relative to the rate of the *imposed* feedforward**. A planned change (grade over a crest,
+     curvature into a bend) thus has no jerk cost. Only changes of the speed plan and feedback corrections have a
+     jerk cost.
+   - slack penalties (L1 and L2).
+5. **Constraints:**
+   - the initial state and the dynamics
+   - input bounds and turn-rate bounds
+   - a **soft** `0 ≤ v ≤ v_max`, with a slack. The QP stays feasible when the prediction goes past the range on a
+     steep slope.
+   - soft coupled limits (the skid-steer tracks)
+   - a **soft friction polygon**. It keeps the drive and the lateral tire force within `grip_margin` of the learned
+     grip. The lateral force is `v·ψ̇` linearized along the nominal, less the pull of the side slope. The polygon has
+     16 sides, with corners straight ahead, behind and to each side. Pure drive, braking and cornering can use the
+     whole margin. Combined directions lose at most 2%.
+6. **Solve** (§12) with a warm start, and apply `u_0` (ZOH). When the solve is unusable, the controller uses the
+   fallback: `fallback_turn`, a gentle brake, and no warm start for the next solve.
 
-**Offset-free tracking** (`disturbance_estimator.*`): an unmodelled longitudinal load (mud, a grade the hook missed) is
-learned from the speed error and planned with.
+**Offset-free tracking** (`disturbance_estimator.*`): the estimator learns an unmodeled longitudinal load from the
+speed error. Examples are mud, or a grade that the hook did not capture. The plan includes the learned load.
 
-**Grip estimation** (`grip_estimator.*`) supplies the polygon's radius from local sensors only. The estimate is the lower
-of two ceilings:
+**Grip estimation** (`grip_estimator.*`) supplies the radius of the polygon from local sensors only. The estimate is the
+lower of two ceilings:
 
-- **Evidence:** a slide the sensors confirm (wheels spinning or locked against the ground speed, or the gyro turning
-  well short of what the steering asks) puts the tyres at their grip, so the estimate drops at once to what the IMU
-  shows they delivered. A cornering shortfall alone is filtered in. Without slides it recovers slowly toward nominal.
-- **Caution** on ground not yet felt: it starts low and wears off with time, faster while the vehicle uses most of it
-  without sliding, as a driver pulls away gently and pushes harder as the ground holds.
-- **The wheels' slip** reads the grip before any slide. On the brush curve a light drive slips in proportion to the
-  drive, at the tyre's stiffness at the normal load the IMU senses. How far past that proportion it slips shows how
-  much of the grip the drive used. Each reading gives an interval of grip, from the slip-ratio and drive tolerances:
-  - a bend that is certain sets both ceilings to the grip it reads (a slide shows only the lower sliding grip, and
-    the slip restores the peak);
-  - a reading that may be only proportional proves only a lower bound.
+- **Evidence:** a slide that the sensors confirm puts the tires at their grip. Wheels that spin or lock relative to the
+  ground speed confirm a slide. A gyro that turns much less than the steering asks also confirms it. The estimate then
+  drops at once to the grip that the IMU shows the tires delivered. A filter applies a cornering shortfall alone
+  gradually. While no slide occurs, the estimate recovers slowly toward nominal.
+- **Caution** for ground that the vehicle did not feel yet: it starts low and increases with time. It increases faster
+  while the vehicle uses most of it without a slide. A driver does the same: pull away gently, then push harder while
+  the ground holds.
+- **The slip of the wheels** reads the grip before a slide occurs. On the brush curve, a light drive slips in
+  proportion to the drive, at the tire stiffness for the normal load that the IMU senses. The extra slip past that
+  proportion shows how much of the grip the drive used. Each reading gives an interval of grip, from the tolerances
+  of the slip ratio and the drive:
+  - A certain bend sets both ceilings to the grip that it reads. A slide shows only the lower sliding grip, and the
+    slip reading restores the peak.
+  - A reading that can be only proportional proves only a lower bound.
 
-  Readings are skipped for a light drive, for a slip that points against the drive (wheels still catching up), and
-  while cornering outweighs the drive (the unsensed lateral slip may be taking the grip). Once the slip has read the
-  grip, neither time nor hard use raises it further, only what is delivered or a fresh reading.
+  The estimator skips readings in these conditions:
+  - a light drive
+  - a slip opposite to the drive, while the wheels catch up
+  - cornering that is larger than the drive, because the lateral slip has no sensor and can use the grip.
 
-The drive comes from a `DriveMeasurement {value, tolerance}`: the vehicle's interface reports its best source (torque
-sensor, motor current, or a CAN torque estimate) with its uncertainty. Without one the drive is inferred from the IMU
-and the learned load, with an unbounded tolerance, so the slip is not read against it.
+  After the slip reads the grip, only delivered acceleration or a new reading raises the estimate. Time and hard use
+  then do not raise it.
 
-Key tuning lives in `MpcWeights`/`MpcConfig`; per-vehicle starting points in `default_tuning.hpp` (skid-steer uses lower
-turn weights because the turn input is a yaw rate, and a lower cruise speed).
+**Drive measurement:** the drive comes from a `DriveMeasurement {value, tolerance}`. The interface of the vehicle
+reports its best source (torque sensor, motor current, or a CAN torque estimate) with its uncertainty. When the vehicle
+has no source, the estimator infers the drive from the IMU and the learned load, with an unbounded tolerance. It then
+does not read the slip against that drive.
+
+**Tuning:** `MpcWeights` and `MpcConfig` hold the main tuning. `default_tuning.hpp` holds the starting point for each
+vehicle. The skid-steer uses a lower cruise speed, and lower turn weights because its turn input is a yaw rate.
 
 ## 8. Guidance
 
-- **Path** (`path.hpp`): centripetal Catmull-Rom spline through waypoints, arc-length sampled, with projection.
-- **Speed profile** (`speed_profile.hpp`): `v(s)` from cruise speed and lateral-acceleration limits, then forward
-  (accel) and backward (brake) passes. **Grade-aware:** with a `GroundCapability` (terrain + body + limits) the passes
-  use the *available* net acceleration (`min(comfort cap, drive limit − road load)`) and deceleration, so speeds that
-  the drive cannot deliver uphill or the brakes cannot shed downhill are never planned; an impassable slope plans to
-  zero before it. On known ground the plan also keeps its cornering within `grip_margin` of the grip left over from the
-  road load and the side slope's pull, and it **allows for the drive's swing**: braking cannot start until the
-  controller has swung its drive from holding speed to the braking the plan asks for, at `drive_swing_rate` (the rate
-  its jerk weight allows), so each speed is no faster than the plan asks for where the vehicle will be by then. Up a
-  climb into a crest that swing is long. Braking keeps a **brake margin** (`brake_margin`, 0.8 of the brakes' limit)
-  for the controller to catch up with the plan when it arrives faster. Where only the whole of the brakes can hold a
-  descent the plan holds speed there, and where even they cannot it speeds up by what gravity outpulls them, so the
-  margin never makes a passable descent look impassable.
-- **Impasse check** (`find_impasse`): drives the profile from rest within `drive_grip_margin` (the controller's own grip
-  margin) and reports the first climb the drive cannot carry it up, momentum included, or descent the brakes cannot
-  hold. The headless runner prints the verdict.
-- **Reference** (`reference.hpp`, `Course::reference_from`): points starting at the measured position's projection,
-  advancing along the arc at the profiled speed. Two safeguards that testing made necessary:
-  - **Reachable-speed ramp:** the reference speed starts at the measured speed and ramps toward the profile at the
-    available acceleration. Without it an unreachable speed target made the MPC *detour across slopes* to gain speed
-    faster, using its own terrain model to do so.
-  - **Gravity floor:** where gravity outpulls the whole of the brakes, the reference gathers speed at least as fast
-    as gravity forces. A slower reference is one the vehicle could meet only by turning across the slope to shed
-    speed, which a lowered speed scale or learned-grip replan would otherwise ask for.
-  - **Recovery governor** (in `ClosedLoopSimulation::build_reference`): past a 1 m cross-track deadband the reference
-    speed is scaled down toward a floor at `recovery_distance`, so a vehicle flung off its path (e.g. sliding on ice)
-    slows and rejoins instead of chasing a jumping projection faster. (This is a mitigation. The full fix is §16.)
-  - **Rejoining path** (`Course::rejoining_reference`, `dubins.hpp`): past the deadband and facing away from the
-    nearest point of the path, the reference instead follows the shortest forward path (Dubins) from the vehicle's
-    pose to the course `2R + cross-track` ahead, turning no tighter than the speed profile's `turning_radius` R, then
-    continues along the course. The speed along it is the planned speed at the join, no faster than its turns allow.
-    A reference starting at the nearest point only leads a vehicle facing away further off, so the MPC found holding
-    still cheapest and never moved. Facing the path, the ordinary reference already brings it back, so it is kept.
-    R is 80% of full lock for the Ackermann (about 5.7 m) and 2 m for the skid-steer.
-  - **Replanned within the learned grip:** each cycle the speeds ahead are replanned with the controller's grip
-    estimate as a ceiling, so the vehicle corners and brakes within what it has felt the ground to be. The window
-    reaches as far as stopping from cruise takes, walked along the path so a descent's gravity lengthens it.
+- **Path** (`path.hpp`): a centripetal Catmull-Rom spline through the waypoints, sampled by arc length, with
+  projection.
+- **Speed profile** (`speed_profile.hpp`): `v(s)` comes from the cruise speed and the lateral-acceleration limits. A
+  forward (acceleration) pass and a backward (braking) pass then limit it.
+  - **Grade:** with a `GroundCapability` (terrain, body and limits), the passes use the *available* net acceleration
+    (`min(comfort cap, drive limit − road load)`) and deceleration. The plan holds speeds that the drive can reach
+    uphill and that the brakes can shed downhill. Before an impassable slope, the plan goes to zero.
+  - **Cornering:** on known ground, the plan keeps its cornering within `grip_margin` of the remaining grip. The
+    remaining grip is what the road load and the pull of the side slope leave.
+  - **Drive swing:** braking starts only after the controller swings its drive from holding speed to the planned
+    braking. The swing occurs at `drive_swing_rate`, the rate that the jerk weight allows. Each speed is thus no
+    faster than the plan at the point that the vehicle reaches by the end of the swing. Up a climb into a crest, the
+    swing is long.
+  - **Brake margin:** braking keeps a part of the brakes in reserve. The plan uses `brake_margin` (0.8) of the brake
+    limit. The controller uses the rest to catch up with the plan when it arrives too fast. Where only the full brakes
+    can hold a descent, the plan holds speed. Where even the full brakes cannot hold it, the plan speeds up by the
+    amount that gravity exceeds them. The margin thus keeps a passable descent passable.
+- **Impasse check** (`find_impasse`): it drives the profile from rest within `drive_grip_margin` (the grip margin of the
+  controller). It reports the first climb that the drive cannot carry the vehicle up, momentum included. It also
+  reports the first descent that the brakes cannot hold. The headless runner prints the result.
+- **Reference** (`reference.hpp`, `Course::reference_from`): the points start at the projection of the measured
+  position. They advance along the arc at the profiled speed. These features shape the reference:
+  - **Reachable-speed ramp:** the reference speed starts at the measured speed. It ramps toward the profile at the
+    available acceleration.
+  - **Gravity floor:** where gravity exceeds the full brakes, the reference speed increases at least as fast as
+    gravity forces it. The vehicle can then meet the reference on its path.
+  - **Recovery governor** (in `ClosedLoopSimulation::build_reference`): past a 1 m cross-track deadband, the governor
+    scales the reference speed down toward a floor at `recovery_distance`. A vehicle that slides off its path (for
+    example on ice) then slows and comes back to the path. This is a mitigation. §16 describes the full fix.
+  - **Rejoining path** (`Course::rejoining_reference`, `dubins.hpp`): this applies past the deadband, when the vehicle
+    faces away from the nearest point of the path. The reference then follows the shortest forward path (Dubins). The
+    path goes from the vehicle pose to the course point `2R + cross-track` ahead. Its turns are no tighter than R, the
+    `turning_radius` of the speed profile. The reference then continues along the course. Its speed is the planned
+    speed at the join, no faster than its turns allow. When the vehicle faces the path, the ordinary reference brings
+    it back. R is 80% of full lock for the Ackermann (about 5.7 m) and 2 m for the skid-steer.
+  - **Replan within the learned grip:** each cycle, guidance replans the speeds ahead with the grip estimate of the
+    controller as a ceiling. The vehicle thus corners and brakes within the grip that it felt. The window reaches as
+    far as a stop from cruise speed needs. Guidance walks the window along the path, so the gravity of a descent makes
+    it longer.
 
 ## 9. Controller inputs: local measurements only (a hard rule)
 
-**The MPC must not hold the terrain or surface map. It uses only local measurements.** The global planner may use the
-map; the local controller may not. This is the usual planner/controller split. Grade reaches the controller through
-`local_grade_hook` (`local_grade.hpp`), installed via `ClosedLoopSimulation::set_control_hook`. Each control cycle it
-sets the prediction model's terrain to a **constant-gradient plane** matching only the *current* local gradient, an IMU
-pitch/roll surrogate. This is adaptive MPC: it anticipates the consequences of present conditions, not the map ahead.
+**The MPC uses only local measurements. It holds no terrain map and no surface map.** The global planner uses the map.
+This is the usual split between planner and controller.
 
-Held over the horizon, the current grade misleads over a crest: the controller keeps driving into the descent. So the
-hook also passes the **grade's trend**, how fast the grade along the heading is changing, which the IMU's pitch rate
-over the speed measures. It is followed only while it eases the grade toward level, and only as far as level: over a
-crest the climb eases off, but how far a steepening grade goes on only a map could say. (Extrapolating a steepening
-grade had the skid-steer swerve around a hill it could not climb, because the predicted wall made turning away
-cheaper.)
+Grade reaches the controller through `local_grade_hook` (`local_grade.hpp`). `ClosedLoopSimulation::set_control_hook`
+installs it. Each control cycle, the hook sets the terrain of the prediction model to a **constant-gradient plane**. The
+plane matches only the *current* local gradient, a surrogate for the IMU pitch and roll. This is adaptive MPC: it
+predicts the consequences of the present conditions.
 
-The surface is learned, not mapped: the grip estimator (§7) reads it from the IMU, the wheel speeds, the steering
-position and the measured drive. Sensors come with stated tolerances (`MpcConfig::slip_ratio_tolerance`,
-`speed_sensing_tolerance`, the drive measurement's own), so a reading the noise could explain is not acted on.
+A grade held constant over the horizon gives a wrong prediction over a crest, and the controller keeps driving into the
+descent. The hook thus also passes the **grade trend**: the rate of change of the grade along the heading. The IMU pitch
+rate divided by the speed measures it. The hook applies the trend only while it eases the grade toward level, and only
+as far as level. Over a crest, the climb eases. Only a map can tell how far a steepening grade continues.
+
+The controller learns the surface. The grip estimator (§7) reads it from the IMU, the wheel speeds, the steering position
+and the measured drive. Each sensor has a stated tolerance: `MpcConfig::slip_ratio_tolerance`,
+`speed_sensing_tolerance`, and the tolerance of the drive measurement. The controller ignores a reading that the noise
+can explain.
 
 ## 10. Coordinate frames
 
-`geodesy.hpp` (`MapFrame`): exact `wgs84 ↔ map` via ECEF (geodetic→ECEF→ENU and back, fixed-point latitude iteration);
-the tangent-plane projection matches the ground to millimetres within a few km of the datum. A datum (default
-Greenwich) anchors the plane; waypoints beyond ~20 km re-anchor it to the first point. Waypoint input (`waypoint_input.*`)
-accepts `{"frame":"map"|"wgs84", "points":[...], "closed":bool, "datum":[lat,lon]?}` for both the HTTP API and
-`--waypoints FILE`.
+`geodesy.hpp` (`MapFrame`) converts exactly between `wgs84` and `map` through ECEF: geodetic to ECEF to ENU and back,
+with a fixed-point latitude iteration. Within a few km of the datum, the tangent-plane projection matches the ground to
+millimeters. A datum (Greenwich by default) anchors the plane. Waypoints farther than about 20 km from it move the datum
+to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"map"|"wgs84", "points":[...],
+"closed":bool, "datum":[lat,lon]?}` for the HTTP API and for `--waypoints FILE`.
 
 ## 11. Closed-loop simulation harness
 
-`ClosedLoopSimulation<Plant, Controller>` (`closed_loop_simulation.hpp`): plant integrates at `physics_dt`; controller
-runs ZOH every `control_period`; measurement noise (position/yaw/speed/IMU/wheel speed/drive) optional, and the drive sensor can
-be left out (`drive_sensor_tolerance` unset); guidance modes `heading_speed` and
-`waypoints`; the optional control hook (§9); the recovery governor and the rejoining path (§8). `reset()` restarts an active mission on the same
-course (watch the emplace-before-copy use-after-free: copy the course out before `emplace`).
+`ClosedLoopSimulation<Plant, Controller>` (`closed_loop_simulation.hpp`) has these parts:
+
+- The plant integrates at `physics_dt`.
+- The controller runs with ZOH every `control_period`.
+- Measurement noise is optional for position, yaw, speed, IMU, wheel speed and drive. The drive sensor is optional too
+  (leave `drive_sensor_tolerance` unset).
+- The guidance modes are `heading_speed` and `waypoints`.
+- The control hook (§9) is optional.
+- The recovery governor and the rejoining path (§8) apply in waypoint mode.
+
+`reset()` restarts an active mission on the same course. Copy the course out before the `emplace`. An `emplace` before
+the copy causes a use-after-free.
 
 ## 12. Real-time execution (timing)
 
-Goal: bounded, deterministic controller compute — target ≤1 ms WCET, *no slower* (deterministic rate), not minimal
-average. The investigation (instrument first) found and fixed these, in order:
+The goal is bounded, deterministic controller compute. The target is a WCET of 1 ms or less, at a deterministic rate.
+The worst case sets the deadline, not the average.
 
-1. **Instrumentation** (`SolverDiagnostics`): split assembly vs solve; track **max** and deadline-misses against
-   `MpcConfig::real_time_budget_ms`, not just mean. The tail sets the deadline, not the average.
-2. **The tail was the ADMM iteration count**, not our assembly (≈0.06 ms) or the factorization. Fix (`QpSettings`
-   defaults): cap `max_iterations` (100), disable `polish`, loosen tolerance to 1e-3 (control-grade). With warm starting
-   the solve converges in ~75 iterations, so the cap rarely bites; when it does, the warm-started solution is still
-   usable (the RTI trade). Keep `adaptive_rho` on — fixing it hurt the coupled skid-steer solution without helping.
-3. **Persistent, in-place solver** (`QpSolver`, `qp_solver.*`): factorize once per problem structure; while the sparsity
-   pattern of the Hessian/constraints is unchanged (the usual case) update values in place (`osqp_update_data_mat/vec`),
-   skipping the symbolic factorization and per-cycle allocation. A pattern/settings change triggers a one-time re-setup.
-   This disproportionately helped skid-steer (bigger QP → bigger setup), roughly halving its mean solve. The controller
-   owns one `QpSolver`; `reset()` forgets the factorization.
-4. **Measure thread CPU time, not wall clock** (`CLOCK_THREAD_CPUTIME_ID`): wall-clock WCET swung ~2× run-to-run for
-   identical work because of OS preemption. CPU time excludes that.
-5. **The hard limit is the environment, not the algorithm.** Even CPU time is governed by CPU **frequency**: the dev
-   host runs the `powersave` governor at ~1.78 of 4.55 GHz, so the *same work* measures ~2× slower than when the clock
-   boosts. Frequency-normalized, both vehicles meet the 1 ms budget (mean compute ~0.2–0.3 ms). A real guarantee needs a
-   real-time **execution environment** — `performance` governor, isolated core, `SCHED_FIFO`, `mlockall` — which is
-   deployment, not solver surgery. Do not optimize against a `powersave` measurement.
+The timing design has these parts:
 
-Not yet done (would lower the mean further / harden determinism): allocation-free assembly (minor; assembly is tiny),
-cycle- or frequency-normalized reporting, and the condensed (inputs-only dense) QP formulation (§16).
+1. **Instrumentation** (`SolverDiagnostics`): it splits the assembly time from the solve time. It tracks the
+   **maximum**, the mean, and the deadline misses against `MpcConfig::real_time_budget_ms`.
+2. **Bounded ADMM iterations** (`QpSettings` defaults): `max_iterations` is 100, `polish` is off, and the tolerance is
+   1e-3 (control grade). The ADMM iteration count sets the tail. Assembly (about 0.06 ms) and factorization are small.
+   With a warm start the solve converges in about 75 iterations, so the cap seldom applies. When it applies, the
+   warm-started solution is still usable (the RTI trade). `adaptive_rho` is on (§15).
+3. **Persistent, in-place solver** (`QpSolver`, `qp_solver.*`): it factorizes once for each problem structure. While
+   the sparsity pattern of the Hessian and the constraints stays the same (the usual case), it updates the values in
+   place (`osqp_update_data_mat/vec`). This skips the symbolic factorization and the allocation in each cycle. A change
+   of pattern or settings causes one new setup. The skid-steer gains most, because its QP and its setup are larger. Its
+   mean solve time is about half. The controller owns one `QpSolver`, and `reset()` discards the factorization.
+4. **Thread CPU time** (`CLOCK_THREAD_CPUTIME_ID`): the measurement excludes OS preemption.
+5. **Execution environment:** the CPU **frequency** governs even the CPU time. The development host runs the
+   `powersave` governor at about 1.78 of 4.55 GHz. The same work then measures about 2× slower than at boost clock.
+   Normalized for frequency, both vehicles meet the 1 ms budget (mean compute about 0.2–0.3 ms). A real guarantee needs
+   a real-time **execution environment**: the `performance` governor, an isolated core, `SCHED_FIFO` and `mlockall`.
+   That is a deployment task. Do not optimize against a `powersave` measurement.
+
+These open items lower the mean or improve determinism:
+
+- assembly with no allocation (minor, because assembly is small)
+- reports normalized for cycles or frequency
+- the condensed QP formulation with inputs only (§16).
 
 ## 13. Application layer
 
-- **`app_settings.*`:** `VehicleKind`, per-vehicle `VehicleSetup{controller_model, plant, mpc, speed_profile}`,
-  `AppSettings`, and `make_simulation` returning `std::variant<AckermannSimulation, SkidSteerSimulation>` (`AnySimulation`).
-  `apply_settings` pushes settings into a running sim; `install_control_hook` wires the local-grade hook. The planner's
-  `GroundCapability` is populated here (planner gets the map; the hook limits the controller to the local gradient).
-- **`knobs.*`:** `KnobRegistry` builds the live-tunable set per vehicle; shared knobs act on the active setup;
-  vehicle-specific knobs for geometry/limits/body/terrain/surface. Physical limits set both the plant and the MPC.
+- **`app_settings.*`:**
+  - `VehicleKind`, the per-vehicle `VehicleSetup{controller_model, plant, mpc, speed_profile}`, and `AppSettings`.
+  - `make_simulation` returns `std::variant<AckermannSimulation, SkidSteerSimulation>` (`AnySimulation`).
+  - `apply_settings` pushes settings into a running simulation. `install_control_hook` connects the local-grade hook.
+  - This module fills the `GroundCapability` of the planner. The planner gets the map, and the hook gives the
+    controller only the local gradient.
+- **`knobs.*`:** `KnobRegistry` builds the set of live-tunable knobs for each vehicle. Shared knobs act on the active
+  setup. Vehicle-specific knobs set geometry, limits, body, terrain and surface. Physical limits set both the plant and
+  the MPC.
 - **`scenarios.*`, `terrains.*`, `surfaces.*`:** named presets.
-- **`telemetry.*`:** frame/course/knobs/terrain/surface JSON (includes grade, grip, slip, lat/lon, solver timing).
-- **`simulation_server.*`:** jthread sim loop + cpp-httplib; endpoints `GET/POST /api/knobs`, `/api/heading`,
-  `/api/waypoints` (+`/api/datum`), `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`,
-  `GET /api/course`, `GET /api/stream` (SSE). Holds the `AnySimulation` variant; dispatches with `std::visit`; a
-  lock-protected sim state (a real-time build would use a lock-free handoff).
+- **`telemetry.*`:** JSON for frame, course, knobs, terrain and surface. It includes grade, grip, slip, lat/lon and
+  solver timing.
+- **`simulation_server.*`:** a jthread simulation loop and cpp-httplib.
+  - Endpoints: `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (and `/api/datum`), `/api/vehicle`,
+    `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`, `GET /api/course`, `GET /api/stream` (SSE).
+  - It holds the `AnySimulation` variant and dispatches with `std::visit`.
+  - A lock protects the simulation state. A real-time build uses a lock-free handoff.
 - **`headless_runner.*`, `main.cpp`:** `--headless --vehicle --scenario --heading/--speed --duration --csv --waypoints
-  --terrain[-unaware] --surface --datum`; prints per-waypoint results, error/solve-time stats, and the controller
-  CPU-time breakdown + deadline misses.
-- **`web/`:** plain HTML/CSS/JS (no build step). Canvas world view (shaded-relief terrain + contours, blue/orange
-  surface tint, vehicle + tracks + slip), strip charts (shared hover), coordinate-entry panel, live knobs. Palette:
-  #338ced actual / #e76624 target / #00a888 command; status good/warning/critical; dark surfaces.
+  --terrain[-unaware] --surface --datum`. It prints the result for each waypoint, the error and solve-time statistics,
+  and the controller CPU-time breakdown with the deadline misses.
+- **`web/`:** plain HTML, CSS and JS, with no build step.
+  - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its tracks and
+    its slip.
+  - Strip charts with a shared hover, a coordinate-entry panel, and live knobs.
+  - Palette: #338ced actual, #e76624 target, #00a888 command. Status colors are good, warning and critical. Surfaces
+    are dark.
 
 ## 14. Testing philosophy
 
-TDD, red→green→refactor. Catch2 **plain** `TEST_CASE`s only — no Gherkin/SCENARIO/nested SECTION (one behaviour per
-case). Tests validate behaviour, not implementation. Where a test passed on the first write, a **mutation check**
-confirms it actually discriminates (disable the feature, see it fail). Build and run under `gcc-release` and `gcc-asan`
-(ASan/UBSan). Unit tests per module + closed-loop acceptance tests + a timing-rate double that verifies control
-scheduling.
+The project uses TDD: red, green, refactor. Use only Catch2 **plain** `TEST_CASE`s, with one behavior per case. Do not
+use Gherkin, SCENARIO or nested SECTIONs. Tests validate behavior, not implementation. When a test passes on the first
+write, a **mutation check** confirms that it discriminates: disable the feature and see the test fail. Build and run
+under `gcc-release` and `gcc-asan` (ASan and UBSan). The suite has these levels:
 
-The **headless sweep** (`ctest --preset=gcc-release-sweep`) runs every vehicle × scenario × terrain × surface against
-`tests/sweep_expectations.txt`. Each combination is expected to be one of:
+- unit tests for each module
+- closed-loop acceptance tests
+- a timing-rate double that verifies the control schedule.
 
-- `pass`: the planner judges the route traversable and the vehicle completes the mission. A `pass` that fails is a
-  controller bug, not an expectation to rewrite.
+The **headless sweep** (`ctest --preset=gcc-release-sweep`) runs every combination of vehicle, scenario, terrain and
+surface against `tests/sweep_expectations.txt`. Each combination has one of these expectations:
+
+- `pass`: the planner judges the route traversable, and the vehicle completes the mission. A `pass` that fails is a
+  controller bug. Do not rewrite the expectation.
 - `impassable`: the planner judges the route impassable.
-- `marginal`: the planner judges it traversable but the drive needs about all of the grip margin (a long climb on mud,
-  a side slope steeper than the grip, a climb beyond the drive from a crawl). It is run but not judged, until the
-  impasse check can judge such routes (§16).
+- `marginal`: the planner judges the route traversable, but the drive needs about all of the grip margin. Examples are
+  a long climb on mud, a side slope steeper than the grip, and a climb beyond the drive from a crawl. The sweep runs
+  these but does not judge them. The impasse check must first learn to judge such routes (§16).
 
 ## 15. Decision log (the non-obvious calls)
 
-- **Shared 4-state/2-input for both vehicles**, turn reinterpreted — one QP, two models.
-- **Concepts, not inheritance** — compile-time dispatch, no virtual in the hot loop, `MotionModel` checks at the type
-  level. Adding a vehicle touches no QP code.
-- **Grade via feedforward, friction learned** — grade is measured (IMU); grip is learned from slides and from the
-  wheels' slip, and the plan stays within what was learned.
-- **Grip from the slip, not from slides alone** — a slide shows only the sliding grip, after the fact; the brush
-  curve's bend shows the peak grip while the tyres still grip.
-- **Measurements carry their uncertainty** — the drive comes from the best source the vehicle has, with its tolerance;
-  an inferred drive is unbounded, so a reading it could explain is never acted on. (An inferred drive put the learned
-  mud load into the slip and dropped the grip falsely.)
-- **Plants have no driver aids** — no TCS or ABS; the controller has to manage grip itself.
-- **The plan allows for the controller's lag** — the drive cannot swing to braking instantly, so braking is planned
-  early enough for the swing; the grade's trend is predicted only toward level.
-- **Rate cost relative to the imposed feedforward** — otherwise grade/curvature compensation is wrongly damped as jerk.
-- **Soft speed bounds and soft coupled limits** — hard versions go infeasible on steep/slick ground near a stop.
-- **Rejoin forwards along a Dubins path, only when facing away** — the controller is unchanged and still tracks a
-  reference; guidance gives it one it can reach by driving forwards. Used for every cross-track error, its full-lock
-  arcs would brake a vehicle that is merely wide of its line, so it is used only where the ordinary reference fails.
-- **Controller holds no map** — only the current local gradient; the planner has the map. Adaptive MPC.
-- **Instrument before optimizing; measure the tail in CPU time** — the first two guesses about where the millisecond
-  went were both wrong, and wall-clock timing and CPU frequency both distorted the measurement.
+This section records why the design is as it is, and which approaches it replaced.
 
-## 16. Roadmap / deferred (and why)
+- **One 4-state, 2-input form for both vehicles.** Each vehicle gives its own meaning to `turn`. One QP serves two
+  models.
+- **Concepts, not inheritance.** Dispatch is at compile time, with no virtual call in the hot loop. `MotionModel` is
+  checked at the type level. A new vehicle touches no QP code.
+- **Grade from feedforward, friction learned.** The IMU measures the grade. The grip comes from slides and from the
+  slip of the wheels. The plan stays within the learned grip.
+- **Grip from the slip, not only from slides.** A slide shows only the sliding grip, and only after the fact. The bend
+  of the brush curve shows the peak grip while the tires still grip.
+- **Measurements carry their uncertainty.** The drive comes from the best source that the vehicle has, with its
+  tolerance. An inferred drive has an unbounded tolerance, so the estimator never acts on a reading that it can
+  explain. An earlier inferred drive put the learned mud load into the slip, and the grip estimate dropped falsely.
+- **Plants have no driver aids.** The plants model neither TCS nor ABS. The controller manages the grip itself.
+- **The plan allows for the controller's lag.** The drive cannot swing to braking instantly, so the plan starts
+  braking early enough for the swing. The controller predicts the grade trend only toward level.
+- **Rate cost relative to the imposed feedforward.** A rate cost on the full input damps grade and curvature
+  compensation as if it were jerk.
+- **Soft speed bounds and soft coupled limits.** Hard versions become infeasible on steep or slick ground near a stop.
+- **A 16-sided friction polygon.** An octagon loses up to 8% in combined directions. That loss stalled a climb across
+  a side slope.
+- **A reachable-speed ramp in the reference.** An earlier reference asked for the profiled speed at once. The MPC then
+  detoured across slopes to gain speed faster, with its own terrain model.
+- **A gravity floor in the reference.** Where gravity exceeds the full brakes, a slower reference is one the vehicle
+  can meet only by a turn across the slope to shed speed. A lowered speed scale or a replan for the learned grip asked
+  for such a reference.
+- **Rejoin forward along a Dubins path, only when facing away.** An earlier reference started at the nearest point of
+  the path. For a vehicle facing away, it led the vehicle further off. The MPC found it cheapest to hold still, and the
+  vehicle never moved. With the Dubins path, the controller is unchanged and still tracks a reference. Guidance gives it
+  a reference that it can reach by driving forward. The Dubins path is not used for every cross-track error. Its
+  full-lock arcs brake a vehicle that is only wide of its line, so guidance uses it only where the ordinary reference
+  fails.
+- **The grade trend only toward level.** An earlier hook also extrapolated a steepening grade. The skid-steer then
+  swerved around a hill that it could not climb, because the predicted wall made a turn away cheaper.
+- **The controller holds no map.** It gets only the current local gradient. The planner has the map. This is adaptive
+  MPC.
+- **Adaptive rho stays on.** A fixed rho made the solution for the coupled limits of the skid-steer worse and did not
+  help the timing.
+- **Separate dependency directories for each preset.** A shared directory let the presets overwrite the OSQP build of
+  each other. A release build could then link a `-O0` solver.
+- **Instrument before optimizing, and measure the tail in CPU time.** The first two guesses about the slow millisecond
+  were both wrong. The ADMM iteration count set the tail, not the assembly or the factorization. Wall-clock WCET
+  changed by about 2× from run to run for identical work, because of OS preemption. CPU frequency also distorted the
+  measurement (§12).
 
-- **Receding-horizon replanner (next):** a supervisor owns waypoints/goal and *replans a fresh path from the current
-  pose* every planner tick (bounded "aggressiveness" rate), handed to the controller over a **lock-free double-buffer**
-  so the control loop never blocks. This is the proper fix for the off-path "go faster" behavior (no stale path to
-  lose) and gives **obstacle avoidance for free** (the planner routes around obstacles; the controller is unchanged).
-- **Impasse evidence from the drive (trigger for replanning):** `find_impasse` judges a route from the map before it
-  is driven; nothing reports when the drive itself shows the route cannot be made. The closed loop should report, from
-  local measurements only, a **stall** (no progress for some seconds while asking for drive, with the path distance,
-  grade and learned grip there) and a **slide off** (cross-track error still growing at the recovery speed floor).
-  For now the report is all: a future replanner takes it as the trigger to re-judge the rest of the route with
-  `find_impasse` under the learned grip and route around it. Today a stalled vehicle sits silent at the foot of the
-  climb until the run ends.
-- **Braking late into a steepening descent:** the controller feels only the grade where it is and follows only
-  easing trends, so as a descent steepens it brakes a little late. Down a flank beyond the brakes (the skid-steer over
-  `steep_hill`) that lateness cannot be shed and it turns across the slope, 7–8 m off its path. The fix is to predict
-  steepening trends in the controller too, limited so it does not swerve around hills, rather than hand it the grade
-  ahead from the map.
-- **Judging marginal routes:** `find_impasse` calls a route traversable on momentum where the vehicle cannot carry it
-  (a slalom gate at the foot of a climb beyond the drive), on climbs that need about all of the grip margin, and on
-  side slopes steeper than the grip; it also misses descents the brakes cannot hold once entered at speed. The sweep
-  marks these `marginal` until it can judge them.
-- **Condensed QP (inputs-only dense) — top priority for the embedded target (§18):** eliminate the state variables via
-  the dynamics for a small fixed-size dense QP. Everything becomes stack-allocated fixed-size Eigen (no sparse
-  machinery, no `std::vector` assembly allocation, NEON-friendly), and the WCET becomes nearly hand-computable. This is
-  the single highest-value step toward a static-memory, deterministic solver on an SoC.
-- **MPPI (alternative to the QP route):** sampling-based MPC rolling out the slip-capable model would get the friction
-  limit and non-convex handling for free, with fixed (deterministic) per-cycle work.
-  The cost is compute — attractive only with a vector unit or FPGA fabric to spare (see §18); on a GPU-less SoC the
-  condensed QP is the better fit.
-- **Longitudinal backslide, `odom` frame / odometry drift, reverse driving, a dynamic (tyre) model** behind the same
-  `MotionModel`/`VehiclePlant` interfaces — all additive, none require touching the QP.
+## 16. Roadmap and deferred work
+
+- **Receding-horizon replanner (next):** a supervisor owns the waypoints and the goal. Each planner tick, it plans a new
+  path from the current pose, at a bounded "aggressiveness" rate. A **lock-free double buffer** hands the path to the
+  controller, so the control loop does not wait. This is the full fix for a vehicle far off its path, because no old
+  path remains to lose. It also gives **obstacle avoidance**: the planner routes around obstacles, and the controller
+  stays the same.
+- **Impasse evidence from the drive (a trigger for replanning):** `find_impasse` judges a route from the map before the
+  vehicle drives it. Nothing yet reports when the drive itself shows that the route cannot be made. The closed loop must
+  report these events from local measurements only:
+  - a **stall**: no progress for some seconds while the controller asks for drive. The report gives the path distance,
+    the grade and the learned grip there.
+  - a **slide off**: the cross-track error still grows at the speed floor of the recovery governor.
+
+  For now the report is the full scope. A future replanner takes the report as its trigger. It then judges the rest
+  of the route again with `find_impasse` under the learned grip, and routes around it. At present a stalled vehicle stays
+  silent at the foot of the climb until the run ends.
+- **Braking late into a steepening descent:** the controller feels only the grade where it is, and it follows only
+  easing trends. As a descent steepens, it brakes a little late. Down a flank beyond the brakes (the skid-steer over
+  `steep_hill`), it cannot shed that lateness. It turns across the slope, 7–8 m off its path. The fix is to predict
+  steepening trends in the controller too, with a limit so that it does not swerve around hills. The fix does not give
+  the controller the grade ahead from the map.
+- **Judging marginal routes:** `find_impasse` calls some routes traversable that the vehicle cannot drive:
+  - a route that needs momentum the vehicle cannot carry, such as a slalom gate at the foot of a climb beyond the
+    drive
+  - climbs that need about all of the grip margin
+  - side slopes steeper than the grip.
+
+  It also misses descents that the brakes cannot hold after an entry at speed. The sweep marks these routes `marginal`
+  until the check can judge them.
+- **Condensed QP (inputs-only dense), the top priority for the embedded target (§18):** the dynamics eliminate the
+  state variables, which gives a small fixed-size dense QP. Everything then becomes stack-allocated fixed-size Eigen.
+  It needs no sparse machinery and no `std::vector` assembly allocation, and it suits NEON. The WCET becomes almost
+  computable by hand. This is the step with the highest value toward a static-memory, deterministic solver on an SoC.
+- **MPPI (an alternative to the QP):** sampling-based MPC that rolls out the slip-capable model. It handles the
+  friction limit and non-convex costs directly, with a fixed, deterministic amount of work per cycle. The cost is
+  compute. It is attractive only with a spare vector unit or FPGA fabric (§18). On an SoC with no GPU, the condensed QP
+  fits better.
+- **Additive items:** longitudinal backslide, an `odom` frame with odometry drift, reverse driving, and a dynamic (tire)
+  model. Each fits behind the same `MotionModel` and `VehiclePlant` interfaces, and none of them changes the QP.
 
 ## 17. Suggested reconstruction order
 
-1. `vehicle_state` + `motion_model` + `ackermann_model`; generic `step`/`linearize`; unit-test RK4 and the exact-c
-   linearization.
-2. `qp_solver` (start one-shot `solve_qp`), `tracking_controller`, then `mpc_controller` for the bare bicycle: tracking
-   + input/rate costs + dynamics/input constraints. Get heading-hold working.
-3. `path` + `speed_profile` + `reference` + `waypoint_mission`; `closed_loop_simulation` + an `ackermann_plant`. Get
-   waypoint following + the scenarios passing.
-4. `skid_steer_model`/`_plant`, coupled limits, soft speed bounds; explicit-instantiate the MPC for both.
-5. App + web (variant sim, knobs, telemetry, server, headless) for visual evidence.
-6. `geodesy` + waypoint frames; `terrain` + `vehicle_body` + `terrain_aware_model` + grade-aware profile + the
-   local-measurement `local_grade_hook`; `surface` + `surface_contact`; `grip_estimator` + the friction polygon. Add
-   presets and viz.
-7. Real-time pass: diagnostics split, bounded-iteration `QpSettings`, persistent in-place `QpSolver`, CPU-time
-   measurement. Then the roadmap (§16).
+1. `vehicle_state`, `motion_model` and `ackermann_model`, with the generic `step` and `linearize`. Unit-test RK4 and
+   the exact-c linearization.
+2. `qp_solver` (start with a one-shot `solve_qp`) and `tracking_controller`. Then `mpc_controller` for the bare
+   bicycle: tracking, input and rate costs, dynamics and input constraints. Make heading hold work.
+3. `path`, `speed_profile`, `reference` and `waypoint_mission`. Then `closed_loop_simulation` and an
+   `ackermann_plant`. Make waypoint following and the scenarios pass.
+4. `skid_steer_model` and `skid_steer_plant`, coupled limits and soft speed bounds. Instantiate the MPC explicitly for
+   both.
+5. The app and web (variant simulation, knobs, telemetry, server, headless) for visual evidence.
+6. In this order:
+   - `geodesy` and the waypoint frames
+   - `terrain`, `vehicle_body`, `terrain_aware_model`, the grade-aware profile and the local-measurement
+     `local_grade_hook`
+   - `surface` and `surface_contact`
+   - `grip_estimator` and the friction polygon
+   - presets and visualization.
+7. The real-time pass: the diagnostics split, the bounded-iteration `QpSettings`, the persistent in-place `QpSolver`
+   and the CPU-time measurement. Then the roadmap (§16).
 
-At each step: write the failing test first, mutation-check anything that passes immediately, and keep `gcc-release` and
+At each step, write the failing test first. Mutation-check each test that passes at once. Keep `gcc-release` and
 `gcc-asan` green.
 
 ## 18. Deployment target (embedded SoC + FPGA)
 
-The intended target is an **embedded SoC control loop beside an FPGA doing low-level I/O (CANbus)** — no GPU, no ROS,
-no heavy middleware. This is *why* the controller is built from scratch and dependency-light rather than on a framework
-like ROS 2 / Nav2 (which would drag in DDS, `rclcpp`, lifecycle, pluginlib — none of it WCET-friendly on a bare loop).
-The design already points at this target; the remaining work is to make the deployed path static-memory and the WCET a
-guarantee rather than an average.
+The target is an **embedded SoC control loop beside an FPGA that does the low-level I/O (CANbus)**. It has no GPU, no
+ROS and no heavy middleware. For this reason the controller is built from scratch with few dependencies. A framework
+such as ROS 2 or Nav2 brings DDS, `rclcpp`, lifecycle and pluginlib, and none of these suits a WCET on a bare loop. The
+design already points at this target. The remaining work makes the deployed path static-memory and makes the WCET a
+guarantee, not an average.
 
-What already fits:
+These parts already fit the target:
 
-- **The `control/` library has no I/O and no framework** — its dependency surface is just Eigen + a QP solver. The
-  viz/server/JSON/httplib all live in `app/` and are a dev-host concern; the deployed image links `control/` only.
-- **Concepts, not virtual dispatch** — compile-time, no RTTI, no vtable in the hot loop.
-- **Local-measurement controller** — it needs only the IMU, wheel speed, steering position and the drive (all on
-  CAN), not a map. The map/global planner lives on the application core and feeds reference paths down.
-- **Soft constraints in the MPC** pair with **hard limits enforced in firmware/FPGA** as a deterministic safety backstop
-  (defense in depth): the FPGA owns CAN, translates `ControlInput` to frames, and clamps to hard actuator limits
-  regardless of the optimizer.
+- **The `control/` library has no I/O and no framework.** It depends only on Eigen and a QP solver. The visualization,
+  server, JSON and httplib are all in `app/`, which is for the development host. The deployed image links only
+  `control/`.
+- **Concepts for dispatch.** Dispatch is at compile time, with no RTTI and no vtable in the hot loop.
+- **A local-measurement controller.** It needs only the IMU, the wheel speed, the steering position and the drive, all
+  on CAN. It needs no map. The map and the global planner are on the application core and send reference paths down.
+- **Soft constraints in the MPC** pair with **hard limits in firmware or FPGA** as a deterministic safety backstop
+  (defense in depth). The FPGA owns CAN, translates `ControlInput` to frames, and clamps to the hard actuator limits
+  whatever the optimizer asks.
 
-What to change for the target (ordered):
+These changes are needed for the target, in order:
 
-1. **Condense to an inputs-only dense QP with static memory** (§16) — removes all hot-path allocation, shrinks and
-   hardens the WCET.
-2. **Generate/choose an embedded solver for the fixed structure:** OSQP's embedded code-gen (malloc-free, static
-   workspace — enabled by our fixed sparsity pattern), or a small embedded solver such as TinyMPC / qpOASES / HPIPM.
-3. **Own the execution environment:** fixed CPU clock (not `powersave`), a pinned core, RT scheduling — this dissolves
-   the measurement-jitter problem from §12. On silicon that pairs application + real-time cores + FPGA (e.g. a Zynq
-   UltraScale+-class MPSoC), the control loop can run on a real-time core for a hard guarantee.
-4. **Keep `app/` (viz/HTTP/JSON) out of the deployed image** — dev-host target only.
+1. **Condense to an inputs-only dense QP with static memory** (§16). This removes all hot-path allocation, and it
+   makes the WCET smaller and more certain.
+2. **Generate or choose an embedded solver for the fixed structure.** One option is the embedded code generation of
+   OSQP: no malloc and a static workspace, possible because the sparsity pattern is fixed. Another option is a small
+   embedded solver such as TinyMPC, qpOASES or HPIPM.
+3. **Own the execution environment:** a fixed CPU clock (not `powersave`), a pinned core and RT scheduling. This removes
+   the measurement jitter of §12. Some silicon pairs application cores, real-time cores and FPGA fabric (for example a
+   Zynq UltraScale+-class MPSoC). There the control loop can run on a real-time core for a hard guarantee.
+4. **Keep `app/` (visualization, HTTP, JSON) out of the deployed image.** It is a target for the development host only.
 
 ```mermaid
 flowchart LR

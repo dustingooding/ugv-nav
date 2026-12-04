@@ -6,15 +6,14 @@
 
 namespace control {
 
-// Local ground condition: multipliers on the vehicle body's nominal properties.
+// Local ground condition: multipliers on the nominal properties of the vehicle body.
 struct SurfaceCondition
 {
-  double grip{ 1.0 };// scales traction μ: < 1 slick (wet/ice), > 1 extra grip
+  double grip{ 1.0 };// scales traction μ: < 1 slick (wet, ice), > 1 more grip
   double drag{ 1.0 };// scales rolling resistance: > 1 sticky (mud)
 };
 
-// A circular region of different surface condition, blended in by a Gaussian
-// falloff (radius = standard deviation).
+// A circular region with a different surface condition. A Gaussian falloff blends it in (radius = standard deviation).
 struct SurfacePatch
 {
   double x{};
@@ -26,9 +25,8 @@ struct SurfacePatch
   auto operator==(const SurfacePatch&) const -> bool = default;
 };
 
-// Spatially varying surface condition over the map frame: a base condition plus
-// patches. Independent of the height field: flat ground can be slick, a hill
-// can be grippy. Friction only bites when something demands force.
+// Surface condition that changes over the map frame: a base condition plus patches. It does not depend on the height
+// field: flat ground can be slick and a hill can have good grip. Friction has an effect only when a force needs it.
 struct SurfaceField
 {
   double grip{ 1.0 };
@@ -40,8 +38,7 @@ struct SurfaceField
   auto operator==(const SurfaceField&) const -> bool = default;
 };
 
-// The body as it behaves on the given surface: μ and rolling resistance scaled
-// by the local condition.
+// The body on the given surface: the local condition scales μ and rolling resistance.
 auto with_surface(VehicleBody body, const SurfaceCondition& condition) -> VehicleBody;
 
 }// namespace control

@@ -22,7 +22,7 @@ struct LinearizedDynamics
   StateVector c;
 };
 
-// A kinematic vehicle model the MPC can predict with: dynamics, their Jacobians, and the turn input's limits.
+// A kinematic vehicle model for MPC prediction: dynamics, their Jacobians, and the limits of the turn input.
 template<typename Model>
 concept MotionModel = requires(const Model& model, const VehicleState& state, const ControlInput& input, double value) {
   { model.derivative(state, input) } -> std::same_as<StateVector>;
@@ -31,9 +31,9 @@ concept MotionModel = requires(const Model& model, const VehicleState& state, co
   { model.coupled_limits() } -> std::same_as<std::vector<CoupledLimit>>;
   // Turn input that follows a path of the given curvature at the given speed.
   { model.feedforward_turn(value, value) } -> std::convertible_to<double>;
-  // Acceleration input that yields `desired` net acceleration at a reference state (e.g. compensating a grade).
+  // Acceleration input that gives `desired` net acceleration at a reference state (for example, against a grade).
   { model.feedforward_acceleration(state, value) } -> std::convertible_to<double>;
-  // Turn input to hold while braking when no optimal solution is available, given the previous one.
+  // Turn input to hold while braking when no optimal solution is available, given the previous turn input.
   { model.fallback_turn(value) } -> std::convertible_to<double>;
 };
 
@@ -49,8 +49,8 @@ auto step(const Model& model, const VehicleState& state, const ControlInput& inp
   return to_state(z + dt / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4));
 }
 
-// First-order discretization of the Jacobians, with the affine term chosen so that the linear model
-// reproduces step() exactly at the linearization point.
+// First-order discretization of the Jacobians. The affine term makes the linear model give the same result as step() at
+// the linearization point.
 template<MotionModel Model>
 auto linearize(const Model& model, const VehicleState& state, const ControlInput& input, double dt)
   -> LinearizedDynamics

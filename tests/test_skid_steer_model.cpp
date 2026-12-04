@@ -78,7 +78,7 @@ TEST_CASE("Skid-steer: track speeds couple forward speed and yaw rate", "[skid_s
   const auto limits = model.coupled_limits();
   REQUIRE(limits.size() == 2);
 
-  // Each track's speed v +/- omega * B / 2 must stay within the track speed limit.
+  // The speed of each track, v ± ω · B / 2, must stay within the track speed limit.
   for (const auto& limit : limits) {
     CHECK(limit.speed_coefficient == Approx(1.0));
     CHECK(std::abs(limit.turn_coefficient) == Approx(model.track_width / 2.0));

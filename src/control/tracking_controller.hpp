@@ -10,9 +10,9 @@
 
 namespace control {
 
-// Drive [m/s²] the driven wheels or tracks apply, as force per unit vehicle mass (positive forward), and how far off it
-// may be. The vehicle's interface reports its best source: a torque sensor or motor current, or the engine's own
-// torque estimate on CAN, each with its own tolerance.
+// [m/s²] Drive that the driven wheels or tracks apply, as force per unit vehicle mass (positive forward), and its
+// tolerance. The vehicle interface gives its best source: a torque sensor, motor current, or the torque estimate of the
+// engine on CAN. Each source has its own tolerance.
 struct DriveMeasurement
 {
   double value{};
@@ -24,13 +24,14 @@ struct ControlRequest
   VehicleState state;
   ReferenceTrajectory reference;
   ControlInput previous_command;
-  double elapsed{};// seconds since previous_command was issued
+  double elapsed{};// [s] time since the controller issued previous_command
   std::optional<ImuReading> imu{};// inertial measurement, when the vehicle has one
-  // Measured position of the turn actuator (steering angle, or the tracks' differential yaw rate), when sensed.
+  // Measured position of the turn actuator (steering angle, or the yaw rate from the track speed difference), when
+  // sensed.
   std::optional<double> measured_turn{};
-  // Surface speed of the driven wheels or tracks [m/s], from their speed sensors, when sensed.
+  // [m/s] Surface speed of the driven wheels or tracks, from their speed sensors, when sensed.
   std::optional<double> wheel_speed{};
-  // Drive the wheels or tracks apply, when sensed.
+  // Drive that the wheels or tracks apply, when sensed.
   std::optional<DriveMeasurement> drive{};
 };
 
@@ -38,13 +39,14 @@ struct SolverDiagnostics
 {
   QpStatus status{ QpStatus::solved };
   int iterations{};
-  // Times are thread CPU time (preemption-excluded), except setup_time_ms which is OSQP's own wall-clock breakdown.
-  double assembly_time_ms{};// our code: linearize, cost, constraints, sparse build
+  // Times are thread CPU time (without preemption). setup_time_ms is the exception: it is the wall-clock breakdown that
+  // OSQP reports.
+  double assembly_time_ms{};// controller code: linearize, cost, constraints, sparse build
   double solve_time_ms{};// the whole QP solve: KKT factorization + ADMM iterations
-  double setup_time_ms{};// OSQP-reported factorization time (a component of solve_time_ms), for the breakdown
+  double setup_time_ms{};// factorization time that OSQP reports (part of solve_time_ms)
   double objective{};
 
-  // End-to-end controller compute this cycle; the quantity the algorithmic real-time budget applies to.
+  // Total controller compute in this cycle. The real-time budget applies to this quantity.
   [[nodiscard]] auto compute_time_ms() const -> double { return assembly_time_ms + solve_time_ms; }
 };
 

@@ -1,7 +1,7 @@
 "use strict";
 
-// Rolling time-series chart on a canvas. One y-axis per chart; limits are drawn as dashed reference lines.
-// All charts share one hover time so the crosshair lines up across the dashboard.
+// Rolling time-series chart on a canvas. Each chart has one y-axis. Limits show as dashed reference lines. All charts
+// share one hover time, so the crosshairs align across the dashboard.
 class StripChart {
   constructor(container, spec, hover) {
     this.spec = spec;

@@ -144,7 +144,7 @@ TEST_CASE("Skid-steer MPC respects the yaw rate limit", "[mpc]")
 TEST_CASE("MPC holds a commanded speed against a road load it does not model", "[mpc][disturbance]")
 {
   auto controller = make_ackermann_mpc();
-  constexpr double unmodelled_load = 1.0;// e.g. mud, payload, headwind: the bare bicycle model predicts none of it
+  constexpr double unmodeled_load = 1.0;// for example mud, payload or headwind. The bicycle model predicts none of it.
   constexpr double dt = 0.05;
   control::VehicleState state{ .speed = 2.0 };
   control::ControlInput command{};
@@ -155,15 +155,15 @@ TEST_CASE("MPC holds a commanded speed against a road load it does not model", "
       .previous_command = command,
       .elapsed = dt });
     command = output.command;
-    state.speed += (command.acceleration - unmodelled_load) * dt;
+    state.speed += (command.acceleration - unmodeled_load) * dt;
   }
 
   CHECK(state.speed == Approx(2.0).margin(0.05));
-  CHECK(command.acceleration == Approx(unmodelled_load).margin(0.05));
+  CHECK(command.acceleration == Approx(unmodeled_load).margin(0.05));
 }
 
 namespace {
-// Largest |v · yaw rate| over a solved horizon, as the controller's own model predicts it.
+// Largest |v · yaw rate| over a solved horizon, as the model of the controller predicts it.
 template<typename Controller> auto peak_predicted_lateral_acceleration(const Controller& controller,
   const control::ControllerOutput& output) -> double
 {
@@ -179,7 +179,7 @@ template<typename Controller> auto peak_predicted_lateral_acceleration(const Con
 
 TEST_CASE("MPC learns the grip from a measured slide and plans its cornering within it", "[mpc][grip]")
 {
-  // Turning at 0.3 rad/s at 6 m/s asks 1.8 m/s² of the tyres; the IMU measures only 1.0: a slide.
+  // A turn at 0.3 rad/s at 6 m/s demands 1.8 m/s² from the tires. The IMU measures only 1.0: a slide.
   auto config = control::MpcConfig{};
   config.grip.nominal = 8.8;
   AckermannMpc controller{ control::AckermannModel{}, config };
@@ -203,7 +203,8 @@ TEST_CASE("MPC learns the grip from a measured slide and plans its cornering wit
 TEST_CASE("MPC learns the grip from an understeering slide, where the steering asks more than the gyro turns",
   "[mpc][grip]")
 {
-  // Steered at 0.25 rad at 6 m/s asks about 3.8 m/s² of cornering; the tyres deliver 1.0 and the yaw follows them.
+  // Steered at 0.25 rad at 6 m/s, the demand is about 3.8 m/s² of cornering. The tires deliver 1.0, and the yaw follows
+  // them.
   auto config = control::MpcConfig{};
   config.grip.nominal = 8.8;
   AckermannMpc controller{ control::AckermannModel{}, config };
@@ -226,8 +227,8 @@ TEST_CASE("MPC learns the grip from an understeering slide, where the steering a
 
 TEST_CASE("MPC learns the grip from understeer at low speed, where the cornering shortfall is small", "[mpc][grip]")
 {
-  // At 1.2 m/s, steered at 0.5 rad, the gyro turns a third as fast as the steering asks: only 0.1 m/s² of cornering
-  // is missing, but the tyres are at their grip, passing the 1 m/s² of drive the IMU measures.
+  // At 1.2 m/s, steered at 0.5 rad, the gyro turns at a third of the rate that the steering demands. Only 0.1 m/s² of
+  // cornering is missing, but the tires are at their grip: they pass the 1 m/s² of drive that the IMU measures.
   auto config = control::MpcConfig{};
   config.grip.nominal = 8.8;
   AckermannMpc controller{ control::AckermannModel{}, config };
@@ -252,7 +253,8 @@ TEST_CASE("MPC learns the grip from understeer at low speed, where the cornering
 
 TEST_CASE("MPC does not take its steering model's error for a slide", "[mpc][grip]")
 {
-  // The true wheelbase is 15% longer than the model's: the steering asks 15% more cornering than the gyro turns.
+  // The true wheelbase is 15% longer than the model wheelbase. The steering demands 15% more cornering than the gyro
+  // shows.
   auto config = control::MpcConfig{};
   config.grip.nominal = 8.8;
   const control::AckermannModel model{};
@@ -277,8 +279,8 @@ TEST_CASE("MPC does not take its steering model's error for a slide", "[mpc][gri
 }
 
 namespace {
-// Drives straight ahead for two seconds asking 2.5 m/s² while the IMU measures 1.0 and the wheels read `wheel_lead`
-// faster than the ground.
+// Drives straight ahead for two seconds with a demand of 2.5 m/s². The IMU measures 1.0, and the wheels read
+// `wheel_lead` faster than the ground.
 auto grip_after_straight_drive(double wheel_lead) -> double
 {
   auto config = control::MpcConfig{};
@@ -315,15 +317,15 @@ constexpr double slip_test_stiffness = 27.0;
 constexpr double slip_test_ice = 1.47;
 constexpr double slip_test_drive = 1.1;
 
-// Drives straight ahead for half a second with the wheels slipping as a brush-model tyre passing 1.1 m/s² on ice does,
-// well short of its peak, while the IMU reads `imu_drive` and the drive sensor, if any, reads `measured`.
+// Drives straight ahead for half a second. The wheels slip as a brush-model tire that passes 1.1 m/s² on ice, far below
+// its peak. The IMU reads `imu_drive`, and the drive sensor (if any) reads `measured`.
 auto grip_after_slipping_on_ice(double imu_drive,
   std::optional<control::DriveMeasurement> measured,
   double speed_tolerance = 0.0) -> double
 {
   auto config = control::MpcConfig{};
   config.grip.nominal = 8.8;
-  config.grip.tyre_stiffness = slip_test_stiffness;
+  config.grip.tire_stiffness = slip_test_stiffness;
   config.grip.slip_min_drive = 0.2;
   config.slip_ratio_tolerance = 0.0005;
   config.speed_sensing_tolerance = speed_tolerance;
@@ -347,12 +349,12 @@ auto grip_after_slipping_on_ice(double imu_drive,
 }
 }// namespace
 
-TEST_CASE("MPC reads the slip of driven wheels against their own speed, as tyres slip", "[mpc][grip]")
+TEST_CASE("MPC reads the slip of driven wheels against their own speed, as tires slip", "[mpc][grip]")
 {
-  // Driving, a tyre's slip is the wheel's lead over the ground as a fraction of the wheel's speed.
+  // While driving, the slip of a tire is the lead of the wheel over the ground, as a fraction of the wheel speed.
   auto config = control::MpcConfig{};
   config.grip.nominal = 8.8;
-  config.grip.tyre_stiffness = slip_test_stiffness;
+  config.grip.tire_stiffness = slip_test_stiffness;
   config.grip.slip_min_drive = 0.2;
   config.slip_ratio_tolerance = 0.0005;
   AckermannMpc controller{ control::AckermannModel{}, config };
@@ -376,7 +378,7 @@ TEST_CASE("MPC reads the slip of driven wheels against their own speed, as tyres
 TEST_CASE("MPC learns the grip from wheels slipping more than a measured drive explains, before they slide",
   "[mpc][grip]")
 {
-  // The IMU, through the load model, would put the drive at 0.5; the drive sensor measures it at 1.1.
+  // From the IMU and the load model, the drive is 0.5. The drive sensor measures 1.1.
   const double grip = grip_after_slipping_on_ice(0.5, control::DriveMeasurement{ .value = 1.1, .tolerance = 0.02 });
 
   CHECK(grip == Approx(slip_test_ice).epsilon(0.02));
@@ -384,7 +386,7 @@ TEST_CASE("MPC learns the grip from wheels slipping more than a measured drive e
 
 TEST_CASE("MPC does not read for grip a slip its speed sensors' noise could explain", "[mpc][grip]")
 {
-  // Ground and wheel speeds each good to 0.2 m/s: at 3 m/s that hides a slip ratio of over 10%.
+  // Ground and wheel speeds each within 0.2 m/s. At 3 m/s that hides a slip ratio of more than 10%.
   const auto measured = control::DriveMeasurement{ .value = 1.1, .tolerance = 0.02 };
 
   CHECK(grip_after_slipping_on_ice(slip_test_drive, measured, 0.2) == Approx(8.8));
@@ -393,14 +395,14 @@ TEST_CASE("MPC does not read for grip a slip its speed sensors' noise could expl
 TEST_CASE("MPC without a drive measurement reads the slip only within the wide tolerance of the drive it infers",
   "[mpc][grip]")
 {
-  // The inferred drive is right, but known too loosely to tell the tyre's bend from it.
+  // The inferred drive is correct, but its tolerance is too large to show the bend of the tire curve.
   CHECK(grip_after_slipping_on_ice(slip_test_drive, std::nullopt) == Approx(8.8));
 }
 
 TEST_CASE("MPC counts only the braking the IMU measured, not what it commanded, when learning the grip from a slide",
   "[mpc][grip]")
 {
-  // Braking hard on ice into a turn: 3 m/s² commanded, 1 m/s² measured, and 0.5 of the 1.8 m/s² cornering.
+  // Hard braking on ice into a turn: 3 m/s² commanded, 1 m/s² measured, and 0.5 m/s² of the 1.8 m/s² cornering.
   auto config = control::MpcConfig{};
   config.grip.nominal = 8.8;
   AckermannMpc controller{ control::AckermannModel{}, config };
@@ -421,7 +423,7 @@ TEST_CASE("MPC counts only the braking the IMU measured, not what it commanded, 
 
 TEST_CASE("MPC on a side slope keeps cornering plus the slope's pull within the grip", "[mpc][grip]")
 {
-  // 2 m/s² of grip; the slope pulls 1 m/s² to the right, so a left turn has only the rest of the tyre force to use.
+  // 2 m/s² of grip. The slope pulls 1 m/s² to the right, so a left turn can use only the rest of the tire force.
   auto config = control::MpcConfig{};
   config.grip = { .nominal = 2.0 };
   config.grip_margin = 1.0;
@@ -437,7 +439,7 @@ TEST_CASE("MPC on a side slope keeps cornering plus the slope's pull within the 
 
 TEST_CASE("MPC drives straight ahead with the whole of its grip margin", "[mpc][grip]")
 {
-  // 2 m/s² of grip with a 0.9 margin: a climb or a hard launch may use 1.8 m/s² of drive.
+  // 2 m/s² of grip with a 0.9 margin: a climb or a hard launch can use 1.8 m/s² of drive.
   auto config = control::MpcConfig{};
   config.grip = { .nominal = 2.0 };
   config.grip_margin = 0.9;
@@ -455,9 +457,9 @@ TEST_CASE("MPC drives straight ahead with the whole of its grip margin", "[mpc][
 
 TEST_CASE("MPC climbing across a side slope drives with nearly all the grip the slope's pull leaves", "[mpc][grip]")
 {
-  // 2 m/s² of grip with a 0.9 margin, 0.3 m/s² of it holding the vehicle against the slope: a circle leaves
-  // sqrt(1.8² - 0.3²) ≈ 1.77 m/s² for the drive. The wheels are held straight, so the vehicle cannot turn down the
-  // slope to let the slope's pull turn it instead of the tyres.
+  // 2 m/s² of grip with a 0.9 margin, and 0.3 m/s² of it holds the vehicle against the slope. A circle leaves sqrt(1.8²
+  // − 0.3²) ≈ 1.77 m/s² for the drive. The wheels stay straight, so the vehicle cannot turn down the slope to let the
+  // slope pull turn it.
   auto config = control::MpcConfig{};
   config.grip = { .nominal = 2.0 };
   config.grip_margin = 0.9;

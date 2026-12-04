@@ -85,7 +85,7 @@ TEST_CASE("A closed course reference continues across the seam without jumping",
 
 TEST_CASE("Waypoint distances follow travel order on a self-crossing figure eight", "[reference]")
 {
-  // Waypoints 0 and 8 coincide at the crossing point.
+  // Waypoints 0 and 8 are at the same crossing point.
   std::vector<control::Waypoint> figure_eight;
   for (int i = 0; i < 16; ++i) {
     const double t = 2.0 * std::numbers::pi * i / 16;
@@ -151,8 +151,8 @@ auto ground_profile() -> control::SpeedProfileParams
 
 TEST_CASE("A course reference brakes for the end of the path within the grip the vehicle has learned", "[reference]")
 {
-  // 20 m from the end of the path: the profile, planned for dry ground, still cruises; braking at the grip margin of
-  // a learned 1 m/s² must already be slowing.
+  // 20 m from the end of the path. The profile, planned for dry ground, still cruises. With braking at the grip margin
+  // of a learned 1 m/s², the reference must already slow.
   const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, control::PathClosure::open, ground_profile() };
   constexpr double learned_grip = 1.0;
   const double margin = course.profile().ground->grip_margin;
@@ -167,8 +167,8 @@ TEST_CASE("A course reference brakes for the end of the path within the grip the
 TEST_CASE("A course reference looks far enough ahead to brake on a descent within the grip the vehicle has learned",
   "[reference]")
 {
-  // Down a 10% grade gravity takes most of the braking a learned 1.5 m/s² of grip allows, so stopping from cruise
-  // takes far longer than on the level: 100 m from the end of the path the reference must already be slowing.
+  // Down a 10% grade, gravity takes most of the braking that a learned 1.5 m/s² of grip allows. Thus a stop from cruise
+  // takes much longer than on level ground. 100 m from the end of the path, the reference must already slow.
   auto profile = ground_profile();
   profile.ground->terrain = control::Terrain{ .grade_east = -0.1 };
   const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 200, 0 } }, control::PathClosure::open, profile };
@@ -250,9 +250,9 @@ TEST_CASE("A rejoining reference sets a vehicle at rest facing away from its pat
 TEST_CASE("A course reference never slows faster than the brakes can hold on a descent too steep for them",
   "[reference]")
 {
-  // Down an 80% grade gravity pulls harder than the brakes can hold, so however hard they brake the vehicle gathers
-  // speed. A reference cut below that (here by a lowered speed scale) asks for a speed the vehicle can only reach by
-  // turning off the path, across the slope.
+  // Down an 80% grade, gravity pulls harder than the brakes can hold. Thus the vehicle gains speed at any braking. A
+  // reference below that speed (here from a lowered speed scale) is reachable only if the vehicle turns off the path,
+  // across the slope.
   auto profile = ground_profile();
   profile.ground->terrain = control::Terrain{ .grade_east = -0.8 };
   const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 200, 0 } }, control::PathClosure::open, profile };

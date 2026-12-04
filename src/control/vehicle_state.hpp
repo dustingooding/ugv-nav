@@ -23,16 +23,18 @@ struct VehicleState
   double speed{};
 };
 
-// What an inertial unit reports: the body's acceleration in the ground plane (as a navigation filter outputs it),
-// along the heading and to its left [m/s²]; the gyro yaw rate [rad/s]; and, from its attitude, the cross-slope pull
-// of gravity to the left [m/s²].
+// What an inertial unit reports:
+// - the body acceleration in the ground plane (as a navigation filter gives it), along the heading and to its left
+//   [m/s²],
+// - the gyro yaw rate [rad/s], and
+// - from its attitude, the cross-slope pull of gravity to the left [m/s²].
 struct ImuReading
 {
   double longitudinal_acceleration{};
   double lateral_acceleration{};
   double yaw_rate{};
   double lateral_gravity{};
-  // Gravity pressing the vehicle onto the ground [m/s²]: all of it on the level, less on a slope.
+  // [m/s²] Gravity that pushes the vehicle onto the ground: all of it on level ground, less on a slope.
   double normal_gravity{ standard_gravity };
 };
 

@@ -9,7 +9,7 @@
 
 namespace control::app {
 
-// One tunable parameter. Values are stored in SI units; display_scale converts for presentation (e.g. rad -> deg).
+// One tunable parameter. Values are in SI units. display_scale converts them for display (for example rad -> deg).
 struct Knob
 {
   std::string key;
@@ -25,7 +25,7 @@ struct Knob
   std::function<void(AppSettings&, double)> set;
 };
 
-// The knobs that apply to each vehicle type. Shared knobs act on the active vehicle's setup.
+// The knobs for each vehicle type. Shared knobs act on the setup of the active vehicle.
 class KnobRegistry
 {
 public:
@@ -34,7 +34,8 @@ public:
   [[nodiscard]] auto knobs(VehicleKind vehicle) const -> const std::vector<Knob>&;
   [[nodiscard]] auto find(VehicleKind vehicle, std::string_view key) const -> const Knob*;
 
-  // Applies to the settings' active vehicle. Clamps to range (rounds integer knobs); false for unknown keys.
+  // Applies to the active vehicle of the settings. Clamps to the range and rounds integer knobs. Returns false for an
+  // unknown key.
   auto apply(AppSettings& settings, std::string_view key, double value) const -> bool;
 
 private:

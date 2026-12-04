@@ -18,12 +18,12 @@ struct AckermannModel
   [[nodiscard]] auto turn_limits() const -> TurnLimits { return { max_steering_angle, max_steering_rate }; }
   [[nodiscard]] auto coupled_limits() const -> std::vector<CoupledLimit> { return {}; }
   [[nodiscard]] auto feedforward_turn(double curvature, double speed) const -> double;
-  // A planar kinematic model has no road load: the acceleration input is the net acceleration.
+  // A planar kinematic model has no road load. The acceleration input is the net acceleration.
   [[nodiscard]] auto feedforward_acceleration(const VehicleState& /*reference*/, double desired) const -> double
   {
     return desired;
   }
-  // Keep the current steering angle: straightening abruptly mid-curve is less safe than holding it.
+  // Keep the current steering angle. A sudden straightening in a curve is less safe than holding the angle.
   [[nodiscard]] auto fallback_turn(double previous) const -> double { return previous; }
 };
 

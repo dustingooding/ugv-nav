@@ -16,7 +16,7 @@ struct TerrainPreset
   Terrain terrain;
 };
 
-// Height fields laid out over the shared track footprint (roughly x -15..110 m, y -10..50 m).
+// Height fields on the shared track footprint (about x -15..110 m, y -10..50 m).
 auto terrain_presets() -> const std::vector<TerrainPreset>&;
 auto find_terrain(std::string_view name) -> std::optional<TerrainPreset>;
 

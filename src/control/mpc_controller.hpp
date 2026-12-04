@@ -15,8 +15,8 @@
 
 namespace control {
 
-// Quadratic cost weights. Rate weights apply to (change per second)^2 so they are independent of step_dt.
-// Turn weights are in the model's turn units: steering angle for Ackermann, yaw rate for skid-steer.
+// Quadratic cost weights. Rate weights apply to (change per second)², so they do not depend on step_dt. Turn weights
+// use the turn unit of the model: steering angle for Ackermann, yaw rate for skid-steer.
 struct MpcWeights
 {
   double lateral{ 4.0 };
@@ -24,11 +24,11 @@ struct MpcWeights
   double heading{ 8.0 };
   double speed{ 4.0 };
   double acceleration{ 0.1 };
-  double turn{ 2.0 };// penalizes deviation from curvature feedforward
+  double turn{ 2.0 };// penalizes the difference from the curvature feedforward
   double acceleration_rate{ 0.5 };
   double turn_rate{ 4.0 };
   double terminal_factor{ 4.0 };
-  double constraint_violation{ 1000.0 };// soft limits: speed range, coupled limits (skid-steer track speeds)
+  double constraint_violation{ 1000.0 };// for soft limits: speed range, coupled limits (skid-steer track speeds)
 };
 
 struct MpcConfig
@@ -39,38 +39,39 @@ struct MpcConfig
   MpcWeights weights{};
   LongitudinalLimits longitudinal{};
   QpSettings solver{};
-  double real_time_budget_ms{ 1.0 };// compute-time deadline; exceeding it is a deadline miss (reporting only for now)
-  // Low-pass time constant of the unmodelled-load estimate (offset-free speed tracking); <= 0 disables it.
+  double real_time_budget_ms{ 1.0 };// compute-time deadline. A longer solve counts as a deadline miss in the report.
+  // Low-pass time constant of the unmodeled-load estimate (offset-free speed tracking). A value <= 0 disables it.
   double disturbance_time_constant{ 0.5 };
-  // Grip learned from accelerometer readings; the plan keeps drive and cornering within grip_margin of it.
-  // The default nominal (infinite) leaves the friction circle out.
+  // Grip that the controller learns from the accelerometer. Drive and cornering stay within grip_margin of it. The
+  // default nominal grip is infinite, which disables the friction circle.
   GripEstimatorParams grip{};
   double grip_margin{ 0.9 };
-  // How far off the drive may be when inferred (the IMU less the modelled and learned road load) for want of a drive
-  // measurement [m/s²]. Unbounded by default: an unmodelled load (mud) puts the inferred drive off by more than the
-  // drive itself until it is learned, and the learned load also soaks up actuator lag, so the slip is read for grip
-  // only against a measured drive.
+  // [m/s²] Tolerance of the inferred drive (IMU acceleration minus the modeled and learned road load). The controller
+  // uses it when no drive sensor is available. The default is infinite, so the slip is read only against a measured
+  // drive. Reasons: an unmodeled load (mud) can put the inferred drive off by more than the drive until the load is
+  // learned, and the learned load also includes actuator lag.
   double inferred_drive_tolerance{ std::numeric_limits<double>::infinity() };
-  // How far off the wheels' slip ratio may be, apart from the speeds: the tyres' rolling radius.
+  // Tolerance of the slip ratio that comes from the tire rolling radius. The speed tolerance is separate.
   double slip_ratio_tolerance{ 0.0 };
-  // How far off the measured ground speed and wheel speed may each be [m/s]: at low speed it hides more of the slip.
+  // [m/s] Tolerance of each of the measured ground speed and wheel speed. At low speed it hides more of the slip.
   double speed_sensing_tolerance{ 0.0 };
-  // Fraction by which the steering's kinematic yaw rate may overstate the true one (wheelbase, tyre stiffness) before
-  // the shortfall counts toward a slide.
+  // The fraction by which the kinematic yaw rate of the steering can be more than the true yaw rate (wheelbase, tire
+  // stiffness). A larger shortfall counts toward a slide.
   double steering_model_tolerance{ 0.25 };
-  // Wheel speed off the ground speed by more than this, plus the slip ratio below of the speed, is a wheel slip: tyres
-  // creep a little under drive, and both speeds are noisy.
+  // A wheel slips when the wheel speed and ground speed differ by more than this value plus the slip ratio below times
+  // the speed. The margin allows for tire creep under drive and for noise in both speeds.
   double wheel_slip_threshold{ 0.2 };// [m/s]
   double wheel_slip_ratio_threshold{ 0.05 };
-  // Understeer is judged from the gyro against the steering (within steering_model_tolerance) once the steering asks
-  // for a turn this clearly.
+  // The controller compares the gyro with the steering (within steering_model_tolerance) to find understeer. It does
+  // this only when the speed and the commanded yaw rate are at least these values.
   double understeer_min_speed{ 0.5 };// [m/s]
   double understeer_min_yaw_rate{ 0.05 };// [rad/s]
 };
 
-// Linear time-varying MPC over any MotionModel. Each solve linearizes the dynamics along a nominal trajectory
-// (the previous solution shifted in time, rolled out from the measured state) and solves one sparse QP per SQP
-// iteration over states z[0..N], inputs u[0..N-1] and, when the model has coupled limits, slacks s[0..N-1].
+// Linear time-varying MPC for any MotionModel. Each solve linearizes the dynamics along a nominal trajectory: the
+// previous solution, shifted by one step and simulated from the measured state. Each SQP iteration solves one sparse
+// QP. The QP variables are the states z[0..N], the inputs u[0..N-1] and, for a model with coupled limits, the slacks
+// s[0..N-1].
 template<MotionModel Model> class MpcController
 {
 public:
@@ -85,9 +86,9 @@ public:
   [[nodiscard]] auto model() const -> const Model& { return model_; }
   [[nodiscard]] auto horizon_steps() const -> int { return config_.horizon_steps; }
   [[nodiscard]] auto step_dt() const -> double { return config_.step_dt; }
-  // Estimated unmodelled longitudinal deceleration [m/s²] the controller currently plans with.
+  // [m/s²] The estimated unmodeled longitudinal deceleration that the controller plans with.
   [[nodiscard]] auto disturbance() const -> double { return disturbance_.estimate(); }
-  // Estimated grip [m/s²]: the radius of the friction circle the ground currently offers.
+  // [m/s²] The estimated grip: the radius of the friction circle of the ground below the vehicle.
   [[nodiscard]] auto grip() const -> double { return grip_.estimate(); }
 
 private:
@@ -109,7 +110,7 @@ private:
   QpSolver qp_solver_;
   LongitudinalDisturbanceEstimator disturbance_;
   GripEstimator grip_;
-  double lateral_gravity_{};// cross-slope pull the tyres must also hold, from the latest IMU attitude
+  double lateral_gravity_{};// cross-slope pull that the tires also hold, from the latest IMU attitude
   std::optional<VehicleState> last_measured_;
 };
 

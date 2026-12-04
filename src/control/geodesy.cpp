@@ -33,7 +33,7 @@ namespace {
       (radius * (1.0 - eccentricity_squared) + position.altitude) * std::sin(latitude) };
   }
 
-  // Fixed-point iteration on latitude; converges to well below a micrometre in a handful of steps.
+  // Fixed-point iteration on latitude. It converges to much less than a micrometer in a few steps.
   auto to_geodetic_from_ecef(const Eigen::Vector3d& ecef) -> GeodeticPosition
   {
     const double horizontal = std::hypot(ecef.x(), ecef.y());
@@ -43,7 +43,7 @@ namespace {
       latitude = std::atan2(ecef.z() + eccentricity_squared * radius * std::sin(latitude), horizontal);
     }
     const double sin_latitude = std::sin(latitude);
-    // Altitude form that stays well conditioned at the poles.
+    // This altitude formula stays well conditioned at the poles.
     const double altitude = horizontal * std::cos(latitude) + ecef.z() * sin_latitude
                             - semi_major_axis * std::sqrt(1.0 - eccentricity_squared * sin_latitude * sin_latitude);
     return { .latitude_deg = degrees(latitude),
@@ -86,7 +86,7 @@ auto MapFrame::to_map(const GeodeticPosition& position) const -> Waypoint
 
 auto MapFrame::to_geodetic(const Waypoint& point) const -> GeodeticPosition
 {
-  // Choose the "up" coordinate that puts the point at the datum's altitude; altitude changes ~1:1 with up.
+  // Choose the "up" coordinate that puts the point at the datum altitude. Altitude changes about 1:1 with up.
   double up = 0.0;
   GeodeticPosition position{};
   for (int iteration = 0; iteration < 5; ++iteration) {

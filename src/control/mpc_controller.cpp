@@ -12,10 +12,9 @@
 namespace control {
 
 namespace {
-  // Per-thread CPU time in milliseconds: excludes time the thread was preempted, so it reflects the controller's own
-  // compute cost rather than the host's scheduling jitter. This is the quantity the algorithmic real-time budget
-  // bounds; physical deadline adherence additionally depends on the execution environment (core isolation, scheduling
-  // policy).
+  // CPU time of this thread in milliseconds. It excludes the time when the thread is preempted. Thus it shows the
+  // compute cost of the controller, not the scheduling jitter of the host. The real-time budget limits this quantity.
+  // The physical deadline also depends on the execution environment (core isolation, scheduling policy).
   auto thread_cpu_ms() -> double
   {
     timespec now{};
@@ -27,8 +26,8 @@ namespace {
   constexpr int yaw_index = 2;
   constexpr int speed_index = 3;
 
-  // Decision vector: [z_0..z_N, u_0..u_{N-1}, speed slacks for z_1..z_N, friction-limit slacks for
-  // k = 0..N-1, coupled-limit slacks for k = 0..N-1]. Coupled-limit slacks exist only for models with coupled limits.
+  // Decision vector: [z_0..z_N, u_0..u_{N-1}, speed slacks for z_1..z_N, friction-limit slacks for k = 0..N-1,
+  // coupled-limit slacks for k = 0..N-1]. Only a model with coupled limits has coupled-limit slacks.
   struct HorizonLayout
   {
     int steps;
@@ -72,7 +71,7 @@ namespace {
   class ConstraintBuilder
   {
   public:
-    // Appends a block of rows with the given bounds and returns the index of its first row.
+    // Adds a block of rows with the given bounds. Returns the index of its first row.
     auto add_rows(const Eigen::VectorXd& lower, const Eigen::VectorXd& upper) -> int
     {
       const int first = row_count();
@@ -103,13 +102,13 @@ namespace {
     std::vector<double> upper_;
   };
 
-  // Reference states with yaw unwrapped to be continuous with the vehicle heading, plus feedforward inputs.
+  // Reference states, with the yaw unwrapped to agree with the vehicle heading, and the feedforward inputs.
   struct HorizonReference
   {
     std::vector<StateVector> states;
     std::vector<InputVector> inputs;
-    // The part of the feedforward imposed by the environment (road load, path curvature), not by the speed plan.
-    // The rate cost does not penalize changes in it.
+    // The part of the feedforward that the environment sets (road load, path curvature), not the speed plan. The rate
+    // cost does not penalize changes in this part.
     std::vector<InputVector> imposed_inputs;
     std::vector<ReferencePoint> points;
     TrackingMode tracking{ TrackingMode::heading_speed };
@@ -198,10 +197,11 @@ namespace {
     }
   }
 
-  // Sum over k of ((Δu_k - Δv_k) / dt_k)' W ((Δu_k - Δv_k) / dt_k), with Δu_k = u_k - u_{k-1} (u_{-1} = previous
-  // command) and Δv_k the change in the environment-imposed feedforward (road load, path curvature). Changes the
-  // terrain or path force (easing off over a crest, steering into a bend) are not penalized as jerk; changes of the
-  // speed plan and of the feedback correction still are.
+  // Sum over k of ((Δu_k − Δv_k) / dt_k)' W ((Δu_k − Δv_k) / dt_k), where:
+  // - Δu_k = u_k − u_{k-1}, and u_{-1} is the previous command.
+  // - Δv_k is the change in the feedforward that the environment sets (road load, path curvature).
+  // Thus a change in terrain or path force (a crest, a bend) is not jerk. Changes of the speed plan and of the feedback
+  // correction are jerk.
   void add_rate_cost(CostTerms& cost,
     const HorizonLayout& layout,
     const HorizonReference& reference,
@@ -218,7 +218,7 @@ namespace {
       return feedforward[static_cast<std::size_t>(k)] - feedforward[static_cast<std::size_t>(k - 1)];
     };
 
-    // The first interval has no feedforward predecessor: extrapolate the planned rate over it.
+    // The first interval has no feedforward before it. Extrapolate the planned rate over it.
     const InputVector first_change =
       layout.steps > 1 ? InputVector{ planned_change(1) * (first_dt / step_dt) } : InputVector{ InputVector::Zero() };
     const int first = layout.input_offset(0);
@@ -238,7 +238,7 @@ namespace {
     }
   }
 
-  // Exact (L1) plus quadratic penalty on slack, so limits hold whenever they can be met.
+  // Exact (L1) plus quadratic penalty on slack, so the limits hold when they can.
   void add_slack_cost(CostTerms& cost, const HorizonLayout& layout, const MpcWeights& weights)
   {
     const int first = layout.input_offset(layout.steps);
@@ -256,7 +256,7 @@ namespace {
     constraints.matrix().add_block(row, layout.state_offset(0), StateMatrix::Identity());
   }
 
-  // z_{k+1} - A_k z_k - B_k u_k = c_k, linearized along the nominal trajectory.
+  // z_{k+1} − A_k z_k − B_k u_k = c_k, linearized along the nominal trajectory.
   template<MotionModel Model>
   void add_dynamics_constraints(ConstraintBuilder& constraints,
     const HorizonLayout& layout,
@@ -307,10 +307,11 @@ namespace {
     }
   }
 
-  // Forward-only driving within the top speed. Feasible from any clamped initial speed because zero
-  // acceleration is always admissible (jerk is penalized in the cost rather than hard-constrained).
-  // 0 <= v_k <= v_max, softened by a slack: on a slope steeper than the drive or brakes can handle, the honest
-  // prediction leaves this range (the real vehicle is then held by its brakes), and the QP must stay feasible.
+  // Forward driving only, within the top speed: 0 <= v_k <= v_max, with a slack.
+  // - Zero acceleration is always allowed, so the bounds are feasible from any clamped initial speed. The cost
+  //   penalizes jerk. No hard constraint limits it.
+  // - On a slope that is too steep for the drive or the brakes, the prediction leaves this range. The real vehicle
+  //   then stays on its brakes. The slack keeps the QP feasible.
   void add_speed_bounds(ConstraintBuilder& constraints, const HorizonLayout& layout, const LongitudinalLimits& limits)
   {
     for (int k = 1; k <= layout.steps; ++k) {
@@ -330,7 +331,7 @@ namespace {
     }
   }
 
-  // lower - s_k <= a v_k + b turn_k <= upper + s_k, with s_k >= 0 shared by all coupled limits at step k.
+  // lower − s_k <= a v_k + b turn_k <= upper + s_k, with one s_k >= 0 for all coupled limits at step k.
   void add_coupled_limits(ConstraintBuilder& constraints,
     const HorizonLayout& layout,
     const std::vector<CoupledLimit>& limits)
@@ -356,11 +357,12 @@ namespace {
     }
   }
 
-  // Drive a_x = u_k.acceleration and lateral tyre force a_y = v_k ω_k - g_lat (ω the model's yaw rate, linearized
-  // along the nominal trajectory; g_lat the side slope's pull, held over the horizon) kept within a 16-sided polygon whose
-  // faces lie `limit` from the centre (|a_x cos θ + a_y sin θ| <= limit, θ = 11.25° + k·22.5°), softened
-  // by a slack s_k >= 0 shared by its rows. The rows are present even without a limit, so the QP structure does not
-  // depend on it.
+  // Keeps the drive a_x = u_k.acceleration and the lateral tire force a_y = v_k ω_k − g_lat within a 16-sided polygon:
+  // - ω is the yaw rate of the model, linearized along the nominal trajectory.
+  // - g_lat is the pull of the side slope. It stays constant over the horizon.
+  // - Each face is at `limit` from the center: |a_x cos θ + a_y sin θ| <= limit, θ = 11.25° + k·22.5°.
+  // - One slack s_k >= 0 softens all rows of step k.
+  // The rows exist also when no limit applies, so the QP structure stays the same.
   template<MotionModel Model>
   void add_friction_limit(ConstraintBuilder& constraints,
     const HorizonLayout& layout,
@@ -403,9 +405,9 @@ namespace {
         add_terms(constraints.add_row(-qp_infinity, upper), -1.0);
         add_terms(constraints.add_row(lower, qp_infinity), 1.0);
       };
-      // Faces at 11.25° + k·22.5° from straight ahead: the corners lie on the circle straight ahead, behind and to either
-      // side, so pure drive, braking and cornering may use the whole circle; combined they give up at most 2%. Fewer
-      // faces cut in fast beside the corners: an octagon's left a climb across a side slope 5% short of the drive.
+      // Faces at 11.25° + k·22.5° from straight ahead put the corners on the circle straight ahead, behind and at the
+      // two sides. Thus pure drive, pure braking and pure cornering can use the full circle. Combinations lose at most
+      // 2%.
       constexpr int face_pairs = 8;
       for (int face = 0; face < face_pairs; ++face) {
         const double normal = (std::numbers::pi / face_pairs) * (face + 0.5);
@@ -451,7 +453,7 @@ namespace {
 
   auto disturbance_bound(const LongitudinalLimits& limits) -> double
   {
-    // A load beyond the whole drive-to-brake range cannot be acted on anyway.
+    // A load larger than the full range from drive to brake has no effect on the command.
     return limits.max_acceleration + limits.max_deceleration;
   }
 
@@ -499,16 +501,16 @@ template<MotionModel Model> void MpcController<Model>::set_config(const MpcConfi
   if (dimensions_changed) { reset(); }
 }
 
-// The speed the model predicted over the last interval (from the previous measurement, with the command that was
-// applied) against the speed now measured: the gap is the load the model does not account for.
+// The load that the model does not include: the speed that the model predicted over the last interval, minus the
+// measured speed. The prediction starts from the previous measurement and uses the applied command.
 template<MotionModel Model>
 void MpcController<Model>::observe(const VehicleState& measured, const ControlRequest& request)
 {
   observe_grip(measured, request);
-  // While the tyres slide, the grip explains what the drive fell short by: it is not learned as a load.
+  // While the tires slide, the grip explains the missing drive. The estimator does not learn it as a load.
   if (last_measured_ and request.elapsed > 0.0 and not grip_.sliding()) {
-    // The ground cannot transmit more drive or braking than its grip: predict with the command limited to it, so a
-    // traction-limited command is not learned as a load.
+    // The ground transmits no more drive or braking than its grip. The prediction uses the command limited to the grip,
+    // so the estimator does not learn a traction-limited command as a load.
     auto applied = clamp_to_limits(request.previous_command);
     applied.acceleration = std::clamp(applied.acceleration, -grip_.estimate(), grip_.estimate());
     const auto predicted = step(model_, *last_measured_, applied, request.elapsed);
@@ -517,13 +519,14 @@ void MpcController<Model>::observe(const VehicleState& measured, const ControlRe
   last_measured_ = measured;
 }
 
-// Tyre force the cornering asks for (speed times the steered yaw rate, less the side slope's pull) against what the IMU
-// measures the tyres delivered.
-// A longitudinal shortfall cannot be told apart from a load or from the actuator's lag, so it is no slide by itself;
-// the wheel-speed sensors and the steering (see tyres saturated) say when the tyres are at their grip, and the slip
-// the wheel-speed sensors show while the tyres grip tells how near the grip the drive is. The drive that
-// shares the friction circle is what the IMU measured plus the modelled and the learned road load, at most what was
-// commanded.
+// Compares the tire force that the cornering demands with the force that the IMU measures.
+// - Demanded: speed times the steered yaw rate, minus the pull of the side slope.
+// - A longitudinal shortfall alone is not a slide, because a load or actuator lag can cause it.
+// - The wheel-speed sensors and the steering show when the tires are at their grip (see wheels_slipping and
+//   understeering).
+// - While the tires grip, their slip shows how near the grip the drive is.
+// - The drive in the friction circle is the IMU acceleration plus the modeled and learned road load. It is at most the
+//   commanded drive.
 template<MotionModel Model>
 void MpcController<Model>::observe_grip(const VehicleState& measured, const ControlRequest& request)
 {
@@ -532,21 +535,21 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
   const auto& imu = *request.imu;
   const auto command = clamp_to_limits(request.previous_command);
   const double nominal_rate = model_.derivative(measured, { .acceleration = 0.0, .turn = command.turn })[speed_index];
-  const double tyre_drive = imu.longitudinal_acceleration - nominal_rate + disturbance_.estimate();
+  const double tire_drive = imu.longitudinal_acceleration - nominal_rate + disturbance_.estimate();
   const double drive =
-    std::clamp(tyre_drive, std::min(0.0, command.acceleration), std::max(0.0, command.acceleration));
+    std::clamp(tire_drive, std::min(0.0, command.acceleration), std::max(0.0, command.acceleration));
   const double steered_yaw_rate = demanded_yaw_rate(measured, request);
-  // The tyres supply the cornering less what the side slope's gravity already provides.
+  // The tires supply the cornering force minus the force that the side-slope gravity supplies.
   grip_.update({ .demanded = { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
                  .delivered = { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity },
                  .saturated = wheels_slipping(measured, request) or understeering(measured, request),
                  .slip = request.wheel_speed.transform([&](double wheel_speed) {
-                   // The drive the wheels' torque applies, as measured, or failing that as inferred.
+                   // The drive that the wheel torque applies: measured if a sensor is present, else inferred.
                    const auto drive_applied =
-                     request.drive.value_or(DriveMeasurement{ .value = tyre_drive, .tolerance = config_.inferred_drive_tolerance });
-                   // As tyres slip: over the faster of wheel and ground, the wheel's while driving, the ground's braking.
+                     request.drive.value_or(DriveMeasurement{ .value = tire_drive, .tolerance = config_.inferred_drive_tolerance });
+                   // The slip ratio uses the largest of ground speed, wheel speed and 1 m/s.
                    const double reference_speed = std::max({ measured.speed, wheel_speed, 1.0 });
-                   return TyreSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
+                   return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
                      .ratio_tolerance = config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
                      .drive = drive_applied.value,
                      .drive_tolerance = drive_applied.tolerance,
@@ -555,7 +558,7 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
     request.elapsed);
 }
 
-// Spinning or locked wheels mean the tyres are passing all the grip they have, whatever the IMU says was asked.
+// Wheels that spin or lock show that the tires pass all their grip. This overrides the IMU.
 template<MotionModel Model>
 auto MpcController<Model>::wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool
 {
@@ -564,8 +567,8 @@ auto MpcController<Model>::wheels_slipping(const VehicleState& measured, const C
   return slip > config_.wheel_slip_threshold + config_.wheel_slip_ratio_threshold * std::abs(measured.speed);
 }
 
-// The yaw rate the turn actuator asks for: an understeering slide turns the gyro only as far as the tyres carry, so
-// the sensed steering, discounted by the kinematic model's own error, counts where it asks for more.
+// The yaw rate that the turn actuator demands. In an understeer slide the gyro shows only the turn that the tires
+// carry. Thus the sensed steering, reduced by the error of the kinematic model, counts when it demands more.
 template<MotionModel Model>
 auto MpcController<Model>::demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double
 {
@@ -576,8 +579,8 @@ auto MpcController<Model>::demanded_yaw_rate(const VehicleState& measured, const
   return std::abs(discounted) > std::abs(gyro) ? discounted : gyro;
 }
 
-// The heading turns well short of what the steering asks: the tyres cannot carry the turn, however little cornering
-// that is at low speed.
+// True when the vehicle turns much less than the steering demands. Then the tires cannot carry the turn, also at low
+// speed where the cornering force is small.
 template<MotionModel Model>
 auto MpcController<Model>::understeering(const VehicleState& measured, const ControlRequest& request) const -> bool
 {
@@ -588,8 +591,8 @@ auto MpcController<Model>::understeering(const VehicleState& measured, const Con
   return turned < (1.0 - config_.steering_model_tolerance) * std::abs(steered);
 }
 
-// Distance from the centre to the faces of the polygon the QP keeps drive and cornering within: its corners on the
-// circle of the grip margin of the estimated grip.
+// Distance from the center to the faces of the friction polygon of the QP. The corners of the polygon are on the circle
+// of the grip margin times the estimated grip.
 template<MotionModel Model> auto MpcController<Model>::friction_limit() const -> double
 {
   constexpr double polygon_inradius = 0.9807852804032304;// cos(π/16)
@@ -629,7 +632,8 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   const auto turn_limits = model_.turn_limits();
   const auto measured = clamp_speed(request.state, config_.longitudinal);
   observe(measured, request);
-  // Plan with the load observed so far: predicted in the dynamics and fed forward in the acceleration reference.
+  // Plan with the load that the controller observed: the dynamics predict it and the acceleration reference feeds it
+  // forward.
   const WithLongitudinalDisturbance predictor{ .model = model_, .deceleration = disturbance_.estimate() };
   const auto previous_command = clamp_to_limits(request.previous_command);
   const auto reference = prepare_reference(request, predictor, config_);
@@ -665,10 +669,10 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
 
     const double solve_start_ms = thread_cpu_ms();
     const auto result = qp_solver_.solve(problem, config_.solver, previous_solution_);
-    diagnostics.solve_time_ms += thread_cpu_ms() - solve_start_ms;// CPU time of the whole solve (factorize + ADMM)
+    diagnostics.solve_time_ms += thread_cpu_ms() - solve_start_ms;// CPU time of the full solve (factorize + ADMM)
     diagnostics.status = result.status;
     diagnostics.iterations += result.iterations;
-    diagnostics.setup_time_ms += result.setup_time_ms;// OSQP's own (wall-clock) factorization time, for the breakdown
+    diagnostics.setup_time_ms += result.setup_time_ms;// wall-clock factorization time that OSQP reports
     diagnostics.objective = result.objective;
     if (not is_usable(result.status)) { break; }
 
@@ -678,13 +682,13 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
     for (auto& input : nominal_inputs) { input = clamp_to_limits(input); }
   }
 
-  // Assembly = everything the controller did this cycle except the QP solve itself (and the viz-only predicted
-  // rollout below, which a deployed controller would not run). This is the quantity the real-time budget covers.
+  // Assembly time: all work of the controller in this cycle, except the QP solve and the predicted rollout below. The
+  // rollout is for visualization only. The real-time budget covers this quantity.
   diagnostics.assembly_time_ms = (thread_cpu_ms() - compute_start_ms) - diagnostics.solve_time_ms;
 
   if (not solved_once) {
-    // Safe fallback: brake gently with the model's safe turn input, and forget the stale warm start (but keep the
-    // observed load, which is still true of the ground).
+    // Fallback: brake gently with the safe turn input of the model. Clear the old warm start. Keep the observed load,
+    // because it is still true for the ground.
     forget_plan();
     const ControlInput fallback{ .acceleration = -0.5 * config_.longitudinal.max_deceleration,
       .turn = model_.fallback_turn(previous_command.turn) };

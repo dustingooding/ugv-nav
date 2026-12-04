@@ -7,7 +7,7 @@
 
 namespace control {
 
-// The simulated "real" vehicle: receives commands, integrates its own (imperfect) dynamics.
+// The simulated "real" vehicle: it receives commands and integrates its own dynamics, which differ from the model.
 template<typename Plant>
 concept VehiclePlant =
   requires(Plant plant, const Plant& const_plant, const ControlInput& command, const VehicleState& state, double value) {
@@ -15,7 +15,7 @@ concept VehiclePlant =
     plant.reset(state);
     plant.displace(value, value);
     { const_plant.state() } -> std::convertible_to<VehicleState>;
-    // Achieved acceleration and turn (steering angle or yaw rate), in the model's input units.
+    // The acceleration and turn (steering angle or yaw rate) that the actuators give, in the input units of the model.
     { const_plant.actuators() } -> std::convertible_to<ControlInput>;
   };
 
@@ -23,7 +23,7 @@ concept VehiclePlant =
 
 namespace control {
 
-// Shifts a pose sideways (positive = left) and rotates it; used to inject disturbances.
+// Moves a pose sideways (positive = left) and rotates it. Tests use it to inject disturbances.
 inline auto displaced(VehicleState state, double lateral_offset, double yaw_offset) -> VehicleState
 {
   state.x -= lateral_offset * std::sin(state.yaw);

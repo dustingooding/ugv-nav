@@ -56,7 +56,7 @@ TEST_CASE("The grip estimate counts drive and cornering together", "[grip]")
 
 TEST_CASE("The grip estimate counts a cornering shortfall as a slide even while braking hard", "[grip]")
 {
-  // Braking at the traction limit leaves nothing for cornering: the turn asked for is not delivered at all.
+  // Braking at the traction limit leaves no grip for cornering. The vehicle gets none of the demanded turn.
   control::GripEstimator estimator{ params };
   const control::GripObservation braking_through_a_turn{ .demanded = { .longitudinal = -1.2, .lateral = 0.55 },
     .delivered = { .longitudinal = -1.2, .lateral = 0.0 } };
@@ -96,7 +96,7 @@ TEST_CASE("The grip estimate drops to the delivered drive while the wheels slip"
   CHECK(estimator.estimate() == Approx(1.0).margin(0.05));
 }
 
-TEST_CASE("A slide the sensors confirm drops the grip estimate at once to what the tyres delivered", "[grip]")
+TEST_CASE("A slide the sensors confirm drops the grip estimate at once to what the tires delivered", "[grip]")
 {
   control::GripEstimator estimator{ params };
   const control::PlanarAcceleration delivered{ .longitudinal = -1.0, .lateral = 0.0 };
@@ -195,7 +195,7 @@ TEST_CASE("Caution wears off as the vehicle drives without sliding; the grip a s
 }
 
 namespace {
-constexpr double stiffness = 27.0;// tyre force per unit normal load per unit slip ratio
+constexpr double stiffness = 27.0;// tire force per unit normal load per unit slip ratio
 const control::GripEstimatorParams slip_sensed{ .nominal = nominal,
   .drop_time_constant = 0.2,
   .recovery_rate = 0.05,
@@ -204,10 +204,10 @@ const control::GripEstimatorParams slip_sensed{ .nominal = nominal,
   .probe_rate = 1.0,
   .probe_fraction = 0.75,
   .caution_rate = 0.1,
-  .tyre_stiffness = stiffness,
+  .tire_stiffness = stiffness,
   .slip_min_drive = 0.2 };
 
-// The slip ratio a brush-model tyre needs to pass `drive` on ground that grips with `grip`.
+// The slip ratio that a brush-model tire needs to pass `drive` on ground with grip `grip`.
 auto brush_slip(double drive, double grip) -> double
 {
   const double used = drive / grip;
@@ -215,17 +215,17 @@ auto brush_slip(double drive, double grip) -> double
   return (1.0 - std::cbrt(1.0 - used)) * peak_slip;
 }
 
-// Driving straight with the tyres slipping by `slip_ratio`, the drive measured to within `drive_tolerance`.
+// Straight driving with the tires slipping by `slip_ratio`, and the drive measured within `drive_tolerance`.
 auto driving(double drive, double slip_ratio, double drive_tolerance = 0.0) -> control::GripObservation
 {
   auto observation = gripping(drive, 0.0);
   observation.slip =
-    control::TyreSlip{ .ratio = slip_ratio, .ratio_tolerance = 0.0005, .drive = drive, .drive_tolerance = drive_tolerance };
+    control::TireSlip{ .ratio = slip_ratio, .ratio_tolerance = 0.0005, .drive = drive, .drive_tolerance = drive_tolerance };
   return observation;
 }
 }// namespace
 
-TEST_CASE("Tyres slipping no more than their stiffness explains prove grip well beyond the cautious start", "[grip]")
+TEST_CASE("Tires slipping no more than their stiffness explains prove grip well beyond the cautious start", "[grip]")
 {
   control::GripEstimator estimator{ slip_sensed };
 
@@ -234,7 +234,7 @@ TEST_CASE("Tyres slipping no more than their stiffness explains prove grip well 
   CHECK(estimator.estimate() > 3.0);
 }
 
-TEST_CASE("Tyres slipping more than their stiffness explains read the grip the ground has", "[grip]")
+TEST_CASE("Tires slipping more than their stiffness explains read the grip the ground has", "[grip]")
 {
   auto params = slip_sensed;
   params.initial = nominal;
@@ -262,7 +262,7 @@ TEST_CASE("A slip the drive's own uncertainty could explain does not lower the g
 {
   control::GripEstimator estimator{ slip_sensed };
 
-  // A linear tyre passing 0.6 slips this far; the drive is measured as 0.4, to within 0.2.
+  // A linear tire that passes 0.6 slips this much. The drive is measured as 0.4, within 0.2.
   estimator.update(driving(0.4, 0.6 / (control::standard_gravity * stiffness), 0.2), dt);
 
   CHECK(estimator.estimate() >= 2.0);
@@ -272,7 +272,8 @@ TEST_CASE("A slip the drive's uncertainty cannot explain lowers the grip estimat
 {
   control::GripEstimator estimator{ slip_sensed };
 
-  // The same slip with the drive measured as 0.4 to within 0.05: the tyre is bending over well short of its stiffness.
+  // The same slip, with the drive measured as 0.4 within 0.05. The tire is on the bend of its curve, far below the
+  // peak.
   estimator.update(driving(0.4, 0.6 / (control::standard_gravity * stiffness), 0.05), dt);
 
   CHECK(estimator.estimate() < 2.0);
@@ -282,18 +283,18 @@ TEST_CASE("Wheels still slipping against a change of drive say nothing about the
 {
   control::GripEstimator estimator{ slip_sensed };
 
-  // Driving again, the wheels have not yet caught up from braking: their slip still points backwards.
+  // The vehicle drives again, and the wheels still follow the braking: their slip points backward.
   estimator.update(driving(0.5, -0.004), dt);
 
   CHECK(estimator.estimate() >= 2.0);
 }
 
-TEST_CASE("Tyres cornering harder than they drive say nothing about the grip through their slip", "[grip]")
+TEST_CASE("Tires cornering harder than they drive say nothing about the grip through their slip", "[grip]")
 {
   control::GripEstimator estimator{ slip_sensed };
 
-  // Sliding sideways, the tyres pass 1.4 m/s² across and 0.5 along, with the wheels slipping only as a light drive
-  // would: the longitudinal slip cannot show how much of the grip the cornering takes.
+  // A sideways slide: the tires pass 1.4 m/s² across and 0.5 m/s² along. The wheels slip only as much as for a light
+  // drive. The longitudinal slip cannot show how much of the grip the cornering uses.
   auto observation = driving(0.5, 0.5 / (control::standard_gravity * stiffness));
   observation.demanded.lateral = 1.4;
   observation.delivered.lateral = 1.4;
@@ -316,7 +317,7 @@ TEST_CASE("Once the slip has read the grip, caution does not wear off while the 
   CHECK(estimator.estimate() == Approx(ice).epsilon(0.01));
 }
 
-TEST_CASE("Once the slip has read the grip, a heavier drive the tyres pass without bending raises it", "[grip]")
+TEST_CASE("Once the slip has read the grip, a heavier drive the tires pass without bending raises it", "[grip]")
 {
   auto params = slip_sensed;
   params.initial = nominal;
@@ -328,7 +329,7 @@ TEST_CASE("Once the slip has read the grip, a heavier drive the tyres pass witho
   CHECK(estimator.estimate() > 2.0);
 }
 
-TEST_CASE("After a slide shows only the sliding grip, tyres gripping again read the peak grip from their slip", "[grip]")
+TEST_CASE("After a slide shows only the sliding grip, tires gripping again read the peak grip from their slip", "[grip]")
 {
   auto params = slip_sensed;
   params.initial = nominal;
@@ -351,7 +352,7 @@ TEST_CASE("Once the slip has read the grip, cornering on most of it raises it no
   constexpr double ice = 1.47;
   estimator.update(driving(1.1, brush_slip(1.1, ice)), dt);
 
-  // Cornering at 1.2 m/s² with a light drive: the slip cannot be read, and the tyres are near their grip.
+  // Cornering at 1.2 m/s² with a light drive. The slip gives no reading, and the tires are near their grip.
   auto cornering = driving(0.3, brush_slip(std::hypot(0.3, 1.2), ice) * 0.3 / std::hypot(0.3, 1.2));
   cornering.demanded.lateral = 1.2;
   cornering.delivered.lateral = 1.2;
@@ -360,13 +361,13 @@ TEST_CASE("Once the slip has read the grip, cornering on most of it raises it no
   CHECK(estimator.estimate() == Approx(ice).epsilon(0.01));
 }
 
-TEST_CASE("On a slope, tyres pressed less onto the ground slip more for a drive, and still read its grip", "[grip]")
+TEST_CASE("On a slope, tires pressed less onto the ground slip more for a drive, and still read its grip", "[grip]")
 {
   auto params = slip_sensed;
   params.initial = nominal;
   control::GripEstimator estimator{ params };
   constexpr double grip = 7.0;
-  // On a 35% grade gravity presses the tyres onto the ground with 0.94 g: their stiffness passes less per unit slip.
+  // On a 35% grade, gravity pushes the tires onto the ground with 0.94 g. Thus they pass less force per unit slip.
   const double normal_gravity = 0.94 * control::standard_gravity;
   const double drive = 2.4;
   const double slip = (1.0 - std::cbrt(1.0 - drive / grip)) * 3.0 * grip / (normal_gravity * stiffness);

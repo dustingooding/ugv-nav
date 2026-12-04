@@ -6,8 +6,7 @@
 namespace control {
 
 namespace {
-  // Rate at which a first-order lag drives `current` toward `target`; a zero time
-  // constant means "reach it now".
+  // Rate at which a first-order lag moves `current` toward `target`. A zero time constant reaches the target at once.
   auto first_order_rate(double current, double target, double time_constant, double dt) -> double
   {
     return (target - current) / std::max(time_constant, dt);
@@ -35,7 +34,7 @@ void AckermannPlant::step(const ControlInput& command, double dt)
     { .drive = applied_drive_, .yaw_rate = yaw_rate, .steered = true },
     terrain_,
     body,
-    params_.tyres,
+    params_.tires,
     max_speed,
     dt);
   state_ = to_pose(contact_, terrain_);
@@ -43,8 +42,7 @@ void AckermannPlant::step(const ControlInput& command, double dt)
   net_acceleration_ = result.net_acceleration;
   imu_ = result.imu;
 
-  // Anti-windup: a demand the vehicle cannot act on (braking at rest, driving
-  // at top speed) does not accumulate.
+  // Anti-windup: a demand that the vehicle cannot act on (braking at rest, drive at top speed) does not accumulate.
   if ((state_.speed <= 0.0 and drive_request_ < 0.0) or (state_.speed >= max_speed and drive_request_ > 0.0)) {
     drive_request_ = 0.0;
   }
@@ -95,7 +93,7 @@ auto AckermannPlant::effective_body() const -> VehicleBody
   return with_surface(params_.body, surface_.at(state_.x, state_.y));
 }
 
-// The engine's power caps the drive at speed; the ground's grip is applied by the contact.
+// Engine power limits the drive at speed. The contact applies the grip of the ground.
 auto AckermannPlant::power_limited(double drive, const VehicleBody& body) const -> double
 {
   return std::min(drive, power_limited_drive(body, std::max(state_.speed, contact_.wheel_speed)));

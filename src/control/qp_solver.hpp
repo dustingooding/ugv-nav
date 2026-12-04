@@ -20,15 +20,16 @@ struct QpProblem
 
 struct QpSettings
 {
-  // Bounded-iteration, no-polish defaults for a deterministic real-time WCET. With warm starting the solve converges
-  // in ~75 iterations, so the cap rarely bites; when it does the capped (warm-started) solution is still usable, which
-  // is the real-time-iteration trade. Polish is a variable-time post-solve refinement control does not need.
+  // Defaults for a deterministic real-time WCET: a limit on iterations and no polish.
+  // - With warm starting, a solve converges in about 75 iterations, so the limit seldom applies. When it applies, the
+  //   warm-started solution is still usable. This is the real-time-iteration trade.
+  // - Polish is a refinement after the solve with a variable time. The controller does not need it.
   int max_iterations{ 100 };
   double absolute_tolerance{ 1e-3 };
   double relative_tolerance{ 1e-3 };
   bool polish{ false };
-  // Adaptive rho periodically re-factorizes mid-solve (a potential tail spike), but on this host that variability is
-  // dominated by OS/microarch noise anyway, and fixing rho measurably hurt the coupled (skid-steer) solution — so on.
+  // Adaptive rho re-factorizes the KKT system during some solves, which can make a slow solve. It is on because it
+  // gives a better solution for the coupled limits of the skid-steer (see DESIGN.md, decision log).
   bool adaptive_rho{ true };
 };
 
@@ -39,7 +40,7 @@ struct QpResult
   QpStatus status{ QpStatus::failed };
   Eigen::VectorXd solution;
   int iterations{};
-  double setup_time_ms{};// KKT factorization — currently redone every call; the target of build-once/update-in-place
+  double setup_time_ms{};// KKT factorization: a full setup, or the numeric re-factorization of an in-place update
   double solve_time_ms{};// the ADMM iterations only
   double objective{};
 };
@@ -53,10 +54,10 @@ inline constexpr double qp_infinity = 1e30;
 
 auto to_string(QpStatus status) -> const char*;
 
-// A persistent OSQP solver. It factorizes once per problem structure; while the sparsity pattern of the Hessian and
-// constraints is unchanged (the usual case for a fixed horizon and model) it updates values in place and skips the
-// symbolic factorization and the per-cycle allocation. The pattern or settings changing triggers a one-time re-setup.
-// Not thread-safe; one instance per control loop.
+// A persistent OSQP solver. It factorizes once for each problem structure. While the sparsity pattern of the Hessian
+// and constraints stays the same (the usual case for a fixed horizon and model), it updates the values in place. This
+// skips the symbolic factorization and the allocation at each cycle. A change of pattern or settings causes one new
+// setup. One instance serves one control loop. It is not thread-safe.
 class QpSolver
 {
 public:
@@ -69,7 +70,7 @@ public:
 
   auto solve(const QpProblem& problem, const QpSettings& settings, const std::optional<Eigen::VectorXd>& warm_start)
     -> QpResult;
-  // Forgets the factorization so the next solve re-sets up (e.g. after a structural change).
+  // Clears the factorization, so the next solve does a full setup (for example after a structural change).
   void reset();
 
 private:
@@ -77,7 +78,7 @@ private:
   std::unique_ptr<State> state_;
 };
 
-// One-shot convenience solve (sets up and tears down each call). Used by tests; the control loop uses QpSolver.
+// One-shot solve: sets up and tears down the solver at each call. Tests use it. The control loop uses QpSolver.
 auto solve_qp(const QpProblem& problem,
   const QpSettings& settings,
   const std::optional<Eigen::VectorXd>& warm_start = std::nullopt) -> QpResult;

@@ -6,8 +6,8 @@
 
 namespace control {
 
-// Differential-drive (unicycle) kinematics about the geometric center. Turn input: yaw rate [rad/s].
-// Left/right track speeds are v -/+ yaw_rate * track_width / 2, each limited to max_track_speed.
+// Differential-drive (unicycle) kinematics about the geometric center. Turn input: yaw rate [rad/s]. Left and right
+// track speeds are v ∓ yaw_rate · track_width / 2. Each is limited to max_track_speed.
 struct SkidSteerModel
 {
   double track_width{ 1.2 };
@@ -20,12 +20,12 @@ struct SkidSteerModel
   [[nodiscard]] auto turn_limits() const -> TurnLimits { return { max_yaw_rate, max_yaw_acceleration }; }
   [[nodiscard]] auto coupled_limits() const -> std::vector<CoupledLimit>;
   [[nodiscard]] auto feedforward_turn(double curvature, double speed) const -> double { return speed * curvature; }
-  // A planar kinematic model has no road load: the acceleration input is the net acceleration.
+  // A planar kinematic model has no road load. The acceleration input is the net acceleration.
   [[nodiscard]] auto feedforward_acceleration(const VehicleState& /*reference*/, double desired) const -> double
   {
     return desired;
   }
-  // Stop turning: holding a yaw rate while braking to rest would pivot the vehicle in place.
+  // Stop the turn. A yaw rate held while braking to rest pivots the vehicle in place.
   [[nodiscard]] auto fallback_turn(double /*previous*/) const -> double { return 0.0; }
 };
 

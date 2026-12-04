@@ -16,7 +16,7 @@ constexpr double eccentricity_squared = flattening * (2.0 - flattening);
 
 auto radians(double degrees) -> double { return degrees * std::numbers::pi / 180.0; }
 
-// Radii of curvature: an independent check on the ECEF/ENU conversion for small offsets.
+// Radii of curvature: an independent check of the ECEF/ENU conversion for small offsets.
 auto meridian_radius(double latitude_deg) -> double
 {
   const double s = std::sin(radians(latitude_deg));
@@ -67,7 +67,7 @@ TEST_CASE("Geodesy: small offsets match the WGS-84 radii of curvature", "[geodes
   }
 }
 
-TEST_CASE("Geodesy: map to geodetic round-trips to sub-millimetre over several kilometres", "[geodesy]")
+TEST_CASE("Geodesy: map to geodetic round-trips to sub-millimeter over several kilometers", "[geodesy]")
 {
   const control::MapFrame map_frame{ { .latitude_deg = -33.86, .longitude_deg = 151.21 } };
   const std::vector<control::Waypoint> points{ { 0, 0 }, { 5000, 0 }, { 0, -5000 }, { -3500, 4200 }, { 12.5, 0.25 } };

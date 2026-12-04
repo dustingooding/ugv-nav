@@ -16,7 +16,7 @@ auto make_mission(control::PathClosure closure) -> control::WaypointMission
   return control::WaypointMission{ control::Course{ waypoints, closure, control::SpeedProfileParams{} }, 1.0 };
 }
 
-// Feeds the mission poses along the path, offset to the left, finishing at `final_speed`.
+// Gives the mission poses along the path, offset to the left. The last pose has `final_speed`.
 void drive_along(control::WaypointMission& mission, double lateral_offset, double final_speed)
 {
   const auto& path = mission.course().path();

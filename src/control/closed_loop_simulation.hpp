@@ -35,13 +35,14 @@ struct SimulationConfig
   SpeedProfileParams speed_profile{};
   double waypoint_tolerance{ 1.0 };
   MeasurementNoise noise{};
-  // How far off the drive torque sensors say their reading may be [m/s²]; none when the vehicle has no such sensor.
+  // [m/s²] The tolerance that the drive torque sensors state for their reading. Empty when the vehicle has no such
+  // sensor.
   std::optional<double> drive_sensor_tolerance{ 0.05 };
   std::uint32_t seed{ 7 };
-  // Recovery governor: beyond this cross-track error [m] the speed reference is cut to recovery_speed_floor, so a
-  // vehicle flung off its path (e.g. sliding on ice) slows and rejoins instead of sprinting after a jumping reference.
+  // Recovery governor: past this cross-track error [m], the speed reference decreases to recovery_speed_floor. Thus a
+  // vehicle that slid off its path (for example on ice) slows and rejoins. It does not chase a reference that jumps.
   double recovery_distance{ 4.0 };
-  double recovery_speed_floor{ 0.15 };// fraction of the profiled speed kept at full cross-track error
+  double recovery_speed_floor{ 0.15 };// fraction of the profiled speed at full cross-track error
 };
 
 enum class GuidanceMode { heading_speed, waypoints };
@@ -53,9 +54,8 @@ struct TrackingErrors
   double speed{};
 };
 
-// Plant + controller + guidance. The controller runs with zero-order hold every
-// control period; the plant integrates every physics step. Any VehiclePlant and
-// TrackingController can be injected.
+// Plant, controller and guidance. The controller runs every control period, with zero-order hold. The plant integrates
+// every physics step. Any VehiclePlant and TrackingController can be injected.
 template<VehiclePlant Plant, TrackingController Controller> class ClosedLoopSimulation
 {
 public:
@@ -80,8 +80,7 @@ public:
     last_control_step_.reset();
     last_output_ = {};
     if (mission_) {
-      // Copy before emplace: emplace destroys the current mission (and its
-      // course) before constructing.
+      // Copy the course first: emplace destroys the current mission and its course before it constructs the new one.
       auto course = mission_->course();
       mission_.emplace(std::move(course), config_.waypoint_tolerance);
       mission_->update(plant_.state(), time());
@@ -95,8 +94,7 @@ public:
     mission_.reset();
   }
 
-  // Throws std::invalid_argument when fewer than two distinct waypoints are
-  // given.
+  // Throws std::invalid_argument when there are fewer than two distinct waypoints.
   void follow_waypoints(std::vector<Waypoint> waypoints, PathClosure closure)
   {
     mission_.emplace(Course{ std::move(waypoints), closure, config_.speed_profile }, config_.waypoint_tolerance);
@@ -131,10 +129,9 @@ public:
   [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return heading_command_; }
   [[nodiscard]] auto errors() const -> const TrackingErrors& { return errors_; }
 
-  // Optional callback run at each control cycle before the controller solves,
-  // given the controller, the plant and the measured state. Used to feed the
-  // controller locally measurable conditions (e.g. IMU grade) without a terrain
-  // map.
+  // Optional callback that runs at each control cycle before the controller solves. It receives the controller, the
+  // plant and the measured state. It gives the controller conditions that it can measure locally (for example the IMU
+  // grade), and no terrain map.
   using ControlHook = std::function<void(Controller&, const Plant&, const VehicleState&)>;
   void set_control_hook(ControlHook hook) { control_hook_ = std::move(hook); }
 
@@ -167,7 +164,7 @@ private:
     update_errors();
   }
 
-  // The grip the controller has learned, for the reference to plan within, when it learns one.
+  // The grip that the controller learned, when it learns one. The reference plans within it.
   [[nodiscard]] auto learned_grip() const -> std::optional<double>
   {
     if constexpr (requires { controller_.grip(); }) {
@@ -177,7 +174,7 @@ private:
     }
   }
 
-  // The driven wheels' or tracks' surface speed, when the plant senses it.
+  // The surface speed of the driven wheels or tracks, when the plant senses it.
   [[nodiscard]] auto measure_wheel_speed() -> std::optional<double>
   {
     if constexpr (requires { plant_.wheel_speed(); }) {
@@ -189,7 +186,7 @@ private:
     }
   }
 
-  // The drive the plant's motors apply, when it senses it, with the tolerance its sensors state.
+  // The drive that the motors of the plant apply, with the tolerance of the sensors, when the plant senses it.
   [[nodiscard]] auto measure_drive() -> std::optional<DriveMeasurement>
   {
     if constexpr (requires { plant_.applied_drive(); }) {
@@ -202,7 +199,7 @@ private:
     }
   }
 
-  // The plant's inertial measurement, when it has an IMU.
+  // The inertial measurement of the plant, when it has an IMU.
   [[nodiscard]] auto measure_imu() -> std::optional<ImuReading>
   {
     if constexpr (requires { plant_.imu(); }) {
@@ -253,8 +250,9 @@ private:
     return make_heading_reference(measured, heading_command_, steps, dt);
   }
 
-  // Beyond the cross-track deadband, and heading away from the nearest point of the path: driving on only takes the
-  // vehicle further off, so a reference starting at that point leaves it nowhere better to go than standing still.
+  // True when the vehicle is past the cross-track deadband and heads away from the nearest point of the path. Then
+  // forward driving takes the vehicle farther off, and a reference that starts at that point gives it no better choice
+  // than to stand still.
   [[nodiscard]] static auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) -> bool
   {
     const double to_path_x = nearest.x - measured.x;
@@ -263,10 +261,10 @@ private:
     return off_path and std::cos(measured.yaw) * to_path_x + std::sin(measured.yaw) * to_path_y < 0.0;
   }
 
-  // Fraction of the profiled speed to plan for: falls as the vehicle's cross-track error grows past a 1 m deadband,
-  // reaching recovery_speed_floor at recovery_distance beyond it. Keeps a vehicle that has slid off its path from
-  // chasing a jumping projection faster. It scales the profile, not the reference ramped from the measured speed,
-  // so a stopped vehicle still has a speed to ramp up to.
+  // Fraction of the profiled speed for the plan. Past a 1 m cross-track deadband it decreases as the cross-track error
+  // increases. It reaches recovery_speed_floor at recovery_distance past the deadband. Thus a vehicle that slid off its
+  // path rejoins slowly. It scales the profile, not the ramp from the measured speed, so a stopped vehicle still has a
+  // speed to ramp to.
   [[nodiscard]] auto recovery_speed_scale(const VehicleState& measured, const PathPoint& nearest) const -> double
   {
     const double cross_track = std::hypot(measured.x - nearest.x, measured.y - nearest.y);
@@ -284,7 +282,7 @@ private:
       .speed = state.speed - target.speed };
   }
 
-  static constexpr double cross_track_deadband = 1.0;// [m] off the path by no more than this is on it
+  static constexpr double cross_track_deadband = 1.0;// [m] a vehicle within this distance of the path is on it
 
   SimulationConfig config_;
   Plant plant_;

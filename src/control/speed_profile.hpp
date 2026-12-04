@@ -12,22 +12,24 @@
 
 namespace control {
 
-// Terrain, surface and vehicle capability along the path. With it, the profile only plans acceleration the drive can
-// deliver against the grade and road load, braking the brakes can deliver with it, and cornering within the grip left
-// over from holding speed.
+// Terrain, surface and vehicle capability along the path. With it, the profile plans only:
+// - acceleration that the drive can deliver against the grade and road load,
+// - braking that the brakes can deliver with them, and
+// - cornering within the grip that is left after holding speed.
 struct GroundCapability
 {
   Terrain terrain;
   VehicleBody body;
-  LongitudinalLimits limits;// actuator limits on drive and braking acceleration
+  LongitudinalLimits limits;// actuator limits for drive and braking acceleration
   SurfaceField surface{};// grip and rolling-resistance multipliers on `body`
-  double grip_margin{ 0.8 };// fraction of the grip left over from holding speed that the plan may use for cornering
-  // Fraction of the brakes' limit the plan may brake with, leaving the rest for the controller to catch up with the
-  // plan when it arrives faster: down a descent that takes most of the brakes, it has nothing else to slow with.
+  double grip_margin{ 0.8 };// fraction of the grip left after holding speed that the plan uses for cornering
+  // Fraction of the brake limit that the plan brakes with. The rest lets the controller return to the plan when the
+  // vehicle is faster than planned. On a descent that uses most of the brakes, the controller has no other way to slow.
   double brake_margin{ 0.8 };
-  // Fraction of the grip the controller lets its drive and braking use: what find_impasse judges climbs and descents by.
+  // Fraction of the grip that the controller lets its drive and braking use. find_impasse judges climbs and descents
+  // with it.
   double drive_grip_margin{ 0.9 };
-  // Most grip [m/s²] the plan may count on anywhere, whatever the surface: what the vehicle has felt it to be.
+  // [m/s²] The most grip that the plan uses anywhere, on all surfaces: the grip that the vehicle felt.
   std::optional<double> grip_ceiling{};
 
   auto operator==(const GroundCapability&) const -> bool = default;
@@ -37,33 +39,35 @@ struct SpeedProfileParams
 {
   double cruise_speed{ 8.0 };
   double max_lateral_acceleration{ 2.5 };
-  double max_acceleration{ 1.5 };// comfort cap on net acceleration
-  double max_deceleration{ 2.0 };// comfort cap on net deceleration
-  // How fast the controller swings its drive toward braking [m/s³]. Holding speed up a climb takes drive that must
-  // swing to braking before the vehicle slows, so braking is planned that much earlier there. Zero plans an instant
-  // swing.
+  double max_acceleration{ 1.5 };// comfort limit on net acceleration
+  double max_deceleration{ 2.0 };// comfort limit on net deceleration
+  // [m/s³] The rate at which the controller changes its drive toward braking. Up a climb, the drive that holds speed
+  // must change to braking before the vehicle slows. Thus the plan starts braking earlier there. Zero plans an instant
+  // change.
   double drive_swing_rate{ 0.0 };
-  // The tightest turn [m] planned to bring a vehicle that is off its path and facing away from it back onto it. Zero
-  // plans none: the vehicle heads for the nearest point of the path, which it may never reach.
+  // [m] The radius of the tightest turn in the path that brings a vehicle back onto its path when it is off the path
+  // and faces away from it. Zero disables this path: the vehicle then drives toward the nearest point of the path.
   double turning_radius{ 0.0 };
-  std::optional<GroundCapability> ground;// flat ground with unlimited drive when absent
+  std::optional<GroundCapability> ground;// when empty: flat ground with unlimited drive
 
   auto operator==(const SpeedProfileParams&) const -> bool = default;
 };
 
-// Net acceleration available at `point` heading along the path at `speed`: the comfort cap, further limited by drive
-// against the road load when the ground is known, the drive using at most `grip_fraction` of the grip. Negative on
-// slopes the drive cannot climb.
+// Net acceleration available at `point`, heading along the path at `speed`. The comfort limit applies. On known ground
+// the drive against the road load also limits it, and the drive uses at most `grip_fraction` of the grip. It is
+// negative on a slope that the drive cannot climb.
 auto available_acceleration(const SpeedProfileParams& params, const PathPoint& point, double speed, double grip_fraction = 1.0)
   -> double;
-// Net deceleration available likewise: braking plus the road load. Negative on descents the brakes cannot hold.
+// Net deceleration available at `point`: braking plus the road load. It is negative on a descent that the brakes cannot
+// hold.
 auto available_deceleration(const SpeedProfileParams& params, const PathPoint& point, double speed) -> double;
 
-// Fastest speed through `point` within the cruise speed, the comfort cap on lateral acceleration and, on known
-// ground, the grip left for cornering.
+// Fastest speed through `point` within the cruise speed, the comfort limit on lateral acceleration and, on known
+// ground, the grip that is left for cornering.
 auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& params) -> double;
-// Lowers each of `speeds` (planned at `points`, `spacing` apart) to the slowest the plan asks for while the drive
-// holding speed there swings to braking at params.drive_swing_rate, so braking can start where the plan needs it.
+// Lowers each of `speeds` (planned at `points`, `spacing` apart) to the lowest planned speed in the distance that the
+// drive needs to swing from holding speed to braking, at params.drive_swing_rate. Thus braking can start where the plan
+// needs it.
 void allow_for_drive_swing(const SpeedProfileParams& params,
   std::span<const PathPoint> points,
   std::vector<double>& speeds,
@@ -82,15 +86,16 @@ struct Impasse
   ImpasseKind kind{};
 };
 
-// The first place on `path` where a vehicle setting off from rest at its start and driving the speed profile comes to
-// rest short of the end, on known ground: a climb its drive cannot carry it up within the drive grip margin, even with the
-// momentum it has gathered, or a descent its brakes cannot hold within it, however slowly it is entered. Closed paths
-// are driven for two laps.
+// Returns the first place on `path` where a vehicle stops before the end. The vehicle starts from rest and drives the
+// speed profile on known ground. It stops at:
+// - a climb that the drive cannot carry it up within the drive grip margin, with the momentum that it has, or
+// - a descent that the brakes cannot hold within that margin, at any entry speed.
+// The check drives a closed path for two laps.
 auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::optional<Impasse>;
 
-// Speed at each path sample: limited by cruise speed and lateral acceleration, then smoothed by forward
-// (acceleration) and backward (braking) passes using the available acceleration and deceleration. Open paths end
-// at rest.
+// Speed at each path sample. The cruise speed and the lateral acceleration limit set the first values. A forward pass
+// (acceleration) and a backward pass (braking) then smooth them with the available acceleration and deceleration. An
+// open path ends at rest.
 auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -> std::vector<double>;
 
 }// namespace control

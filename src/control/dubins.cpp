@@ -12,14 +12,14 @@ namespace {
 
   constexpr double full_turn = 2.0 * std::numbers::pi;
 
-  // An angle in [0, 2π), with turns a rounding error short of a full circle taken as none.
+  // An angle in [0, 2π). A turn that is a rounding error less than a full circle becomes zero.
   auto turn_angle(double angle) -> double
   {
     const double wrapped = angle - full_turn * std::floor(angle / full_turn);
     return wrapped > full_turn - 1e-9 ? 0.0 : wrapped;
   }
 
-  // The goal as seen from the start, in units of the turning radius, along the line joining them.
+  // The goal as seen from the start: distance in turning radii, and headings from the line that joins them.
   struct NormalizedJourney
   {
     double distance{};
@@ -113,7 +113,7 @@ namespace {
 
   auto total(const Word& word) -> double { return word.lengths[0] + word.lengths[1] + word.lengths[2]; }
 
-  // The pose after driving `length` metres along one segment.
+  // The pose after `length` meters along one segment.
   auto advance(const Pose& pose, Segment segment, double length, double turning_radius) -> Pose
   {
     if (segment == Segment::straight) {
@@ -180,7 +180,7 @@ auto shortest_dubins_path(const Pose& start, const Pose& goal, double turning_ra
     if (candidate and (not shortest or total(*candidate) < total(*shortest))) { shortest = candidate; }
   }
 
-  // Some word always joins two poses; LSL exists whenever its squared straight is non-negative, which it is.
+  // A word that joins the two poses always exists: the squared straight of LSL is never negative.
   const Word& word = shortest.value();
   return DubinsPath{ start,
     turning_radius,

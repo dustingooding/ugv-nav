@@ -19,7 +19,7 @@ namespace {
     return with_surface(ground.body, ground.surface.at(point.x, point.y));
   }
 
-  // Total tyre/track force per unit mass the ground can take at `point`: μ·g·cos θ.
+  // Total tire or track force per unit mass that the ground can take at `point`: μ·g·cos θ.
   auto grip_at(const GroundCapability& ground, const PathPoint& point) -> double
   {
     const auto gradient = ground.terrain.gradient(point.x, point.y);
@@ -28,24 +28,24 @@ namespace {
     return std::min(surface_grip, ground.grip_ceiling.value_or(surface_grip));
   }
 
-  // What is left of `total` on the friction circle once `used` of it is spent at right angles.
+  // The part of `total` that is left on the friction circle after the vehicle uses `used` at right angles.
   auto remaining_grip(double total, double used) -> double { return std::sqrt(std::max(0.0, total * total - used * used)); }
 
-  // Gravity's pull across the path, toward its left: a side slope's share of what the tyres hold [m/s²].
+  // [m/s²] The pull of gravity across the path, toward its left: the part of the tire force that a side slope needs.
   auto side_slope_pull(const GroundCapability& ground, const PathPoint& point) -> double
   {
     const double rise_to_left = ground.terrain.slope_along(point.x, point.y, point.yaw + std::numbers::pi / 2.0);
     return -standard_gravity * std::sin(std::atan(rise_to_left));
   }
 
-  // Tyre force across the path that cornering at `speed` takes, net of the side slope's pull.
+  // Tire force across the path that cornering at `speed` needs, minus the pull of the side slope.
   auto cornering_demand(const GroundCapability& ground, const PathPoint& point, double speed) -> double
   {
     return std::abs(speed * speed * point.curvature - side_slope_pull(ground, point));
   }
 
-  // Centripetal acceleration the plan may corner with: the grip margin of what holding speed leaves, plus the side
-  // slope's pull where it points into the turn (less where it points out).
+  // Centripetal acceleration for the plan: the grip margin times the grip that holding speed leaves, plus the pull of
+  // the side slope when it points into the turn (minus the pull when it points out).
   auto grip_limited_lateral_acceleration(const GroundCapability& ground, const PathPoint& point, double speed) -> double
   {
     const double hold = road_load(body_at(ground, point), speed, slope_at(ground, point));
@@ -53,20 +53,21 @@ namespace {
     return std::max(0.0, ground.grip_margin * remaining_grip(grip_at(ground, point), hold) + into_turn);
   }
 
-  // Drive or braking force the ground can take at `point` while cornering at `speed`, out of `fraction` of its grip.
+  // Drive or braking force that the ground can take at `point` while the vehicle corners at `speed`, from `fraction` of
+  // the grip.
   auto longitudinal_grip(const GroundCapability& ground, const PathPoint& point, double speed, double fraction = 1.0)
     -> double
   {
     return remaining_grip(fraction * grip_at(ground, point), cornering_demand(ground, point, speed));
   }
 
-  // Speed after `distance` at constant `acceleration` (which may be negative), never below zero.
+  // Speed after `distance` at constant `acceleration` (which can be negative). The minimum is zero.
   auto reachable_speed(double from_speed, double acceleration, double distance) -> double
   {
     return std::sqrt(std::max(0.0, from_speed * from_speed + 2.0 * acceleration * distance));
   }
 
-  // Forward pass: the fastest speed reachable `distance` beyond `previous` when leaving it at `previous_speed`.
+  // Forward pass: the fastest speed that the vehicle can reach `distance` after `previous`, from `previous_speed`.
   auto accelerable_speed(const SpeedProfileParams& params, const PathPoint& previous, double previous_speed, double distance)
     -> double
   {
@@ -80,7 +81,7 @@ auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& p
   if (magnitude < 1e-9) { return params.cruise_speed; }
   double speed = std::min(params.cruise_speed, std::sqrt(params.max_lateral_acceleration / magnitude));
   if (not params.ground) { return speed; }
-  // The road load, and so the grip left for cornering, depends on speed: iterate down to a consistent speed.
+  // The road load, and thus the grip that is left for cornering, depends on speed. Iterate to a consistent speed.
   constexpr int refinements = 4;
   for (int i = 0; i < refinements; ++i) {
     speed =
@@ -92,7 +93,8 @@ auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& p
 auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, double next_speed, double distance)
   -> double
 {
-  // The braking available depends on the speed at `here` (cornering and road load): refine from the next speed.
+  // The available braking depends on the speed at `here` (cornering and road load). Start from the next speed and
+  // refine.
   constexpr int refinements = 3;
   double speed = reachable_speed(next_speed, available_deceleration(params, here, next_speed), distance);
   for (int i = 0; i < refinements; ++i) {
@@ -121,14 +123,14 @@ auto available_deceleration(const SpeedProfileParams& params, const PathPoint& p
   const auto& ground = *params.ground;
   const auto body = body_at(ground, point);
   const double slope = slope_at(ground, point);
-  // Braking keeps the grip margin: arriving at a corner faster than planned is what slides a vehicle off it. Drive
-  // may use all the grip, as falling behind the plan is safe.
+  // Braking keeps the grip margin, because a vehicle that is faster than planned at a corner can slide off it. Drive
+  // can use all the grip, because a vehicle that is slower than the plan is safe.
   const double brakes = std::min(drive_limits(body, speed, slope).max_brake, ground.limits.max_deceleration);
   const double grip = longitudinal_grip(ground, point, speed, ground.grip_margin);
   const double load = road_load(body, speed, slope);
   const double held = std::min(brakes, grip) + load;
-  // Where even the whole of the brakes cannot hold the descent, gravity speeds the vehicle up by what it outpulls
-  // them; where they can, the plan brakes with its share of them, or at least holds its speed.
+  // When even the full brakes cannot hold the descent, gravity accelerates the vehicle by the difference. When they
+  // can, the plan brakes with its share of the brakes, or at least holds its speed.
   const double planned = held <= 0.0 ? held : std::max(0.0, std::min(ground.brake_margin * brakes, grip) + load);
   return std::min(params.max_deceleration, planned);
 }
@@ -156,8 +158,8 @@ auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -
     return speeds;
   }
 
-  // Closed loops: the final sample duplicates the first, so iterate cyclically over the unique samples and
-  // make two laps per pass so limits propagate across the seam.
+  // A closed path: the last sample is the same as the first. Thus iterate cyclically over the unique samples, with two
+  // laps per pass, so that the limits propagate across the seam.
   const auto unique = count - 1;
   const double ds = path.length() / static_cast<double>(unique);
   for (std::size_t lap_step = 2 * unique; lap_step-- > 0;) {
@@ -184,12 +186,12 @@ void allow_for_drive_swing(const SpeedProfileParams& params,
   if (not params.ground or params.drive_swing_rate <= 0.0 or speeds.size() < 2 or spacing <= 0.0) { return; }
   const auto& ground = *params.ground;
   const auto planned = speeds;
-  // Closed paths repeat their first sample as their last: look ahead over the unique samples cyclically.
+  // A closed path repeats its first sample as its last. Look ahead over the unique samples cyclically.
   const auto unique = closed ? planned.size() - 1 : planned.size();
   const auto ahead_of = [&](std::size_t i, std::size_t step) {
     return closed ? (i + step) % unique : std::min(i + step, unique - 1);
   };
-  // The drive the plan has the vehicle apply at each sample: its acceleration to the next plus the road load.
+  // The drive that the plan applies at each sample: the acceleration to the next sample plus the road load.
   std::vector<double> holding(unique);
   std::vector<double> braking(unique);
   for (std::size_t i = 0; i < unique; ++i) {
@@ -201,8 +203,8 @@ void allow_for_drive_swing(const SpeedProfileParams& params,
   }
   const double hardest_anywhere = *std::ranges::max_element(braking);
   for (std::size_t i = 0; i < unique; ++i) {
-    // Before braking can start, the drive swings from holding speed here to the hardest braking the plan asks for
-    // while it swings: found by narrowing the reach from the swing to the hardest braking anywhere.
+    // Before braking can start, the drive changes from holding speed to the hardest braking in the plan during that
+    // change. To find that braking, start from the change to the hardest braking on the path, then narrow the reach.
     const auto reach_for = [&](double hardest) {
       return static_cast<std::size_t>(std::ceil(planned[i] * (holding[i] + hardest) / params.drive_swing_rate / spacing));
     };
@@ -224,7 +226,7 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::op
   const auto points = path.points();
   constexpr double at_rest = 1e-6;
   constexpr double crawl_speed = 0.5;
-  // Closed paths repeat their first sample as their last: drive the unique samples cyclically.
+  // A closed path repeats its first sample as its last. Drive the unique samples cyclically.
   const auto unique = path.is_closed() ? points.size() - 1 : points.size();
   const auto steps = path.is_closed() ? 2 * unique : unique - 1;
   double speed = 0.0;
@@ -232,7 +234,8 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::op
     const auto i = step % unique;
     const auto& previous = points[(step - 1) % unique];
     const double ds = path.length() / static_cast<double>(points.size() - 1);
-    // Judged rolling: at rest the load leaves out rolling resistance, which a vehicle making headway always pays.
+    // Judge the load at rolling speed. At rest the load excludes rolling resistance, but a moving vehicle always has
+    // it.
     const double rolling_speed = std::max(speed, crawl_speed);
     const double drive = available_acceleration(params, previous, rolling_speed, params.ground->drive_grip_margin);
     speed = std::min(planned[i], reachable_speed(speed, drive, ds));

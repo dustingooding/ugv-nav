@@ -5,8 +5,8 @@
 namespace control {
 
 namespace {
-  // Below this speed the vehicle is at rest: held by its brakes or by stiction, so a predicted-vs-measured gap says
-  // nothing about the rolling load.
+  // Below this speed the vehicle is at rest: its brakes or stiction hold it. Then the difference between predicted and
+  // measured speed shows nothing about the rolling load.
   constexpr double rest_speed = 1e-3;
 }// namespace
 

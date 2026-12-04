@@ -7,8 +7,8 @@
 
 namespace control {
 
-// Gaussian bump (positive height) or hollow (negative height) centred at (x,
-// y); radius is the standard deviation [m].
+// Gaussian bump (positive height) or hollow (negative height) centered at (x, y). The radius is the standard deviation
+// [m].
 struct Hill
 {
   double x{};
@@ -26,11 +26,9 @@ struct SurfaceGradient
   double north{};
 };
 
-// A regularly spaced height field sampled over the map frame, e.g. baked from a
-// DEM. Row-major: sample (column, row) sits at (origin_x + column * spacing,
-// origin_y + row * spacing) and lives at heights[row * columns + column].
-// Queries bilinearly interpolate within the covered area and clamp to the edge
-// (flat, zero gradient) beyond it.
+// A height field with regular spacing over the map frame, for example from a DEM. Row-major: sample (column, row) is at
+// (origin_x + column · spacing, origin_y + row · spacing), stored at heights[row · columns + column]. Queries use
+// bilinear interpolation in the covered area. Outside it, they clamp to the edge (flat, zero gradient).
 struct HeightGrid
 {
   double origin_x{};
@@ -46,30 +44,29 @@ struct HeightGrid
   auto operator==(const HeightGrid&) const -> bool = default;
 };
 
-// Height field h(x, y) over the map frame: a constant grade, a sum of hills, and
-// an optional sampled height grid (a DEM) added on top. Smooth everywhere with
-// analytic gradients for the grade and hills; the grid contributes continuous
-// bilinear height and gradient. The sum feeds both the plant and the MPC's
-// linearization. Overhangs and contact geometry are out of scope.
+// Height field h(x, y) over the map frame: a constant grade, a sum of hills, and an optional sampled height grid (a
+// DEM) added on top.
+// - It is smooth everywhere. The grade and hills have analytic gradients. The grid gives continuous bilinear height and
+//   gradient.
+// - The plant and the linearization of the MPC both use the sum.
+// - It does not model overhangs or contact geometry.
 struct Terrain
 {
   double grade_east{};// dh/dx of the base plane
   double grade_north{};// dh/dy of the base plane
   std::vector<Hill> hills;
-  std::shared_ptr<const HeightGrid> samples{};// optional sampled terrain added to the analytic field
+  std::shared_ptr<const HeightGrid> samples{};// optional sampled terrain, added to the analytic field
 
   [[nodiscard]] auto height(double x, double y) const -> double;
   [[nodiscard]] auto gradient(double x, double y) const -> SurfaceGradient;
-  // Rise over run when travelling with heading `yaw` through (x, y); positive =
-  // uphill.
+  // Rise over run along heading `yaw` at (x, y). Positive is uphill.
   [[nodiscard]] auto slope_along(double x, double y, double yaw) const -> double;
 
   auto operator==(const Terrain&) const -> bool = default;
 };
 
-// In-plane (horizontal map) gravitational acceleration at (x, y): magnitude
-// g·sin θ, pointing in steepest descent. This is the lateral/longitudinal pull
-// a point mass feels on the slope.
+// In-plane (horizontal map) gravitational acceleration at (x, y): magnitude g·sin θ, in the direction of steepest
+// descent. A point mass on the slope feels this lateral and longitudinal pull.
 auto in_plane_gravity(const Terrain& terrain, double x, double y) -> SurfaceGradient;
 
 }// namespace control

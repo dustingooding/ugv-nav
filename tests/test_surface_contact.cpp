@@ -99,7 +99,7 @@ TEST_CASE("Turning harder than the grip allows slides the mass wide of its headi
   const double grip = 0.1 * control::standard_gravity;
   CHECK(control::lateral_slip(state, {}) < -0.5);// sliding toward the outside (right) of a left turn
   CHECK(step.imu.lateral_acceleration >= wheels.sliding_fraction * grip - 1e-9);
-  CHECK(step.imu.lateral_acceleration < grip);// past the peak, a sliding tyre grips less
+  CHECK(step.imu.lateral_acceleration < grip);// past the peak, a sliding tire grips less
 }
 
 TEST_CASE("Steered wheels past the grip understeer: the heading turns only as fast as the velocity can", "[contact]")
@@ -147,7 +147,7 @@ TEST_CASE("Wheels roll with the ground while they neither drive nor brake", "[co
   CHECK(state.wheel_speed == Approx(control::forward_speed(state, {})).margin(1e-9));
 }
 
-TEST_CASE("Below the grip a driven tyre turns faster than the ground, by a slip that grows faster than the drive near "
+TEST_CASE("Below the grip a driven tire turns faster than the ground, by a slip that grows faster than the drive near "
           "the grip",
   "[contact]")
 {
@@ -163,11 +163,11 @@ TEST_CASE("Below the grip a driven tyre turns faster than the ground, by a slip 
   const double light_slip = lightly.wheel_speed / control::forward_speed(lightly, {}) - 1.0;
   const double hard_slip = hard.wheel_speed / control::forward_speed(hard, {}) - 1.0;
   CHECK(light_slip > 0.0);
-  CHECK(hard_slip > 1.3 * (0.9 / 0.25) * light_slip);// a linear tyre would slip 3.6 times as much
+  CHECK(hard_slip > 1.3 * (0.9 / 0.25) * light_slip);// a linear tire slips 3.6 times as much
   CHECK_FALSE(hard.wheels_slipping);
 }
 
-TEST_CASE("A light drive slips a tyre by the same ratio on any ground: its stiffness, not the grip, sets the slip",
+TEST_CASE("A light drive slips a tire by the same ratio on any ground: its stiffness, not the grip, sets the slip",
   "[contact]")
 {
   auto ice = grippy;
@@ -184,7 +184,7 @@ TEST_CASE("A light drive slips a tyre by the same ratio on any ground: its stiff
   CHECK(ice_slip == Approx(dry_slip).epsilon(0.1));
 }
 
-TEST_CASE("A braking tyre turns slower than the ground", "[contact]")
+TEST_CASE("A braking tire turns slower than the ground", "[contact]")
 {
   auto state = control::make_contact_state({}, { .speed = 5.0 });
 
@@ -240,8 +240,8 @@ TEST_CASE("A slick side slope slides the mass downhill; a grippy one holds the c
 
 TEST_CASE("Tracks creeping a little ahead of the ground keep most of their grip across a side slope", "[contact]")
 {
-  // Ice across a side slope that takes half the grip, with the tracks 1% ahead of the ground: under half the slip at
-  // which a track grips hardest there.
+  // Ice across a side slope that takes half the grip, with the tracks 1% faster than the ground. That is less than half
+  // the slip at which a track grips hardest there.
   const control::Terrain rising_north{ .grade_north = 0.05 };
   auto ice = grippy;
   ice.traction_coefficient = 0.1;
@@ -253,7 +253,7 @@ TEST_CASE("Tracks creeping a little ahead of the ground keep most of their grip 
     control::step_contact(state, { .forward_speed = 1.01 * ground, .yaw_rate = 0.0 }, rising_north, ice, tracks, 20.0, dt);
   }
 
-  CHECK(control::lateral_slip(state, rising_north) > -0.1);// drifting downhill (right) at a crawl, not sliding away
+  CHECK(control::lateral_slip(state, rising_north) > -0.1);// drifts downhill (right) at a crawl
 }
 
 TEST_CASE("The mass never rolls backwards down a grade it was asked to hold", "[contact]")
@@ -315,7 +315,7 @@ TEST_CASE("Braking at the edge of the grip never pushes the mass forward", "[con
   CHECK(most_forward_drive <= 0.0);
 }
 
-TEST_CASE("A tyre tipping into a slide passes its full grip until its slip passes the peak", "[contact]")
+TEST_CASE("A tire tipping into a slide passes its full grip until its slip passes the peak", "[contact]")
 {
   auto ice = grippy;
   ice.traction_coefficient = 0.15;
@@ -329,7 +329,7 @@ TEST_CASE("A tyre tipping into a slide passes its full grip until its slip passe
 }
 
 namespace {
-// Moving forward at `speed` while sliding sideways (to the left) at `slide`.
+// Moves forward at `speed` while it slides sideways (to the left) at `slide`.
 auto sliding_sideways(double speed, double slide) -> control::ContactState
 {
   auto state = control::make_contact_state({}, { .speed = speed });

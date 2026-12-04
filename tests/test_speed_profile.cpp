@@ -100,7 +100,7 @@ TEST_CASE("Grade-aware profile: on flat ground it matches the flat profile", "[s
 
 TEST_CASE("Grade-aware profile: uphill, speed builds only as fast as the drive overcomes the grade", "[speed_profile][terrain]")
 {
-  // The sharp turn slows the vehicle; the straight after it heads north, up a 10% grade.
+  // The sharp turn slows the vehicle. The straight after it goes north, up a 10% grade.
   const auto path = sharp_turn_path();
   const auto flat = control::compute_speed_profile(path, with_ground({}));
   const auto uphill = control::compute_speed_profile(path, with_ground({ .grade_north = 0.1 }));
@@ -117,7 +117,7 @@ TEST_CASE("Grade-aware profile: a slope beyond the drive capability brings the p
   "[speed_profile][terrain]")
 {
   const auto path = straight_east(200.0);
-  // 4 m/s² drive is not enough on a 60% grade (gravity component ~5 m/s²).
+  // 4 m/s² of drive is not enough on a 60% grade (gravity component about 5 m/s²).
   const auto graded = control::compute_speed_profile(path, with_ground({ .grade_east = 0.6 }));
 
   CHECK(speed_at_distance(path, graded, 100.0) == Approx(0.0).margin(1e-9));
@@ -134,8 +134,8 @@ TEST_CASE("Grade-aware profile: braking for the end of a downhill course starts 
 TEST_CASE("Grade-aware profile: braking leaves a margin of the brakes for the controller's corrections",
   "[speed_profile][terrain]")
 {
-  // Down a 30% grade gravity takes most of the 4 m/s² of braking. The plan brakes with only brake_margin of it, so a
-  // vehicle arriving faster than planned still has braking left to get back to the plan.
+  // Down a 30% grade, gravity takes most of the 4 m/s² of braking. The plan brakes with only brake_margin of it. Thus a
+  // vehicle that is faster than planned still has braking to return to the plan.
   const auto descent = with_ground({ .grade_east = -0.3 });
   const double gravity = control::standard_gravity * std::sin(std::atan(0.3));
 
@@ -148,8 +148,9 @@ TEST_CASE("Grade-aware profile: braking leaves a margin of the brakes for the co
 TEST_CASE("Grade-aware profile: a descent only the whole of the brakes can hold is planned at a steady speed",
   "[speed_profile][terrain]")
 {
-  // Down a 40% grade gravity takes all but about 0.36 m/s² of the 4 m/s² of braking: more than the plan's share of
-  // the brakes, less than all of them. The vehicle can hold its speed there, so the plan neither slows nor speeds up.
+  // Down a 40% grade, gravity takes all but about 0.36 m/s² of the 4 m/s² of braking. That is more than the plan's
+  // share of the brakes and less than all of them. The vehicle can hold its speed there, so the plan does not slow or
+  // speed up.
   const auto descent = with_ground({ .grade_east = -0.4 });
 
   CHECK(control::available_deceleration(descent, control::PathPoint{}, 1.0) == Approx(0.0).margin(1e-9));
@@ -169,9 +170,9 @@ TEST_CASE("Grade-aware profile: a descent beyond the whole of the brakes speeds 
 TEST_CASE("Grade-aware profile: on a climb, braking is planned to start early enough for the drive to swing to it",
   "[speed_profile][terrain]")
 {
-  // Up a 10% grade the drive holding speed must swing to braking for the end of the path, which takes time at the
-  // rate the controller swings it: each planned speed must still be no faster than the plan without the swing asks
-  // for where the vehicle will be by the time it brakes.
+  // Up a 10% grade, the drive that holds speed must change to braking for the end of the path. This change takes time
+  // at the rate of the controller. Each planned speed must be no faster than the plan (without the change) allows at
+  // the point where the vehicle starts to brake.
   const auto path = straight_east(200.0);
   auto swinging = with_ground({ .grade_east = 0.1 });
   swinging.drive_swing_rate = 2.5;
@@ -190,8 +191,8 @@ TEST_CASE("Grade-aware profile: on a climb, braking is planned to start early en
 TEST_CASE("Grade-aware profile: braking is planned to start early enough for the drive to swing to the braking itself",
   "[speed_profile][terrain]")
 {
-  // On the level, holding speed takes no drive here, but braking for the end of the path at the 2 m/s² comfort cap
-  // takes the drive's swing from nothing to that braking.
+  // On level ground, holding speed needs no drive here. Braking for the end of the path at the 2 m/s² comfort limit
+  // needs the drive to change from zero to that braking.
   const auto path = straight_east(200.0);
   auto swinging = with_ground({});
   swinging.drive_swing_rate = 2.5;
@@ -226,7 +227,7 @@ auto max_lateral_acceleration(const control::Path& path, const std::vector<doubl
 
 TEST_CASE("Surface-aware profile: on slick ground the corner speed stays within the grip it offers", "[speed_profile][surface]")
 {
-  // μ = 0.9 × 0.1: about 0.88 m/s² of grip, below the 2 m/s² comfort cap.
+  // μ = 0.9 × 0.1: about 0.88 m/s² of grip, less than the 2 m/s² comfort limit.
   const auto path = sharp_turn_path();
   const auto params_on_ice = on_surface({ .grip = 0.1, .drag = 1.0, .patches = {} });
   const double grip = 0.9 * 0.1 * control::standard_gravity;
@@ -239,7 +240,7 @@ TEST_CASE("Surface-aware profile: on slick ground the corner speed stays within 
 TEST_CASE("Surface-aware profile: grip the drive spends holding speed against the road load is not planned for cornering",
   "[speed_profile][surface]")
 {
-  // μ = 0.3 (2.94 m/s²) with a 1.96 m/s² rolling load: about 2.19 m/s² is left for cornering while holding speed.
+  // μ = 0.3 (2.94 m/s²) with a 1.96 m/s² rolling load: about 2.19 m/s² is left for cornering at constant speed.
   const auto path = sharp_turn_path();
   auto params_on_mud = on_surface({ .grip = 0.3 / 0.9, .drag = 1.0, .patches = {} });
   params_on_mud.ground->body.rolling_resistance = 0.2;
@@ -255,7 +256,7 @@ TEST_CASE("Surface-aware profile: grip the drive spends holding speed against th
 
 TEST_CASE("Surface-aware profile: a sticky patch slows the planned acceleration across it", "[speed_profile][surface]")
 {
-  // The straight after the sharp turn heads north through the patch, accelerating out of the turn.
+  // The straight after the sharp turn goes north through the patch, and the vehicle accelerates out of the turn.
   const auto path = sharp_turn_path();
   auto params_with_patch =
     on_surface({ .grip = 1.0, .drag = 1.0, .patches = { { .x = 50.0, .y = 30.0, .radius = 15.0, .grip = 1.0, .drag = 20.0 } } });
@@ -354,7 +355,8 @@ TEST_CASE("A route is impassable where a descent is too steep for the brakes to 
 TEST_CASE("A short crest too steep to crawl up is traversable with the momentum the profile brings to it",
   "[speed_profile][impasse]")
 {
-  // A 0.5 m bump on ice: steeper than the grip can climb from rest, lower than cruise speed carries it over.
+  // A 0.5 m bump on ice: too steep for the grip to climb from rest, low enough for cruise speed to carry the vehicle
+  // over.
   const control::Terrain bump{ .hills = { { .x = 25.0, .y = 0.0, .height = 0.5, .radius = 2.0 } } };
   const auto profile = ground_on(bump, 0.1);
   const auto path = east_path();
@@ -380,7 +382,8 @@ TEST_CASE("A crest that momentum would carry the vehicle over is impassable wher
 TEST_CASE("Surface-aware profile: a side slope pulling out of a corner lowers its planned speed; one pulling in raises it",
   "[speed_profile][surface]")
 {
-  // The sharp turn bends left from heading east: ground rising north pulls out of it, ground falling north into it.
+  // The sharp turn bends left from heading east. Ground that rises to the north pulls out of the turn. Ground that
+  // falls to the north pulls into it.
   const auto path = sharp_turn_path();
   const auto points = path.points();
   const double sharpest = std::ranges::max(points | std::views::transform([](const auto& p) { return std::abs(p.curvature); }));
@@ -403,10 +406,10 @@ TEST_CASE("Surface-aware profile: a side slope pulling out of a corner lowers it
 
 TEST_CASE("A climb that takes nearly all the grip is impassable: the controller keeps a grip margin", "[speed_profile][impasse]")
 {
-  // Ice: a 12% grade with rolling resistance asks over 90% of the grip, past the controller's drive margin.
+  // Ice: a 12% grade with rolling resistance needs more than 90% of the grip, which is more than the drive margin.
   const auto profile = ground_on({ .grade_east = 0.12 }, 0.15);
   const auto start = control::PathPoint{};
-  REQUIRE(control::available_acceleration(profile, start, 0.5) > 0.0);// the whole grip could still climb it
+  REQUIRE(control::available_acceleration(profile, start, 0.5) > 0.0);// the full grip can climb it
 
   const auto impasse = control::find_impasse(east_path(), profile);
 

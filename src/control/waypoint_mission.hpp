@@ -18,7 +18,7 @@ struct WaypointRecord
   bool within_tolerance{};
 };
 
-// Tracks progress along a course and records, for every waypoint passed, how closely it was approached.
+// Tracks progress along a course. For each waypoint passed, it records the closest approach.
 class WaypointMission
 {
 public:
@@ -49,7 +49,7 @@ private:
   bool initialized_{ false };
   bool completed_{ false };
   double progress_{ 0.0 };
-  double travelled_{ 0.0 };
+  double traveled_{ 0.0 };
   double lateral_error_{ 0.0 };
   std::size_t next_target_{ 0 };
   double closest_to_target_{ std::numeric_limits<double>::infinity() };

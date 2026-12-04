@@ -50,9 +50,8 @@ auto make_skid_steer_simulation(control::SkidSteerPlantParams plant = control::S
       { .kinematics = Defaults::model(), .terrain = {}, .body = Defaults::plant().body }, Defaults::mpc() } };
 }
 
-// Places the terrain under the plant. The controller stays honest: it only ever
-// learns the *current* local grade, through the local-grade hook (an IMU
-// surrogate), never the terrain map. The planner keeps the map.
+// Puts the terrain under the plant. The controller learns only the current local grade, through the local-grade hook
+// (an IMU surrogate). It gets no terrain map. The planner keeps the map.
 template<typename Simulation>
 void set_terrain(Simulation& simulation,
   const control::Terrain& terrain,
@@ -72,8 +71,7 @@ void set_terrain(Simulation& simulation,
   simulation.set_config(config);
 }
 
-// Places a surface friction field under the plant (the controller remains
-// unaware of it).
+// Puts a surface friction field under the plant. The controller does not know it.
 template<typename Simulation> void set_surface(Simulation& simulation, const control::SurfaceField& surface)
 {
   simulation.plant().set_surface(surface);
@@ -100,8 +98,7 @@ template<typename Simulation> void run_for(Simulation& simulation, double second
   run_for(simulation, seconds, [](const Simulation&) {});
 }
 
-// Largest speed error while driving east at 8 m/s across the given terrain,
-// ignoring the first `settle` seconds.
+// Largest speed error while driving east at 8 m/s across the given terrain, after the first `settle` seconds.
 auto max_speed_error_crossing(const control::Terrain& terrain,
   bool terrain_aware,
   double settle = 0.5,
@@ -199,8 +196,8 @@ TEST_CASE(
 
 TEST_CASE("Ackermann closed loop: slows but keeps moving to rejoin a path it is well beside", "[closed_loop]")
 {
-  // Well past the recovery governor's distance: the reference speed is cut to a floor fraction of the planned speed,
-  // which must still keep the vehicle moving rather than bring it to a stop.
+  // Far past the recovery governor distance. The reference speed is a floor fraction of the planned speed. The vehicle
+  // must still move.
   auto simulation = make_ackermann_simulation();
   simulation.reset({ .x = 0.0, .y = -6.0, .yaw = 0.0, .speed = 5.0 });
   simulation.follow_waypoints({ { 0, 0 }, { 100, 0 }, { 200, 0 } }, control::PathClosure::open);
@@ -213,7 +210,7 @@ TEST_CASE("Ackermann closed loop: slows but keeps moving to rejoin a path it is 
 
 TEST_CASE("Ackermann closed loop: recovers from a stop wide of a hairpin apex", "[closed_loop]")
 {
-  // Slid 6.7 m wide of the apex at (94, 20), facing back across the path, at rest.
+  // 6.7 m wide of the apex at (94, 20), facing back across the path, at rest.
   const std::vector<control::Waypoint> loop{
     { 5, 13 }, { 78, 13 }, { 91, 16 }, { 94, 20 }, { 91, 24 }, { 78, 27 }, { 5, 27 }, { -8, 24 }, { -11, 20 }, { -8, 16 }
   };
@@ -230,8 +227,8 @@ TEST_CASE("Ackermann closed loop: recovers from a stop wide of a hairpin apex", 
 TEST_CASE("Ackermann closed loop: recovers from a stop wide of a hairpin apex, facing away from the path",
   "[closed_loop]")
 {
-  // At rest 6.7 m wide of the apex at (94, 20), facing away from it: heading for the nearest point of the path only
-  // drives the vehicle further off it, so it must turn around and rejoin further along.
+  // At rest, 6.7 m wide of the apex at (94, 20), facing away from the path. Forward driving toward the nearest point of
+  // the path takes the vehicle farther off. It must turn around and rejoin farther along.
   const std::vector<control::Waypoint> loop{
     { 5, 13 }, { 78, 13 }, { 91, 16 }, { 94, 20 }, { 91, 24 }, { 78, 27 }, { 5, 27 }, { -8, 24 }, { -11, 20 }, { -8, 16 }
   };
@@ -274,7 +271,7 @@ TEST_CASE(
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
   simulation.set_config(config);
-  // The controller is told how far off its noisy speed measurement may be (three standard deviations).
+  // The controller knows the tolerance of its noisy speed measurement (three standard deviations).
   auto controller_config = simulation.controller().config();
   controller_config.speed_sensing_tolerance = 0.15;
   simulation.controller().set_config(controller_config);
@@ -316,8 +313,9 @@ TEST_CASE("Skid-steer closed loop: pivots in place to a new heading at zero spee
 TEST_CASE("Skid-steer closed loop: keeps accelerating on mud whose rolling resistance it does not model",
   "[closed_loop][skid_steer]")
 {
-  // Mud quintuples rolling resistance: nearly all of the 3 m/s² drive. The controller predicts dry ground and must
-  // learn the extra load from what it measures, or it settles at a crawl where the unmodelled load cancels its plan.
+  // Mud makes rolling resistance five times larger: nearly all of the 3 m/s² drive. The controller predicts dry ground.
+  // It must learn the extra load from its measurements. If it does not, it stays at a crawl, where the unmodeled load
+  // cancels its plan.
   auto simulation = make_skid_steer_simulation();
   set_surface(simulation, control::SurfaceField{ .grip = 0.45, .drag = 5.0, .patches = {} });
   simulation.command_heading_speed({ .heading = 0.0, .speed = 3.0 });
@@ -395,7 +393,7 @@ TEST_CASE(
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
   simulation.set_config(config);
-  // The controller is told how far off its noisy speed measurement may be (three standard deviations).
+  // The controller knows the tolerance of its noisy speed measurement (three standard deviations).
   auto controller_config = simulation.controller().config();
   controller_config.speed_sensing_tolerance = 0.15;
   simulation.controller().set_config(controller_config);
@@ -410,9 +408,9 @@ TEST_CASE(
   "Ackermann closed loop: holds speed up a constant incline, from the current grade or by learning it as a load",
   "[closed_loop][terrain]")
 {
-  // On a constant grade the honest "current grade, held over the horizon" estimate is exact, so feeding it forward
-  // (from a local IMU reading, no map) holds speed. Without it the grade is an unmodelled load, which the controller
-  // learns from its own speed measurements (offset-free tracking), so speed holds too rather than sagging.
+  // On a constant grade, the current grade held over the horizon is exact. Thus feedforward of the grade (from a local
+  // IMU reading, no map) holds the speed. With no feedforward, the grade is an unmodeled load. The controller learns
+  // it from its own speed measurements (offset-free tracking), so the speed also holds.
   const double with_grade = max_speed_error_crossing({ .grade_east = 0.1 }, true, 8.0);
   const double without_grade = max_speed_error_crossing({ .grade_east = 0.1 }, false, 8.0);
 
@@ -425,10 +423,8 @@ TEST_CASE(
   "than a flat-ground model",
   "[closed_loop][terrain]")
 {
-  // Over a sharp ridge the grade reverses at the crest, which the current-grade
-  // estimate cannot anticipate, so the honest controller does worse than a
-  // map-aware one would — but still markedly better than ignoring grade
-  // entirely.
+  // Over a sharp ridge the grade reverses at the crest. The current-grade estimate cannot see this in advance. The
+  // controller still does much better than with no grade at all.
   const double aware = max_speed_error_crossing(ridge, true);
   const double unaware = max_speed_error_crossing(ridge, false);
 
@@ -439,8 +435,8 @@ TEST_CASE(
 TEST_CASE("Ackermann closed loop: following the grade's trend from its pitch rate, it holds speed over a ridge better",
   "[closed_loop][terrain]")
 {
-  // Over the crest the grade falls away: held, the climb's grade has the controller keep driving into the descent;
-  // followed as the IMU's pitch rate shows it changing, the controller eases off as the ground does.
+  // Over the crest the grade falls. With the grade held, the controller keeps the drive of the climb into the descent.
+  // With the grade trend from the IMU pitch rate, the controller reduces the drive as the ground falls.
   const double following = max_speed_error_crossing(ridge, true, 0.5, true);
   const double holding = max_speed_error_crossing(ridge, true, 0.5, false);
 
@@ -499,7 +495,7 @@ TEST_CASE(
 TEST_CASE("Ackermann closed loop: learns the grip of unexpected ice from its wheels spinning at launch",
   "[closed_loop][grip]")
 {
-  // Straight ahead there is no cornering to fall short: only the wheel-speed sensors show that the tyres are at the grip.
+  // Straight ahead there is no cornering shortfall. Only the wheel-speed sensors show that the tires are at the grip.
   auto simulation = make_ackermann_simulation();
   set_surface(simulation, control::SurfaceField{ .grip = 0.12, .drag = 1.0, .patches = {} });
   simulation.command_heading_speed({ .heading = 0.0, .speed = 8.0 });
@@ -514,8 +510,8 @@ TEST_CASE("Ackermann closed loop: with its drive sensed, learns the grip of slic
           "they spin",
   "[closed_loop][grip]")
 {
-  // Slick enough that the cautious launch uses most of the grip, but not all: the tyres bend over their curve without
-  // spinning, and the slip shows how near the grip they are.
+  // Slick enough for the cautious launch to use most of the grip, but not all. The tires reach the bend of their curve
+  // with no spin, and the slip shows how near the grip they are.
   auto simulation = make_ackermann_simulation();
   set_surface(simulation, control::SurfaceField{ .grip = 0.2, .drag = 1.0, .patches = {} });
   simulation.command_heading_speed({ .heading = 0.0, .speed = 8.0 });

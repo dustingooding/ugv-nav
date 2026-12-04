@@ -67,8 +67,8 @@ TEST_CASE("HeightGrid: clamps to the edge outside the covered area", "[height_gr
 {
   const auto ramp = east_ramp();// covers x in [0, 20]
 
-  CHECK(ramp.height(100.0, 3.0) == Approx(2.0));// held at the east edge height (0.1 * 20)
-  CHECK(ramp.height(-50.0, 3.0) == Approx(0.0));// held at the west edge height
+  CHECK(ramp.height(100.0, 3.0) == Approx(2.0));// the east edge height (0.1 * 20)
+  CHECK(ramp.height(-50.0, 3.0) == Approx(0.0));// the west edge height
   CHECK(ramp.gradient(100.0, 3.0).east == Approx(0.0).margin(1e-12));// flat beyond the coverage
 }
 

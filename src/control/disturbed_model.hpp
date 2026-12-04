@@ -6,10 +6,12 @@
 
 namespace control {
 
-// A MotionModel with an extra constant longitudinal deceleration (an estimated unmodelled load, see
-// LongitudinalDisturbanceEstimator): it is subtracted from the predicted speed rate and fed forward in the
-// acceleration input, so the MPC plans with the load it has observed. The Jacobians are unchanged (the load is
-// constant), so the QP structure is too. Refers to the wrapped model; it does not outlive it.
+// A MotionModel with an extra constant longitudinal deceleration: an estimated unmodeled load (see
+// LongitudinalDisturbanceEstimator).
+// - The model subtracts the load from the predicted speed rate and feeds it forward in the acceleration input. Thus the
+//   MPC plans with the load that it observed.
+// - The load is constant, so the Jacobians and the QP structure stay the same.
+// - It refers to the wrapped model, so it must not outlive that model.
 template<MotionModel Model> struct WithLongitudinalDisturbance
 {
   const Model& model;

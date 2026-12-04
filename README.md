@@ -1,20 +1,24 @@
 # ugv-nav: MPC trajectory tracking for Ackermann and skid-steer
 
-Low-level trajectory-tracking control for **Ackermann-steered** (car-like) and **skid-steered** (tracked or
-differential-drive) vehicles. It uses linear time-varying model-predictive
-control (LTV-MPC), solved as a sparse quadratic program with [OSQP](https://osqp.org). It drives a simulated vehicle
-to a commanded **heading and speed**, or along a smooth path through **waypoints** with a curvature-aware speed
-profile. Waypoints can be given in local metres or latitude/longitude. Vehicles drive over terrain (hills, slopes) and
-variable surface friction (wet, icy, muddy) — they lose speed climbing, slide on slick corners, and drift down side
-slopes, while the controller anticipates only the grade it can measure locally. A browser dashboard shows it running in
-real time, has live tuning knobs, and switches vehicle type, terrain and surface at runtime.
+ugv-nav is low-level trajectory-tracking control for **Ackermann-steered** (car-like) and **skid-steered** (tracked or
+differential-drive) vehicles. It uses linear time-varying model-predictive control (LTV-MPC), solved as a sparse
+quadratic program with [OSQP](https://osqp.org). It drives a simulated vehicle to a commanded **heading and speed**,
+or along a smooth path through **waypoints** with a curvature-aware speed profile. Waypoints can be in local meters or
+in latitude and longitude.
 
-C++23 (GCC 13), CMake + Ninja. Dependencies (Eigen 3.4, OSQP 1.0, nlohmann/json, cpp-httplib, Catch2) are fetched
-by CMake. The toolchain comes from the `ugv-nav` Spack environment (see `spack.yaml`, activated by `.envrc`).
+The vehicles drive over terrain (hills, slopes) and variable surface friction (wet, icy, muddy). They lose speed on a
+climb, slip on slick ground, and feel the pull of side slopes. The controller predicts only from local measurements:
+the grade that it measures and the grip that it learns. A browser dashboard shows the simulation in real time. It has
+live tuning knobs, and it changes the vehicle type, terrain and surface at runtime.
 
-> **[DESIGN.md](DESIGN.md)** is the architecture spec and reconstruction guide: system diagrams, the concept-based
-> design, the physics and MPC formulation, the real-time/WCET work, and the embedded (SoC + FPGA) deployment path — in
-> enough depth that another engineer could rebuild it. This README is the user-facing quickstart.
+The project uses C++23 (GCC 13), CMake and Ninja. CMake fetches the dependencies (Eigen 3.4, OSQP 1.0, nlohmann/json,
+cpp-httplib, Catch2). The toolchain comes from the `ugv-nav` Spack environment (see `spack.yaml`, activated by
+`.envrc`).
+
+> **[DESIGN.md](DESIGN.md)** is the architecture specification and reconstruction guide. It has the system diagrams,
+> the concept-based design, and the physics and MPC formulation. It also has the real-time (WCET) work and the path to
+> an embedded SoC + FPGA deployment. It gives enough detail for another engineer to rebuild the project. This README is the
+> quickstart for users.
 
 ## Build, test, run
 
@@ -35,49 +39,52 @@ out/build/gcc-release/src/vehicle_sim --headless --vehicle skid_steer --scenario
 out/build/gcc-release/src/vehicle_sim --headless --vehicle skid_steer --heading 120 --speed 0   # pivot in place
 out/build/gcc-release/src/vehicle_sim --headless --terrain rolling_hills --scenario s_curve
 out/build/gcc-release/src/vehicle_sim --headless --terrain ridge --heading 0 --speed 8 --terrain-unaware
-out/build/gcc-release/src/vehicle_sim --headless --surface ice --scenario s_curve        # car slides off the corners
+out/build/gcc-release/src/vehicle_sim --headless --surface ice --scenario s_curve        # learns the low grip
 ```
 
-Scenarios: `s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops sharing one footprint
-(core band x 0..100 m, y 0..40 m), so the vehicle laps continuously and any terrain or surface preset lies over the
-course. Vehicles: `ackermann` (default), `skid_steer`.
-Terrains: `flat` (default), `rolling_hills`, `ridge`, `incline`, `crater`, `steep_hill` (beyond the drive limits on
-purpose: the vehicle stops at its foot). Each is laid over the shared track footprint, so a course runs through the
-terrain rather than beside it.
+**Scenarios:** `s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops on one shared
+footprint (core band x 0..100 m, y 0..40 m). The vehicle drives lap after lap, and each terrain or surface preset lies
+over the course.
+
+**Vehicles:** `ackermann` (default), `skid_steer`.
+
+**Terrains:** `flat` (default), `rolling_hills`, `ridge`, `incline`, `crater`, `steep_hill`. Each terrain lies over
+the shared footprint, so a course runs through the terrain. `steep_hill` is steeper than the drive can climb on most
+courses. The impasse check then reports the route as impassable, and the vehicle stops at the foot of the climb.
 
 ## Coordinate frames and lat/lon waypoints
 
-Frames follow the ROS conventions: REP-103 for axes, REP-105 for frame names.
+The frames follow the ROS conventions: REP-103 for axes, REP-105 for frame names.
 
 | Frame | Meaning | Used for |
 |---|---|---|
 | `wgs84` (`earth`) | latitude/longitude on the WGS-84 ellipsoid (ECEF internally) | waypoint input, telemetry |
 | `map` | east-north-up plane tangent to the ellipsoid at a datum: x = east, y = north [m], yaw counter-clockwise from east | planning, control, simulation, drawing |
-| `base_link` | the vehicle reference point (rear axle for Ackermann, centre for skid-steer) | vehicle state |
+| `base_link` | the vehicle reference point (rear axle for the Ackermann, center for the skid-steer) | vehicle state |
 
 Planning, control and simulation all run in `map`. `control::MapFrame` (`src/control/geodesy.hpp`) is the only
-translation between `wgs84` and `map`. It converts exactly via ECEF, and the tangent plane matches the ground to
-millimetres within a few kilometres of the datum. There is no `odom` frame yet: the simulation has no odometry
-drift, so `map → odom` would always be the identity.
+translation between `wgs84` and `map`. It converts exactly through ECEF. Within a few kilometers of the datum, the
+tangent plane matches the ground to millimeters. The project has only these frames. The simulation has no odometry
+drift, so an `odom` frame is the identity and is not modeled.
 
-Waypoints can be given in either frame. The format is the same for the `POST /api/waypoints` body and for
-`--waypoints FILE` (see `examples/`):
+Waypoints can be in either frame. The `POST /api/waypoints` body and `--waypoints FILE` use the same format (see
+`examples/`):
 
 ```json
 { "frame": "map",   "closed": true,  "points": [[0, 0], [40, 0], [55, 20]] }
 { "frame": "wgs84", "closed": false, "points": [[40.0, -105.0], [40.0, -104.9997]], "datum": [40.0, -105.0] }
 ```
 
-The datum is chosen as follows:
+These rules set the datum:
 
-- The default datum is Greenwich (`--datum LAT,LON` overrides it). `POST /api/datum {"datum": [lat, lon]}` moves it
-  without moving the course in `map`.
-- `wgs84` waypoints use the request's `datum` if it has one, otherwise the current datum.
-- If any point is more than 20 km from the datum, the datum is re-anchored at the first point and the vehicle
-  restarts at the beginning of the course.
+- The default datum is Greenwich. `--datum LAT,LON` overrides it. `POST /api/datum {"datum": [lat, lon]}` moves it, and
+  the course stays at the same place in `map`.
+- `wgs84` waypoints use the `datum` of the request if it has one. Otherwise they use the current datum.
+- If a point is more than 20 km from the datum, the datum moves to the first point. The vehicle then restarts at the
+  start of the course.
 
-In the UI, *Enter coordinates* opens a panel for pasting points in either frame. It is pre-filled with the active
-course converted to the selected frame. The readout shows the vehicle's lat/lon.
+In the UI, *Enter coordinates* opens a panel for points in either frame. The panel starts with the active course,
+converted to the selected frame. The readout shows the latitude and longitude of the vehicle.
 
 ```sh
 out/build/gcc-release/src/vehicle_sim --headless --waypoints examples/wgs84_s_curve.json
@@ -86,123 +93,135 @@ out/build/gcc-release/src/vehicle_sim --headless --waypoints examples/wgs84_s_cu
 ## Terrain
 
 Terrain is a smooth height field `h(x, y)` over the `map` frame: a constant grade plus Gaussian hills and hollows
-(`control::Terrain`). It has analytic gradients, so both the plant and the MPC's linearization can use it. There is no
-contact physics. Each vehicle is a point mass on the surface, with planar kinematics:
+(`control::Terrain`). It has analytic gradients, so the plant and the MPC linearization can both use it. Each vehicle
+is a point mass that rides the surface in 3D.
 
 | Effect | Plant (true vehicle) | MPC prediction (`TerrainAwareModel<Kinematics>`) |
 |---|---|---|
-| Grade | `−g sin θ` along the heading, θ = atan(∇h · heading) | the *current* local gradient (IMU), held over the horizon |
-| Rolling resistance, drag | `C_rr g cos θ`, `½ρ C_dA v²/m` | same (the body is assumed known) |
-| Horizontal motion | surface speed × cos θ | same |
-| Traction | drive and brakes ≤ μ g cos θ | n/a (handled by the planner) |
-| Power | drive ≤ P / (m v) | n/a (handled by the planner) |
-| At rest on a slope | held by the brakes; never rolls back | soft `v ≥ 0` keeps the QP feasible |
+| Grade | gravity along the surface, `g sin θ` downhill | the *current* local gradient (IMU), with its easing trend |
+| Rolling resistance, drag | `C_rr` × normal load, `½ρ C_dA v²/m` | the same body parameters, plus a learned unmodeled load |
+| Horizontal motion | surface speed × cos θ | the same |
+| Traction | brush-model tire force within μN | a friction polygon within the learned grip |
+| Power | drive ≤ P / (m v) | the speed planner |
+| At rest on a slope | the brakes hold the vehicle if they can grip | a soft `v ≥ 0` keeps the QP feasible |
 
-**The controller never holds the terrain map.** The planner (global) may use it; the MPC (local) may not. Each
-control cycle, `local_grade_hook` sets the prediction model's terrain to a *constant-gradient plane* matching only the
-gradient the vehicle is on right now, a stand-in for an IMU's pitch and roll, assumed to persist over the ~3 s
-horizon. This is adaptive MPC: it anticipates the consequences of present conditions, not the map ahead. On a
-constant incline the estimate is exact. On a sharp feature where the grade reverses at a crest, it does worse than a
-map-aware controller would, because it never reads the map.
+**The controller holds no terrain map.** The global planner uses the map. The local MPC uses only local measurements.
+Each control cycle, `local_grade_hook` sets the terrain of the prediction model to a *constant-gradient plane*. The
+plane matches only the gradient below the vehicle at that time, a surrogate for the IMU pitch and roll. The hook also
+passes the grade trend from the IMU pitch rate, and the model follows that trend only toward level. This is adaptive
+MPC: it predicts the consequences of the present conditions. On a constant incline the prediction is exact. Over a
+crest, the trend lets the controller see the climb ease off. As a descent steepens, the controller brakes a little
+late, because only a map can show how far the steepening continues.
 
-How the controller uses it:
+The controller uses the grade in these ways:
 
-- **Acceleration input is drive acceleration.** The model subtracts the road load, and the feedforward adds it back
-  (`MotionModel::feedforward_acceleration`). Climbing a grade is planned, not corrected after the fact.
-- **Grade-aware speed planning.** The speed profile's forward and backward passes use the net acceleration
-  actually available: `min(comfort cap, min(drive limits) − road load)`, and likewise for braking. Speeds are
-  never planned that the drive cannot deliver uphill or the brakes cannot shed downhill. On an impassable slope the
-  plan goes to zero before it.
-- **Reachable speed reference.** In waypoint mode the reference speed starts at the measured speed and ramps toward
-  the profile at the available acceleration. Without this, an unreachable speed target made the MPC detour across
-  slopes to gain speed faster, using its own terrain model to do so.
-- **Rate cost relative to imposed changes.** The jerk and turn-rate weights penalise input changes beyond those the
-  environment imposes: road-load changes over a crest, curvature changes along the path. Grade compensation is not
-  smoothed away. Speed-plan changes and feedback corrections still are.
-- **Soft speed bounds.** `0 ≤ v ≤ v_max` carries a penalised slack, so the QP stays feasible when the
-  prediction says the vehicle cannot hold the slope.
+- **The acceleration input is the drive acceleration.** The model subtracts the road load, and the feedforward adds it
+  back (`MotionModel::feedforward_acceleration`). The controller thus plans a climb in advance.
+- **Grade-aware speed planning.** The forward and backward passes of the speed profile use the net acceleration that
+  is available: `min(comfort cap, min(drive limits) − road load)`, and the same for braking. The plan holds speeds
+  that the drive can reach uphill and that the brakes can shed downhill. Before an impassable slope, the plan goes to
+  zero.
+- **Reachable speed reference.** In waypoint mode the reference speed starts at the measured speed. It ramps toward the
+  profile at the available acceleration.
+- **Rate cost relative to imposed changes.** The jerk and turn-rate weights apply only to input changes beyond the
+  imposed changes. The environment imposes road-load changes over a crest and curvature changes along the path. Grade compensation
+  thus has no smoothing cost. Changes of the speed plan and feedback corrections keep the cost.
+- **Soft speed bounds.** `0 ≤ v ≤ v_max` has a slack with a penalty. The QP stays feasible when the prediction shows
+  that the vehicle cannot hold the slope.
 
-The *Terrain-aware prediction* knob (or `--terrain-unaware`) makes the controller and planner assume flat ground
-while the plant still drives the terrain. On a constant incline the local-grade controller holds speed to a
-near-zero steady-state error, where a flat-ground controller leaves a persistent deficit (`tests/test_closed_loop.cpp`).
+The *Terrain-aware prediction* knob (or `--terrain-unaware`) makes the controller and the planner use flat ground.
+The plant still drives the terrain. On a constant incline the local-grade controller holds speed with a steady-state
+error near zero. A flat-ground controller has a constant speed deficit there (`tests/test_closed_loop.cpp`).
 
 ## Surface friction and sliding
 
-Friction is a surface property, a field `μ(x, y)` and rolling-resistance multiplier over the `map` frame
-(`control::SurfaceField`), independent of the height field: flat ground can be slick, a hill can be grippy. The key
-idea is that **grip only matters when something demands force** — drive, brake, or cornering — so a vehicle going
-straight on flat ice keeps coasting. The ice only affects it the moment the vehicle brakes or turns.
+Friction is a property of the surface: a field of grip and rolling-resistance multipliers over the `map` frame
+(`control::SurfaceField`). It is independent of the height field. Flat ground can be slick, and a hill can have good
+grip. **Grip limits the vehicle only when something demands force:** drive, braking or cornering. A vehicle that coasts
+straight on flat ice keeps its speed. The ice affects it when it brakes or turns.
 
-Two separable effects, neither needing contact physics:
+The plant models the contact as a tire or track force on a point mass (`control::step_contact`):
 
-- **Longitudinal (a force cap).** Drive and braking are bounded by `μ_eff g cos θ`, so on ice the stopping distance
-  grows and a slick hill cannot be climbed. This drops out of the surface field scaling the body's `μ` and `C_rr`
-  per location; no extra state. `μ_eff = μ · grip(x,y)`, rolling resistance `× drag(x,y)` (mud is sticky: high drag).
-- **Lateral (a slip velocity).** The only extra degree of freedom. The tyres must supply the lateral force to
-  curve the velocity with the heading (`ω·v`) and resist the cross-slope pull of gravity, within the budget left after
-  longitudinal use: `√((μ_eff g cos θ)² − a_drive²)`. When demand exceeds it the force saturates and the vehicle
-  slides — understeering wide on a slick corner, drifting downhill across a side slope (`control::update_lateral_slip`,
-  shared by both plants). With grip to spare, slip stays zero and the motion is exactly the kinematic path.
+- **Brush-model slip curve.** A tire passes force only when it slips. A light force needs a slip proportional to the
+  force. Near the grip limit μN the curve bends over, and past its peak the force decreases toward a sliding fraction
+  of the grip. Tracks keep their grip to a higher slip and lose less of it when they slide.
+- **Combined slip.** The force along the heading (drive or braking) and the force across it (cornering, the pull of a
+  side slope) share the grip. When the demand exceeds the grip, the vehicle slides. It understeers wide on a slick
+  corner, or drifts downhill across a side slope.
+- **Wheel spin and lockup.** Torque-driven wheels spin or lock when the drive is more than the slide can pass. The
+  plants have no traction control and no ABS.
 
-This is a point-mass friction-circle model: no tyre curves, slip ratios, suspension or load transfer. The controller
-is **unaware of the surface** — it carries a nominal grip and only finds out it is slipping by the tracking error that
-results. So on `ice` the car drives into a corner at its normal speed and slides off; slowing down *before* a slick
-corner would need online grip estimation feeding a traction constraint in the QP, which is left as a follow-up (see
-Modeling limitations).
+The controller learns the surface from local sensors (`control::GripEstimator`):
 
-Surface presets: `dry`, `wet`, `ice`, `mud`, `ice_patches`, `mud_patches` (`--surface NAME`, or the UI selector). The
-world view tints slick ground blue and sticky ground orange, and the readout shows live grip and lateral slip.
+- On ground that it did not feel yet, it starts with a low grip estimate and raises it while the ground holds.
+- The wheel slip shows the grip before a slide occurs, because the slip grows faster than the drive near the limit.
+- A confirmed slide drops the estimate at once to the grip that the IMU shows.
+
+A **friction polygon** in the QP keeps the drive and the lateral force within a margin of the learned grip. Each cycle,
+guidance replans the speeds ahead within the learned grip, so the vehicle slows before corners on slick ground. A
+disturbance estimator learns an unmodeled longitudinal load, such as the drag of mud, from the speed error.
+
+**Surface presets:** `dry`, `wet`, `ice`, `mud`, `ice_patches`, `mud_patches` (`--surface NAME`, or the UI selector).
+The world view tints slick ground blue and sticky ground orange. The readout shows the surface grip and the lateral slip below the vehicle.
 
 ## Visualizer
 
-- **Vehicle selector** (top bar): switches vehicle type in place. The current pose and guidance carry over (heading
+- **Vehicle selector** (top bar): changes the vehicle type in place. The current pose and guidance stay (heading
   command or waypoint course), and each type keeps its own tuning.
-- **World view**: the vehicle (Ackermann: body with steered front wheels; skid-steer: body, two tracks, and an arrow
-  per track proportional to its speed), its trail, and the course shaded by planned speed.
-  Each waypoint has a tolerance ring and is marked ✓ or ✗ once passed. The MPC reference (orange dots, one per
-  horizon step) and the MPC's predicted trajectory (aqua) are drawn on top. In heading mode, an arrow shows the
-  commanded direction.
-- **Charts** (rolling 20 s; hover any chart to get a shared crosshair):
-  - speed vs target;
-  - turn input vs command, with ±limit: steering angle for Ackermann, yaw rate for skid-steer;
-  - acceleration vs command, with limits;
-  - cross-track error;
-  - heading error;
+- **World view**:
+  - The vehicle: for the Ackermann, a body with steered front wheels. For the skid-steer, a body, two tracks, and an
+    arrow for each track proportional to its speed.
+  - The trail of the vehicle, and the course shaded by planned speed.
+  - A tolerance ring for each waypoint, marked ✓ or ✗ after the vehicle passes it.
+  - The MPC reference (orange dots, one for each horizon step) and the predicted trajectory of the MPC (aqua), on top.
+  - In heading mode, an arrow for the commanded direction.
+- **Charts** (rolling 20 s, with a shared crosshair when you hover over a chart):
+  - speed and target
+  - turn input and command, with ±limit: steering angle for the Ackermann, yaw rate for the skid-steer
+  - acceleration and command, with limits
+  - cross-track error
+  - heading error
   - QP solve time.
-- **Waypoint objectives** table: closest approach to every waypoint and whether it was within tolerance.
+- **Waypoint objectives** table: the closest approach to each waypoint, and whether it was within tolerance.
 - **Controls**:
-  - *Waypoints* tab: pick a preset, or use *Draw waypoints*: click to add, right-click to undo, *Drive* to send.
+  - *Waypoints* tab: select a preset, or use *Draw waypoints*. Click to add a point, right-click to undo, and click
+    *Drive* to send.
   - *Heading & speed* tab: sliders or arrow keys.
-  - Buttons: *Pause*/*Step*, *Reset*, and *Disturb* (shoves the vehicle 1.5 m sideways and 14° off heading).
-  - Mouse: scroll to zoom, drag to pan (pans also turn off follow; `F` turns it back on).
-- **Tuning knobs**: every parameter below can be changed live. The panel shows the knobs for the active vehicle type.
-  Changed knobs are marked with •, and *Restore defaults* resets them all.
+  - Buttons: *Pause*/*Step*, *Reset*, and *Disturb* (moves the vehicle 1.5 m sideways and 14° off heading).
+  - Mouse: scroll to zoom, drag to pan. A pan turns off follow mode, and `F` turns it on again.
+- **Tuning knobs**: you can change each parameter below while the simulation runs. The panel shows the knobs for the
+  active vehicle type. A • marks each changed knob, and *Restore defaults* resets them all.
 
 ## Architecture
 
 ```
 src/control/              library: no I/O, fully unit tested
   vehicle_state           shared 4-state / 2-input types and limit structs
+  angles                  angle wrapping and unwrapping
   motion_model            MotionModel concept; generic RK4 step + discrete linearization (A, B, c)
   ackermann_model         kinematic bicycle (turn input = steering angle δ)
   skid_steer_model        unicycle (turn input = yaw rate ω) with coupled track-speed limits |v ± ωB/2| ≤ v_track
-  geodesy                 MapFrame: wgs84 (lat/lon) <-> map (ENU metres) via ECEF; the only frame translation
+  geodesy                 MapFrame: wgs84 (lat/lon) <-> map (ENU meters) via ECEF; the only frame translation
   terrain                 height field: constant grade + Gaussian hills, analytic gradient, slope, in-plane gravity
-  surface                 friction field μ(x,y)/rolling-resistance multiplier; with_surface() for an effective body
+  surface                 grip and rolling-resistance field; with_surface() gives the local body
   vehicle_body            point-mass longitudinal physics: road load (grade, rolling, drag), traction/power limits
-  slip                    point-mass lateral friction-circle slip, shared by both plants
+  surface_contact         3D point-mass contact: brush-model tire and track force, slip, spin and lockup
   terrain_aware_model     TerrainAwareModel<Kinematics>: wraps a kinematic model with terrain + body; a MotionModel
-  local_grade             local_grade_hook: feeds the controller only the current gradient (IMU), never the map
+  disturbed_model         a MotionModel with a learned constant longitudinal load
+  local_grade             local_grade_hook: gives the controller only the current gradient and its trend (IMU)
+  grip_estimator          learns the grip from slides and wheel slip, with caution on new ground
+  disturbance_estimator   learns the unmodeled longitudinal load from the speed error
   vehicle_plant           VehiclePlant concept for the "true" simulated vehicles
-  ackermann_plant         steering/drive lags, limits, traction/power, terrain, surface+lateral slip, brake hold
-  skid_steer_plant        track mixer: per-track lag, saturation, turn efficiency, terrain, surface+lateral slip
-  default_tuning          tuned starting configuration per vehicle type
+  ackermann_plant         steering and drive lags, limits, power, surface contact, brake hold
+  skid_steer_plant        track mixer: per-track lag, saturation, turn efficiency, surface contact
+  default_tuning          tuned starting configuration for each vehicle type
   path                    centripetal Catmull-Rom spline through waypoints, arc-length sampled; projection
-  speed_profile           v(s) limited by cruise speed, lateral accel, grade-aware forward/backward passes
-  reference               heading/speed references and Course::reference_from(s) for waypoint following
-  qp_solver               thin RAII wrapper over OSQP (Eigen sparse in, status/solution/timing out)
+  dubins                  shortest forward path between two poses at a turning radius
+  speed_profile           v(s) from cruise speed, lateral accel, grade, grip, drive swing; impasse check
+  reference               heading/speed references; Course::reference_from(s) and the rejoining reference
+  qp_solver               persistent RAII wrapper over OSQP (Eigen sparse in, status/solution/timing out)
   mpc_controller          MpcController<MotionModel>: QP assembly, SQP iterations, warm start, safe fallback
-  waypoint_mission        progress along the course, laps, closest approach per waypoint
+  waypoint_mission        progress along the course, laps, closest approach to each waypoint
   tracking_controller     ControlRequest/ControllerOutput and the TrackingController concept
   closed_loop_simulation  ClosedLoopSimulation<VehiclePlant, TrackingController>: ZOH control, plant at physics rate
 src/app/                  vehicle_sim executable: per-vehicle settings and knobs, scenarios, terrain + surface presets,
@@ -213,19 +232,19 @@ web/                      dashboard (plain HTML/CSS/JS, no build step), served b
 tests/                    Catch2 unit tests and closed-loop acceptance tests for both vehicles
 ```
 
-Everything is composed through concepts rather than base classes:
+Concepts compose all the parts:
 
-- `MotionModel` is the controller's prediction model. It supplies the derivative and Jacobians, turn limits, coupled
-  linear limits, the curvature feedforward and the fallback turn command.
-- `MpcController<Model>` is written once and explicitly instantiated for `AckermannModel` and `SkidSteerModel`.
-  Adding a vehicle type means writing a new model and plant; the QP code stays as it is.
+- `MotionModel` is the prediction model of the controller. It supplies the derivative and Jacobians, the turn limits,
+  the coupled linear limits, the curvature feedforward and the fallback turn command.
+- `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel` and
+  `SkidSteerModel` and their wrappers. To add a vehicle type, write a new model and plant. The QP code stays the same.
 - `ClosedLoopSimulation` takes any `VehiclePlant` and `TrackingController`. `tests/test_simulation_timing.cpp` injects
-  a counting test double to verify control-rate scheduling.
+  a counting test double to verify the schedule of the control rate.
 
 ## MPC formulation
 
-State `z = [x, y, ψ, v]` (reference-point position, heading, speed). Input `u = [a, turn]`. Both vehicles share
-`ẋ = v cos ψ`, `ẏ = v sin ψ`, `v̇ = a` and differ in the turn input:
+The state is `z = [x, y, ψ, v]` (reference-point position, heading, speed). The input is `u = [a, turn]`. Both vehicles
+share `ẋ = v cos ψ`, `ẏ = v sin ψ` and `v̇ = a`. They differ in the turn input:
 
 | | Ackermann | Skid-steer |
 |---|---|---|
@@ -239,23 +258,24 @@ State `z = [x, y, ψ, v]` (reference-point position, heading, speed). Input `u =
 | Solver-failure fallback | hold steering, brake gently | ω = 0, brake gently |
 
 The skid-steer plant receives `[a, ω]` and mixes it into track speed targets, `v_l,r = v_sp ∓ ω B/2`. Each track then
-lags, is rate-limited and saturates independently, and a turn efficiency below 1 models track slip. The MPC never
-sees track speeds directly. The coupled limit lets it trade forward speed for yaw rate, so it does not plan turns
-that the tracks cannot produce.
+lags, has a rate limit and saturates independently. A turn efficiency below 1 models track slip. The MPC sees only the
+vehicle speed and yaw rate. The coupled limit lets it trade forward speed for yaw rate, so it plans only turns that the
+tracks can make.
 
-At every control period:
+At each control period:
 
 1. **Reference.**
-   - Heading mode: constant heading and speed over the horizon. Position is not tracked.
-   - Waypoint mode: the measured position is projected onto the path, and N+1 points are generated by advancing
-     along the arc at the profiled speed, `s_{k+1} = s_k + v(s_k)·dt`. This is spatial re-anchoring, so the
-     reference never runs away from a slow vehicle.
-   - Reference yaw is unwrapped to be continuous with the vehicle heading.
-   - Feedforward inputs are the model's curvature feedforward (above) and `a_ff = Δv_ref / dt`.
-2. **Nominal trajectory.** The previous optimal inputs, shifted by the elapsed time, are rolled out from the
-   measured state with the nonlinear RK4 model. The first solve uses the feedforward inputs instead.
-3. **Linearize** along that trajectory: `z_{k+1} = A_k z_k + B_k u_k + c_k`. The affine term `c_k` makes the
-   linear model match RK4 exactly at the nominal point.
+   - Heading mode: a constant heading and speed over the horizon. The controller does not track position.
+   - Waypoint mode: the controller projects the measured position onto the path. It makes N+1 points that advance
+     along the arc at the profiled speed, `s_{k+1} = s_k + v(s_k)·dt`. This spatial re-anchoring keeps the reference
+     near a slow vehicle.
+   - Off the path and facing away from it, the reference follows a Dubins path back to the course.
+   - The reference yaw is unwrapped to be continuous with the vehicle heading.
+   - The feedforward inputs are the curvature feedforward of the model (above) and `a_ff` = road load + `Δv_ref / dt`.
+2. **Nominal trajectory.** The previous optimal inputs, shifted by the elapsed time, are rolled out from the measured
+   state with the nonlinear RK4 model. The first solve uses the feedforward inputs.
+3. **Linearize** along that trajectory: `z_{k+1} = A_k z_k + B_k u_k + c_k`. The affine term `c_k` makes the linear
+   model match RK4 exactly at the nominal point.
 4. **Solve the QP** over `[z_0..z_N, u_0..u_{N-1}]`:
 
    ```
@@ -266,113 +286,117 @@ At every control period:
         z_{k+1} = A_k z_k + B_k u_k + c_k
         −a_brake ≤ a_k ≤ a_max,  |turn_k| ≤ turn_max
         |turn_k − turn_{k−1}| ≤ turn_rate_max · dt
-        0 ≤ v_k ≤ v_max
+        0 ≤ v_k ≤ v_max                                          (soft)
         lower ≤ α v_k + β turn_k ± s_k ≤ upper,  s_k ≥ 0       (coupled limits, if the model has any)
+        drive and lateral force within the friction polygon      (soft)
    ```
 
-   Coupled-limit slacks `s_k` cost `w_viol·(s + s²)`. The L1 term makes the limit exact whenever it can be met, and
-   the slack keeps the QP feasible when the measured state already violates it.
+   Slacks `s_k` cost `w_viol·(s + s²)`. The L1 term makes a limit exact when the QP can meet it. The slack keeps the
+   QP feasible when the measured state already violates the limit.
 
-   The position block of `Q_k` is `w_lon·t tᵀ + w_lat·n nᵀ`, where `t` and `n` are the reference tangent and
-   normal. Cross-track and along-track errors therefore get separate weights.
-5. **SQP iterations > 1** re-linearize around the new solution and solve again. This helps with large heading
+   The position block of `Q_k` is `w_lon·t tᵀ + w_lat·n nᵀ`, where `t` and `n` are the tangent and normal of the
+   reference. Cross-track and along-track errors thus have separate weights.
+5. **SQP iterations > 1** linearize again around the new solution and solve again. This helps with large heading
    changes.
-6. Apply `u_0` (zero-order hold) and warm-start the next solve. If OSQP cannot produce a usable solution, the
-   controller applies the model's fallback turn command, brakes gently, and drops the warm start.
+6. Apply `u_0` (zero-order hold) and warm-start the next solve. If OSQP gives no usable solution, the controller
+   applies the fallback turn command of the model, brakes gently, and drops the warm start.
 
-Jerk is penalized in the cost rather than hard-constrained. A hard jerk limit combined with `v ≥ 0` can be
-infeasible near a stop. As formulated, the QP is feasible from any measured state.
+The cost penalizes jerk, and no constraint limits it. A hard jerk limit together with `v ≥ 0` can be infeasible near a
+stop. In this form, the QP is feasible from any measured state.
 
 ## Tuning knobs
 
-Shared by both vehicles (each vehicle type keeps its own values):
+Both vehicles have these knobs. Each vehicle type keeps its own values.
 
 | Group | Knob | Effect |
 |---|---|---|
-| MPC horizon | Horizon steps N, prediction step | Look-ahead = N·dt (default 3 s). Longer = smoother and anticipates corners; more compute |
-| | Control period | How often the QP is solved (default 20 Hz) |
-| | SQP iterations | Re-linearizations per solve; helps on aggressive maneuvers |
+| MPC horizon | Horizon steps N, prediction step | Look-ahead = N·dt (default 3 s). A longer look-ahead is smoother and sees corners sooner, with more compute |
+| | Control period | How often the controller solves the QP (default 20 Hz) |
+| | SQP iterations | Linearizations per solve. More iterations help on aggressive maneuvers |
 | Cost weights (log sliders) | Lateral / longitudinal / heading / speed | Tracking stiffness for each error |
-| | Acceleration / turn effort | Penalize deviating from feedforward; higher = gentler, more lag |
-| | Jerk / turn rate | Smoothness; the turn-rate weight is the main damping knob for weaving |
-| | Terminal factor | Extra weight on the end of the horizon; improves stability for short horizons |
-| Actuator limits | Accel, decel, top speed | Hard limits, enforced by both the plant and the QP |
-| True vehicle | Sensor noise σ (position, heading, speed) | Measurement noise seen by the controller |
-| Guidance | Cruise speed, max lateral accel, profile accel/decel, waypoint tolerance | Shape the speed profile and what counts as "achieved" |
-| | Soft-limit violation | Slack penalty on soft limits: speed range, plus skid-steer track speeds |
-| True vehicle | Mass, rolling resistance, drag area, traction μ, max drive power | Body physics; the controller assumes the same values |
-| Terrain | Height scale, surface grip scale, *Terrain-aware prediction* | Scale the selected terrain and the surface grip; switch the controller's grade knowledge off |
-| QP solver | Max ADMM iterations, tolerance | Trade accuracy against solve time |
+| | Acceleration / turn effort | Penalty on deviation from the feedforward. A higher value is gentler, with more lag |
+| | Jerk / turn rate | Smoothness. The turn-rate weight is the main damping knob for weaving |
+| | Terminal factor | Extra weight on the end of the horizon. It improves stability for short horizons |
+| Actuator limits | Accel, decel, top speed | Hard limits for both the plant and the QP |
+| True vehicle | Sensor noise σ (position, heading, speed, IMU acceleration, gyro, wheel speed) | Measurement noise that the controller sees |
+| Guidance | Cruise speed, max lateral accel, profile accel/decel, waypoint tolerance | The shape of the speed profile, and the distance that counts as "achieved" |
+| | Soft-limit violation | Slack penalty on soft limits: speed range, and the skid-steer track speeds |
+| True vehicle | Mass, rolling resistance, drag area, traction μ, max drive power | Body physics. The controller uses the same values |
+| Terrain | Height scale, surface grip scale, *Terrain-aware prediction* | Scale the selected terrain and the surface grip. Turn off the grade knowledge of the controller |
+| QP solver | Max ADMM iterations, tolerance | Accuracy against solve time |
 | Simulation | Time scale | 0.1× to 5× real time |
 
-Vehicle-specific:
+Knobs for one vehicle type:
 
 | Vehicle | Knob | Effect |
 |---|---|---|
-| Ackermann | Model wheelbase | The controller's belief; set it different from the true wheelbase to study model mismatch |
-| | Max steering angle / rate | Hard limits, enforced by both the plant and the QP |
-| | True wheelbase, steering lag τ, drive lag τ | Unmodeled plant dynamics |
-| Skid-steer | Model track width | The controller's belief, used in the track-speed limits |
-| | Max track speed, max yaw rate | Hard limits, enforced by both the plant and the QP |
-| | Max yaw acceleration | The MPC's turn-rate limit |
-| | True track width, track drive lag τ, track acceleration limit | Unmodeled plant dynamics |
-| | Turn efficiency | Fraction of the commanded yaw rate the tracks achieve (slip); below 1 is a model mismatch the MPC must reject |
+| Ackermann | Model wheelbase | The wheelbase that the controller uses. Set it different from the true wheelbase to study model mismatch |
+| | Max steering angle / rate | Hard limits for both the plant and the QP |
+| | True wheelbase, steering lag τ, drive/brake lag τ | Plant dynamics that the controller does not model |
+| Skid-steer | Model track width | The track width that the controller uses in the track-speed limits |
+| | Max track speed, max yaw rate | Hard limits for both the plant and the QP |
+| | Max yaw acceleration | The turn-rate limit of the MPC |
+| | True track width, track drive lag τ, track acceleration limit | Plant dynamics that the controller does not model |
+| | Turn efficiency | The fraction of the commanded yaw rate that the tracks achieve (slip). A value below 1 is a model mismatch that the MPC must reject |
 
 Things to try:
 
-- Raise *Steering lag τ* to 0.5 s: the vehicle starts to weave. Raise the *steering rate* weight, or lengthen the
-  horizon, to recover.
-- Set *Model wheelbase* 30% off the true value: it still tracks, with a small curvature bias.
-- Drop *lateral* to 0.1: the vehicle cuts corners.
-- Cut *Horizon steps* to 5: it overshoots on hairpins.
+- Raise *Steering lag τ* to 0.5 s. The vehicle starts to weave. To recover, raise the *steering rate* weight or make the
+  horizon longer.
+- Set *Model wheelbase* 30% off the true value. The vehicle still tracks, with a small curvature bias.
+- Decrease *lateral* to 0.1. The vehicle cuts corners.
+- Decrease *Horizon steps* to 5. The vehicle overshoots on hairpins.
 - Terrain `ridge`, heading mode east at 8 m/s: toggle *Terrain-aware prediction* and watch the speed chart.
-- Terrain `steep_hill`: the planner brings the vehicle to a stop at the foot; the QP stays feasible throughout.
-- Skid-steer: drop *Turn efficiency* to 0.6: turns lag at first, then feedback closes the gap.
-- Skid-steer: in heading mode, set speed to 0 and pick a new heading: it pivots in place.
-- Skid-steer: lower *Max track speed* toward the cruise speed: the MPC slows down in corners to free up the
-  speed difference between the tracks that turning needs.
-- Surface `ice`, Ackermann on the `slalom`: it understeers and slides wide of every gate (grip, not knowledge).
-- Surface `ice_patches` over a scenario: watch the vehicle track cleanly, then drift as it crosses a blue patch.
-- Surface `mud`: the skid-steer bogs down in rolling resistance and the planner crawls it through.
-- A side slope (`incline`) with a low *Surface grip scale*: the vehicle crabs downhill holding a heading across it.
+- Terrain `steep_hill`: the planner stops the vehicle at the foot of the climb, and the QP stays feasible.
+- Skid-steer: decrease *Turn efficiency* to 0.6. Turns lag at first, then feedback closes the gap.
+- Skid-steer: in heading mode, set the speed to 0 and select a new heading. The vehicle pivots in place.
+- Skid-steer: decrease *Max track speed* toward the cruise speed. The MPC slows in corners to give the tracks the speed
+  difference that a turn needs.
+- Surface `ice`, Ackermann on the `slalom`: the vehicle starts gently, learns the low grip from the wheel slip, and
+  plans its corners within that grip.
+- Surface `ice_patches` over a scenario: watch the grip and lateral slip readout as the vehicle crosses a blue patch.
+- Surface `mud`: the skid-steer meets high rolling resistance. The disturbance estimator learns the load.
+- A side slope (`incline`) with a low *Surface grip scale*: the pull of the slope uses part of the grip, so the planner
+  corners more slowly.
 
 ## Results (default tuning, headless)
 
-Max / RMS cross-track error over a run of at least one full lap. Every waypoint was achieved within tolerance in
-every run.
+The table gives the maximum and RMS cross-track error over a 120 s run of at least one full lap, on dry ground. Each
+run met every waypoint within tolerance.
 
 | Vehicle | Scenario | flat | rolling_hills | ridge | crater |
 |---|---|---|---|---|---|
-| Ackermann | s_curve | 0.30 / 0.12 m | 0.41 / 0.14 m | 0.31 / 0.12 m | 0.39 / 0.13 m |
-| Ackermann | circuit | 0.10 / 0.05 m | 0.18 / 0.05 m | 0.14 / 0.06 m | 0.17 / 0.07 m |
-| Ackermann | hairpins | 0.52 / 0.18 m | 0.92 / 0.31 m | 0.57 / 0.19 m | 0.52 / 0.20 m |
-| Skid-steer | s_curve | 0.16 / 0.05 m | 0.16 / 0.05 m | 0.21 / 0.06 m | 0.16 / 0.05 m |
-| Skid-steer | circuit | 0.04 / 0.02 m | 0.06 / 0.02 m | 0.05 / 0.02 m | 0.04 / 0.02 m |
-| Skid-steer | hairpins | 0.24 / 0.06 m | 0.21 / 0.06 m | 0.24 / 0.06 m | 0.28 / 0.07 m |
+| Ackermann | s_curve | 0.18 / 0.06 m | 0.25 / 0.10 m | 0.30 / 0.10 m | 0.18 / 0.06 m |
+| Ackermann | circuit | 0.09 / 0.04 m | 0.38 / 0.08 m | 0.15 / 0.05 m | 0.12 / 0.06 m |
+| Ackermann | hairpins | 0.65 / 0.19 m | 0.72 / 0.22 m | 0.62 / 0.19 m | 0.63 / 0.21 m |
+| Skid-steer | s_curve | 0.12 / 0.04 m | 0.16 / 0.06 m | 0.19 / 0.06 m | 0.16 / 0.05 m |
+| Skid-steer | circuit | 0.06 / 0.02 m | 0.16 / 0.04 m | 0.10 / 0.03 m | 0.09 / 0.02 m |
+| Skid-steer | hairpins | 0.19 / 0.04 m | 0.21 / 0.07 m | 0.21 / 0.05 m | 0.22 / 0.07 m |
 
-- QP solves take 0.5–1.2 ms on average and at most about 3 ms, with no failures.
-- The skid-steer cruises at 3.5 m/s against the Ackermann's 8–10 m/s, which explains most of the gap.
-- A skid-steer pivot to 120° at 0 m/s involves no translation and settles in about 4 s.
+- The mean QP solve time is 0.7–1.3 ms, and the maximum is about 5 ms, with no failures. The development host runs the
+  `powersave` CPU governor, which slows these times by about 2× (see DESIGN.md §12).
+- The skid-steer cruises at 3.5 m/s, and the Ackermann at 8 m/s. This explains most of the difference in error.
+- A skid-steer pivot to 120° at 0 m/s has no translation. It overshoots by about 17° and settles in about 5 s.
 
 ## Modeling limitations
 
-- **Point-mass friction, not contact physics.** Grip is a friction circle on a point mass: no tyre curves, slip
-  ratios, suspension, load transfer or contact geometry. A vehicle cannot tip over, and there is no roll dynamics.
-- **One friction coefficient.** No static-vs-kinetic distinction: a locked-wheel skid and threshold braking give the
-  same stopping distance, so there is nothing for ABS to fight.
-- **No longitudinal backslide.** A slope the brakes can grip holds the vehicle; a slope too steep to climb stops it,
-  but it is held rather than sliding back down the fall-line (only *lateral* slip is modelled as a free velocity).
-- **The controller does not anticipate low grip.** It carries a nominal μ and only reacts to slip through tracking
-  error, so it enters a slick corner too fast and slides. Slowing down beforehand needs online grip estimation
-  feeding a soft friction-circle constraint in the QP, a planned follow-up. (Grade *is* anticipated, from the
-  local IMU-style gradient.)
-- **Traction and power limits are not in the QP.** The planner respects them; the MPC only bounds the drive input.
-  This is the same gap the friction-circle follow-up would close.
-- **No odometry drift / `odom` frame** (see Coordinate frames). Appropriate below roughly 0.4 g lateral acceleration;
-  for aggressive driving, swap in a dynamic bicycle model behind the same interface.
-- **Forward driving only.** The QP enforces `v ≥ 0` and the plant cannot reverse.
-- **Actuator lag is not in the prediction model.** It shows up as model mismatch. Augmenting the state with the turn
-  input would capture it.
-- **Skid-steer pivots overshoot.** A large pivot at zero speed overshoots by ~15° before settling, because the track
-  lag is not modeled. Raising the turn-rate weight trades that overshoot for a slower turn.
-- **No computation delay.** Solves are ~1 ms, so the command is applied in the same control period.
+- **Point contact.** The tire or track force acts at one point on the mass. The model has no per-wheel or per-track
+  load, no load transfer, no suspension and no roll. A vehicle cannot tip over. The Ackermann drive uses the grip of
+  all wheels together, as an ideal 4x4. The skid-steer has no scrub moment.
+- **Quasi-static tires.** The slip curve applies at once. The model has no relaxation length or other transient tire
+  dynamics.
+- **No longitudinal backslide.** When the brakes can grip a slope, they hold the vehicle. When a slope is too steep to
+  climb, the vehicle stops and holds. It does not slide back down the fall line.
+- **Late braking into a steepening descent.** The controller follows the grade trend only toward level. As a descent
+  steepens, it brakes a little late. Down a flank beyond the brakes, the vehicle can turn across the slope and leave
+  its path.
+- **Power limit only in the planner.** The speed planner respects the power limit. The MPC bounds only the drive input
+  and the friction polygon.
+- **A kinematic prediction model.** It suits lateral accelerations below about 0.4 g. For aggressive driving, use a
+  dynamic bicycle model behind the same interface.
+- **Forward driving only.** The QP enforces `v ≥ 0`, and the plant does not reverse.
+- **Actuator lag is not in the prediction model.** It shows as model mismatch. A state that includes the turn input
+  can capture it.
+- **Skid-steer pivots overshoot.** A large pivot at zero speed overshoots by about 17° before it settles, because the
+  model has no track lag. A higher turn-rate weight gives less overshoot and a slower turn.
+- **No computation delay.** A solve takes about 1 ms, so the command applies in the same control period.

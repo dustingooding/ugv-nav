@@ -22,7 +22,7 @@ auto demo_problem() -> control::QpProblem
 
 TEST_CASE("The QP solver returns the known optimum of the OSQP demo problem", "[qp]")
 {
-  // Correctness check: use accurate settings (the real-time defaults trade accuracy for a bounded solve time).
+  // Correctness check with accurate settings. The real-time defaults give less accuracy for a bounded solve time.
   const control::QpSettings accurate{
     .max_iterations = 4000, .absolute_tolerance = 1e-6, .relative_tolerance = 1e-6, .polish = true
   };

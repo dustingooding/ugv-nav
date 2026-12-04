@@ -90,7 +90,7 @@ namespace {
   {
     std::vector<Point2> points;
     std::vector<double> cumulative_length;
-    std::vector<std::size_t> knot_indices;// dense index of each segment's start point, plus the final end point
+    std::vector<std::size_t> knot_indices;// dense index of the start point of each segment, and of the last end point
   };
 
   auto densely_sample(const std::vector<CatmullRomSegment>& segments, double resolution) -> DenseCurve
@@ -134,7 +134,7 @@ namespace {
     std::ranges::transform(curve.knot_indices, std::back_inserter(knots), [&](std::size_t index) {
       return PathKnot{ .x = curve.points[index].x, .y = curve.points[index].y, .distance = curve.cumulative_length[index] };
     });
-    if (is_closed(closure)) { knots.pop_back(); }// the closing knot duplicates the first
+    if (is_closed(closure)) { knots.pop_back(); }// the closing knot is the same as the first
     return knots;
   }
 
@@ -181,7 +181,7 @@ auto Path::through_waypoints(std::span<const Waypoint> waypoints, PathClosure cl
 {
   const auto points = remove_consecutive_duplicates(waypoints, closure);
   if (points.size() < 2) { throw std::invalid_argument("a path needs at least two distinct waypoints"); }
-  // Three distinct points are needed before a loop is meaningful; fewer degrades to an open path.
+  // A loop needs three distinct points. With fewer, the path is open.
   const auto loop = control::is_closed(closure) and points.size() >= 3 ? PathClosure::closed : PathClosure::open;
 
   constexpr double dense_fraction = 0.05;

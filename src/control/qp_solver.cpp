@@ -8,7 +8,7 @@
 namespace control {
 
 namespace {
-  // Owns CSC arrays in OSQP's index/float types and exposes them as a non-owning OSQPCscMatrix view.
+  // Owns CSC arrays in the index and float types of OSQP. Gives them as a non-owning OSQPCscMatrix view.
   class CscMatrix
   {
   public:
@@ -34,7 +34,8 @@ namespace {
     [[nodiscard]] auto inner() const -> const std::vector<OSQPInt>& { return inner_; }
     [[nodiscard]] auto outer() const -> const std::vector<OSQPInt>& { return outer_; }
 
-    // Same nonzero positions as a previously cached pattern? If so, OSQP can update values without re-factorizing structure.
+    // True when the nonzero positions are the same as the cached pattern. Then OSQP updates the values and keeps the
+    // symbolic factorization.
     [[nodiscard]] auto pattern_matches(const std::vector<OSQPInt>& inner, const std::vector<OSQPInt>& outer) const -> bool
     {
       return inner_ == inner and outer_ == outer;
@@ -65,8 +66,6 @@ namespace {
     osqp_settings.eps_abs = settings.absolute_tolerance;
     osqp_settings.eps_rel = settings.relative_tolerance;
     osqp_settings.polishing = settings.polish ? 1 : 0;
-    // Adaptive rho periodically re-factorizes the KKT system mid-solve — a variable-cost event that spikes the tail.
-    // Fixing rho trades a few more iterations on average for a deterministic per-solve cost.
     osqp_settings.adaptive_rho = settings.adaptive_rho ? 1 : 0;
     return osqp_settings;
   }
@@ -179,7 +178,8 @@ auto QpSolver::solve(const QpProblem& problem, const QpSettings& settings, const
     state_->settings = settings;
     state_->ready = true;
   } else {
-    // Same structure: push new values into the existing factorization workspace, no allocation, no symbolic re-order.
+    // Same structure: write the new values into the existing factorization workspace. This needs no allocation and no
+    // symbolic re-ordering.
     osqp_update_data_mat(
       state_->solver.get(), hessian.values(), nullptr, hessian.nnz(), constraints.values(), nullptr, constraints.nnz());
     osqp_update_data_vec(state_->solver.get(), problem.gradient.data(), problem.lower.data(), problem.upper.data());
@@ -195,7 +195,7 @@ auto QpSolver::solve(const QpProblem& problem, const QpSettings& settings, const
   QpResult result;
   result.status = to_status(info->status_val);
   result.iterations = static_cast<int>(info->iter);
-  // Factorization time regardless of path: a full setup, or the numeric re-factorization inside the in-place update.
+  // Factorization time for both paths: a full setup, or the numeric re-factorization in an in-place update.
   result.setup_time_ms = (info->setup_time + info->update_time) * 1000.0;
   result.solve_time_ms = info->solve_time * 1000.0;
   result.objective = info->obj_val;

@@ -12,7 +12,7 @@ struct Waypoint
   double y{};
 };
 
-// Whether a waypoint list forms an open path or a closed loop that returns to its start.
+// Whether a waypoint list is an open path or a closed loop that returns to its start.
 enum class PathClosure { open, closed };
 
 [[nodiscard]] constexpr auto is_closed(PathClosure closure) -> bool { return closure == PathClosure::closed; }
@@ -31,7 +31,7 @@ struct PathPoint
   double distance{};
 };
 
-// A waypoint as interpolated by the path, with its exact arc length (unambiguous at self-crossings).
+// A waypoint as the path interpolates it, with its exact arc length (no ambiguity at a self-crossing).
 struct PathKnot
 {
   double x{};
@@ -49,13 +49,13 @@ public:
   [[nodiscard]] auto is_closed() const -> bool { return control::is_closed(closure_); }
   [[nodiscard]] auto spacing() const -> double { return spacing_; }
   [[nodiscard]] auto points() const -> std::span<const PathPoint> { return points_; }
-  // Distinct waypoints in travel order (consecutive duplicates removed).
+  // Distinct waypoints in travel order, with consecutive duplicates removed.
   [[nodiscard]] auto knots() const -> std::span<const PathKnot> { return knots_; }
 
-  // Arc lengths are clamped for open paths and wrapped for closed paths.
+  // Arc lengths are clamped on an open path and wrapped on a closed path.
   [[nodiscard]] auto sample(double distance) const -> PathPoint;
 
-  // Closest arc length to (x, y). A negative search window searches the whole path.
+  // The arc length nearest to (x, y). A negative search window searches the whole path.
   [[nodiscard]] auto project(double x, double y, double hint = 0.0, double search_window = -1.0) const -> double;
 
   [[nodiscard]] auto normalize_distance(double distance) const -> double;

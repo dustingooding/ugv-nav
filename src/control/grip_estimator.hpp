@@ -15,11 +15,12 @@ struct PlanarAcceleration
   double lateral{};
 };
 
-// Slip ratio of the driven wheels or tracks (wheel minus ground speed, over the speed), and the drive [m/s²] the tyres
-// passed meanwhile, each known to within its tolerance: the ratio's from the speed sensors' accuracy and the tyres'
-// rolling radius, the drive's tight from a drive torque sensor, loose when inferred. The tyres' stiffness passes force
-// in proportion to the gravity pressing them onto the ground, less than all of it on a slope.
-struct TyreSlip
+// The slip of the driven wheels or tracks during one control interval, and the drive [m/s²] that the tires passed.
+// - ratio: (wheel speed − ground speed) / speed.
+// - ratio_tolerance: comes from the accuracy of the speed sensors and the tire rolling radius.
+// - drive_tolerance: small for a drive torque sensor, large for an inferred drive.
+// - normal_gravity: the gravity that pushes the tires onto the ground. On a slope it is less than g.
+struct TireSlip
 {
   double ratio{};
   double ratio_tolerance{};
@@ -33,40 +34,42 @@ struct GripObservation
 {
   PlanarAcceleration demanded;
   PlanarAcceleration delivered;
-  // A sensor shows the tyres at their grip whatever the accelerations say: wheels spinning or locked, or the heading
-  // turning well short of what the steering asks.
+  // True when a sensor shows that the tires are at their grip limit: the wheels spin or lock, or the vehicle turns much
+  // less than the steering asks. This value overrides the accelerations.
   bool saturated{};
   // How far the driven wheels or tracks slipped to pass the drive, when sensed.
-  std::optional<TyreSlip> slip{};
+  std::optional<TireSlip> slip{};
 };
 
 struct GripEstimatorParams
 {
   double nominal{ std::numeric_limits<double>::infinity() };// the vehicle's own grip on good ground, μ·g [m/s²]
-  double drop_time_constant{ 0.2 };// how fast a cornering shortfall lowers the estimate [s]; a confirmed slide does at once
-  double recovery_rate{ 0.05 };// how fast the estimate drifts back up to nominal without a slide [m/s² per s]
-  double shortfall_threshold{ 0.15 };// demanded minus delivered [m/s²] below which a shortfall is noise
-  // Caution on ground not yet felt, a ceiling on the estimate apart from what slides have shown: it starts at the
-  // initial grip and wears off at the caution rate while the vehicle drives without sliding, or at the probe rate while
-  // it uses at least the probe fraction of the estimate, as a driver pulls away gently and pushes harder as the ground
-  // holds.
+  double drop_time_constant{ 0.2 };// [s] time constant for a cornering shortfall. A slide lowers the estimate at once.
+  double recovery_rate{ 0.05 };// [m/s² per s] the estimate rises to nominal at this rate while no slide occurs
+  double shortfall_threshold{ 0.15 };// [m/s²] a shortfall (demanded − delivered) below this value is noise
+  // Caution is a second ceiling on the estimate, for ground that the vehicle did not feel yet. It starts at `initial`.
+  // While the vehicle drives without a slide, caution rises at `caution_rate`. While the drive uses at least
+  // `probe_fraction` of the estimate, caution rises at `probe_rate`. A driver does the same: start gently, then push
+  // harder while the ground holds.
   double initial{ std::numeric_limits<double>::infinity() };// [m/s²]
   double probe_rate{ 0.0 };// [m/s² per s]
   double probe_fraction{ 0.75 };
   double caution_rate{ 0.0 };// [m/s² per s]
-  // With the wheels' slip sensed, caution also follows the tyres' brush curve: a tyre of this stiffness (force per
-  // unit normal load per unit slip ratio) slips in proportion to a light drive on any ground, and more as the drive
-  // nears the grip, so how far past the proportion it slips shows how much of the grip the drive used. Where the slip
-  // and drive are too uncertain to tell, caution wears off with time as without them. Unset (0), the slip is not used.
-  double tyre_stiffness{ 0.0 };
-  double slip_min_drive{ 0.0 };// [m/s²] lighter drives are not read for grip
+  // Tire stiffness: force per unit normal load per unit slip ratio. When the vehicle senses the wheel slip, caution
+  // follows the brush curve of the tires. At a light drive the slip is proportional to the drive on all ground. Near
+  // the grip limit the slip increases more. The extra slip shows the fraction of the grip that the drive uses. When the
+  // slip and drive are too uncertain for this, caution rises with time. A value of 0 disables the slip reading.
+  double tire_stiffness{ 0.0 };
+  double slip_min_drive{ 0.0 };// [m/s²] the smallest drive that the estimator reads for grip
 
   auto operator==(const GripEstimatorParams&) const -> bool = default;
 };
 
-// Estimate of the grip available: the radius of the friction circle the ground currently offers. Local
-// measurements only: it learns the grip when the vehicle gets measurably less acceleration than it asked for (a
-// slide), rises at once to any grip it sees the ground deliver, and otherwise drifts slowly back toward nominal.
+// Estimates the available grip: the radius of the friction circle of the ground below the vehicle. It uses only local
+// measurements.
+// - A slide (less acceleration than demanded) lowers the estimate to the grip that the slide shows.
+// - Grip that the ground delivers raises the estimate at once.
+// - At other times the estimate rises slowly to nominal.
 class GripEstimator
 {
 public:
@@ -83,7 +86,7 @@ public:
     slip_measured_ = false;
   }
   [[nodiscard]] auto estimate() const -> double { return std::min(evidence_, caution_); }
-  // The last observation showed the tyres sliding.
+  // True when the last observation showed that the tires slide.
   [[nodiscard]] auto sliding() const -> bool { return sliding_; }
   [[nodiscard]] auto params() const -> const GripEstimatorParams& { return params_; }
 
@@ -91,10 +94,10 @@ private:
   [[nodiscard]] auto starting_caution() const -> double { return std::min(params_.initial, params_.nominal); }
 
   GripEstimatorParams params_;
-  double evidence_;// the grip the slides felt have shown, recovering slowly toward nominal
-  double caution_;// the ceiling caution sets on ground not yet felt
+  double evidence_;// the grip that slides showed. It rises slowly to nominal.
+  double caution_;// the ceiling for ground that the vehicle did not feel yet
   bool sliding_{};
-  bool slip_measured_{};// the tyres' slip has read the grip: time alone no longer wears caution off
+  bool slip_measured_{};// true after the slip reads the grip. Then caution stops its rise with time.
 };
 
 }// namespace control

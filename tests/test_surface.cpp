@@ -22,7 +22,7 @@ TEST_CASE("Surface: default field is uniform full grip and nominal drag", "[surf
 }
 
 TEST_CASE(
-  "Surface: a slick patch lowers grip at its centre and recovers with "
+  "Surface: a slick patch lowers grip at its center and recovers with "
   "distance",
   "[surface]")
 {

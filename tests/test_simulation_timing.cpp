@@ -5,7 +5,7 @@
 #include "control/closed_loop_simulation.hpp"
 
 namespace {
-// Records how it was called; demonstrates that any TrackingController can be injected.
+// Records each call. It shows that any TrackingController can be injected.
 struct CountingController
 {
   int calls{ 0 };

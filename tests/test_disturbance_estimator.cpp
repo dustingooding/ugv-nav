@@ -25,7 +25,7 @@ TEST_CASE("The disturbance estimate starts at zero", "[disturbance]")
   CHECK(estimator.estimate() == 0.0);
 }
 
-TEST_CASE("The disturbance estimate converges to a persistent unmodelled deceleration", "[disturbance]")
+TEST_CASE("The disturbance estimate converges to a persistent unmodeled deceleration", "[disturbance]")
 {
   control::LongitudinalDisturbanceEstimator estimator{ time_constant, bound };
 
@@ -44,7 +44,7 @@ TEST_CASE("The disturbance estimate filters a single sample rather than jumping 
   CHECK(estimator.estimate() < 0.5);
 }
 
-TEST_CASE("The disturbance estimate also learns an unmodelled push (negative load)", "[disturbance]")
+TEST_CASE("The disturbance estimate also learns an unmodeled push (negative load)", "[disturbance]")
 {
   control::LongitudinalDisturbanceEstimator estimator{ time_constant, bound };
 
@@ -58,7 +58,7 @@ TEST_CASE("The disturbance estimate holds while the vehicle is at rest and expec
   control::LongitudinalDisturbanceEstimator estimator{ time_constant, bound };
   for (int cycle = 0; cycle < 200; ++cycle) { observe_extra_deceleration(estimator, 2.0); }
 
-  // Parked: no motion predicted or measured, so the interval carries no information about the load.
+  // Parked: the model predicts no motion and the sensors measure none, so the interval shows nothing about the load.
   for (int cycle = 0; cycle < 200; ++cycle) { estimator.update(0.0, 0.0, dt); }
 
   CHECK(estimator.estimate() == Approx(2.0).margin(1e-3));

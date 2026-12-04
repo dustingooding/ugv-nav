@@ -6,9 +6,10 @@
 namespace control {
 
 namespace {
-  // Rolling resistance ramps in over this speed instead of switching on, keeping the dynamics smooth at rest.
+  // Rolling resistance increases linearly from zero to its full value over this speed. This keeps the dynamics smooth
+  // at rest.
   constexpr double rolling_onset_speed = 0.1;
-  // Power-limited drive is evaluated no lower than this speed (traction dominates below it anyway).
+  // The power-limited drive uses at least this speed. Below it, traction is the limit.
   constexpr double power_floor_speed = 0.5;
 
   auto pitch(double slope) -> double { return std::atan(slope); }

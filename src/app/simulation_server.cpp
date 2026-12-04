@@ -38,8 +38,7 @@ namespace {
     respond_json(response, { { "error", message } });
   }
 
-  // Wraps a handler so malformed input becomes a 400 response instead of a
-  // dropped connection.
+  // Wraps a handler so that malformed input gives a 400 response. The connection stays open.
   template<typename Handler> auto json_endpoint(Handler handler)
   {
     return [handler](const httplib::Request& request, httplib::Response& response) {
@@ -51,7 +50,7 @@ namespace {
     };
   }
 
-  // What the vehicle was asked to do, carried over when switching vehicle type.
+  // The current command to the vehicle. It stays the same when the vehicle type changes.
   struct Guidance
   {
     GuidanceMode mode;
@@ -165,8 +164,7 @@ void SimulationServer::load_scenario(const Scenario& scenario)
   ++course_version_;
 }
 
-// Rebuilds the simulation for another vehicle type in the current pose, keeping
-// the active guidance.
+// Builds the simulation again for another vehicle type at the current pose, and keeps the active guidance.
 void SimulationServer::switch_vehicle(VehicleKind vehicle)
 {
   if (vehicle == settings_.vehicle) { return; }
@@ -202,8 +200,7 @@ void SimulationServer::follow_custom_waypoints(std::vector<Waypoint> waypoints, 
 {
   const auto state = vehicle_pose();
   constexpr double start_gap = 1.0;
-  // Open courses start from wherever the vehicle is, so the first objective is
-  // not trivially missed.
+  // An open course starts from the vehicle position, so the vehicle does not miss the first objective at once.
   if (not is_closed(closure) and not waypoints.empty()
       and std::hypot(waypoints.front().x - state.x, waypoints.front().y - state.y) > start_gap) {
     waypoints.insert(waypoints.begin(), Waypoint{ .x = state.x, .y = state.y });
@@ -215,8 +212,7 @@ void SimulationServer::follow_custom_waypoints(std::vector<Waypoint> waypoints, 
   ++course_version_;
 }
 
-// A new datum invalidates the vehicle's map-frame pose, so the vehicle restarts
-// at the beginning of the course.
+// A new datum makes the map-frame pose of the vehicle invalid, so the vehicle starts again at the start of the course.
 void SimulationServer::follow_requested_waypoints(const WaypointRequest& request)
 {
   auto resolved = resolve_waypoints(request, map_frame_);
@@ -294,8 +290,7 @@ void SimulationServer::register_routes()
     respond_json(response, { { "ok", true }, { "datum", geodetic_to_json(map_frame_.origin()) } });
   }));
 
-  // Moves the datum; the course and vehicle stay where they are in the map
-  // frame.
+  // Moves the datum. The course and vehicle keep their positions in the map frame.
   http_.Post("/api/datum", json_endpoint([this](const json& body, httplib::Response& response) {
     const auto datum = parse_geodetic_position(body.at("datum"));
     if (not datum) { return respond_error(response, 400, datum.error()); }
@@ -327,8 +322,8 @@ void SimulationServer::register_routes()
     respond_json(response, terrain_to_json(active_terrain(settings_), settings_.terrain, terrain_version_));
   });
 
-  // Installs a sampled elevation grid (a DEM the client baked from map tiles) on top of the active
-  // terrain, or removes it with { "clear": true }.
+  // Installs a sampled elevation grid (a DEM that the client made from map tiles) on top of the active terrain. Removes
+  // it with { "clear": true }.
   http_.Post("/api/elevation", json_endpoint([this](const json& body, httplib::Response& response) {
     const std::scoped_lock lock{ simulation_mutex_ };
     if (body.value("clear", false)) {

@@ -23,7 +23,7 @@ TEST_CASE("Terrain: default terrain is flat at zero height", "[terrain]")
   CHECK(flat.gradient(12.0, -40.0).north == 0.0);
 }
 
-TEST_CASE("Terrain: a hill reaches its height at its centre and falls off with distance", "[terrain]")
+TEST_CASE("Terrain: a hill reaches its height at its center and falls off with distance", "[terrain]")
 {
   const control::Terrain hill{ .hills = { { .x = 3.0, .y = 4.0, .height = 5.0, .radius = 10.0 } } };
 
