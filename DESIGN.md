@@ -358,6 +358,14 @@ Each control cycle has these steps:
      grip. The lateral force is `v·ψ̇` linearized along the nominal, less the pull of the side slope. The polygon has
      16 sides, with corners straight ahead, behind and to each side. Pure drive, braking and cornering can use the
      whole margin. Combined directions lose at most 2%.
+   - With an axle layout (`MpcConfig::axle_grip`, `axle_grip.hpp`), each axle has its own polygon. The controller has
+     its own copy of the layout: the frames, the mass, the drivetrain and the brake balance. An axle passes its share
+     of the drive (the drivetrain split) or of the braking (the brake balance). Across the body, it passes its share
+     of `a_y` and of the yaw acceleration `ṙ`. `ṙ` is the change of the model yaw rate between steps. Its grip is the
+     learned grip times its share of the load, with the load transfer from the longitudinal force. The model's `a_y`
+     is at the rear axle. Thus the front axle carries `(b² + k²)·ṙ / L`, with `b` the distance from the rear axle to
+     the center of mass. A quick steering change thus uses the grip of the front axle. On ice at 4 m/s, the steering
+     rate that the front axle carries is about 0.25 rad/s.
 6. **Solve** (§12) with a warm start, and apply `u_0` (ZOH). When the solve is unusable, the controller uses the
    fallback: `fallback_turn`, a gentle brake, and no warm start for the next solve.
 
@@ -408,7 +416,12 @@ vehicle. The skid-steer uses a lower cruise speed, and lower turn weights becaus
     (`min(comfort cap, drive limit − road load)`) and deceleration. The plan holds speeds that the drive can reach
     uphill and that the brakes can shed downhill. Before an impassable slope, the plan goes to zero.
   - **Cornering:** on known ground, the plan keeps its cornering within `grip_margin` of the remaining grip. The
-    remaining grip is what the road load and the pull of the side slope leave.
+    remaining grip is what the road load and the pull of the side slope leave. The margin is for the uncertainty of
+    the cornering, so it applies after the side slope. A slope that the tires hold at a crawl does not stop the plan.
+  - **Axles:** with an axle layout (`GroundCapability::axles`), each axle corners, brakes and drives within its share
+    of the grip, as in the controller. Where the curvature changes, the yaw rate changes. The plan then also keeps the
+    force that starts the turn (`yaw share × v²·κ'`) within the grip of each axle. `PathPoint::curvature_rate` gives
+    `κ'` over a 2 m baseline. Down a grade, the front axle's share of the braking thus lowers the corner speed.
   - **Drive swing:** braking starts only after the controller swings its drive from holding speed to the planned
     braking. The swing occurs at `drive_swing_rate`, the rate that the jerk weight allows. Each speed is thus no
     faster than the plan at the point that the vehicle reaches by the end of the swing. Up a climb into a crest, the
@@ -621,10 +634,14 @@ This section records why the design is as it is, and which approaches it replace
 
 ## 16. Roadmap and deferred work
 
-- **Steering rate within the learned grip:** on the two-axle plant, a quick steering reversal on ice needs more yaw
-  acceleration than the front axle can carry. The front axle slides and the learned grip falls. The controller should
-  limit its steering rate to the yaw acceleration that the learned grip carries. The sweep marks the Ackermann slalom
-  on flat and incline ice, and the hairpins in the crater on ice, `marginal` until then.
+- **Learned grip after the first slide:** the first slide on ice teaches the estimator the sliding grip, about two
+  thirds of the peak grip. The estimate then does not rise again while the vehicle is at rest. After a slide under
+  drive down a grade, the front axle's share of the braking then cannot slow the vehicle for a hairpin. The sweep
+  marks the Ackermann hairpins on incline ice `marginal` until then. A focused test comes first.
+- **Drive spin on a climb on ice:** on the crater climb, the drive spins the wheels of both axles, and the vehicle
+  crawls. The sweep marks the Ackermann hairpins in the crater on ice `marginal` until then.
+- **Solve time with axle polygons:** two 16-sided polygons per step take the mean QP solve to about 1.7 ms (5.5 ms
+  WCET) on dry ground, past the 1 ms budget. A dedicated optimization pass is to come.
 - **IMU at its real mount:** the IMU never sits at the center of mass. Mount it at a realistic pose and transform the
   reading to `base_link` (lever arm and orientation) before the controller uses it. With an uncorrected mount 1.35 m
   ahead of the rear axle, steering transients read as sliding.

@@ -50,9 +50,23 @@ struct WheelInput
   double inertia_ratio{ 0.05 };// rotating mass of the wheel, as a fraction of the vehicle mass
 };
 
+// How a wheel meets the ground after a step:
+// - grips: its tire carries its torque and the lateral force that its contact needs.
+// - slides: its wheels roll, but its tire cannot carry the lateral force, for example in a turn past its grip.
+// - spins: drive that its tire cannot pass turns its wheels faster than the ground.
+// - locks: braking that its tire cannot pass slows its wheels below the ground speed.
+enum class ContactMode
+{
+  grips,
+  slides,
+  spins,
+  locks,
+};
+
 struct WheeledBodyStep
 {
   std::vector<TireForce> tire_forces;// for each wheel, along and across its heading
+  std::vector<ContactMode> contact_modes;// for each wheel
   double drive{};// the sum of the tire forces along the wheel headings
   double longitudinal_force{};// the sum of the ground forces along the x axis of base_link, with rolling resistance
   double net_acceleration{};// change in forward speed of base_link per second

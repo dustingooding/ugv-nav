@@ -73,6 +73,11 @@ struct AckermannDefaults
     config.slip_ratio_tolerance = slip_ratio_tolerance;
     config.speed_sensing_tolerance = speed_sensing_tolerance;
     config.grip.slip_min_drive = slip_min_drive;
+    config.axle_grip = AxleGripLayout{ .chassis = plant().chassis,
+      .axles = plant().axles,
+      .mass = plant().body.mass,
+      .drivetrain = plant().drivetrain,
+      .front_brake_share = plant().front_brake_share };
     return config;
   }
 };

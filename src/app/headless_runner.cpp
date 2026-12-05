@@ -7,6 +7,8 @@
 #include <iostream>
 #include <numbers>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 #include <variant>
 
 #include "app/scenarios.hpp"
@@ -62,7 +64,33 @@ namespace {
     csv << "t,x,y,yaw,speed,turn,acceleration,cmd_turn,cmd_acceleration,target_"
            "yaw,target_speed,"
            "lateral_error,heading_error,speed_error,solve_ms,qp_iterations,"
-           "elevation,grade,net_acceleration,estimated_load,estimated_grip,wheel_speed\n";
+           "elevation,grade,net_acceleration,estimated_load,estimated_grip,wheel_speed,front_contact,rear_contact\n";
+  }
+
+  auto contact_mode_name(ContactMode mode) -> std::string_view
+  {
+    switch (mode) {
+    case ContactMode::grips:
+      return "grips";
+    case ContactMode::slides:
+      return "slides";
+    case ContactMode::spins:
+      return "spins";
+    case ContactMode::locks:
+      return "locks";
+    }
+    return "";
+  }
+
+  // How each axle met the ground, for a plant on axles. Empty for other plants.
+  template<typename Plant> auto axle_contact_columns(const Plant& plant) -> std::string
+  {
+    if constexpr (requires { plant.axle_contact_modes(); }) {
+      const auto& modes = plant.axle_contact_modes();
+      return std::format("{},{}", contact_mode_name(modes.front), contact_mode_name(modes.rear));
+    } else {
+      return ",";
+    }
   }
 
   template<typename Simulation> void write_csv_row(std::ostream& csv, const Simulation& simulation)
@@ -75,7 +103,7 @@ namespace {
     csv << std::format(
       "{:.3f},{:.4f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:"
       ".4f},{:.4f},{:.5f},{:.4f},{:.3f},{},"
-      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f}\n",
+      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{}\n",
       simulation.time(),
       state.x,
       state.y,
@@ -97,7 +125,8 @@ namespace {
       simulation.plant().net_acceleration(),
       simulation.controller().disturbance(),
       simulation.controller().grip(),
-      simulation.plant().wheel_speed());
+      simulation.plant().wheel_speed(),
+      axle_contact_columns(simulation.plant()));
   }
 
   // Whether the planner judges the course traversable on the ground that it knows. If not, where and why.

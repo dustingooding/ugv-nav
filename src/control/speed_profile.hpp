@@ -4,6 +4,7 @@
 #include <span>
 #include <vector>
 
+#include "control/axle_grip.hpp"
 #include "control/path.hpp"
 #include "control/surface.hpp"
 #include "control/terrain.hpp"
@@ -22,7 +23,7 @@ struct GroundCapability
   VehicleBody body;
   LongitudinalLimits limits;// actuator limits for drive and braking acceleration
   SurfaceField surface{};// grip and rolling-resistance multipliers on `body`
-  double grip_margin{ 0.8 };// fraction of the grip left after holding speed that the plan uses for cornering
+  double grip_margin{ 0.8 };// fraction of the grip left after holding speed and the side slope that cornering uses
   // Fraction of the brake limit that the plan brakes with. The rest lets the controller return to the plan when the
   // vehicle is faster than planned. On a descent that uses most of the brakes, the controller has no other way to slow.
   double brake_margin{ 0.8 };
@@ -31,6 +32,10 @@ struct GroundCapability
   double drive_grip_margin{ 0.9 };
   // [m/s²] The most grip that the plan uses anywhere, on all surfaces: the grip that the vehicle felt.
   std::optional<double> grip_ceiling{};
+  // The layout of a vehicle on two axles. With it, each axle keeps its tire force within its share of the grip (see
+  // axle_shares): its share of the drive or the braking, and of the cornering force and of the force that starts a
+  // turn where the curvature changes. Without it, one friction circle holds the tire force of the whole vehicle.
+  std::optional<AxleGripLayout> axles{};
 
   auto operator==(const GroundCapability&) const -> bool = default;
 };
@@ -63,7 +68,8 @@ auto available_acceleration(const SpeedProfileParams& params, const PathPoint& p
 auto available_deceleration(const SpeedProfileParams& params, const PathPoint& point, double speed) -> double;
 
 // Fastest speed through `point` within the cruise speed, the comfort limit on lateral acceleration and, on known
-// ground, the grip that is left for cornering.
+// ground, the grip that is left for cornering. With the axle layout, the change of curvature also uses grip: it changes
+// the yaw rate.
 auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& params) -> double;
 // Lowers each of `speeds` (planned at `points`, `spacing` apart) to the lowest planned speed in the distance that the
 // drive needs to swing from holding speed to braking, at params.drive_swing_rate. Thus braking can start where the plan

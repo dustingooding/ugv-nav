@@ -28,6 +28,7 @@ struct PathPoint
   double y{};
   double yaw{};
   double curvature{};
+  double curvature_rate{};// [1/m²] change of curvature per meter along the path
   double distance{};
 };
 

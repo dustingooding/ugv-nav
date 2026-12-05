@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <cmath>
 #include <ctime>
+#include <limits>
 #include <numbers>
 #include <utility>
+#include <vector>
 
 #include "control/angles.hpp"
 #include "control/disturbed_model.hpp"
@@ -357,62 +359,174 @@ namespace {
     }
   }
 
-  // Keeps the drive a_x = u_k.acceleration and the lateral tire force a_y = v_k ω_k − g_lat within a 16-sided polygon:
-  // - ω is the yaw rate of the model, linearized along the nominal trajectory.
-  // - g_lat is the pull of the side slope. It stays constant over the horizon.
-  // - Each face is at `limit` from the center: |a_x cos θ + a_y sin θ| <= limit, θ = 11.25° + k·22.5°.
-  // - One slack s_k >= 0 softens all rows of step k.
-  // The rows exist also when no limit applies, so the QP structure stays the same.
+  // A linear expression in the QP variables: Σ coefficient · x[column] + constant.
+  struct LinearForm
+  {
+    std::vector<std::pair<int, double>> terms;
+    double constant{};
+
+    void add(int column, double coefficient) { terms.emplace_back(column, coefficient); }
+
+    friend auto operator*(double scale, LinearForm form) -> LinearForm
+    {
+      for (auto& term : form.terms) { term.second *= scale; }
+      form.constant *= scale;
+      return form;
+    }
+
+    friend auto operator+(LinearForm left, const LinearForm& right) -> LinearForm
+    {
+      left.terms.insert(left.terms.end(), right.terms.begin(), right.terms.end());
+      left.constant += right.constant;
+      return left;
+    }
+
+    friend auto operator-(const LinearForm& left, const LinearForm& right) -> LinearForm
+    {
+      return left + (-1.0) * right;
+    }
+  };
+
+  auto constant_form(double value) -> LinearForm { return { .terms = {}, .constant = value }; }
+
+  // A tire force (along and across the body) within a bound, by a 16-sided polygon: each face is at `bound` from the
+  // center, |longitudinal cos θ + lateral sin θ| <= bound, θ = 11.25° + k·22.5°. The slack column softens all rows.
+  // An infinite bound gives the same rows with no limit, so the QP structure stays the same.
+  // Faces at 11.25° + k·22.5° from straight ahead put the corners on the circle straight ahead, behind and at the two
+  // sides. Thus pure drive, pure braking and pure cornering can use the full circle. Combinations lose at most 2%.
+  void add_friction_polygon(ConstraintBuilder& constraints,
+    int slack,
+    const LinearForm& longitudinal,
+    const LinearForm& lateral,
+    const LinearForm& bound)
+  {
+    const bool bounded = std::isfinite(bound.constant);
+    const auto add_row = [&](const LinearForm& form, double lower, double upper, double slack_sign) {
+      const int row = constraints.add_row(lower, upper);
+      for (const auto& [column, coefficient] : form.terms) { constraints.matrix().add(row, column, coefficient); }
+      constraints.matrix().add(row, slack, slack_sign);
+    };
+    constexpr int face_pairs = 8;
+    for (int face = 0; face < face_pairs; ++face) {
+      const double normal = (std::numbers::pi / face_pairs) * (face + 0.5);
+      const LinearForm projection = std::cos(normal) * longitudinal + std::sin(normal) * lateral;
+      if (not bounded) {
+        add_row(projection, -qp_infinity, qp_infinity, -1.0);
+        add_row(projection, -qp_infinity, qp_infinity, 1.0);
+        continue;
+      }
+      // projection − bound − s <= 0 and projection + bound + s >= 0
+      const LinearForm below = projection - bound;
+      const LinearForm above = projection + bound;
+      add_row(below, -qp_infinity, -below.constant, -1.0);
+      add_row(above, -above.constant, qp_infinity, 1.0);
+    }
+  }
+
+  // What the friction limits of one horizon need besides the QP layout.
+  struct FrictionSetting
+  {
+    double limit{};// [m/s²] distance from the center to the faces of the polygon of the whole vehicle
+    double lateral_gravity{};// cross-slope pull that the tires also hold
+    ControlInput previous_command{};
+    double first_dt{};
+    double step_dt{};
+    const AxleGripLayout* axle_grip{};
+  };
+
+  // The tire force of the whole vehicle at step k, linearized along the nominal trajectory:
+  // - longitudinal a_x = u_k.acceleration (the drive),
+  // - lateral a_y = v_k ω_k − g_lat, with ω the yaw rate of the model and g_lat the pull of the side slope,
+  // - the yaw rate ω_k itself.
+  struct StepForces
+  {
+    LinearForm longitudinal;
+    LinearForm lateral;
+    LinearForm yaw_rate;
+  };
+
+  template<MotionModel Model>
+  auto step_forces(const HorizonLayout& layout,
+    const Model& model,
+    const VehicleState& state,
+    const ControlInput& input,
+    int k,
+    double lateral_gravity) -> StepForces
+  {
+    constexpr int acceleration_index = 0;
+    const double yaw_rate = model.derivative(state, input)[2];
+    const auto jacobians = model.jacobians(state, input);
+    const StateVector yaw_state_gradient = jacobians.state.row(2).transpose();
+    const InputVector yaw_input_gradient = jacobians.input.row(2).transpose();
+    // a_y ≈ state_gradient · z_k + input_gradient · u_k + offset
+    StateVector state_gradient = state.speed * yaw_state_gradient;
+    state_gradient[speed_index] += yaw_rate;
+    const InputVector input_gradient = state.speed * yaw_input_gradient;
+
+    StepForces forces;
+    forces.longitudinal.add(layout.input_offset(k) + acceleration_index, 1.0);
+    for (int i = 0; i < state_size; ++i) {
+      forces.lateral.add(layout.state_offset(k) + i, state_gradient[i]);
+      forces.yaw_rate.add(layout.state_offset(k) + i, yaw_state_gradient[i]);
+    }
+    for (int i = 0; i < input_size; ++i) {
+      forces.lateral.add(layout.input_offset(k) + i, input_gradient[i]);
+      forces.yaw_rate.add(layout.input_offset(k) + i, yaw_input_gradient[i]);
+    }
+    forces.lateral.constant = state.speed * yaw_rate - state_gradient.dot(to_vector(state))
+                              - input_gradient.dot(to_vector(input)) - lateral_gravity;
+    forces.yaw_rate.constant =
+      yaw_rate - yaw_state_gradient.dot(to_vector(state)) - yaw_input_gradient.dot(to_vector(input));
+    return forces;
+  }
+
+  // The tire force of each axle (see axle_shares) within the limit times its share of the load.
+  void add_axle_polygons(ConstraintBuilder& constraints,
+    int slack,
+    const StepForces& forces,
+    const LinearForm& yaw_acceleration,
+    const AxleShares& shares,
+    double limit)
+  {
+    for (const auto& axle : shares.both()) {
+      const LinearForm bound = std::isfinite(limit)
+                                 ? limit * (constant_form(axle.load) + axle.load_transfer * forces.longitudinal)
+                                 : constant_form(std::numeric_limits<double>::infinity());
+      add_friction_polygon(constraints,
+        slack,
+        axle.longitudinal * forces.longitudinal,
+        axle.lateral * forces.lateral + axle.yaw * yaw_acceleration,
+        bound);
+    }
+  }
+
+  // Keeps the tire forces within the grip at each step of the horizon: one polygon for the whole vehicle, or one for each
+  // axle of a vehicle with an axle layout. One slack s_k >= 0 softens all rows of step k.
   template<MotionModel Model>
   void add_friction_limit(ConstraintBuilder& constraints,
     const HorizonLayout& layout,
     const Model& model,
     const std::vector<VehicleState>& nominal_states,
     const std::vector<ControlInput>& nominal_inputs,
-    double lateral_gravity,
-    double limit)
+    const FrictionSetting& setting,
+    double grip)
   {
-    constexpr int acceleration_index = 0;
+    // The yaw rate before step 0: the measured state with the previous command.
+    LinearForm previous_yaw_rate = constant_form(model.derivative(nominal_states.front(), setting.previous_command)[2]);
     for (int k = 0; k < layout.steps; ++k) {
       const auto index = static_cast<std::size_t>(k);
-      const auto& state = nominal_states[index];
-      const auto& input = nominal_inputs[index];
-      const double yaw_rate = model.derivative(state, input)[2];
-      const auto jacobians = model.jacobians(state, input);
-      // a_y ≈ state_gradient · z_k + input_gradient · u_k + offset
-      StateVector state_gradient = state.speed * jacobians.state.row(2).transpose();
-      state_gradient[speed_index] += yaw_rate;
-      const InputVector input_gradient = state.speed * jacobians.input.row(2).transpose();
-      const double offset = state.speed * yaw_rate - state_gradient.dot(to_vector(state))
-                            - input_gradient.dot(to_vector(input)) - lateral_gravity;
-
       const int slack = layout.friction_slack_offset(k);
-      // lateral_sign · a_y + drive_sign · a_x within ±bound
-      const auto add_band = [&](double lateral_sign, double drive_sign, double bound) {
-        const double shift = lateral_sign * offset;
-        const double upper = std::isfinite(bound) ? bound - shift : qp_infinity;
-        const double lower = std::isfinite(bound) ? -bound - shift : -qp_infinity;
-        const auto add_terms = [&](int row, double slack_sign) {
-          for (int i = 0; i < state_size; ++i) {
-            constraints.matrix().add(row, layout.state_offset(k) + i, lateral_sign * state_gradient[i]);
-          }
-          for (int i = 0; i < input_size; ++i) {
-            const double drive = i == acceleration_index ? drive_sign : 0.0;
-            constraints.matrix().add(row, layout.input_offset(k) + i, lateral_sign * input_gradient[i] + drive);
-          }
-          constraints.matrix().add(row, slack, slack_sign);
-        };
-        add_terms(constraints.add_row(-qp_infinity, upper), -1.0);
-        add_terms(constraints.add_row(lower, qp_infinity), 1.0);
-      };
-      // Faces at 11.25° + k·22.5° from straight ahead put the corners on the circle straight ahead, behind and at the
-      // two sides. Thus pure drive, pure braking and pure cornering can use the full circle. Combinations lose at most
-      // 2%.
-      constexpr int face_pairs = 8;
-      for (int face = 0; face < face_pairs; ++face) {
-        const double normal = (std::numbers::pi / face_pairs) * (face + 0.5);
-        add_band(std::sin(normal), std::cos(normal), limit);
+      const auto forces =
+        step_forces(layout, model, nominal_states[index], nominal_inputs[index], k, setting.lateral_gravity);
+      if (setting.axle_grip != nullptr) {
+        const double dt = k == 0 ? setting.first_dt : setting.step_dt;
+        const LinearForm yaw_acceleration = (1.0 / dt) * (forces.yaw_rate - previous_yaw_rate);
+        const auto shares = axle_shares(*setting.axle_grip, nominal_inputs[index].acceleration, grip);
+        add_axle_polygons(constraints, slack, forces, yaw_acceleration, shares, setting.limit);
+      } else {
+        add_friction_polygon(constraints, slack, forces.longitudinal, forces.lateral, constant_form(setting.limit));
       }
+      previous_yaw_rate = forces.yaw_rate;
       const int nonnegative = constraints.add_row(0.0, qp_infinity);
       constraints.matrix().add(nonnegative, slack, 1.0);
     }
@@ -659,7 +773,13 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
     add_turn_rate_bounds(constraints, layout, turn_limits, previous_command.turn, first_dt, config_.step_dt);
     add_speed_bounds(constraints, layout, config_.longitudinal);
     add_coupled_limits(constraints, layout, coupled_limits);
-    add_friction_limit(constraints, layout, predictor, nominal_states, nominal_inputs, lateral_gravity_, friction_limit());
+    const FrictionSetting friction{ .limit = friction_limit(),
+      .lateral_gravity = lateral_gravity_,
+      .previous_command = previous_command,
+      .first_dt = first_dt,
+      .step_dt = config_.step_dt,
+      .axle_grip = config_.axle_grip ? &*config_.axle_grip : nullptr };
+    add_friction_limit(constraints, layout, predictor, nominal_states, nominal_inputs, friction, grip_.estimate());
 
     const QpProblem problem{ .hessian = cost.hessian.build(layout.variable_count(), layout.variable_count()),
       .gradient = cost.gradient,

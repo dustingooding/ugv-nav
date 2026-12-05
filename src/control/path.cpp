@@ -145,6 +145,28 @@ namespace {
     return denominator > 1e-12 ? 2.0 * cross(b - a, c - a) / denominator : 0.0;
   }
 
+  // The change of curvature along the path, as the difference of the curvatures over a baseline centered on each point.
+  // The curvature of the spline changes at a waypoint in a short distance. The steering lag spreads that change over
+  // about the baseline.
+  void add_curvature_rate(std::vector<PathPoint>& points, double spacing, PathClosure closure)
+  {
+    constexpr double rate_baseline = 2.0;// [m]
+    const auto last = static_cast<std::ptrdiff_t>(points.size()) - 1;
+    const auto half = std::max<std::ptrdiff_t>(1, std::lround(0.5 * rate_baseline / spacing));
+    const auto curvature_at = [&](std::ptrdiff_t index) {
+      if (is_closed(closure)) { return points[static_cast<std::size_t>(((index % last) + last) % last)].curvature; }
+      return points[static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(index, 0, last))].curvature;
+    };
+    std::vector<double> rates;
+    for (std::ptrdiff_t i = 0; i <= last; ++i) {
+      const std::ptrdiff_t ahead = is_closed(closure) ? i + half : std::min(i + half, last);
+      const std::ptrdiff_t behind = is_closed(closure) ? i - half : std::max<std::ptrdiff_t>(i - half, 0);
+      const double span = static_cast<double>(ahead - behind) * spacing;
+      rates.push_back(span > 0.0 ? (curvature_at(ahead) - curvature_at(behind)) / span : 0.0);
+    }
+    for (std::size_t i = 0; i < points.size(); ++i) { points[i].curvature_rate = rates[i]; }
+  }
+
   auto annotate_geometry(const std::vector<Point2>& uniform, double spacing, PathClosure closure) -> std::vector<PathPoint>
   {
     const auto last = static_cast<std::ptrdiff_t>(uniform.size()) - 1;
@@ -173,6 +195,7 @@ namespace {
         .curvature = curvature,
         .distance = static_cast<double>(i) * spacing });
     }
+    add_curvature_rate(points, spacing, closure);
     return points;
   }
 }// namespace
@@ -217,6 +240,7 @@ auto Path::sample(double distance) const -> PathPoint
     .y = a.y + t * (b.y - a.y),
     .yaw = a.yaw + t * (unwrap_near(b.yaw, a.yaw) - a.yaw),
     .curvature = a.curvature + t * (b.curvature - a.curvature),
+    .curvature_rate = a.curvature_rate + t * (b.curvature_rate - a.curvature_rate),
     .distance = s };
 }
 

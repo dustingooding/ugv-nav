@@ -166,6 +166,12 @@ namespace {
     result.force.lateral = at_most(result.force.lateral, wanted_lateral);
     return result;
   }
+
+  auto contact_mode(const WheelState& wheel, double ground_speed, bool grips) -> ContactMode
+  {
+    if (wheel.slipping) { return wheel.speed > ground_speed ? ContactMode::spins : ContactMode::locks; }
+    return grips ? ContactMode::grips : ContactMode::slides;
+  }
 }// namespace
 
 auto make_wheeled_body_state(const Terrain& terrain, const VehicleState& pose, std::size_t wheel_count)
@@ -345,6 +351,7 @@ auto step_wheeled_body(WheeledBodyState& state,
         .inertia_ratio = wheels[i].inertia_ratio,
         .max_speed = max_speed },
       dt);
+    result.contact_modes.push_back(contact_mode(state.wheels[i], ground_speed, grips[i]));
     result.drive += tires[i].drive;
     result.longitudinal_force += wheel.force(tires[i]).x() - wheel.rolling * wheel.along.x();
   }

@@ -364,3 +364,27 @@ TEST_CASE("Ackermann plant: its drive sensor reads the motor's drive, more than 
 
   CHECK(vehicle.applied_drive() > vehicle.actuators().acceleration + 0.5);
 }
+
+TEST_CASE("Ackermann plant: on ice at full lock it reports its front axle sliding and its rear axle gripping",
+  "[ackermann_plant][contact_mode]")
+{
+  const auto params = default_params();
+  const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
+  control::AckermannPlant icy{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 10.0 }, {}, ice };
+
+  for (int i = 0; i < 150; ++i) { icy.step({ .acceleration = 0.0, .turn = params.steering.max_steering_angle }, 0.01); }
+
+  CHECK(icy.axle_contact_modes().front == control::ContactMode::slides);
+  CHECK(icy.axle_contact_modes().rear == control::ContactMode::grips);
+}
+
+TEST_CASE("Ackermann plant: under hard braking on ice it reports both axles locked", "[ackermann_plant][contact_mode]")
+{
+  const auto params = default_params();
+  control::AckermannPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 10.0 }, {}, sheet_ice };
+
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = -params.longitudinal.max_deceleration, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.axle_contact_modes().front == control::ContactMode::locks);
+  CHECK(vehicle.axle_contact_modes().rear == control::ContactMode::locks);
+}

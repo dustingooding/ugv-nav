@@ -75,6 +75,7 @@ void AckermannPlant::step(const ControlInput& command, double dt)
   net_acceleration_ = result.net_acceleration;
   longitudinal_force_ = result.longitudinal_force;
   imu_ = result.imu;
+  axle_contact_modes_ = { .front = result.contact_modes[front], .rear = result.contact_modes[rear] };
 
   // Anti-windup: a demand that the vehicle cannot act on (braking at rest, drive at top speed) does not accumulate.
   if ((state_.speed <= 0.0 and drive_request_ < 0.0) or (state_.speed >= max_speed and drive_request_ > 0.0)) {
@@ -92,6 +93,7 @@ void AckermannPlant::reset(const VehicleState& state)
   net_acceleration_ = 0.0;
   longitudinal_force_ = 0.0;
   imu_ = {};
+  axle_contact_modes_ = {};
 }
 
 void AckermannPlant::set_terrain(Terrain terrain)

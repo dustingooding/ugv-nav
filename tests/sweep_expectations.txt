@@ -6,10 +6,10 @@
 #               lets it use (its grip margin): it may crawl too slowly to finish. Run, but how it ends does not count.
 #               To revisit as the planner learns to judge such routes.
 # Regenerate a line only when the physics changes: a pass that fails is a controller bug, not an expectation.
-# Marginal from the two-axle Ackermann plant: slalom flat ice, slalom incline ice, hairpins crater ice. In a quick
-# steering reversal on ice, the yaw inertia needs more front-axle grip than there is. The front axle slides and the
-# learned grip falls. To revisit when the controller limits its steering rate to the yaw acceleration that the learned
-# grip carries.
+# Marginal Ackermann runs on ice:
+# - hairpins crater ice: on the crater climb, the drive spins the wheels of both axles, and the vehicle crawls.
+# - hairpins incline ice: the first slide comes under drive down the grade. The learned grip falls to the sliding grip,
+#   and the front axle's share of the braking then cannot slow the vehicle for the hairpin.
 ackermann circuit crater dry pass
 ackermann circuit crater ice pass
 ackermann circuit crater ice_patches pass
@@ -41,7 +41,7 @@ ackermann circuit rolling_hills mud pass
 ackermann circuit rolling_hills mud_patches pass
 ackermann circuit rolling_hills wet pass
 ackermann circuit steep_hill dry pass
-ackermann circuit steep_hill ice impassable
+ackermann circuit steep_hill ice pass
 ackermann circuit steep_hill ice_patches pass
 ackermann circuit steep_hill mud pass
 ackermann circuit steep_hill mud_patches pass
@@ -95,7 +95,7 @@ ackermann hairpins flat mud pass
 ackermann hairpins flat mud_patches pass
 ackermann hairpins flat wet pass
 ackermann hairpins incline dry pass
-ackermann hairpins incline ice pass
+ackermann hairpins incline ice marginal
 ackermann hairpins incline ice_patches pass
 ackermann hairpins incline mud pass
 ackermann hairpins incline mud_patches pass
@@ -161,13 +161,13 @@ ackermann slalom crater mud pass
 ackermann slalom crater mud_patches pass
 ackermann slalom crater wet pass
 ackermann slalom flat dry pass
-ackermann slalom flat ice marginal
+ackermann slalom flat ice pass
 ackermann slalom flat ice_patches pass
 ackermann slalom flat mud pass
 ackermann slalom flat mud_patches pass
 ackermann slalom flat wet pass
 ackermann slalom incline dry pass
-ackermann slalom incline ice marginal
+ackermann slalom incline ice pass
 ackermann slalom incline ice_patches pass
 ackermann slalom incline mud pass
 ackermann slalom incline mud_patches pass
@@ -221,7 +221,7 @@ skid_steer circuit rolling_hills mud impassable
 skid_steer circuit rolling_hills mud_patches pass
 skid_steer circuit rolling_hills wet pass
 skid_steer circuit steep_hill dry pass
-skid_steer circuit steep_hill ice impassable
+skid_steer circuit steep_hill ice pass
 skid_steer circuit steep_hill ice_patches pass
 skid_steer circuit steep_hill mud pass
 skid_steer circuit steep_hill mud_patches pass

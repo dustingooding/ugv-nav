@@ -19,6 +19,12 @@ struct SteeringLimits
   double max_steering_rate{ 0.7 };
 };
 
+struct AxleContactModes
+{
+  ContactMode front{ ContactMode::grips };
+  ContactMode rear{ ContactMode::grips };
+};
+
 struct AckermannPlantParams
 {
   SteeringLimits steering{};
@@ -74,6 +80,8 @@ public:
   [[nodiscard]] auto wheel_speed() const -> double;
   // [m/s] Surface speed of the wheels of each axle.
   [[nodiscard]] auto axle_wheel_speeds() const -> AxlePair;
+  // How each axle met the ground in the last step.
+  [[nodiscard]] auto axle_contact_modes() const -> const AxleContactModes& { return axle_contact_modes_; }
   // [m/s²] Drive that the motor applies at the driven wheels, per unit mass, as its torque sensor reads it. While the
   // tires grip, this is the force that they pass. While the wheels spin, it is more.
   [[nodiscard]] auto applied_drive() const -> double { return applied_drive_; }
@@ -97,6 +105,7 @@ private:
   double net_acceleration_{};
   double longitudinal_force_{};// ground force along the body in the last step, for the load transfer
   ImuReading imu_{};
+  AxleContactModes axle_contact_modes_{};
 };
 
 static_assert(VehiclePlant<AckermannPlant>);

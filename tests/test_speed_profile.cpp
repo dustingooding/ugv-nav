@@ -416,3 +416,135 @@ TEST_CASE("A climb that takes nearly all the grip is impassable: the controller 
   REQUIRE(impasse.has_value());
   CHECK(impasse->kind == control::ImpasseKind::climb);
 }
+
+namespace {
+// The default Ackermann vehicle on two axles: the center of mass halfway along the 2.7 m wheelbase, 0.6 m above the
+// ground, 1500 kg with a yaw inertia of 2500 kg·m², and 0.6 of the braking on the front axle.
+constexpr double axle_b = 1.35;// rear axle to the center of mass
+constexpr double axle_height = 0.6;
+constexpr double axle_wheelbase = 2.7;
+
+auto on_axles(control::Terrain terrain, double surface_grip) -> control::SpeedProfileParams
+{
+  auto planned = with_ground(std::move(terrain));
+  planned.cruise_speed = 100.0;
+  planned.max_lateral_acceleration = 100.0;
+  planned.max_acceleration = 100.0;
+  planned.max_deceleration = 100.0;
+  planned.ground->surface = { .grip = surface_grip, .drag = 1.0, .patches = {} };
+  planned.ground->axles = control::AxleGripLayout{};
+  return planned;
+}
+
+auto yaw_radius_squared() -> double { return control::yaw_inertia(control::Chassis{}) / 1500.0; }
+}// namespace
+
+TEST_CASE("Axle-aware profile: it enters a corner no faster than the front axle can start the turn",
+  "[speed_profile][axle_grip]")
+{
+  // Into a tightening turn, the front axle also carries the force that starts the yaw about the rear axle:
+  // (b² + k²)·v²·κ' / L, in addition to its share b/L of the cornering force v²·κ.
+  const auto planned = on_axles({}, 1.0);
+  const control::PathPoint entry{ .curvature = 0.05, .curvature_rate = 0.01 };
+
+  const double grip = 0.9 * control::standard_gravity;
+  const double front_force_per_speed_squared =
+    axle_b / axle_wheelbase * entry.curvature
+    + (axle_b * axle_b + yaw_radius_squared()) / axle_wheelbase * entry.curvature_rate;
+  const double expected = std::sqrt(planned.ground->grip_margin * grip * axle_b / axle_wheelbase / front_force_per_speed_squared);
+  CHECK(control::curvature_limited_speed(entry, planned) == Approx(expected).epsilon(1e-3));
+  CHECK(control::curvature_limited_speed(entry, planned)
+        < 0.9 * std::sqrt(planned.ground->grip_margin * grip / entry.curvature));
+}
+
+TEST_CASE("Axle-aware profile: down an icy grade it corners within what the front axle's brake share leaves",
+  "[speed_profile][axle_grip]")
+{
+  // Holding speed down a 5% grade takes braking d. The front axle brakes with 0.6 of it and carries (b + h·d/g)/L of
+  // the load. Its share b/L of the cornering force uses the rest of its grip.
+  const auto planned = on_axles({ .grade_east = -0.05 }, 0.12);
+  const control::PathPoint corner{ .curvature = 0.05 };
+
+  const double braking = control::standard_gravity * std::sin(std::atan(0.05));
+  const double grip = 0.9 * 0.12 * control::standard_gravity * std::cos(std::atan(0.05));
+  const double front_grip = grip * (axle_b + axle_height * braking / control::standard_gravity) / axle_wheelbase;
+  const double front_left = std::sqrt(front_grip * front_grip - 0.36 * braking * braking);
+  const double expected = std::sqrt(planned.ground->grip_margin * front_left / (axle_b / axle_wheelbase * corner.curvature));
+  CHECK(control::curvature_limited_speed(corner, planned) == Approx(expected).epsilon(1e-3));
+}
+
+TEST_CASE("Axle-aware profile: on ice it brakes within the front axle's share of the grip", "[speed_profile][axle_grip]")
+{
+  // The front axle takes 0.6 of the braking d and has margin × μg × (b + h·d/g) / L of grip.
+  const auto planned = on_axles({}, 0.12);
+
+  const double grip = planned.ground->grip_margin * 0.9 * 0.12 * control::standard_gravity;
+  const double expected =
+    grip * axle_b / axle_wheelbase / (0.6 - grip * axle_height / (control::standard_gravity * axle_wheelbase));
+  CHECK(control::available_deceleration(planned, control::PathPoint{}, 3.0) == Approx(expected).epsilon(1e-3));
+}
+
+TEST_CASE("Axle-aware profile: on ice front-wheel drive accelerates within the front axle's grip",
+  "[speed_profile][axle_grip]")
+{
+  // All the drive a goes to the front axle, whose load falls to (b − h·a/g) / L.
+  auto planned = on_axles({}, 0.12);
+  planned.ground->axles->drivetrain.driven_axles = control::DrivenAxles::front;
+
+  const double grip = 0.9 * 0.12 * control::standard_gravity;
+  const double expected =
+    grip * axle_b / axle_wheelbase / (1.0 + grip * axle_height / (control::standard_gravity * axle_wheelbase));
+  CHECK(control::available_acceleration(planned, control::PathPoint{}, 3.0) == Approx(expected).epsilon(1e-3));
+}
+
+TEST_CASE("Axle-aware profile: on ice a locked center differential accelerates with the whole grip",
+  "[speed_profile][axle_grip]")
+{
+  const auto planned = on_axles({}, 0.12);
+
+  CHECK(control::available_acceleration(planned, control::PathPoint{}, 3.0)
+        == Approx(0.9 * 0.12 * control::standard_gravity).epsilon(1e-3));
+}
+
+TEST_CASE("Axle-aware profile: on a side slope that pulls out of the turn, it corners slower than on level ground",
+  "[speed_profile][axle_grip]")
+{
+  // Heading east and turning left, with the ground falling to the right: gravity pulls out of the turn.
+  const auto level = on_axles({}, 1.0);
+  const auto side_slope = on_axles({ .grade_north = 0.1 }, 1.0);
+  const control::PathPoint corner{ .curvature = 0.05 };
+
+  CHECK(control::curvature_limited_speed(corner, side_slope) < control::curvature_limited_speed(corner, level));
+}
+
+TEST_CASE("Axle-aware profile: on a side slope that pulls into the turn, it corners faster than on level ground",
+  "[speed_profile][axle_grip]")
+{
+  const auto level = on_axles({}, 1.0);
+  const auto side_slope = on_axles({ .grade_north = -0.1 }, 1.0);
+  const control::PathPoint corner{ .curvature = 0.05 };
+
+  CHECK(control::curvature_limited_speed(corner, side_slope) > control::curvature_limited_speed(corner, level));
+}
+
+TEST_CASE("Surface-aware profile: on a side slope that the tires hold with most of their grip, it still corners at a "
+          "crawl",
+  "[speed_profile][surface]")
+{
+  // Heading east and turning left, with the ground rising 30% to the north: the slope pulls out of the turn with about
+  // 0.83 of the grip. The grip margin is for the uncertainty of the cornering, so it applies to the grip that holding
+  // the slope leaves.
+  const auto side_slope = ground_on({ .grade_north = 0.3 }, 0.36);
+  const control::PathPoint corner{ .curvature = 0.1 };
+
+  CHECK(control::curvature_limited_speed(corner, side_slope) > 0.5);
+}
+
+TEST_CASE("Axle-aware profile: on a side slope that the tires hold with most of their grip, it still corners at a crawl",
+  "[speed_profile][axle_grip]")
+{
+  const auto side_slope = on_axles({ .grade_north = 0.3 }, 0.4);
+  const control::PathPoint corner{ .curvature = 0.1 };
+
+  CHECK(control::curvature_limited_speed(corner, side_slope) > 0.5);
+}

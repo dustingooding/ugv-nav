@@ -9,6 +9,7 @@ add_library(
   control/wheeled_body.cpp
   control/vehicle_body.cpp
   control/drivetrain.cpp
+  control/axle_grip.cpp
   control/chassis.cpp
   control/ackermann_model.cpp
   control/skid_steer_model.cpp

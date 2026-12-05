@@ -506,6 +506,30 @@ TEST_CASE("Ackermann closed loop: learns the grip of unexpected ice from its whe
   CHECK(simulation.controller().grip() < 1.3 * ice_grip);
 }
 
+TEST_CASE("Ackermann closed loop: on ice, after it learns the grip, it swings its heading left and back right with its "
+          "front axle gripping",
+  "[closed_loop][grip][axle_grip]")
+{
+  auto simulation = make_ackermann_simulation();
+  set_surface(simulation, control::SurfaceField{ .grip = 0.12, .drag = 1.0, .patches = {} });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 4.0 });
+  run_for(simulation, 8.0);
+
+  int front_slide_steps = 0;
+  const auto count_front_slides = [&](const AckermannSimulation& sim) {
+    front_slide_steps += sim.plant().axle_contact_modes().front == control::ContactMode::grips ? 0 : 1;
+  };
+  simulation.command_heading_speed({ .heading = 0.6, .speed = 4.0 });
+  run_for(simulation, 4.0, count_front_slides);
+  simulation.command_heading_speed({ .heading = -0.6, .speed = 4.0 });
+  run_for(simulation, 8.0, count_front_slides);
+
+  const double ice_grip = control::AckermannDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
+  CHECK(front_slide_steps == 0);
+  CHECK(simulation.controller().grip() > 0.9 * ice_grip);
+  CHECK(simulation.plant().state().yaw == Approx(-0.6).margin(0.1));
+}
+
 TEST_CASE("Ackermann closed loop: with its drive sensed, learns the grip of slick ground from its wheels' slip before "
           "they spin",
   "[closed_loop][grip]")

@@ -158,7 +158,11 @@ auto DubinsPath::sample(double distance) const -> PathPoint
     remaining -= lengths_[segment];
   }
   pose = advance(pose, segments_[segment], remaining, turning_radius_);
-  return { pose.x, pose.y, pose.yaw, curvature_of(segments_[segment], turning_radius_), along };
+  return { .x = pose.x,
+    .y = pose.y,
+    .yaw = pose.yaw,
+    .curvature = curvature_of(segments_[segment], turning_radius_),
+    .distance = along };
 }
 
 auto shortest_dubins_path(const Pose& start, const Pose& goal, double turning_radius) -> DubinsPath

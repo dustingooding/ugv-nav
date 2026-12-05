@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 #include <numbers>
@@ -488,4 +489,133 @@ TEST_CASE("MPC without a measured slide corners as hard as its steering allows",
 
   CHECK(controller.grip() == Approx(8.8));
   CHECK(peak_predicted_lateral_acceleration(controller, output) > 3.0);
+}
+
+namespace {
+// Ice under the default Ackermann vehicle: μ = 0.9 × 0.12.
+constexpr double ice_grip = 0.9 * 0.12 * control::standard_gravity;
+
+// The controller's copy of the default Ackermann vehicle on two axles: the center of mass halfway between the axles,
+// 0.6 m above the ground, and a yaw inertia of 2500 kg·m² for 1500 kg.
+auto axle_grip_config(double grip) -> control::MpcConfig
+{
+  auto config = control::MpcConfig{};
+  config.grip = { .nominal = grip };
+  config.grip_margin = 0.9;
+  config.axle_grip = control::AxleGripLayout{};
+  return config;
+}
+
+auto first_steering_rate(const control::ControllerOutput& output, const control::ControlRequest& request) -> double
+{
+  return std::abs(output.command.turn - request.previous_command.turn) / request.elapsed;
+}
+
+auto most_braking(const control::ControllerOutput& output) -> double
+{
+  double most = 0.0;
+  for (const auto& input : output.predicted_inputs) { most = std::max(most, -input.acceleration); }
+  return most;
+}
+
+auto most_drive(const control::ControllerOutput& output) -> double
+{
+  double most = 0.0;
+  for (const auto& input : output.predicted_inputs) { most = std::max(most, input.acceleration); }
+  return most;
+}
+}// namespace
+
+TEST_CASE("MPC on ice steers no faster than the yaw acceleration that its front axle's grip carries",
+  "[mpc][grip][axle_grip]")
+{
+  constexpr double speed = 6.0;
+  AckermannMpc controller{ control::AckermannModel{}, axle_grip_config(ice_grip) };
+  const auto request =
+    request_for({ .speed = speed }, heading_reference(std::numbers::pi / 2.0, speed, controller.horizon_steps()));
+
+  const auto output = controller.compute(request);
+
+  // The front axle carries the force that turns the body about the rear axle: (b² + k²)·ṙ / L, with ṙ ≈ v·δ̇ / L near
+  // straight ahead. b is the distance from the rear axle to the center of mass. Its grip is its half of the load.
+  REQUIRE(control::is_usable(output.diagnostics.status));
+  const control::Chassis chassis;
+  const double b = 1.35;
+  const double radius_squared = b * b + control::yaw_inertia(chassis) / 1500.0;
+  const double wheelbase = 2.7;
+  const double front_budget = 0.9 * ice_grip * 0.5;
+  const double steering_rate_budget = front_budget * wheelbase * wheelbase / (radius_squared * speed);
+  CHECK(first_steering_rate(output, request) <= steering_rate_budget + 0.02);
+  CHECK(first_steering_rate(output, request) > 0.5 * steering_rate_budget);
+  CHECK(steering_rate_budget < 0.7);
+}
+
+TEST_CASE("MPC on dry ground steers at the rate its steering actuator allows", "[mpc][grip][axle_grip]")
+{
+  constexpr double speed = 6.0;
+  AckermannMpc controller{ control::AckermannModel{}, axle_grip_config(8.8) };
+  const auto request =
+    request_for({ .speed = speed }, heading_reference(std::numbers::pi / 2.0, speed, controller.horizon_steps()));
+
+  const auto output = controller.compute(request);
+
+  REQUIRE(control::is_usable(output.diagnostics.status));
+  CHECK(first_steering_rate(output, request) == Approx(0.7).margin(0.01));
+}
+
+TEST_CASE("MPC on ice brakes within the front axle's share of the grip, as its brake balance loads the front axle most",
+  "[mpc][grip][axle_grip]")
+{
+  // The share of each axle follows the sign of the planned drive, so the plan settles over a few iterations.
+  auto config = axle_grip_config(ice_grip);
+  config.sqp_iterations = 3;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  const auto output = controller.compute(request_for({ .speed = 6.0 }, heading_reference(0.0, 0.0, controller.horizon_steps())));
+
+  // The front axle takes 0.6 of the braking d. Its grip is the margin times μ times its load, (b + h·d/g) / L per unit
+  // mass, at the corner of the friction polygon straight ahead.
+  REQUIRE(control::is_usable(output.diagnostics.status));
+  const double limit = 0.9 * ice_grip;
+  const double b = 1.35;
+  const double h = 0.6;
+  const double wheelbase = 2.7;
+  const double front_limited =
+    (limit * b / wheelbase) / (0.6 - limit * h / (control::standard_gravity * wheelbase));
+  CHECK(most_braking(output) == Approx(front_limited).margin(0.02));
+  CHECK(most_braking(output) < 0.95 * limit);
+}
+
+TEST_CASE("MPC with a locked center differential drives straight ahead with the whole of its grip margin",
+  "[mpc][grip][axle_grip]")
+{
+  // The locked differential shares the drive by the axle loads, also as the load moves to the rear axle. Thus both
+  // axles reach their grip together.
+  auto config = axle_grip_config(2.0);
+  config.longitudinal.max_acceleration = 5.0;
+  config.sqp_iterations = 3;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  const auto output =
+    controller.compute(request_for({ .speed = 5.0 }, heading_reference(0.0, 15.0, controller.horizon_steps())));
+
+  REQUIRE(control::is_usable(output.diagnostics.status));
+  CHECK(most_drive(output) == Approx(1.8).margin(0.03));
+}
+
+TEST_CASE("MPC with front-wheel drive drives straight ahead within the front axle's grip", "[mpc][grip][axle_grip]")
+{
+  // All the drive d goes to the front axle, whose load falls to (b − h·d/g) / L as the load moves to the rear.
+  auto config = axle_grip_config(2.0);
+  config.longitudinal.max_acceleration = 5.0;
+  config.axle_grip->drivetrain.driven_axles = control::DrivenAxles::front;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  const auto output =
+    controller.compute(request_for({ .speed = 5.0 }, heading_reference(0.0, 15.0, controller.horizon_steps())));
+
+  REQUIRE(control::is_usable(output.diagnostics.status));
+  const double limit = 0.9 * 2.0;
+  const double front_limited = (limit * 1.35 / 2.7) / (1.0 + limit * 0.6 / (control::standard_gravity * 2.7));
+  CHECK(most_drive(output) == Approx(front_limited).margin(0.03));
 }

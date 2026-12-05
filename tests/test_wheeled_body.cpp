@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cmath>
+#include <vector>
 
 #include "control/wheeled_body.hpp"
 
@@ -218,4 +219,43 @@ TEST_CASE("Wheeled body: held at rest on a grade by a drive too weak to climb it
   CHECK(state.yaw == Approx(0.0).margin(1e-9));
   CHECK(control::to_pose(state, incline).x == Approx(0.0).margin(1e-9));
   CHECK(state.yaw_rate == Approx(0.0).margin(1e-12));
+}
+
+TEST_CASE("Wheeled body: it reports the wheels that grip", "[wheeled_body][contact_mode]")
+{
+  auto state = moving_at(5.0);
+
+  const auto step = run(state, axles({ .steer = 0.1 }, {}), 50);
+
+  CHECK(step.contact_modes == std::vector{ control::ContactMode::grips, control::ContactMode::grips });
+}
+
+TEST_CASE("Wheeled body: it reports a front axle that slides across in a turn past its grip",
+  "[wheeled_body][contact_mode]")
+{
+  auto state = moving_at(10.0);
+
+  const auto step = run(state, axles({ .steer = 0.55, .mu = 0.1 }, { .mu = 0.1 }), 150);
+
+  CHECK(step.contact_modes[0] == control::ContactMode::slides);
+  CHECK(step.contact_modes[1] == control::ContactMode::grips);
+}
+
+TEST_CASE("Wheeled body: it reports an axle that locks its wheels under braking", "[wheeled_body][contact_mode]")
+{
+  auto state = moving_at(8.0);
+
+  const auto step = run(state, axles({ .mu = 0.3 }, { .torque = -10.0, .mu = 0.3 }), 50);
+
+  CHECK(step.contact_modes[1] == control::ContactMode::locks);
+}
+
+TEST_CASE("Wheeled body: it reports an axle that spins its wheels under drive", "[wheeled_body][contact_mode]")
+{
+  auto state = moving_at(3.0);
+
+  const auto step = run(state, axles({ .torque = 2.0, .mu = 0.1 }, { .torque = 2.0, .mu = 0.9 }), 50);
+
+  CHECK(step.contact_modes[0] == control::ContactMode::spins);
+  CHECK(step.contact_modes[1] == control::ContactMode::grips);
 }

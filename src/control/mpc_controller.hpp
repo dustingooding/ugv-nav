@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "control/ackermann_model.hpp"
+#include "control/axle_grip.hpp"
 #include "control/disturbance_estimator.hpp"
 #include "control/grip_estimator.hpp"
 #include "control/motion_model.hpp"
@@ -46,6 +47,10 @@ struct MpcConfig
   // default nominal grip is infinite, which disables the friction circle.
   GripEstimatorParams grip{};
   double grip_margin{ 0.9 };
+  // The controller's own copy of the axle layout. With it, the tire force of each axle stays within grip_margin of its
+  // share of the grip (see axle_shares): a quick steering change thus uses the grip of the front axle. Without it, one
+  // friction circle holds the tire force of the whole vehicle.
+  std::optional<AxleGripLayout> axle_grip;
   // [m/s²] Tolerance of the inferred drive (IMU acceleration minus the modeled and learned road load). The controller
   // uses it when no drive sensor is available. The default is infinite, so the slip is read only against a measured
   // drive. Reasons: an unmodeled load (mud) can put the inferred drive off by more than the drive until the load is

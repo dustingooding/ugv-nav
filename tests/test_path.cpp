@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <vector>
@@ -113,4 +114,34 @@ TEST_CASE("A windowed projection search stays near its hint", "[path]")
   const auto point = path.sample(20.0);
 
   CHECK(path.project(point.x, point.y, 19.0, 5.0) == Approx(20.0).margin(0.05));
+}
+
+TEST_CASE("A path's curvature increases into a left turn and decreases out of it", "[path][curvature_rate]")
+{
+  const auto path = control::Path::through_waypoints(l_turn, control::PathClosure::open);
+  const auto points = path.points();
+  const auto sharpest = std::ranges::max_element(points, {}, &control::PathPoint::curvature);
+  const auto fastest_increase = std::ranges::max_element(points, {}, &control::PathPoint::curvature_rate);
+  const auto fastest_decrease = std::ranges::min_element(points, {}, &control::PathPoint::curvature_rate);
+
+  CHECK(fastest_increase->curvature_rate > 0.0);
+  CHECK(fastest_decrease->curvature_rate < 0.0);
+  CHECK(fastest_increase->distance < sharpest->distance);
+  CHECK(fastest_decrease->distance > sharpest->distance);
+}
+
+TEST_CASE("A straight path's curvature does not change", "[path][curvature_rate]")
+{
+  for (const auto& point : straight_path().points()) { CHECK(point.curvature_rate == Approx(0.0).margin(1e-9)); }
+}
+
+TEST_CASE("Sampling a path between its points interpolates the curvature rate", "[path][curvature_rate]")
+{
+  const auto path = control::Path::through_waypoints(l_turn, control::PathClosure::open);
+  const auto& before = path.points()[150];
+  const auto& after = path.points()[151];
+
+  const auto between = path.sample(0.5 * (before.distance + after.distance));
+
+  CHECK(between.curvature_rate == Approx(0.5 * (before.curvature_rate + after.curvature_rate)));
 }

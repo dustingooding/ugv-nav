@@ -4,6 +4,7 @@
 #include <cmath>
 #include <numbers>
 #include <iterator>
+#include <limits>
 #include <vector>
 
 namespace control {
@@ -44,21 +45,74 @@ namespace {
     return std::abs(speed * speed * point.curvature - side_slope_pull(ground, point));
   }
 
-  // Centripetal acceleration for the plan: the grip margin times the grip that holding speed leaves, plus the pull of
-  // the side slope when it points into the turn (minus the pull when it points out).
+  // Tire force across the path on one axle at `speed`: its share of the cornering force less the pull of the side slope,
+  // and of the force that changes the yaw rate as the curvature changes (ṙ = v²·κ').
+  auto axle_cornering_demand(const GroundCapability& ground, const PathPoint& point, double speed, const AxleShare& axle)
+    -> double
+  {
+    const double speed_squared = speed * speed;
+    return std::abs(axle.lateral * (speed_squared * point.curvature - side_slope_pull(ground, point))
+                    + axle.yaw * speed_squared * point.curvature_rate);
+  }
+
+  // Grip of one axle while the vehicle passes the tire force `longitudinal_force` along the path.
+  auto axle_grip(double grip, const AxleShare& axle, double longitudinal_force) -> double
+  {
+    return grip * std::max(0.0, axle.load + axle.load_transfer * longitudinal_force);
+  }
+
+  // Centripetal acceleration for the plan: the grip margin times the grip that holding speed and the side slope leave.
+  // The pull of the side slope adds to that grip when it points into the turn, and takes from it when it points out.
   auto grip_limited_lateral_acceleration(const GroundCapability& ground, const PathPoint& point, double speed) -> double
   {
     const double hold = road_load(body_at(ground, point), speed, slope_at(ground, point));
     const double into_turn = point.curvature >= 0.0 ? side_slope_pull(ground, point) : -side_slope_pull(ground, point);
-    return std::max(0.0, ground.grip_margin * remaining_grip(grip_at(ground, point), hold) + into_turn);
+    return std::max(0.0, ground.grip_margin * (remaining_grip(grip_at(ground, point), hold) + into_turn));
   }
 
-  // Drive or braking force that the ground can take at `point` while the vehicle corners at `speed`, from `fraction` of
-  // the grip.
-  auto longitudinal_grip(const GroundCapability& ground, const PathPoint& point, double speed, double fraction = 1.0)
+  // Fastest speed at which each axle carries its share of the cornering and of the change of yaw rate within the grip
+  // margin of the grip that holding speed and the side slope leave it. Both cornering and the change of yaw rate grow
+  // with v².
+  auto axle_cornering_speed(const GroundCapability& ground, const PathPoint& point, double speed) -> double
+  {
+    const double hold = road_load(body_at(ground, point), speed, slope_at(ground, point));
+    const double grip = grip_at(ground, point);
+    const double pull = side_slope_pull(ground, point);
+    double fastest = std::numeric_limits<double>::infinity();
+    for (const auto& axle : axle_shares(*ground.axles, hold, grip).both()) {
+      const double per_speed_squared = axle.lateral * point.curvature + axle.yaw * point.curvature_rate;
+      if (std::abs(per_speed_squared) < 1e-12) { continue; }
+      const double left = remaining_grip(axle_grip(grip, axle, hold), axle.longitudinal * hold);
+      const double into_turn = (per_speed_squared >= 0.0 ? 1.0 : -1.0) * axle.lateral * pull;
+      const double cornering = ground.grip_margin * std::max(0.0, left + into_turn);
+      fastest = std::min(fastest, std::sqrt(cornering / std::abs(per_speed_squared)));
+    }
+    return fastest;
+  }
+
+  // Drive (direction +1) or braking (direction −1) force that the ground can take at `point` while the vehicle corners
+  // at `speed`, from `fraction` of the grip.
+  // With the axle layout, the axle that first reaches its share of the grip sets the force. The load transfer from that
+  // force changes the grip of each axle, so a few fixed-point steps find it.
+  auto longitudinal_grip(
+    const GroundCapability& ground, const PathPoint& point, double speed, double direction, double fraction = 1.0)
     -> double
   {
-    return remaining_grip(fraction * grip_at(ground, point), cornering_demand(ground, point, speed));
+    const double grip = fraction * grip_at(ground, point);
+    double force = remaining_grip(grip, cornering_demand(ground, point, speed));
+    if (not ground.axles) { return force; }
+    constexpr int refinements = 6;
+    for (int i = 0; i < refinements; ++i) {
+      double strongest = std::numeric_limits<double>::infinity();
+      for (const auto& axle : axle_shares(*ground.axles, direction * force, grip).both()) {
+        if (axle.longitudinal <= 1e-9) { continue; }
+        const double left =
+          remaining_grip(axle_grip(grip, axle, direction * force), axle_cornering_demand(ground, point, speed, axle));
+        strongest = std::min(strongest, left / axle.longitudinal);
+      }
+      force = strongest;
+    }
+    return force;
   }
 
   // Speed after `distance` at constant `acceleration` (which can be negative). The minimum is zero.
@@ -78,14 +132,18 @@ namespace {
 auto curvature_limited_speed(const PathPoint& point, const SpeedProfileParams& params) -> double
 {
   const double magnitude = std::abs(point.curvature);
-  if (magnitude < 1e-9) { return params.cruise_speed; }
-  double speed = std::min(params.cruise_speed, std::sqrt(params.max_lateral_acceleration / magnitude));
+  const bool axle_aware = params.ground and params.ground->axles;
+  const bool turning = magnitude >= 1e-9 or (axle_aware and std::abs(point.curvature_rate) >= 1e-12);
+  if (not turning) { return params.cruise_speed; }
+  double speed = magnitude >= 1e-9 ? std::min(params.cruise_speed, std::sqrt(params.max_lateral_acceleration / magnitude))
+                                   : params.cruise_speed;
   if (not params.ground) { return speed; }
   // The road load, and thus the grip that is left for cornering, depends on speed. Iterate to a consistent speed.
   constexpr int refinements = 4;
   for (int i = 0; i < refinements; ++i) {
-    speed =
-      std::min(speed, std::sqrt(grip_limited_lateral_acceleration(*params.ground, point, speed) / magnitude));
+    speed = axle_aware
+              ? std::min(speed, axle_cornering_speed(*params.ground, point, speed))
+              : std::min(speed, std::sqrt(grip_limited_lateral_acceleration(*params.ground, point, speed) / magnitude));
   }
   return speed;
 }
@@ -113,7 +171,7 @@ auto available_acceleration(const SpeedProfileParams& params, const PathPoint& p
   const double drive = std::min(
     { drive_limits(body, speed, slope).max_drive,
       ground.limits.max_acceleration,
-      longitudinal_grip(ground, point, speed, grip_fraction) });
+      longitudinal_grip(ground, point, speed, 1.0, grip_fraction) });
   return std::min(params.max_acceleration, drive - road_load(body, speed, slope));
 }
 
@@ -126,7 +184,7 @@ auto available_deceleration(const SpeedProfileParams& params, const PathPoint& p
   // Braking keeps the grip margin, because a vehicle that is faster than planned at a corner can slide off it. Drive
   // can use all the grip, because a vehicle that is slower than the plan is safe.
   const double brakes = std::min(drive_limits(body, speed, slope).max_brake, ground.limits.max_deceleration);
-  const double grip = longitudinal_grip(ground, point, speed, ground.grip_margin);
+  const double grip = longitudinal_grip(ground, point, speed, -1.0, ground.grip_margin);
   const double load = road_load(body, speed, slope);
   const double held = std::min(brakes, grip) + load;
   // When even the full brakes cannot hold the descent, gravity accelerates the vehicle by the difference. When they
