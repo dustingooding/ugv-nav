@@ -25,6 +25,7 @@ add_executable(
   test_grip_estimator.cpp
   test_surface_contact.cpp
   test_wheeled_body.cpp
+  test_imu_mount.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp
   test_waypoint_input.cpp

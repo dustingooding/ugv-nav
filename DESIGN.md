@@ -296,9 +296,11 @@ plane of the surface, with a yaw rate of its own, carried by wheel contacts (one
 **Plant sensors** (what a real vehicle reports over CAN):
 
 - an IMU: longitudinal and lateral acceleration, yaw rate, the gravity component across the slope, and the gravity
-  component that pushes the vehicle onto the ground. The Ackermann plant reports the acceleration at the IMU mount
-  (`Chassis::imu`). The controller reads it as the motion of `base_link` and does not yet correct for the mount, so the
-  default mount is above `base_link` (§16).
+  component that pushes the vehicle onto the ground. The reading is at the level of a navigation filter: gravity is
+  out of the acceleration, and the gravity components come from the attitude. The Ackermann plant reports the
+  acceleration of the mount point (`Chassis::imu`, 1.2 m ahead of the rear axle and 0.8 m above it) and the angular
+  rate, in the axes of the IMU (`MountedImuReading`, `imu_mount.hpp`). The measurement path takes the reading to
+  `base_link` (§11). The skid-steer reports at its center until it has chassis frames.
 - the wheel or track speed. For the Ackermann, the mean of the driven axles, with the steered wheels taken along the
   body (`speed·cos δ`): without slip it is the speed of `base_link`. The raw front wheels roll faster than the rear in
   a turn, and the grip estimator would read that as slip.
@@ -489,6 +491,12 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
 - The controller runs with ZOH every `control_period`.
 - Measurement noise is optional for position, yaw, speed, IMU, wheel speed and drive. The drive sensor is optional too
   (leave `drive_sensor_tolerance` unset).
+- An IMU at a mount samples every physics step, with its noise in its own axes. The measurement path has its own copy
+  of the mount pose (`SimulationConfig::imu_mount`). It turns the latest sample into the axes of `base_link` and
+  removes the lever arm: `a = a_mount − α × r − ω × (ω × r)`. The yaw acceleration `α` is a filtered derivative of the
+  gyro (`YawAccelerationFilter`, 0.03 s) at the IMU rate. At the control rate, the filter lag times the lever arm read
+  steering transients as slides (the grip estimator's shortfall threshold is 0.15 m/s²). The controller gets the
+  motion of `base_link`.
 - The guidance modes are `heading_speed` and `waypoints`.
 - The control hook (§9) is optional.
 - The recovery governor and the rejoining path (§8) apply in waypoint mode.
@@ -599,6 +607,9 @@ This section records why the design is as it is, and which approaches it replace
   saturates.
 - **Geometry as frames.** The center of mass, the inertia, the IMU and the axle contacts are poses in `base_link`. The
   plant derives lever arms and heights from them, so a payload is a pose and a mass, not new scalars.
+- **The IMU at its real mount, corrected in the measurement path.** An IMU never sits at `base_link` or the center of
+  mass. Uncorrected, a mount 1.2 m ahead of the rear axle reads steering transients as slides, and six Ackermann
+  closed-loop tests failed. The controller stays unchanged: it gets the motion of `base_link`.
 - **The wheel-speed signal along the body.** Raw steered wheel speeds read as slip in every tight turn and drove the
   learned grip toward zero.
 - **The plan allows for the controller's lag.** The drive cannot swing to braking instantly, so the plan starts
@@ -642,9 +653,6 @@ This section records why the design is as it is, and which approaches it replace
   crawls. The sweep marks the Ackermann hairpins in the crater on ice `marginal` until then.
 - **Solve time with axle polygons:** two 16-sided polygons per step take the mean QP solve to about 1.7 ms (5.5 ms
   WCET) on dry ground, past the 1 ms budget. A dedicated optimization pass is to come.
-- **IMU at its real mount:** the IMU never sits at the center of mass. Mount it at a realistic pose and transform the
-  reading to `base_link` (lever arm and orientation) before the controller uses it. With an uncorrected mount 1.35 m
-  ahead of the rear axle, steering transients read as sliding.
 - **Contact fidelity, continued:** a two-track skid-steer (a force and grip for each track, a scrub moment that resists
   turning), then per-wheel Ackermann contacts with roll load transfer and axle differentials (split μ, one wheel
   spinning on an open axle).

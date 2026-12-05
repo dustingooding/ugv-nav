@@ -32,6 +32,7 @@ auto make_ackermann_simulation(control::AckermannPlantParams plant = control::Ac
   using Defaults = control::AckermannDefaults;
   control::SimulationConfig config;
   config.speed_profile = Defaults::speed_profile();
+  config.imu_mount = plant.chassis.imu;
   return AckermannSimulation{ config,
     control::AckermannPlant{ plant, {} },
     AckermannController{

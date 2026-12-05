@@ -6,6 +6,7 @@
 #include <numbers>
 
 #include "control/ackermann_plant.hpp"
+#include "control/imu_mount.hpp"
 
 using Catch::Approx;
 
@@ -23,6 +24,20 @@ auto stationary_vehicle(const control::AckermannPlantParams& params) -> control:
   return control::AckermannPlant{ params, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
 }
 static_assert(control::VehiclePlant<control::AckermannPlant>);
+
+// The IMU reading of the vehicle, taken to base_link with the mount pose. In a steady state the yaw acceleration is
+// zero.
+auto steady_imu(const control::AckermannPlant& vehicle) -> control::ImuReading
+{
+  return control::to_base_link(vehicle.imu(), vehicle.params().chassis.imu, 0.0);
+}
+
+auto mount_at(double x, double y, double z, double yaw) -> Eigen::Isometry3d
+{
+  Eigen::Isometry3d mount = control::pose_at(x, y, z);
+  mount.linear() = Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix();
+  return mount;
+}
 }// namespace
 
 TEST_CASE(
@@ -200,8 +215,8 @@ TEST_CASE("Ackermann plant: its IMU reads the cornering acceleration and yaw rat
 
   const double speed = vehicle.state().speed;
   const double yaw_rate = speed * std::tan(vehicle.actuators().turn) / control::wheelbase(params.axles);
-  CHECK(vehicle.imu().yaw_rate == Approx(yaw_rate).epsilon(0.02));
-  CHECK(vehicle.imu().lateral_acceleration == Approx(speed * yaw_rate).epsilon(0.02));
+  CHECK(steady_imu(vehicle).yaw_rate == Approx(yaw_rate).epsilon(0.02));
+  CHECK(steady_imu(vehicle).lateral_acceleration == Approx(speed * yaw_rate).epsilon(0.02));
 }
 
 namespace {
@@ -234,7 +249,7 @@ TEST_CASE("Ackermann plant: turning down a slope, its tires carry a turn gravity
 
   for (int i = 0; i < 150; ++i) { vehicle.step({ .acceleration = 0.0, .turn = -0.16 }, 0.01); }
 
-  CHECK(vehicle.imu().yaw_rate == Approx(steered_yaw_rate(vehicle)).epsilon(0.05));
+  CHECK(steady_imu(vehicle).yaw_rate == Approx(steered_yaw_rate(vehicle)).epsilon(0.05));
 }
 
 TEST_CASE("Ackermann plant: turning up a slope, it understeers once the turn and the slope together pass the grip",
@@ -245,7 +260,7 @@ TEST_CASE("Ackermann plant: turning up a slope, it understeers once the turn and
 
   for (int i = 0; i < 60; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.065 }, 0.01); }
 
-  CHECK(vehicle.imu().yaw_rate < 0.9 * steered_yaw_rate(vehicle));
+  CHECK(steady_imu(vehicle).yaw_rate < 0.9 * steered_yaw_rate(vehicle));
 }
 
 TEST_CASE("Ackermann plant: on ice it understeers: its front tires slide, and it corners with their sliding grip",
@@ -261,12 +276,12 @@ TEST_CASE("Ackermann plant: on ice it understeers: its front tires slide, and it
 
   const double grip = params.body.traction_coefficient * 0.12 * control::standard_gravity;
   const double steered_yaw_rate = icy.state().speed * std::tan(icy.actuators().turn) / control::wheelbase(params.axles);
-  CHECK(std::abs(icy.imu().lateral_acceleration) <= grip + 1e-9);
+  CHECK(std::abs(steady_imu(icy).lateral_acceleration) <= grip + 1e-9);
   // The front axle slides and passes the sliding fraction of its grip, across its steered wheels. The rear axle carries
   // what balances the yaw.
   const double front_lateral_share = params.tires.sliding_fraction * std::cos(params.steering.max_steering_angle);
-  CHECK(std::abs(icy.imu().lateral_acceleration) > 0.9 * front_lateral_share * grip);
-  CHECK(icy.imu().yaw_rate < 0.5 * steered_yaw_rate);
+  CHECK(std::abs(steady_imu(icy).lateral_acceleration) > 0.9 * front_lateral_share * grip);
+  CHECK(steady_imu(icy).yaw_rate < 0.5 * steered_yaw_rate);
   CHECK(std::abs(icy.lateral_slip()) < 0.1);// the heading follows the path with no spin
   CHECK(icy.state().speed > 9.0);
 }
@@ -278,8 +293,8 @@ TEST_CASE("Ackermann plant: parked on a slope its IMU reads no acceleration", "[
 
   for (int i = 0; i < 50; ++i) { vehicle.step({ .acceleration = -1.0, .turn = 0.0 }, 0.01); }
 
-  CHECK(vehicle.imu().longitudinal_acceleration == Approx(0.0).margin(1e-9));
-  CHECK(vehicle.imu().lateral_acceleration == Approx(0.0).margin(1e-9));
+  CHECK(steady_imu(vehicle).longitudinal_acceleration == Approx(0.0).margin(1e-9));
+  CHECK(steady_imu(vehicle).lateral_acceleration == Approx(0.0).margin(1e-9));
 }
 
 TEST_CASE("Ackermann plant: on a slope its IMU senses less gravity pressing it onto the ground", "[ackermann_plant][imu]")
@@ -289,7 +304,7 @@ TEST_CASE("Ackermann plant: on a slope its IMU senses less gravity pressing it o
 
   vehicle.step({ .acceleration = -1.0, .turn = 0.0 }, 0.01);
 
-  CHECK(vehicle.imu().normal_gravity == Approx(control::standard_gravity * std::cos(std::atan(0.3))));
+  CHECK(steady_imu(vehicle).normal_gravity == Approx(control::standard_gravity * std::cos(std::atan(0.3))));
 }
 
 namespace {
@@ -387,4 +402,36 @@ TEST_CASE("Ackermann plant: under hard braking on ice it reports both axles lock
 
   CHECK(vehicle.axle_contact_modes().front == control::ContactMode::locks);
   CHECK(vehicle.axle_contact_modes().rear == control::ContactMode::locks);
+}
+
+TEST_CASE("Ackermann plant: its IMU reports in its own axes: turned a quarter turn left, it reads the cornering "
+          "acceleration on its x axis",
+  "[ackermann_plant][imu]")
+{
+  auto params = default_params();
+  params.chassis.imu = mount_at(0.0, 0.0, 0.6, std::numbers::pi / 2.0);
+  auto vehicle = control::AckermannPlant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 6.0 } };
+
+  for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.2 }, 0.01); }
+
+  const double yaw_rate = steered_yaw_rate(vehicle);
+  CHECK(vehicle.imu().acceleration.x() == Approx(vehicle.state().speed * yaw_rate).epsilon(0.02));
+  CHECK(vehicle.imu().angular_rate.z() == Approx(yaw_rate).epsilon(0.02));
+}
+
+TEST_CASE("Ackermann plant: its IMU ahead of the rear axle reads the centripetal acceleration of its mount in a steady "
+          "turn",
+  "[ackermann_plant][imu]")
+{
+  auto params = default_params();
+  params.body.drag_area = 0.0;
+  params.body.rolling_resistance = 0.0;
+  params.chassis.imu = mount_at(1.2, 0.0, 0.8, 0.0);
+  auto vehicle = control::AckermannPlant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 6.0 } };
+
+  for (int i = 0; i < 300; ++i) { vehicle.step({ .acceleration = 0.0, .turn = 0.2 }, 0.01); }
+
+  const double yaw_rate = steered_yaw_rate(vehicle);
+  CHECK(vehicle.imu().acceleration.x() == Approx(-yaw_rate * yaw_rate * 1.2).epsilon(0.05));
+  CHECK(vehicle.imu().acceleration.y() == Approx(vehicle.state().speed * yaw_rate).epsilon(0.02));
 }

@@ -26,8 +26,9 @@ struct Chassis
   // The axes of this frame are the axes of `inertia`.
   Eigen::Isometry3d center_of_mass{ pose_at(1.35, 0.0, 0.6) };
   Eigen::Matrix3d inertia{ Eigen::Vector3d{ 550.0, 2'300.0, 2'500.0 }.asDiagonal() };// [kg·m²] about the center of mass
-  // Above base_link: the controller reads the IMU as the motion of base_link. It does not correct for the offset.
-  Eigen::Isometry3d imu{ pose_at(0.0, 0.0, 0.6) };
+  // Ahead of the rear axle and above it, with the axes of base_link. The measurement path takes the reading to
+  // base_link (see to_base_link).
+  Eigen::Isometry3d imu{ pose_at(1.2, 0.0, 0.8) };
 };
 
 // [kg·m²] Moment of inertia about the z axis of `base_link` through the center of mass.

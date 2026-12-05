@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <concepts>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "control/angles.hpp"
+#include "control/imu_mount.hpp"
 #include "control/reference.hpp"
 #include "control/tracking_controller.hpp"
 #include "control/vehicle_plant.hpp"
@@ -43,6 +45,10 @@ struct SimulationConfig
   // vehicle that slid off its path (for example on ice) slows and rejoins. It does not chase a reference that jumps.
   double recovery_distance{ 4.0 };
   double recovery_speed_floor{ 0.15 };// fraction of the profiled speed at full cross-track error
+  // The measurement path's own copy of the IMU mount pose in base_link. It takes the IMU reading to base_link.
+  Eigen::Isometry3d imu_mount{ Eigen::Isometry3d::Identity() };
+  // [s] Filter of the gyro derivative (see YawAccelerationFilter). The filter runs at the IMU rate, every physics step.
+  double yaw_acceleration_time_constant{ 0.03 };
 };
 
 enum class GuidanceMode { heading_speed, waypoints };
@@ -60,13 +66,15 @@ template<VehiclePlant Plant, TrackingController Controller> class ClosedLoopSimu
 {
 public:
   ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller)
-    : config_{ config }, plant_{ std::move(plant) }, controller_{ std::move(controller) }, random_{ config.seed }
+    : config_{ config }, plant_{ std::move(plant) }, controller_{ std::move(controller) }, random_{ config.seed },
+      yaw_acceleration_{ config.yaw_acceleration_time_constant }
   {}
 
   void step()
   {
     if (step_count_ % control_interval_steps() == 0) { run_controller(); }
     plant_.step(command_, config_.physics_dt);
+    sample_imu();
     ++step_count_;
     if (mission_) { mission_->update(plant_.state(), time()); }
   }
@@ -79,6 +87,9 @@ public:
     step_count_ = 0;
     last_control_step_.reset();
     last_output_ = {};
+    yaw_acceleration_.reset();
+    yaw_acceleration_estimate_ = 0.0;
+    imu_sample_.reset();
     if (mission_) {
       // Copy the course first: emplace destroys the current mission and its course before it constructs the new one.
       auto course = mission_->course();
@@ -108,6 +119,9 @@ public:
   void set_config(const SimulationConfig& config)
   {
     const bool profile_changed = config.speed_profile != config_.speed_profile;
+    if (config.yaw_acceleration_time_constant != config_.yaw_acceleration_time_constant) {
+      yaw_acceleration_ = YawAccelerationFilter{ config.yaw_acceleration_time_constant };
+    }
     config_ = config;
     if (mission_) {
       mission_->set_tolerance(config.waypoint_tolerance);
@@ -199,15 +213,40 @@ private:
     }
   }
 
-  // The inertial measurement of the plant, when it has an IMU.
+  // An IMU at a mount samples every physics step, in its own axes, with its noise there. The yaw acceleration filter
+  // runs on each sample.
+  void sample_imu()
+  {
+    if constexpr (requires { plant_.imu(); }) {
+      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
+        auto reading = plant_.imu();
+        for (int axis = 0; axis < 3; ++axis) {
+          add_noise(reading.acceleration[axis], config_.noise.acceleration);
+          add_noise(reading.angular_rate[axis], config_.noise.yaw_rate);
+        }
+        const double yaw_rate = (config_.imu_mount.linear() * reading.angular_rate).z();
+        yaw_acceleration_estimate_ = yaw_acceleration_.update(yaw_rate, config_.physics_dt);
+        imu_sample_ = reading;
+      }
+    }
+  }
+
+  // The inertial measurement of the plant, when it has an IMU, as the motion of base_link. For an IMU at a mount, the
+  // measurement path turns the latest sample into the axes of base_link and removes the lever arm of the mount, with
+  // the filtered yaw acceleration.
   [[nodiscard]] auto measure_imu() -> std::optional<ImuReading>
   {
     if constexpr (requires { plant_.imu(); }) {
-      auto reading = plant_.imu();
-      add_noise(reading.longitudinal_acceleration, config_.noise.acceleration);
-      add_noise(reading.lateral_acceleration, config_.noise.acceleration);
-      add_noise(reading.yaw_rate, config_.noise.yaw_rate);
-      return reading;
+      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
+        if (not imu_sample_) { sample_imu(); }
+        return to_base_link(*imu_sample_, config_.imu_mount, yaw_acceleration_estimate_);
+      } else {
+        auto reading = plant_.imu();
+        add_noise(reading.longitudinal_acceleration, config_.noise.acceleration);
+        add_noise(reading.lateral_acceleration, config_.noise.acceleration);
+        add_noise(reading.yaw_rate, config_.noise.yaw_rate);
+        return reading;
+      }
     } else {
       return std::nullopt;
     }
@@ -288,6 +327,9 @@ private:
   Plant plant_;
   Controller controller_;
   std::mt19937 random_;
+  YawAccelerationFilter yaw_acceleration_;
+  double yaw_acceleration_estimate_{};
+  std::optional<MountedImuReading> imu_sample_;
   GuidanceMode mode_{ GuidanceMode::heading_speed };
   HeadingSpeedCommand heading_command_{};
   std::optional<WaypointMission> mission_;

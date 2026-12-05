@@ -1,0 +1,44 @@
+#include "control/imu_mount.hpp"
+
+#include <algorithm>
+
+namespace control {
+
+auto at_mount(const ImuReading& at_mount_point, const Eigen::Isometry3d& mount) -> MountedImuReading
+{
+  const Eigen::Matrix3d to_imu = mount.linear().transpose();
+  return { .acceleration =
+             to_imu * Eigen::Vector3d{ at_mount_point.longitudinal_acceleration, at_mount_point.lateral_acceleration, 0.0 },
+    .angular_rate = to_imu * Eigen::Vector3d{ 0.0, 0.0, at_mount_point.yaw_rate },
+    .lateral_gravity = at_mount_point.lateral_gravity,
+    .normal_gravity = at_mount_point.normal_gravity };
+}
+
+auto to_base_link(const MountedImuReading& reading, const Eigen::Isometry3d& mount, double yaw_acceleration)
+  -> ImuReading
+{
+  const Eigen::Matrix3d to_base = mount.linear();
+  const Eigen::Vector3d rate = to_base * reading.angular_rate;
+  const Eigen::Vector3d angular_acceleration{ 0.0, 0.0, yaw_acceleration };
+  const Eigen::Vector3d lever = mount.translation();
+  const Eigen::Vector3d acceleration =
+    to_base * reading.acceleration - angular_acceleration.cross(lever) - rate.cross(rate.cross(lever));
+  return { .longitudinal_acceleration = acceleration.x(),
+    .lateral_acceleration = acceleration.y(),
+    .yaw_rate = rate.z(),
+    .lateral_gravity = reading.lateral_gravity,
+    .normal_gravity = reading.normal_gravity };
+}
+
+auto YawAccelerationFilter::update(double yaw_rate, double dt) -> double
+{
+  if (not filtered_ or dt <= 0.0) {
+    filtered_ = yaw_rate;
+    return 0.0;
+  }
+  const double previous = *filtered_;
+  *filtered_ += (yaw_rate - previous) * dt / std::max(time_constant_ + dt, dt);
+  return (*filtered_ - previous) / dt;
+}
+
+}// namespace control

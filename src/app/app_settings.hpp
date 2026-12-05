@@ -94,6 +94,8 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
 {
   auto config = settings.simulation;
   config.speed_profile = setup.speed_profile;
+  // The measurement path has its own copy of the IMU mount, for a vehicle with chassis frames.
+  if constexpr (requires { setup.plant.chassis; }) { config.imu_mount = setup.plant.chassis.imu; }
   // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling
   // resistance of the surface, and the axle layout of the vehicle.
   if (settings.terrain_aware_prediction) {

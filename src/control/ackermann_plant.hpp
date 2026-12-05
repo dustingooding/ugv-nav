@@ -4,6 +4,7 @@
 
 #include "control/chassis.hpp"
 #include "control/drivetrain.hpp"
+#include "control/imu_mount.hpp"
 #include "control/surface.hpp"
 #include "control/terrain.hpp"
 #include "control/tire.hpp"
@@ -74,7 +75,8 @@ public:
   [[nodiscard]] auto net_acceleration() const -> double { return net_acceleration_; }
   // [m/s] Lateral slip velocity of the body. It is not zero when the tires slide.
   [[nodiscard]] auto lateral_slip() const -> double { return control::lateral_slip(body_, terrain_); }
-  [[nodiscard]] auto imu() const -> ImuReading { return imu_; }
+  // What the IMU at its mount (`Chassis::imu`) reads, in its own axes.
+  [[nodiscard]] auto imu() const -> MountedImuReading { return at_mount(imu_, params_.chassis.imu); }
   // [m/s] Speed of the vehicle that its driven wheels show, as the wheel-speed sensors give it: the mean of the driven
   // axles, with the speed of the steered wheels taken along the body. Without slip it is the speed of base_link.
   [[nodiscard]] auto wheel_speed() const -> double;
@@ -104,7 +106,7 @@ private:
   double applied_drive_{};
   double net_acceleration_{};
   double longitudinal_force_{};// ground force along the body in the last step, for the load transfer
-  ImuReading imu_{};
+  ImuReading imu_{};// at the mount point, in the axes of base_link
   AxleContactModes axle_contact_modes_{};
 };
 

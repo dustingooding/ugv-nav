@@ -1,0 +1,138 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+#include <Eigen/Geometry>
+
+#include "control/imu_mount.hpp"
+
+using Catch::Approx;
+
+namespace {
+// The motion of base_link: its acceleration in its own axes, its yaw rate and its yaw acceleration.
+struct BaseMotion
+{
+  Eigen::Vector3d acceleration;
+  double yaw_rate{};
+  double yaw_acceleration{};
+};
+
+// What an IMU at `mount` reads for that motion: the acceleration of the mount point, a + α × r + ω × (ω × r), and the
+// angular rate, both in the axes of the IMU.
+auto reading_at(const BaseMotion& motion, const Eigen::Isometry3d& mount) -> control::MountedImuReading
+{
+  const Eigen::Vector3d rate{ 0.0, 0.0, motion.yaw_rate };
+  const Eigen::Vector3d angular_acceleration{ 0.0, 0.0, motion.yaw_acceleration };
+  const Eigen::Vector3d lever = mount.translation();
+  const Eigen::Vector3d at_mount =
+    motion.acceleration + angular_acceleration.cross(lever) + rate.cross(rate.cross(lever));
+  const Eigen::Matrix3d to_imu = mount.linear().transpose();
+  return { .acceleration = to_imu * at_mount,
+    .angular_rate = to_imu * rate,
+    .lateral_gravity = 0.4,
+    .normal_gravity = 9.7 };
+}
+
+auto mount_at(const Eigen::Vector3d& position, const Eigen::Matrix3d& rotation) -> Eigen::Isometry3d
+{
+  Eigen::Isometry3d mount = Eigen::Isometry3d::Identity();
+  mount.translation() = position;
+  mount.linear() = rotation;
+  return mount;
+}
+
+auto tilted() -> Eigen::Matrix3d
+{
+  return (Eigen::AngleAxisd(0.3, Eigen::Vector3d::UnitZ()) * Eigen::AngleAxisd(-0.1, Eigen::Vector3d::UnitY())
+          * Eigen::AngleAxisd(0.2, Eigen::Vector3d::UnitX()))
+    .toRotationMatrix();
+}
+
+const BaseMotion turning{ .acceleration = { 0.5, 1.8, 0.0 }, .yaw_rate = 0.4, .yaw_acceleration = 0.9 };
+}// namespace
+
+TEST_CASE("IMU mount: a reading at base_link, in the axes of base_link, is the motion of base_link", "[imu_mount]")
+{
+  const auto mount = Eigen::Isometry3d::Identity();
+
+  const auto reading = control::to_base_link(reading_at(turning, mount), mount, turning.yaw_acceleration);
+
+  CHECK(reading.longitudinal_acceleration == Approx(0.5));
+  CHECK(reading.lateral_acceleration == Approx(1.8));
+  CHECK(reading.yaw_rate == Approx(0.4));
+}
+
+TEST_CASE("IMU mount: a mount turned a quarter turn left reads the forward acceleration on its negative y axis",
+  "[imu_mount]")
+{
+  const auto mount = mount_at(Eigen::Vector3d::Zero(), Eigen::AngleAxisd(std::numbers::pi / 2.0, Eigen::Vector3d::UnitZ()).toRotationMatrix());
+
+  const auto raw = reading_at({ .acceleration = { 1.0, 0.0, 0.0 } }, mount);
+
+  CHECK(raw.acceleration.x() == Approx(0.0).margin(1e-12));
+  CHECK(raw.acceleration.y() == Approx(-1.0));
+}
+
+TEST_CASE("IMU mount: in a known turn, a reading at a tilted mount ahead of and above base_link corrects to the motion "
+          "of base_link",
+  "[imu_mount]")
+{
+  const auto mount = mount_at({ 1.2, 0.3, 0.8 }, tilted());
+
+  const auto reading = control::to_base_link(reading_at(turning, mount), mount, turning.yaw_acceleration);
+
+  CHECK(reading.longitudinal_acceleration == Approx(0.5));
+  CHECK(reading.lateral_acceleration == Approx(1.8));
+  CHECK(reading.yaw_rate == Approx(0.4));
+}
+
+TEST_CASE("IMU mount: the gravity from the attitude passes through unchanged", "[imu_mount]")
+{
+  const auto mount = mount_at({ 1.2, 0.3, 0.8 }, tilted());
+
+  const auto reading = control::to_base_link(reading_at(turning, mount), mount, turning.yaw_acceleration);
+
+  CHECK(reading.lateral_gravity == Approx(0.4));
+  CHECK(reading.normal_gravity == Approx(9.7));
+}
+
+TEST_CASE("IMU mount: the yaw acceleration filter reads a steady change of yaw rate as its slope", "[imu_mount]")
+{
+  control::YawAccelerationFilter filter{ 0.1 };
+  constexpr double dt = 0.05;
+  double estimate = 0.0;
+
+  for (int i = 0; i < 40; ++i) { estimate = filter.update(0.8 * i * dt, dt); }
+
+  CHECK(estimate == Approx(0.8).epsilon(1e-3));
+}
+
+TEST_CASE("IMU mount: the yaw acceleration filter reads much less of the gyro noise than a raw derivative does",
+  "[imu_mount]")
+{
+  control::YawAccelerationFilter filter{ 0.1 };
+  constexpr double dt = 0.05;
+  constexpr double noise = 0.01;
+  double largest = 0.0;
+
+  for (int i = 0; i < 100; ++i) {
+    const double estimate = filter.update(i % 2 == 0 ? noise : -noise, dt);
+    if (i > 20) { largest = std::max(largest, std::abs(estimate)); }
+  }
+
+  const double raw_derivative = 2.0 * noise / dt;
+  CHECK(largest < 0.25 * raw_derivative);
+}
+
+TEST_CASE("IMU mount: after a reset the yaw acceleration filter starts from the next yaw rate", "[imu_mount]")
+{
+  control::YawAccelerationFilter filter{ 0.1 };
+  filter.update(0.0, 0.05);
+
+  filter.reset();
+
+  CHECK(filter.update(0.5, 0.05) == Approx(0.0));
+}
