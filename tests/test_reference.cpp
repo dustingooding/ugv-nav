@@ -1,7 +1,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <memory>
 #include <numbers>
 #include <vector>
 
@@ -269,4 +271,66 @@ TEST_CASE("A course reference never slows faster than the brakes can hold on a d
     REQUIRE(unheld > 0.0);
     CHECK(reference.points[k + 1].speed >= Approx(point.speed + unheld * 0.1));
   }
+}
+
+TEST_CASE("A course reference replanned within the learned grip never slows faster than the brakes can hold on a "
+          "descent too steep for them",
+  "[reference]")
+{
+  // The replan takes the lowered speed scale and the learned grip. Gravity pulls harder than the brakes can hold, so a
+  // vehicle at rest on the descent gains speed at any braking. A plan that holds it at rest cannot be met, and a vehicle
+  // that stops before such a descent never moves again.
+  auto profile = ground_profile();
+  profile.ground->terrain = control::Terrain{ .grade_east = -0.8 };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 200, 0 } }, control::PathClosure::open, profile };
+
+  auto full_brakes = profile;
+  full_brakes.ground->brake_margin = 1.0;
+
+  const auto reference =
+    course.reference_from(50.0, 20, 0.1, { .measured_speed = 0.0, .speed_scale = 0.5, .learned_grip = 6.0 });
+
+  for (std::size_t k = 0; k + 1 < reference.points.size(); ++k) {
+    const auto& point = reference.points[k];
+    const control::PathPoint here{ .x = point.x, .y = point.y, .yaw = point.yaw };
+    const double unheld = -control::available_deceleration(full_brakes, here, point.speed);
+    REQUIRE(unheld > 0.0);
+    CHECK(reference.points[k + 1].speed >= Approx(point.speed + unheld * 0.1));
+  }
+}
+
+namespace {
+// A descent of 60% to the east up to x = 60 m, then of 120% up to x = 70 m, then level ground. The full brakes (6 m/s²)
+// hold the first, which pulls with 5.0 m/s², but their planned share (80%) does not. On the second, gravity pulls with
+// 7.5 m/s² and the grip holds about 4.5 m/s²: the vehicle gains about 60 m²/s² of v² over it at any braking.
+auto held_then_unheld_descent() -> control::Terrain
+{
+  constexpr double steeper_start = 60.0;
+  constexpr double level_start = 70.0;
+  control::HeightGrid grid{ .origin_x = 0.0, .origin_y = -5.0, .spacing = 1.0, .columns = 201, .rows = 11, .heights = {} };
+  for (int row = 0; row < grid.rows; ++row) {
+    for (int column = 0; column < grid.columns; ++column) {
+      const double x = std::min(static_cast<double>(column), level_start);
+      grid.heights.push_back(-0.6 * x - 0.6 * std::max(0.0, x - steeper_start));
+    }
+  }
+  return control::Terrain{ .samples = std::make_shared<const control::HeightGrid>(std::move(grid)) };
+}
+}// namespace
+
+TEST_CASE("A course reference replanned within the learned grip moves a vehicle at rest on a descent before one too "
+          "steep for the brakes",
+  "[reference]")
+{
+  // At the foot of the steeper descent the profile cruises at 10 m/s, and half of it (the lowered speed scale) is
+  // lower than gravity takes the vehicle there. The planned braking only holds the speed on the first descent. A plan that brakes for the lowered speed thus stops
+  // the vehicle on the first descent, and the vehicle never moves again.
+  auto profile = ground_profile();
+  profile.ground->terrain = held_then_unheld_descent();
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 200, 0 } }, control::PathClosure::open, profile };
+
+  const auto reference =
+    course.reference_from(55.0, 20, 0.1, { .measured_speed = 0.0, .speed_scale = 0.5, .learned_grip = 9.0 });
+
+  CHECK(reference.points.back().speed > 0.5);
 }

@@ -521,7 +521,9 @@ vehicle. The skid-steer uses a lower cruise speed, and lower turn weights becaus
   - **Replan within the learned grip:** each cycle, guidance replans the speeds ahead with the grip estimate of the
     controller as a ceiling. The vehicle thus corners and brakes within the grip that it felt. The window reaches as
     far as a stop from cruise speed needs. Guidance walks the window along the path, so the gravity of a descent makes
-    it longer.
+    it longer. The braking pass of the replan uses the unscaled profile, and the recovery speed scale caps the result.
+    A scaled speed after a descent that the brakes cannot hold is lower than gravity takes the vehicle. The braking
+    pass would then plan zero speed up to that descent, and the vehicle would stop before it for good.
 
 ## 9. Controller inputs: local measurements only (a hard rule)
 
@@ -694,6 +696,8 @@ This section records why the design is as it is, and which approaches it replace
 - **A gravity floor in the reference.** Where gravity exceeds the full brakes, a slower reference is one the vehicle
   can meet only by a turn across the slope to shed speed. A lowered speed scale or a replan for the learned grip asked
   for such a reference.
+- **The speed scale outside the braking pass of the replan.** With the scale in the pass, the skid-steer hairpins on
+  steep_hill stopped for good before a descent steeper than the brakes, after a slide at the crest.
 - **Rejoin forward along a Dubins path, only when facing away.** An earlier reference started at the nearest point of
   the path. For a vehicle facing away, it led the vehicle further off. The MPC found it cheapest to hold still, and the
   vehicle never moved. With the Dubins path, the controller is unchanged and still tracks a reference. Guidance gives it
@@ -757,9 +761,6 @@ This section records why the design is as it is, and which approaches it replace
   grip stays near the true grip. The hairpins on flat ice miss one gate by 2 cm after a heading overshoot at the exit
   of a hairpin. The figure_eight on incline ice misses one gate by 0.19 m. A spin control that scales `slip_lead`
   with the learned grip is a candidate.
-- **Descent deadlock in the replan:** the replan with the learned grip can find a descent that full braking cannot
-  hold. Its backward pass then plans zero speed up to that descent, and the vehicle stops before it for good: at rest
-  it shows no more grip. The skid-steer hairpins on steep_hill (dry) stop this way after a slide at the crest.
 - **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 

@@ -93,9 +93,11 @@ private:
   // The distance after `start_distance` that the vehicle can need to stop from cruise, with the braking that `params`
   // allow.
   [[nodiscard]] auto stopping_distance(const SpeedProfileParams& params, double start_distance) const -> double;
-  // Profiled speeds from `start_distance`, far enough ahead to stop from cruise, replanned within `grip`.
-  [[nodiscard]] auto speeds_within_grip(double start_distance, double speed_scale, double grip) const
-    -> std::vector<double>;
+  // Profiled speeds from `start_distance`, far enough ahead to stop from cruise, replanned within `grip`. The speed
+  // scale does not apply here: on a descent that the brakes cannot hold, a scaled speed is lower than gravity takes the
+  // vehicle, and the braking pass would then stop the vehicle before that descent for good. The caller caps the
+  // result at the scaled profile.
+  [[nodiscard]] auto speeds_within_grip(double start_distance, double grip) const -> std::vector<double>;
 
   Path path_;
   std::vector<Waypoint> waypoints_;

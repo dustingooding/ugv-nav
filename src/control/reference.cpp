@@ -107,7 +107,7 @@ auto Course::planned_speed_from(double start_distance, const VehicleCondition& c
 {
   const bool replan = condition.learned_grip and profile_.ground;
   auto replanned =
-    replan ? speeds_within_grip(start_distance, condition.speed_scale, *condition.learned_grip) : std::vector<double>{};
+    replan ? speeds_within_grip(start_distance, *condition.learned_grip) : std::vector<double>{};
   return [this, start_distance, scale = condition.speed_scale, replanned = std::move(replanned)](double distance) {
     const double scaled = scale * speed_at(distance);
     if (replanned.empty()) { return scaled; }
@@ -186,7 +186,7 @@ auto Course::stopping_distance(const SpeedProfileParams& params, double start_di
   return std::min(distance, path_.length());
 }
 
-auto Course::speeds_within_grip(double start_distance, double speed_scale, double grip) const -> std::vector<double>
+auto Course::speeds_within_grip(double start_distance, double grip) const -> std::vector<double>
 {
   auto params = profile_;
   params.ground->grip_ceiling = grip;
@@ -199,7 +199,7 @@ auto Course::speeds_within_grip(double start_distance, double speed_scale, doubl
     double distance = start_distance + static_cast<double>(i) * spacing;
     if (not path_.is_closed()) { distance = std::min(distance, path_.length()); }
     points.push_back(path_.sample(distance));
-    speeds.push_back(std::min(speed_scale * speed_at(distance), curvature_limited_speed(points.back(), params)));
+    speeds.push_back(std::min(speed_at(distance), curvature_limited_speed(points.back(), params)));
   }
   for (std::size_t i = samples - 1; i-- > 0;) {
     speeds[i] = std::min(speeds[i], brakeable_speed(params, points[i], speeds[i + 1], spacing));
