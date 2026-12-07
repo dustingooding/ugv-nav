@@ -128,6 +128,7 @@ private:
   [[nodiscard]] auto slip_reference_speed(double ground_speed, double wheel_speed) const -> double;
   [[nodiscard]] auto grip_forces(const VehicleState& measured,
     const ImuReading& imu,
+    const std::optional<TrackDrives>& track_drives,
     const PlanarAcceleration& demanded,
     double demanded_yaw_rate,
     const PlanarAcceleration& delivered) const -> std::pair<PlanarAcceleration, PlanarAcceleration>;

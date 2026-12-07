@@ -336,7 +336,8 @@ skid-steer plant has two contacts for each track, at the middles of the front an
   body (`speed·cos δ`): without slip it is the speed of `base_link`. The raw front wheels roll faster than the rear in
   a turn, and the grip estimator would read that as slip.
 - the steering position
-- the drive that the motors apply (a torque sensor).
+- the drive that the motors apply (a torque sensor). A vehicle on tracks with a motor for each track also reads the
+  drive of each track (`DriveMeasurement::tracks`).
 
 **`TerrainAwareModel<Kinematics>`** (`terrain_aware_model.hpp`) wraps a kinematic model with a terrain and a body. It
 satisfies `MotionModel` itself, so `MpcController<TerrainAwareModel<…>>` predicts grade with the same QP. It does these
@@ -459,6 +460,17 @@ the force of the path is small. Without `k²·ṙ`, the understeer check and the
 small force, and the learned grip fell from 1.4 to 0.4 m/s² in one cycle. The reading finds the grip at which the delivered force puts the
 hardest track at its grip (`grip_at_track_limit`). On mud, an understeer thus reads about 3.9 m/s², not the lateral
 acceleration alone.
+
+**Half-patch reading:** with the drive of each track, the estimator reads the grip from the four halves of the track
+patches (`hardest_half_force`), as the plant has them. Each half meets the ground a quarter of the patch length from
+the middle of its patch, with the load that `track_loads` gives it from the longitudinal and lateral forces.
+- Along: the drive of its track, shared between the halves by their loads.
+- Across: a share of the lateral force, plus its scrub. The scrub carries the yaw moment that the drives, the lateral
+  force and `k²·ṙ` leave.
+The measured forces fix only the sums. The tracks share the lateral force and the scrub in the way that needs the
+least grip (golden-section searches). Thus the scrub comes from the measured forces and not from an assumed grip.
+`track_grip_calibration` checks the reading against the grip use of the plant (`SkidSteerPlant::track_grip_used`):
+within 0.05 below the grip, and between 0.9 and 1.1 of the grip at the grip on ice, mud and dry ground.
 
 **Speed-driven tracks** (`MpcConfig::speed_driven`): the tracks hold a speed, so they can push harder than the
 commanded drive. The reading then does not clamp the drive to the command. Without this, spinning tracks on ice read
@@ -733,6 +745,10 @@ This section records why the design is as it is, and which approaches it replace
 - **The load from the drive sensor for a speed drive.** With the speed loop on the controller side, the speed follows
   the plan whatever the load. The disturbance estimator then learned no mud load, the grip reading added too little
   road load, and the learned grip fell until the plan stopped the vehicle.
+- **The grip of a skid-steer from the halves of the patches, with a drive sensor on each track.** The track model
+  (`hardest_track_force`) took the scrub from the assumed grip. Against the plant, it read up to 40% low in light
+  turns on ice, 13% high in hard turns, and 2 to 3 times low on dry ground. The total forces cannot show the scrub,
+  because the drive difference and the scrub cancel in the yaw moment. The drive of each track shows it.
 - **A calibrated drive, not a turn efficiency.** `turn_efficiency` scaled the yaw rate of the body: the plant moved
   less than its tracks asked, with no force cost. The track width multiplier is a calibration in the drive. The
   tracks really run further apart, and the scrub stays in the physics, so it changes with the ground.
@@ -757,10 +773,15 @@ This section records why the design is as it is, and which approaches it replace
   WCET) on dry ground, past the 1 ms budget. A dedicated optimization pass is to come.
 - **Contact fidelity, continued:** per-wheel Ackermann contacts with roll load transfer and axle differentials (split
   μ, one wheel spinning on an open axle).
-- **Skid-steer on ice:** the slalom (flat and incline) and the hairpins (flat and incline) on ice fail. The learned
-  grip stays near the true grip. The hairpins on flat ice miss one gate by 2 cm after a heading overshoot at the exit
-  of a hairpin. The figure_eight on incline ice misses one gate by 0.19 m. A spin control that scales `slip_lead`
-  with the learned grip is a candidate.
+- **Skid-steer on ice:** the slalom and the hairpins on flat ice fail. The learned grip stays near the true grip (1.20
+  to 1.30 against 1.32 m/s²), and the speed follows the plan. The body slides across the path in the turns, with
+  heading errors up to 1.2 rad. A spin control that scales `slip_lead` with the learned grip is a candidate.
+- **Skid-steer turn on mud and ice:** the controller model is a unicycle. The yaw rate is the commanded turn, and the
+  drive and the turn do not share the grip. On mud, holding speed takes 74% of the grip (rolling resistance 0.3 against
+  traction 0.405), and the body yaws at 0.02 to 0.15 rad/s against 0.2 to 1.0 rad/s commanded at 1 to 2 m/s. On ice a
+  turn costs speed. The slalom on flat mud fails at gate 1. The next steps: the controller learns the yaw rate that
+  the body delivers for the commanded turn, then the MPC keeps the drive and the turn force difference within the grip
+  of each track.
 - **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 

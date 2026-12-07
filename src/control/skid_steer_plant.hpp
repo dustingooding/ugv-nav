@@ -53,6 +53,14 @@ struct SkidSteerPlantParams
   Tracks tracks{};
 };
 
+// The fraction of its grip that each track uses: the larger of the fractions of the front and rear halves of its
+// patch. A half that slides, spins or locks uses all of its grip.
+struct TrackGripUse
+{
+  double left{};
+  double right{};
+};
+
 // Skid-steer drive on two tracks:
 // - The speed setpoint of the drive moves to the commanded speed at the commanded rate (see TrackDriveCommand).
 // - The setpoint and the yaw rate command mix into left and right track speed targets, with the calibrated track
@@ -90,6 +98,7 @@ public:
   // What the IMU at `chassis.imu` reads.
   [[nodiscard]] auto imu() const -> MountedImuReading { return at_mount(imu_, params_.chassis.imu); }
   [[nodiscard]] auto track_loads() const -> const TrackLoads& { return track_loads_; }
+  [[nodiscard]] auto track_grip_used() const -> const TrackGripUse& { return track_grip_used_; }
   [[nodiscard]] auto left_track_speed() const -> double { return left_track_speed_; }
   [[nodiscard]] auto right_track_speed() const -> double { return right_track_speed_; }
   // [m/s] Mean track speed, as the track encoders read it. It is more than the ground speed while the tracks spin.
@@ -97,6 +106,8 @@ public:
   // [m/s²] Drive that the track motors apply, per unit mass, as their torque sensors read it. The tracks run at the
   // commanded speed, so the motors apply the force that the tracks pass to the ground.
   [[nodiscard]] auto applied_drive() const -> double { return applied_drive_; }
+  // [m/s²] The drive of each track, as the torque sensor of its motor reads it. The two add up to applied_drive().
+  [[nodiscard]] auto applied_track_drives() const -> const TrackDrives& { return applied_track_drives_; }
 
 private:
   void update_speed_setpoint(const TrackDriveCommand& command, double dt);
@@ -120,6 +131,8 @@ private:
   double applied_drive_{};
   double left_track_power_{};// [W/kg] the power of the left motor in the last step, negative while it brakes
   double right_track_power_{};
+  TrackGripUse track_grip_used_{};
+  TrackDrives applied_track_drives_{};
   Eigen::Vector2d ground_force_{ Eigen::Vector2d::Zero() };// the sum of the ground forces in base_link
   TrackLoads track_loads_{};
   ImuReading imu_{};// at the mount point, in the axes of base_link

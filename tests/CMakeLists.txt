@@ -14,6 +14,7 @@ add_executable(
   test_track_grip.cpp
   test_track_speed_drive.cpp
   test_app_settings.cpp
+  test_track_grip_calibration.cpp
   test_terrain_aware_model.cpp
   test_ackermann_model.cpp
   test_skid_steer_model.cpp

@@ -6,17 +6,20 @@
 
 #include "control/qp_solver.hpp"
 #include "control/reference.hpp"
+#include "control/track_drive_command.hpp"
 #include "control/vehicle_state.hpp"
 
 namespace control {
 
 // [m/s²] Drive that the driven wheels or tracks apply, as force per unit vehicle mass (positive forward), and its
 // tolerance. The vehicle interface gives its best source: a torque sensor, motor current, or the torque estimate of the
-// engine on CAN. Each source has its own tolerance.
+// engine on CAN. Each source has its own tolerance. A vehicle on tracks with a motor for each track also reads the
+// drive of each track. Then `value` is their sum.
 struct DriveMeasurement
 {
   double value{};
   double tolerance{};
+  std::optional<TrackDrives> tracks{};
 };
 
 struct ControlRequest

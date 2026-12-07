@@ -32,6 +32,7 @@ auto reading_at(const BaseMotion& motion, const Eigen::Isometry3d& mount) -> con
   const Eigen::Matrix3d to_imu = mount.linear().transpose();
   return { .acceleration = to_imu * at_mount,
     .angular_rate = to_imu * rate,
+    .longitudinal_gravity = -0.2,
     .lateral_gravity = 0.4,
     .normal_gravity = 9.7 };
 }
@@ -104,6 +105,7 @@ TEST_CASE("IMU mount: the gravity from the attitude passes through unchanged", "
 
   const auto reading = control::to_base_link(reading_at(turning, mount), mount, turning.yaw_acceleration);
 
+  CHECK(reading.longitudinal_gravity == Approx(-0.2));
   CHECK(reading.lateral_gravity == Approx(0.4));
   CHECK(reading.normal_gravity == Approx(9.7));
 }

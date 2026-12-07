@@ -174,3 +174,50 @@ TEST_CASE("Track grip: a yaw reversal at the grip of the tracks shows that grip"
   CHECK(control::grip_at_track_limit(symmetric_layout(), { 0.0, 0.0 }, { .speed = 3.0, .yaw_rate = 0.0, .yaw_acceleration = -1.2 })
         == Approx(1.0).epsilon(1e-3));
 }
+
+namespace {
+// The symmetric layout with the center of mass on the ground: each half of each patch carries a quarter of the load.
+auto flat_layout() -> control::TrackGripLayout
+{
+  auto flat = symmetric_layout();
+  flat.chassis.center_of_mass = control::pose_at(0.0, 0.0, 0.0);
+  return flat;
+}
+}// namespace
+
+TEST_CASE("Track halves: straight ahead each half feels the drive of the whole vehicle", "[track_grip]")
+{
+  const auto felt = control::hardest_half_force(flat_layout(), { .drives = { .left = 0.5, .right = 0.5 } });
+
+  CHECK(felt.norm() == Approx(1.0));
+}
+
+TEST_CASE("Track halves: the side force shares by load, so each half feels the side force of the whole vehicle",
+  "[track_grip]")
+{
+  // The center of mass 0.45 m up moves load to the outer track, and the side force follows the load.
+  const auto felt = control::hardest_half_force(symmetric_layout(), { .lateral = 0.8 });
+
+  CHECK(felt.norm() == Approx(0.8));
+}
+
+TEST_CASE("Track halves: in a steady pivot the ends of the patches carry the scrub that balances the track drives",
+  "[track_grip]")
+{
+  // Track drives ±0.5 m/s² at ±0.6 m make a yaw moment of 0.6. The scrub at the ends of the patches (±0.3 m) balances
+  // it with 0.5 m/s² sideways at each half. A half carries a quarter of the load: it feels 1.0 along and 2.0 across.
+  const auto felt = control::hardest_half_force(flat_layout(), { .drives = { .left = -0.5, .right = 0.5 } });
+
+  CHECK(std::abs(felt.x()) == Approx(1.0));
+  CHECK(std::abs(felt.y()) == Approx(2.0));
+}
+
+TEST_CASE("Track halves: a track drive difference that yaws the body up leaves no scrub", "[track_grip]")
+{
+  // The moment 0.6 of the track drives gives k²·ṙ = 0.5 · 1.2 = 0.6, all of it.
+  const auto felt = control::hardest_half_force(
+    flat_layout(), { .drives = { .left = -0.5, .right = 0.5 }, .yaw_acceleration = 1.2 });
+
+  CHECK(std::abs(felt.x()) == Approx(1.0));
+  CHECK(felt.y() == Approx(0.0).margin(1e-9));
+}

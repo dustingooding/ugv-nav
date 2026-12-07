@@ -570,6 +570,7 @@ auto step_wheeled_body(WheeledBodyState& state,
   result.imu = { .longitudinal_acceleration = imu_acceleration.x(),
     .lateral_acceleration = imu_acceleration.y(),
     .yaw_rate = yaw_rate,
+    .longitudinal_gravity = (turned.transpose() * planar_gravity).x(),
     .lateral_gravity = (turned.transpose() * planar_gravity).y(),
     .normal_gravity = normal_gravity };
   return result;

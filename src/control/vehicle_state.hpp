@@ -35,6 +35,8 @@ struct ImuReading
   double yaw_rate{};
   // [rad/s²] The derivative of the gyro yaw rate, filtered (see YawAccelerationFilter).
   double yaw_acceleration{};
+  // [m/s²] The pull of gravity along the body and across it, in the plane of the ground, from the attitude.
+  double longitudinal_gravity{};
   double lateral_gravity{};
   // [m/s²] Gravity that pushes the vehicle onto the ground: all of it on level ground, less on a slope.
   double normal_gravity{ standard_gravity };

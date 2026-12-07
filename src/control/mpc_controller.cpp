@@ -661,6 +661,7 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
   // The tires supply the cornering force minus the force that the side-slope gravity supplies.
   const auto [demanded, delivered] = grip_forces(measured,
     imu,
+    request.drive ? request.drive->tracks : std::nullopt,
     { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
     steered_yaw_rate,
     { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity });
@@ -682,18 +683,35 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
 }
 
 // The demanded and delivered force, as the grip estimator compares them. A vehicle on tracks also uses grip for the
-// scrub of a turn and for the yaw acceleration of the body, and one track reaches its grip first. Thus both forces are
-// as the track that works hardest feels them (see hardest_track_force), at the grip at which the delivered force puts
-// that track at its grip. Both use the measured yaw acceleration: the tracks carry it, whatever the command asks.
+// scrub of a turn and for the yaw acceleration of the body, and one track reaches its grip first.
+// - With the drive of each track sensed, both forces are as the half of a track patch that works hardest feels them
+//   (see hardest_half_force). The drives and the gyro show the scrub, so the reading assumes no grip.
+// - Otherwise both forces are as the track that works hardest feels them (see hardest_track_force), at the grip at
+//   which the delivered force puts that track at its grip.
+// Both use the measured yaw acceleration: the tracks carry it, whatever the command asks.
 template<MotionModel Model>
 auto MpcController<Model>::grip_forces(const VehicleState& measured,
   const ImuReading& imu,
+  const std::optional<TrackDrives>& track_drives,
   const PlanarAcceleration& demanded,
   double demanded_yaw_rate,
   const PlanarAcceleration& delivered) const -> std::pair<PlanarAcceleration, PlanarAcceleration>
 {
   if (not config_.track_grip) { return { demanded, delivered }; }
   const auto& vehicle = *config_.track_grip;
+  if (track_drives) {
+    const auto hardest_half = [&](double lateral, double yaw_rate) {
+      const Eigen::Vector2d felt = hardest_half_force(vehicle,
+        { .drives = *track_drives,
+          .longitudinal = imu.longitudinal_acceleration - imu.longitudinal_gravity,
+          .lateral = lateral,
+          .yaw_rate = yaw_rate,
+          .yaw_acceleration = imu.yaw_acceleration,
+          .normal_gravity = imu.normal_gravity });
+      return PlanarAcceleration{ .longitudinal = felt.x(), .lateral = felt.y() };
+    };
+    return { hardest_half(demanded.lateral, demanded_yaw_rate), hardest_half(delivered.lateral, imu.yaw_rate) };
+  }
   const auto motion = [&](double yaw_rate) {
     return TurnMotion{ .speed = measured.speed, .yaw_rate = yaw_rate, .yaw_acceleration = imu.yaw_acceleration };
   };

@@ -3,6 +3,8 @@
 #include <array>
 
 #include "control/chassis.hpp"
+#include "control/track_drive_command.hpp"
+#include "control/vehicle_state.hpp"
 
 namespace control {
 
@@ -83,6 +85,46 @@ auto hardest_track_force(const TrackGripLayout& vehicle, double grip, const Eige
 // [m/s²] The grip at which the track that works hardest is at its grip, while the tracks pass `force` in the turn
 // `motion`. The scrub grows with the grip, so a fixed-point iteration finds it.
 auto grip_at_track_limit(const TrackGripLayout& vehicle, const Eigen::Vector2d& force, const TurnMotion& motion) -> double;
+
+// What the sensors read of the forces of the tracks on the ground, per unit mass of the vehicle:
+// - drives: the drive of each track along its length, from the torque sensor of its motor,
+// - longitudinal: the ground force along the body, which moves load between the front and rear halves of the patches:
+//   the IMU longitudinal acceleration less the pull of the slope along the body,
+// - lateral: the force of all tracks across the body, at base_link: the IMU lateral acceleration less the pull of the
+//   side slope,
+// - yaw_rate and yaw_acceleration: from the gyro,
+// - normal_gravity: the gravity that pushes the vehicle onto the ground.
+struct TrackForceReading
+{
+  TrackDrives drives{};
+  double longitudinal{};
+  double lateral{};
+  double yaw_rate{};
+  double yaw_acceleration{};
+  double normal_gravity{ standard_gravity };
+};
+
+// The force of each half of each track patch, as the plant has them: each half meets the ground at its middle, a
+// quarter of the patch length from the middle of the patch, with the load that the load transfer gives it.
+// - Along: the drive of its track, shared between the halves by their loads.
+// - Across: a share of the lateral force at the center of mass, plus its scrub. The scrub carries the yaw moment that
+//   the drives, the lateral force and the yaw acceleration (k²·ṙ) leave. In each track it pushes the ends of the patch
+//   to opposite sides, in proportion to the load of each half times its distance from the load center of the track.
+// The measured forces fix only the sums. The tracks share the lateral force and the scrub moment in the way that needs
+// the least grip: a track whose friction circle the drive fills carries less of them. The scrub thus comes from the
+// measured forces only. It does not assume a grip.
+struct HalfPatchForce
+{
+  Eigen::Vector2d force{ Eigen::Vector2d::Zero() };// [m/s²] along and across the track, per unit mass of the vehicle
+  double load_share{};// its fraction of the load of the vehicle
+};
+
+auto half_patch_forces(const TrackGripLayout& vehicle, const TrackForceReading& reading) -> std::array<HalfPatchForce, 4>;
+
+// [m/s²] The force of the half that works hardest (see half_patch_forces), divided by its load share: the force of the
+// whole vehicle at which all of it would use the same fraction of the grip as that half uses of its own. Its magnitude
+// is the least grip that can carry the measured forces.
+auto hardest_half_force(const TrackGripLayout& vehicle, const TrackForceReading& reading) -> Eigen::Vector2d;
 
 // [m²/s²] The yaw inertia per unit mass about the center of mass, k².
 auto yaw_radius_squared(const TrackGripLayout& vehicle) -> double;

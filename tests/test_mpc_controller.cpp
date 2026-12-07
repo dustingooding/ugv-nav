@@ -796,6 +796,32 @@ TEST_CASE("MPC of a skid-steer at rest reads no grip from the slip of its tracks
   CHECK(controller.grip() == Approx(1.5));
 }
 
+TEST_CASE("MPC of a skid-steer with a torque sensor on each track motor learns the grip from the forces of the halves "
+          "of the track patches",
+  "[mpc][grip][track_grip]")
+{
+  // The tracks yaw the body at 0.3 rad/s of the 0.8 rad/s that they ask for: they are at their grip. The motors show
+  // how hard each track works: the outer track drives against the scrub, the inner track brakes against it.
+  auto config = track_grip_config(0.9 * control::standard_gravity);
+  config.speed_driven = true;
+  SkidSteerMpc controller{ control::SkidSteerModel{}, config };
+  const double speed = 1.0;
+  const double yaw_rate = 0.3;
+  const control::TrackDrives drives{ .left = -0.3, .right = 0.9 };
+  auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
+  request.previous_command = { .acceleration = 0.6, .turn = 0.8 };
+  request.measured_turn = 0.8;
+  request.drive = control::DriveMeasurement{ .value = drives.left + drives.right, .tolerance = 0.05, .tracks = drives };
+  request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0, .lateral_acceleration = speed * yaw_rate, .yaw_rate = yaw_rate };
+
+  controller.compute(request);
+
+  const double halves = control::hardest_half_force(track_layout(),
+    { .drives = drives, .lateral = speed * yaw_rate, .yaw_rate = yaw_rate })
+                          .norm();
+  CHECK(controller.grip() == Approx(halves).epsilon(0.02));
+}
+
 TEST_CASE("MPC of a skid-steer whose tracks spin on ice learns the grip from the acceleration, which the speed-driven "
           "tracks can push past the commanded drive",
   "[mpc][grip]")

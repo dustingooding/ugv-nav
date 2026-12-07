@@ -10,6 +10,7 @@ auto at_mount(const ImuReading& at_mount_point, const Eigen::Isometry3d& mount) 
   return { .acceleration =
              to_imu * Eigen::Vector3d{ at_mount_point.longitudinal_acceleration, at_mount_point.lateral_acceleration, 0.0 },
     .angular_rate = to_imu * Eigen::Vector3d{ 0.0, 0.0, at_mount_point.yaw_rate },
+    .longitudinal_gravity = at_mount_point.longitudinal_gravity,
     .lateral_gravity = at_mount_point.lateral_gravity,
     .normal_gravity = at_mount_point.normal_gravity };
 }
@@ -27,6 +28,7 @@ auto to_base_link(const MountedImuReading& reading, const Eigen::Isometry3d& mou
     .lateral_acceleration = acceleration.y(),
     .yaw_rate = rate.z(),
     .yaw_acceleration = yaw_acceleration,
+    .longitudinal_gravity = reading.longitudinal_gravity,
     .lateral_gravity = reading.lateral_gravity,
     .normal_gravity = reading.normal_gravity };
 }

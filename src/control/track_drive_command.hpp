@@ -12,4 +12,12 @@ struct TrackDriveCommand
   double yaw_rate{};// [rad/s]
 };
 
+// [m/s²] The drive of each track, per unit mass of the vehicle: the force that its motor passes to the ground (positive
+// forward), as the torque sensor of the motor reads it.
+struct TrackDrives
+{
+  double left{};
+  double right{};
+};
+
 }// namespace control

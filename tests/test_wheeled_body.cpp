@@ -642,3 +642,15 @@ TEST_CASE("Wheeled body: wheels with no drive on a body that slides sideways nei
 
   CHECK(largest_drive < 1e-6);
 }
+
+TEST_CASE("Wheeled body: the IMU reads the pull of a grade along the body from the attitude", "[wheeled_body]")
+{
+  // Heading east up a 30% grade: gravity pulls back along the body.
+  const control::Terrain rising_east{ .grade_east = 0.3 };
+  auto state = control::make_wheeled_body_state(rising_east, { .speed = 2.0 }, 2);
+
+  const auto step = control::step_wheeled_body(state, axles({}, {}), geometry, rising_east, no_drag, tires, 30.0, dt);
+
+  CHECK(step.imu.longitudinal_gravity == Approx(-g * 0.3 / std::sqrt(1.09)));
+  CHECK(step.imu.lateral_gravity == Approx(0.0).margin(1e-9));
+}

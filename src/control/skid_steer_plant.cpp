@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 #include "control/surface_contact.hpp"
 
@@ -15,6 +16,22 @@ namespace {
   constexpr std::size_t right_rear = 3;
 
   auto planar(const Eigen::Isometry3d& pose) -> Eigen::Vector2d { return pose.translation().head<2>(); }
+
+  // The fraction of its grip that one contact uses.
+  auto contact_grip_used(const WheelInput& input, const TireForce& force, ContactMode mode) -> double
+  {
+    if (mode != ContactMode::grips) { return 1.0; }
+    const double grip = input.traction_coefficient * input.load;
+    return grip > 0.0 ? std::hypot(force.drive, force.lateral) / grip : 0.0;
+  }
+
+  auto grip_used(std::span<const WheelInput> inputs, const WheeledBodyStep& result) -> TrackGripUse
+  {
+    const auto used = [&](std::size_t index) {
+      return contact_grip_used(inputs[index], result.tire_forces[index], result.contact_modes[index]);
+    };
+    return { .left = std::max(used(left_front), used(left_rear)), .right = std::max(used(right_front), used(right_rear)) };
+  }
 }// namespace
 
 SkidSteerPlant::SkidSteerPlant(SkidSteerPlantParams params,
@@ -37,6 +54,8 @@ void SkidSteerPlant::reset(const VehicleState& state)
   right_track_speed_ = state.speed;
   body_ = make_wheeled_body_state(terrain_, state, contact_count);
   applied_drive_ = 0.0;
+  applied_track_drives_ = {};
+  track_grip_used_ = {};
   left_track_power_ = 0.0;
   right_track_power_ = 0.0;
   ground_force_ = Eigen::Vector2d::Zero();
@@ -99,8 +118,9 @@ void SkidSteerPlant::step(const TrackDriveCommand& command, double dt)
   const auto frame = contact_frame(terrain_, state_.x, state_.y, state_.yaw);
   const double normal_gravity = standard_gravity * frame.normal.z();
   track_loads_ = control::track_loads(params_.chassis, params_.tracks, normal_gravity, ground_force_);
+  const auto inputs = contacts(track_loads_);
   const auto result = step_wheeled_body(body_,
-    contacts(track_loads_),
+    inputs,
     body_geometry(),
     terrain_,
     params_.body,
@@ -114,8 +134,11 @@ void SkidSteerPlant::step(const TrackDriveCommand& command, double dt)
   actuators_ = { .acceleration = result.drive, .turn = (right_track_speed_ - left_track_speed_) / width };
   applied_drive_ = result.drive;
   const auto& tires = result.tire_forces;
-  left_track_power_ = (tires[left_front].drive + tires[left_rear].drive) * left_track_speed_;
-  right_track_power_ = (tires[right_front].drive + tires[right_rear].drive) * right_track_speed_;
+  applied_track_drives_ = { .left = tires[left_front].drive + tires[left_rear].drive,
+    .right = tires[right_front].drive + tires[right_rear].drive };
+  left_track_power_ = applied_track_drives_.left * left_track_speed_;
+  right_track_power_ = applied_track_drives_.right * right_track_speed_;
+  track_grip_used_ = grip_used(inputs, result);
   net_acceleration_ = result.net_acceleration;
   ground_force_ = { result.longitudinal_force, result.lateral_force };
   imu_ = result.imu;

@@ -16,6 +16,7 @@ struct MountedImuReading
 {
   Eigen::Vector3d acceleration{ Eigen::Vector3d::Zero() };
   Eigen::Vector3d angular_rate{ Eigen::Vector3d::Zero() };
+  double longitudinal_gravity{};
   double lateral_gravity{};
   double normal_gravity{ standard_gravity };
 };

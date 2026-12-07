@@ -362,3 +362,43 @@ TEST_CASE("Skid-steer plant: its drive sensor reads the drive the tracks pass", 
   CHECK(vehicle.applied_drive() == Approx(vehicle.net_acceleration() + road_load).margin(0.02));
   CHECK(vehicle.applied_drive() > 0.5);
 }
+
+TEST_CASE("Skid-steer plant: a track that drives straight ahead uses the fraction of its grip that the drive needs",
+  "[skid_steer_plant][track_grip]")
+{
+  // The center of mass on the ground: no load transfer, so each half of each patch carries a quarter of the load.
+  auto params = ideal_params();
+  params.chassis.center_of_mass = control::pose_at(0.0, 0.0, 0.0);
+  control::SkidSteerPlant plant{ params, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
+
+  run(plant, { .speed = 3.0, .acceleration = 1.0 }, 1.0);
+
+  const double needed = 1.0 / (0.9 * control::standard_gravity);
+  CHECK(plant.track_grip_used().left == Approx(needed).epsilon(0.05));
+  CHECK(plant.track_grip_used().right == Approx(needed).epsilon(0.05));
+}
+
+TEST_CASE("Skid-steer plant: a track that slides uses all of its grip", "[skid_steer_plant][track_grip]")
+{
+  auto params = ideal_params();
+  params.body.traction_coefficient = 0.05;
+  control::SkidSteerPlant plant{ params, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
+
+  run(plant, { .speed = 3.0 }, 0.5);
+
+  CHECK(plant.track_grip_used().left == Approx(1.0).epsilon(0.02));
+  CHECK(plant.track_grip_used().right == Approx(1.0).epsilon(0.02));
+}
+
+TEST_CASE("Skid-steer plant: the motor of each track reads the drive of its track, and the two add up to the drive",
+  "[skid_steer_plant]")
+{
+  control::SkidSteerPlant plant{ ideal_params(), { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
+
+  run(plant, { .speed = 1.5, .acceleration = 1.0, .yaw_rate = 0.5 }, 3.0);
+
+  const auto drives = plant.applied_track_drives();
+  CHECK(drives.left + drives.right == Approx(plant.applied_drive()));
+  // The outer (right) track drives against the scrub of the turn, and the inner track brakes against it.
+  CHECK(drives.right > drives.left + 0.5);
+}

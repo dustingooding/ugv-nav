@@ -211,14 +211,22 @@ private:
     }
   }
 
-  // The drive that the motors of the plant apply, with the tolerance of the sensors, when the plant senses it.
+  // The drive that the motors of the plant apply, with the tolerance of the sensors, when the plant senses it. A plant
+  // with a motor for each track gives the reading of each motor, and the drive is their sum.
   [[nodiscard]] auto measure_drive() -> std::optional<DriveMeasurement>
   {
     if constexpr (requires { plant_.applied_drive(); }) {
       if (not config_.drive_sensor_tolerance) { return std::nullopt; }
-      double reading = plant_.applied_drive();
-      add_noise(reading, config_.noise.drive);
-      return DriveMeasurement{ .value = reading, .tolerance = *config_.drive_sensor_tolerance };
+      if constexpr (requires { plant_.applied_track_drives(); }) {
+        auto tracks = plant_.applied_track_drives();
+        add_noise(tracks.left, config_.noise.drive);
+        add_noise(tracks.right, config_.noise.drive);
+        return DriveMeasurement{ .value = tracks.left + tracks.right, .tolerance = *config_.drive_sensor_tolerance, .tracks = tracks };
+      } else {
+        double reading = plant_.applied_drive();
+        add_noise(reading, config_.noise.drive);
+        return DriveMeasurement{ .value = reading, .tolerance = *config_.drive_sensor_tolerance };
+      }
     } else {
       return std::nullopt;
     }
