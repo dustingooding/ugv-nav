@@ -683,8 +683,9 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
 }
 
 // The demanded and delivered force, as the grip estimator compares them. A vehicle on tracks also uses grip for the
-// scrub of a turn, and its outer track reaches its grip first. Thus both forces are as the track that works hardest
-// feels them (see hardest_track_force), at the grip at which the delivered force puts that track at its grip.
+// scrub of a turn and for the yaw acceleration of the body, and one track reaches its grip first. Thus both forces are
+// as the track that works hardest feels them (see hardest_track_force), at the grip at which the delivered force puts
+// that track at its grip. Both use the measured yaw acceleration: the tracks carry it, whatever the command asks.
 template<MotionModel Model>
 auto MpcController<Model>::grip_forces(const VehicleState& measured,
   const ImuReading& imu,
@@ -694,13 +695,15 @@ auto MpcController<Model>::grip_forces(const VehicleState& measured,
 {
   if (not config_.track_grip) { return { demanded, delivered }; }
   const auto& vehicle = *config_.track_grip;
+  const auto motion = [&](double yaw_rate) {
+    return TurnMotion{ .speed = measured.speed, .yaw_rate = yaw_rate, .yaw_acceleration = imu.yaw_acceleration };
+  };
   const auto felt = [&](double grip, const PlanarAcceleration& force, double yaw_rate) {
     const Eigen::Vector2d hardest =
-      hardest_track_force(vehicle, grip, { force.longitudinal, force.lateral }, yaw_rate, measured.speed);
+      hardest_track_force(vehicle, grip, { force.longitudinal, force.lateral }, motion(yaw_rate));
     return PlanarAcceleration{ .longitudinal = hardest.x(), .lateral = hardest.y() };
   };
-  const double grip =
-    grip_at_track_limit(vehicle, { delivered.longitudinal, delivered.lateral }, imu.yaw_rate, measured.speed);
+  const double grip = grip_at_track_limit(vehicle, { delivered.longitudinal, delivered.lateral }, motion(imu.yaw_rate));
   return { felt(grip, demanded, demanded_yaw_rate), felt(grip, delivered, imu.yaw_rate) };
 }
 

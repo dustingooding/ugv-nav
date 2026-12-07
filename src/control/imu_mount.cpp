@@ -26,6 +26,7 @@ auto to_base_link(const MountedImuReading& reading, const Eigen::Isometry3d& mou
   return { .longitudinal_acceleration = acceleration.x(),
     .lateral_acceleration = acceleration.y(),
     .yaw_rate = rate.z(),
+    .yaw_acceleration = yaw_acceleration,
     .lateral_gravity = reading.lateral_gravity,
     .normal_gravity = reading.normal_gravity };
 }

@@ -49,19 +49,18 @@ auto track_shares(const TrackGripLayout& vehicle) -> TrackShares
     .right = { .load = to_left / width, .load_transfer = transfer, .moment = 1.0 / width, .scrub = to_right / width } };
 }
 
-auto hardest_track_force(const TrackGripLayout& vehicle,
-  double grip,
-  const Eigen::Vector2d& force,
-  double yaw_rate,
-  double speed) -> Eigen::Vector2d
+auto hardest_track_force(const TrackGripLayout& vehicle, double grip, const Eigen::Vector2d& force, const TurnMotion& motion)
+  -> Eigen::Vector2d
 {
-  const double scrub = scrub_moment(vehicle, grip, yaw_rate, speed);
+  const double scrub = scrub_moment(vehicle, grip, motion.yaw_rate, motion.speed);
+  const double inertial_moment = yaw_radius_squared(vehicle) * motion.yaw_acceleration;
   Eigen::Vector2d hardest = force;
   double most = -1.0;
   for (const auto& track : track_shares(vehicle).both()) {
     const double share = track.share(force.y());
     if (share <= 1e-9) { continue; }
-    const Eigen::Vector2d felt{ force.x() + track.moment * track.scrub * scrub / share, force.y() };
+    const double moment = track.scrub * scrub + inertial_moment;
+    const Eigen::Vector2d felt{ force.x() + track.moment * moment / share, force.y() };
     if (felt.norm() > most) {
       most = felt.norm();
       hardest = felt;
@@ -70,12 +69,11 @@ auto hardest_track_force(const TrackGripLayout& vehicle,
   return hardest;
 }
 
-auto grip_at_track_limit(const TrackGripLayout& vehicle, const Eigen::Vector2d& force, double yaw_rate, double speed)
-  -> double
+auto grip_at_track_limit(const TrackGripLayout& vehicle, const Eigen::Vector2d& force, const TurnMotion& motion) -> double
 {
   double grip = force.norm();
   constexpr int iterations = 30;
-  for (int i = 0; i < iterations; ++i) { grip = hardest_track_force(vehicle, grip, force, yaw_rate, speed).norm(); }
+  for (int i = 0; i < iterations; ++i) { grip = hardest_track_force(vehicle, grip, force, motion).norm(); }
   return grip;
 }
 

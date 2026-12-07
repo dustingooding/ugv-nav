@@ -64,20 +64,25 @@ struct TrackShares
 
 auto track_shares(const TrackGripLayout& vehicle) -> TrackShares;
 
-// The force of the vehicle as the track that works hardest feels it, in a steady turn at `yaw_rate` and `speed` on ground
-// with `grip`: the force of that track (see TrackShare) divided by its share, along and across the body. Thus it uses
-// the same fraction of the grip of the whole vehicle as that track uses of its own grip. `force` is the force of both
-// tracks [m/s²], along and across the body.
-auto hardest_track_force(const TrackGripLayout& vehicle,
-  double grip,
-  const Eigen::Vector2d& force,
-  double yaw_rate,
-  double speed) -> Eigen::Vector2d;
+// The motion of the body that the tracks carry: the ground speed [m/s], the yaw rate [rad/s] and the yaw acceleration
+// [rad/s²].
+struct TurnMotion
+{
+  double speed{};
+  double yaw_rate{};
+  double yaw_acceleration{};
+};
 
-// [m/s²] The grip at which the track that works hardest is at its grip, while the tracks pass `force` in a steady turn
-// at `yaw_rate` and `speed`. The scrub grows with the grip, so a fixed-point iteration finds it.
-auto grip_at_track_limit(const TrackGripLayout& vehicle, const Eigen::Vector2d& force, double yaw_rate, double speed)
-  -> double;
+// The force of the vehicle as the track that works hardest feels it, in the turn `motion` on ground with `grip`: the
+// force of that track (see TrackShare) divided by its share, along and across the body. Thus it uses the same fraction
+// of the grip of the whole vehicle as that track uses of its own grip. `force` is the force of both tracks [m/s²], along
+// and across the body.
+auto hardest_track_force(const TrackGripLayout& vehicle, double grip, const Eigen::Vector2d& force, const TurnMotion& motion)
+  -> Eigen::Vector2d;
+
+// [m/s²] The grip at which the track that works hardest is at its grip, while the tracks pass `force` in the turn
+// `motion`. The scrub grows with the grip, so a fixed-point iteration finds it.
+auto grip_at_track_limit(const TrackGripLayout& vehicle, const Eigen::Vector2d& force, const TurnMotion& motion) -> double;
 
 // [m²/s²] The yaw inertia per unit mass about the center of mass, k².
 auto yaw_radius_squared(const TrackGripLayout& vehicle) -> double;

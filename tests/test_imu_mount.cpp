@@ -89,6 +89,15 @@ TEST_CASE("IMU mount: in a known turn, a reading at a tilted mount ahead of and 
   CHECK(reading.yaw_rate == Approx(0.4));
 }
 
+TEST_CASE("IMU mount: the reading of base_link has the filtered yaw acceleration", "[imu_mount]")
+{
+  const auto mount = mount_at({ 1.2, 0.3, 0.8 }, tilted());
+
+  const auto reading = control::to_base_link(reading_at(turning, mount), mount, turning.yaw_acceleration);
+
+  CHECK(reading.yaw_acceleration == Approx(0.9));
+}
+
 TEST_CASE("IMU mount: the gravity from the attitude passes through unchanged", "[imu_mount]")
 {
   const auto mount = mount_at({ 1.2, 0.3, 0.8 }, tilted());

@@ -110,7 +110,7 @@ TEST_CASE("Track grip: the yaw radius squared is the yaw inertia per unit mass",
 
 TEST_CASE("Track grip: straight ahead each track feels the force of the whole vehicle", "[track_grip]")
 {
-  const auto felt = control::hardest_track_force(layout(), dry_grip, { 2.0, 0.0 }, 0.0, 3.0);
+  const auto felt = control::hardest_track_force(layout(), dry_grip, { 2.0, 0.0 }, { .speed = 3.0, .yaw_rate = 0.0 });
 
   CHECK(felt.x() == Approx(2.0));
   CHECK(felt.y() == Approx(0.0).margin(1e-12));
@@ -123,7 +123,7 @@ TEST_CASE("Track grip: in a turn the outer track also feels the scrub of the inn
   const auto shares = control::track_shares(layout());
   const double scrub = control::scrub_moment(layout(), dry_grip, 1.0, 1.0);
 
-  const auto felt = control::hardest_track_force(layout(), dry_grip, { 2.0, 0.0 }, 1.0, 1.0);
+  const auto felt = control::hardest_track_force(layout(), dry_grip, { 2.0, 0.0 }, { .speed = 1.0, .yaw_rate = 1.0 });
 
   CHECK(felt.x() == Approx(2.0 + shares.right.scrub * scrub / (1.2 * shares.right.load)));
 }
@@ -138,5 +138,39 @@ TEST_CASE("Track grip: a skid-steer whose outer track drives at its grip through
   symmetric.chassis.center_of_mass = control::pose_at(0.0, 0.0, 0.45);
   const double drive = 2.94;
 
-  CHECK(control::grip_at_track_limit(symmetric, { drive, 0.0 }, 0.6, 2.0) == Approx(drive / 0.75).epsilon(1e-3));
+  CHECK(control::grip_at_track_limit(symmetric, { drive, 0.0 }, { .speed = 2.0, .yaw_rate = 0.6 }) == Approx(drive / 0.75).epsilon(1e-3));
+}
+
+namespace {
+// The layout with its center of mass in the middle: each track carries half of the load.
+auto symmetric_layout() -> control::TrackGripLayout
+{
+  auto symmetric = layout();
+  symmetric.chassis.center_of_mass = control::pose_at(0.0, 0.0, 0.45);
+  return symmetric;
+}
+}// namespace
+
+TEST_CASE("Track grip: a yaw acceleration loads each track by the yaw inertia over the track width", "[track_grip]")
+{
+  // k² = 200/400 = 0.5 m². A yaw acceleration of 1.2 rad/s² needs k²·ṙ/w = 0.5 m/s² from each track, which carries
+  // half of the load: 1.0 m/s² of its own grip.
+  const auto felt =
+    control::hardest_track_force(symmetric_layout(), dry_grip, { 0.0, 0.0 }, { .speed = 3.0, .yaw_rate = 0.0, .yaw_acceleration = 1.2 });
+
+  CHECK(std::abs(felt.x()) == Approx(1.0));
+}
+
+TEST_CASE("Track grip: the outer track of a turn that starts feels the drive and the yaw acceleration", "[track_grip]")
+{
+  const auto felt =
+    control::hardest_track_force(symmetric_layout(), dry_grip, { 2.0, 0.0 }, { .speed = 3.0, .yaw_rate = 0.0, .yaw_acceleration = 1.2 });
+
+  CHECK(felt.x() == Approx(3.0));
+}
+
+TEST_CASE("Track grip: a yaw reversal at the grip of the tracks shows that grip", "[track_grip]")
+{
+  CHECK(control::grip_at_track_limit(symmetric_layout(), { 0.0, 0.0 }, { .speed = 3.0, .yaw_rate = 0.0, .yaw_acceleration = -1.2 })
+        == Approx(1.0).epsilon(1e-3));
 }

@@ -449,8 +449,11 @@ lower of two ceilings:
 
 **Track grip reading:** with a track layout, the estimator reads the grip of the track that works hardest, not of
 the whole vehicle. The tracks share the drive, the braking and the side force by their loads. A turn adds the
-difference of track forces that works against the scrub moment. A track at its grip slides along its length, so it
-works against only the scrub of the other track. The reading finds the grip at which the delivered force puts the
+difference of track forces that works against the scrub moment and gives the yaw acceleration of the body (`k²·ṙ`,
+with `ṙ` the filtered derivative of the gyro, `ImuReading::yaw_acceleration`). A track at its grip slides along its
+length, so it works against only the scrub of the other track. In a yaw reversal on ice the body lags the tracks, and
+the force of the path is small. Without `k²·ṙ`, the understeer check and the shortfall read this as a slide at that
+small force, and the learned grip fell from 1.4 to 0.4 m/s² in one cycle. The reading finds the grip at which the delivered force puts the
 hardest track at its grip (`grip_at_track_limit`). On mud, an understeer thus reads about 3.9 m/s², not the lateral
 acceleration alone.
 
@@ -747,10 +750,10 @@ This section records why the design is as it is, and which approaches it replace
   WCET) on dry ground, past the 1 ms budget. A dedicated optimization pass is to come.
 - **Contact fidelity, continued:** per-wheel Ackermann contacts with roll load transfer and axle differentials (split
   μ, one wheel spinning on an open axle).
-- **Skid-steer late braking on ice:** in the ice slalom the vehicle reaches 3.5 m/s against a planned 2.8 m/s. The
-  tracks do not spin, but braking on ice takes only about 0.3 m/s², and the vehicle runs wide. Five ice runs and the
-  mud slalom fail. A spin control that scales `slip_lead` with the learned grip is a candidate after the cause is
-  measured.
+- **Skid-steer on ice:** the slalom (flat and incline) and the hairpins (flat and incline) on ice fail. The learned
+  grip stays near the true grip. The hairpins on flat ice miss one gate by 2 cm after a heading overshoot at the exit
+  of a hairpin. At launch, a slip reading at standstill that is below the linear slip of a track reads an unbounded
+  lower limit on the grip. A spin control that scales `slip_lead` with the learned grip is a candidate.
 - **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 

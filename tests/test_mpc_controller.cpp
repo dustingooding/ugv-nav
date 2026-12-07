@@ -707,9 +707,33 @@ TEST_CASE("MPC of a skid-steer that understeers on mud learns the grip that its 
 
   controller.compute(request);
 
-  const double outer_track_grip = control::grip_at_track_limit(track_layout(), { hold, speed * yaw_rate }, yaw_rate, speed);
+  const double outer_track_grip = control::grip_at_track_limit(track_layout(), { hold, speed * yaw_rate }, { .speed = speed, .yaw_rate = yaw_rate });
   CHECK(outer_track_grip > 1.2 * std::hypot(hold, speed * yaw_rate));
   CHECK(controller.grip() == Approx(outer_track_grip).epsilon(0.02));
+}
+
+TEST_CASE("MPC of a skid-steer in a yaw reversal on ice learns the grip that its tracks use to yaw the body, not the "
+          "small force of its path",
+  "[mpc][grip][track_grip]")
+{
+  // The tracks ask for -0.083 rad/s. The body still turns at -0.042 rad/s and yaws up at -1.2 rad/s², which is all
+  // that the grip of the tracks gives. The path still curves the old way.
+  SkidSteerMpc controller{ control::SkidSteerModel{}, track_grip_config(0.9 * control::standard_gravity) };
+  const double speed = 3.7;
+  const double gyro = -0.042;
+  const double yaw_acceleration = -1.2;
+  const double lateral = 0.06;
+  auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
+  request.previous_command = { .acceleration = 0.0, .turn = -0.083 };
+  request.measured_turn = -0.083;
+  request.imu = control::ImuReading{ .lateral_acceleration = lateral, .yaw_rate = gyro, .yaw_acceleration = yaw_acceleration };
+
+  controller.compute(request);
+
+  const double track_grip = control::grip_at_track_limit(
+    track_layout(), { 0.0, lateral }, { .speed = speed, .yaw_rate = gyro, .yaw_acceleration = yaw_acceleration });
+  CHECK(track_grip > 3.0 * std::abs(lateral));
+  CHECK(controller.grip() == Approx(track_grip).epsilon(0.02));
 }
 
 TEST_CASE("MPC of a skid-steer whose tracks spin on ice learns the grip from the acceleration, which the speed-driven "
