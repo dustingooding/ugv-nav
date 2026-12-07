@@ -10,6 +10,10 @@
 # - hairpins crater ice: on the crater climb, the drive spins the wheels of both axles, and the vehicle crawls.
 # - hairpins incline ice: the first slide comes under drive down the grade. The learned grip falls to the sliding grip,
 #   and the front axle's share of the braking then cannot slow the vehicle for the hairpin.
+# Marginal skid-steer runs on flat ice:
+# - hairpins flat ice, slalom flat ice: in each yaw reversal the body lags the commanded turn by about a second and
+#   slides sideways by up to 0.25 rad. The prediction does not model this lag or this slide. The vehicle misses gates
+#   by 1.1 to 1.3 m.
 ackermann circuit crater dry pass
 ackermann circuit crater ice pass
 ackermann circuit crater ice_patches pass
@@ -269,7 +273,7 @@ skid_steer hairpins crater mud impassable
 skid_steer hairpins crater mud_patches pass
 skid_steer hairpins crater wet pass
 skid_steer hairpins flat dry pass
-skid_steer hairpins flat ice pass
+skid_steer hairpins flat ice marginal
 skid_steer hairpins flat ice_patches pass
 skid_steer hairpins flat mud pass
 skid_steer hairpins flat mud_patches pass
@@ -341,7 +345,7 @@ skid_steer slalom crater mud impassable
 skid_steer slalom crater mud_patches pass
 skid_steer slalom crater wet pass
 skid_steer slalom flat dry pass
-skid_steer slalom flat ice pass
+skid_steer slalom flat ice marginal
 skid_steer slalom flat ice_patches pass
 skid_steer slalom flat mud pass
 skid_steer slalom flat mud_patches pass

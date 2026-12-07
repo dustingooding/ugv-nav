@@ -789,9 +789,18 @@ This section records why the design is as it is, and which approaches it replace
   WCET) on dry ground, past the 1 ms budget. A dedicated optimization pass is to come.
 - **Contact fidelity, continued:** per-wheel Ackermann contacts with roll load transfer and axle differentials (split
   μ, one wheel spinning on an open axle).
-- **Skid-steer on ice:** the slalom and the hairpins on flat ice fail. The learned grip stays near the true grip (1.20
-  to 1.30 against 1.32 m/s²), and the speed follows the plan. The body slides across the path in the turns, with
-  heading errors up to 1.2 rad. A spin control that scales `slip_lead` with the learned grip is a candidate.
+- **Skid-steer on ice:** the slalom and the hairpins on flat ice miss gates by 1.1 to 1.3 m. The sweep marks them
+  `marginal`. The learned grip (1.20 to 1.30 against 1.32 m/s²) and the learned turn response (about 0.93) are near
+  the true values. In each yaw reversal the body lags the commanded turn by about a second (a 63% rise in 1.2 s at
+  2.5 m/s, against 0.15 s on dry ground) and slides sideways by up to 0.25 rad. Holding speed on ice takes 0.59 of the
+  1.32 m/s² of grip, and the plan accelerates out of each gate during the reversal. A plan acceleration of 0.3 m/s²
+  passes both runs. These did not fix it:
+  - a grip limit for each track in the MPC: a speed drive applies the force that holds the planned speed, so a limit
+    on the drive command does not limit the track force (sweep 346 of 360, mean solve 1.7 ms),
+  - the scrub of the turn in the drive limit of the profile: the scrub is near zero at the inflection of the path,
+    where the body still reverses, and a turn on mud then leaves no acceleration from rest,
+  - a learned yaw acceleration limit on the turn rate: the body also lags a slower command.
+  A model of the yaw-rate lag and the side slip in the prediction (two more states) is the next candidate.
 - **Skid-steer turn on mud and ice:** the controller model is a unicycle. The yaw rate is the commanded turn, and the
   drive and the turn do not share the grip. On mud, holding speed takes 74% of the grip (rolling resistance 0.3 against
   traction 0.405), and the body yaws at 0.02 to 0.15 rad/s against 0.2 to 1.0 rad/s commanded at 1 to 2 m/s. On ice a
