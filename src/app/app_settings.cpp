@@ -42,7 +42,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
   SkidSteerSimulation simulation{ simulation_config(settings, setup),
     SkidSteerPlant{ setup.plant, pose, active_terrain(settings), active_surface(settings) },
     SkidSteerController{ prediction_model(setup), setup.mpc },
-    TrackSpeedDrive{ SkidSteerDefaults::drive() } };
+    TrackSpeedDrive{ setup.drive } };
   install_control_hook(simulation, settings);
   return simulation;
 }

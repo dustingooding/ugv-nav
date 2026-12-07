@@ -161,6 +161,9 @@ namespace {
       { "wgs84", geodetic_to_json(map_frame.to_geodetic({ .x = state.x, .y = state.y })) },
       { "turn", actuators.turn * radians_to_degrees },
       { "acceleration", actuators.acceleration } });
+    if constexpr (requires { simulation.drive_command().speed; }) {
+      vehicle["speed_setpoint"] = simulation.drive_command().speed;
+    }
 
     return {
       { "t", simulation.time() },

@@ -64,7 +64,7 @@ namespace {
     csv << "t,x,y,yaw,speed,turn,acceleration,cmd_turn,cmd_acceleration,target_"
            "yaw,target_speed,"
            "lateral_error,heading_error,speed_error,solve_ms,qp_iterations,"
-           "elevation,grade,net_acceleration,estimated_load,estimated_grip,wheel_speed,front_contact,rear_contact\n";
+           "elevation,grade,net_acceleration,estimated_load,estimated_grip,wheel_speed,front_contact,rear_contact,speed_setpoint\n";
   }
 
   auto contact_mode_name(ContactMode mode) -> std::string_view
@@ -93,6 +93,16 @@ namespace {
     }
   }
 
+  // The speed setpoint of a drive that holds a speed. Empty for other drives.
+  template<typename Simulation> auto speed_setpoint_column(const Simulation& simulation) -> std::string
+  {
+    if constexpr (requires { simulation.drive_command().speed; }) {
+      return std::format("{:.4f}", simulation.drive_command().speed);
+    } else {
+      return "";
+    }
+  }
+
   template<typename Simulation> void write_csv_row(std::ostream& csv, const Simulation& simulation)
   {
     const auto& state = simulation.plant().state();
@@ -103,7 +113,7 @@ namespace {
     csv << std::format(
       "{:.3f},{:.4f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:"
       ".4f},{:.4f},{:.5f},{:.4f},{:.3f},{},"
-      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{}\n",
+      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{},{}\n",
       simulation.time(),
       state.x,
       state.y,
@@ -126,7 +136,8 @@ namespace {
       simulation.controller().disturbance(),
       simulation.controller().grip(),
       simulation.plant().wheel_speed(),
-      axle_contact_columns(simulation.plant()));
+      axle_contact_columns(simulation.plant()),
+      speed_setpoint_column(simulation));
   }
 
   // Whether the planner judges the course traversable on the ground that it knows. If not, where and why.

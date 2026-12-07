@@ -273,6 +273,8 @@ namespace {
         { "max_yaw_rate", group::limits, "Max yaw rate", "deg/s", 0.1, 4.0, degrees },
         [](auto& s) -> auto& { return s.skid_steer.controller_model.max_yaw_rate; },
         [](auto& s) -> auto& { return s.skid_steer.plant.limits.max_yaw_rate; }),
+      bind({ "slip_lead", group::horizon, "Track slip lead (speed drive)", "m/s", 0.1, 3.0 },
+        [](auto& s) -> auto& { return s.skid_steer.drive.slip_lead; }),
       bind({ "max_yaw_acceleration", group::limits, "Max yaw accel (MPC)", "deg/s²", 0.2, 10.0, degrees },
         [](auto& s) -> auto& { return s.skid_steer.controller_model.max_yaw_acceleration; }),
       plant_track_width_knob(),

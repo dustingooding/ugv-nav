@@ -22,25 +22,29 @@ auto to_string(VehicleKind kind) -> const char*;
 auto parse_vehicle_kind(std::string_view text) -> std::optional<VehicleKind>;
 
 // All settings for one vehicle type: the kinematic model of the controller (its model of the geometry), the true plant,
-// the MPC tuning and the speed profile for it. The controller knows the body of the plant (mass, rolling resistance,
-// drag).
-template<typename Model, typename PlantParams> struct VehicleSetup
+// the MPC tuning, the speed profile and the drive interface for it. The controller knows the body of the plant (mass,
+// rolling resistance, drag). A vehicle whose drive interface has no parameters has std::monostate as DriveParams.
+template<typename Model, typename PlantParams, typename DriveParams = std::monostate> struct VehicleSetup
 {
   Model controller_model;
   PlantParams plant;
   MpcConfig mpc;
   SpeedProfileParams speed_profile;
+  DriveParams drive;
 };
 
 using AckermannSetup = VehicleSetup<AckermannModel, AckermannPlantParams>;
-using SkidSteerSetup = VehicleSetup<SkidSteerModel, SkidSteerPlantParams>;
+using SkidSteerSetup = VehicleSetup<SkidSteerModel, SkidSteerPlantParams, TrackSpeedDriveParams>;
 
 template<typename Defaults, typename Setup> auto default_setup() -> Setup
 {
-  return Setup{ .controller_model = Defaults::model(),
+  Setup setup{ .controller_model = Defaults::model(),
     .plant = Defaults::plant(),
     .mpc = Defaults::mpc(),
-    .speed_profile = Defaults::speed_profile() };
+    .speed_profile = Defaults::speed_profile(),
+    .drive = {} };
+  if constexpr (requires { Defaults::drive(); }) { setup.drive = Defaults::drive(); }
+  return setup;
 }
 
 struct AppSettings
@@ -135,6 +139,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   simulation.plant().set_surface(active_surface(settings));
   simulation.controller().set_model(prediction_model(setup));
   simulation.controller().set_config(setup.mpc);
+  if constexpr (requires { simulation.drive().set_params(setup.drive); }) { simulation.drive().set_params(setup.drive); }
   install_control_hook(simulation, settings);
 }
 

@@ -171,6 +171,7 @@ function updateStatus(frame) {
   rows.push(["elevation", `${v.elevation.toFixed(2)} m`]);
   if (v.kind === "skid_steer") {
     rows.push(["left / right track", `${v.left_track.toFixed(2)} / ${v.right_track.toFixed(2)} m/s`]);
+    rows.push(["speed setpoint / lead", `${v.speed_setpoint.toFixed(2)} / ${(v.speed_setpoint - v.speed).toFixed(2)} m/s`]);
   }
   if (frame.mode === "waypoints") rows.splice(4, 0, ["lateral error", `${frame.errors.lateral.toFixed(3)} m`]);
   $("readout").innerHTML = rows.map(([k, val]) => `<div class="row"><span>${k}</span><span>${val}</span></div>`).join("");

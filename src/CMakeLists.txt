@@ -32,7 +32,14 @@ target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen PRIVATE osqpstatic)
 target_compile_options(vehicle_control PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 
-add_library(app_support app/waypoint_input.cpp app/elevation_input.cpp)
+add_library(
+  app_support
+  app/waypoint_input.cpp
+  app/elevation_input.cpp
+  app/app_settings.cpp
+  app/knobs.cpp
+  app/terrains.cpp
+  app/surfaces.cpp)
 add_library(app::support ALIAS app_support)
 target_include_directories(app_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(app_support PUBLIC control::control nlohmann_json::nlohmann_json)
@@ -41,12 +48,8 @@ target_compile_options(app_support PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
 add_executable(
   vehicle_sim
   app/main.cpp
-  app/app_settings.cpp
-  app/knobs.cpp
   app/scenarios.cpp
   app/telemetry.cpp
-  app/terrains.cpp
-  app/surfaces.cpp
   app/headless_runner.cpp
   app/simulation_server.cpp)
 target_link_libraries(vehicle_sim PRIVATE control::control app::support nlohmann_json::nlohmann_json httplib::httplib)

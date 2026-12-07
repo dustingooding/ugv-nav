@@ -416,7 +416,8 @@ drive is the drive that the sensor reads.
 acceleration of the first step of the plan. The plan includes the road load that the controller estimates. A setpoint
 ahead of the ground speed gives the tracks the slip that their force needs. The setpoint stays within `slip_lead`
 (1.0 m/s) of the measured ground speed, and at or above zero. This limits the windup while the tracks spin or lock, and
-thus how far they spin or lock. The command asks the drive to reach the setpoint in one control period.
+thus how far they spin or lock. The command asks the drive to reach the setpoint in one control period. The knob
+`slip_lead` sets the bound. The telemetry and the headless CSV (`speed_setpoint`) show the setpoint.
 
 **Grip estimation** (`grip_estimator.*`) supplies the radius of the polygon from local sensors only. The estimate is the
 lower of two ceilings:
@@ -599,7 +600,9 @@ These open items lower the mean or improve determinism:
 ## 13. Application layer
 
 - **`app_settings.*`:**
-  - `VehicleKind`, the per-vehicle `VehicleSetup{controller_model, plant, mpc, speed_profile}`, and `AppSettings`.
+  - `VehicleKind`, the per-vehicle `VehicleSetup{controller_model, plant, mpc, speed_profile, drive}`, and
+    `AppSettings`. `drive` holds the parameters of the drive interface (`TrackSpeedDriveParams` for the skid-steer,
+    `std::monostate` for the Ackermann).
   - `make_simulation` returns `std::variant<AckermannSimulation, SkidSteerSimulation>` (`AnySimulation`).
   - `apply_settings` pushes settings into a running simulation. `install_control_hook` connects the local-grade hook.
   - This module fills the `GroundCapability` of the planner. The planner gets the map, and the hook gives the
@@ -608,8 +611,8 @@ These open items lower the mean or improve determinism:
   setup. Vehicle-specific knobs set geometry, limits, body, terrain and surface. Physical limits set both the plant and
   the MPC.
 - **`scenarios.*`, `terrains.*`, `surfaces.*`:** named presets.
-- **`telemetry.*`:** JSON for frame, course, knobs, terrain and surface. It includes grade, grip, slip, lat/lon and
-  solver timing.
+- **`telemetry.*`:** JSON for frame, course, knobs, terrain and surface. It includes grade, grip, slip, lat/lon,
+  solver timing and, for a speed drive, the speed setpoint.
 - **`simulation_server.*`:** a jthread simulation loop and cpp-httplib.
   - Endpoints: `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (and `/api/datum`), `/api/vehicle`,
     `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`, `GET /api/course`, `GET /api/stream` (SSE).
