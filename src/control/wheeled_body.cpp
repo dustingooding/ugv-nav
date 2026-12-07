@@ -50,7 +50,7 @@ namespace {
     }
   };
 
-  // One wheel at the start of the step, in the axes of base_link.
+  // One contact at the start of the step, in the axes of base_link.
   struct Contact
   {
     Vector2 offset;// from the center of mass
@@ -60,6 +60,7 @@ namespace {
     double ground_speed{};// along the heading
     double lateral_speed{};// across the heading
     double torque{};
+    std::optional<double> track_speed;
     double grip{};
     PeakSlip peak;
     double rolling{};// rolling resistance force
@@ -74,43 +75,184 @@ namespace {
     double yaw_rate{};
   };
 
-  // The lateral forces of the gripping wheels that leave each of their contacts no velocity across the wheel heading at
-  // the end of the step. `load` is all other force on the body. The wheel headings at the end of the step turn with the
-  // body, by the new yaw rate. A few fixed-point steps find that turn.
-  auto gripping_lateral_forces(std::span<const Contact> contacts,
+  // The slip velocity of a gripping track on its brush curve, for one component of its force (along or across its
+  // heading), and the slope of that slip over the component. `scale` is the slip velocity at the peak.
+  struct TrackSlip
+  {
+    double slip{};
+    double slope{};
+  };
+
+  auto track_slip(const TireForce& force, double component, double grip, double scale) -> TrackSlip
+  {
+    constexpr double no_grip_slope = 1e9;
+    if (grip <= 0.0) { return { .slip = 0.0, .slope = no_grip_slope }; }
+    const double light_slope = scale / (3.0 * grip);
+    const double magnitude = std::hypot(force.drive, force.lateral);
+    if (magnitude < 1e-9 * grip) { return { .slip = light_slope * component, .slope = light_slope }; }
+    constexpr double nearly_all = 1.0 - 1e-6;
+    const double used = std::min(magnitude / grip, nearly_all);
+    const double share = component / magnitude;
+    const double fraction = 1.0 - std::cbrt(1.0 - used);// of the peak slip
+    const double secant = fraction * scale / (used * grip);
+    const double tangent = light_slope * std::pow(1.0 - used, -2.0 / 3.0);
+    return { .slip = fraction * scale * share, .slope = tangent * share * share + secant * (1.0 - share * share) };
+  }
+
+  // One unknown force of the gripping solve, along or across the heading of a gripping contact. Each one also is the
+  // constraint on the velocity of its contact in its direction.
+  struct Constraint
+  {
+    std::size_t gripping_index{};
+    bool along{};
+    Vector2 direction;
+    double lever{};// moment about the center of mass of a unit force in `direction`
+    // The square root of the grip of the contact. Wheel constraints that are the same share their force by grip.
+    double weight{};
+    double speed{};// the velocity of the contact in `direction` that the constraint asks for, before slip
+    double peak_slip{};// the slip velocity at the peak of a track. Zero for a wheel, which has no slip in the solve.
+  };
+
+  auto gripping_constraints(std::span<const Contact> contacts, std::span<const std::size_t> gripping)
+    -> std::vector<Constraint>
+  {
+    std::vector<Constraint> constraints;
+    for (std::size_t k = 0; k < gripping.size(); ++k) {
+      const auto& contact = contacts[gripping[k]];
+      constexpr double least_grip = 1e-9;
+      const double weight = std::sqrt(std::max(contact.grip, 0.0) + least_grip);
+      // The ground under a track shears in proportion to the distance that the track moves over it.
+      const double across_slip =
+        contact.track_speed ? std::tan(contact.peak.angle) * std::abs(contact.ground_speed) : 0.0;
+      constraints.push_back({ .gripping_index = k,
+        .along = false,
+        .direction = contact.across,
+        .lever = contact.lever,
+        .weight = weight,
+        .speed = 0.0,
+        .peak_slip = across_slip });
+      if (contact.track_speed) {
+        constraints.push_back({ .gripping_index = k,
+          .along = true,
+          .direction = contact.along,
+          .lever = cross(contact.offset, contact.along),
+          .weight = weight,
+          .speed = *contact.track_speed,
+          .peak_slip = contact.peak.ratio * std::max(std::abs(*contact.track_speed), std::abs(contact.ground_speed)) });
+      }
+    }
+    return constraints;
+  }
+
+  // The forces of the gripping contacts at the end of the step, for each entry of `gripping`, and how far each contact
+  // misses its constraints [m/s].
+  struct GrippingForces
+  {
+    std::vector<TireForce> forces;
+    std::vector<double> miss;
+  };
+
+  // - Across the heading of a wheel: the force that leaves the contact no velocity across.
+  // - Along the heading of a track: the drive that moves the contact at the track speed, less the slip that the drive
+  //   needs. Across it: the force that leaves the contact the slip angle that this force needs. The ground under a
+  //   track shears in proportion to the distance that the track moves over it, so both slips are fractions of the
+  //   track or ground speed. A track at rest grips with no slip until it slides.
+  // Newton steps on the brush curves find the slips. A step that takes a track past its grip falls back inside it. A
+  // track that needs more than its peak slip misses its constraint. `load` is all other force on the body. The headings at the end of the step turn with the body, by the
+  // new yaw rate. The same steps find that turn. Torque-driven wheels pass their torque.
+  auto gripping_forces(std::span<const Contact> contacts,
     std::span<const std::size_t> gripping,
     const Motion& now,
     const Load& load,
     double yaw_radius_squared,
-    double dt) -> Eigen::VectorXd
+    double dt) -> GrippingForces
   {
-    const auto count = static_cast<Eigen::Index>(gripping.size());
+    const auto constraints = gripping_constraints(contacts, gripping);
+    const auto count = static_cast<Eigen::Index>(constraints.size());
     const Vector2 free_velocity = now.velocity + dt * load.force;
     const double free_yaw_rate = now.yaw_rate + dt * load.moment / yaw_radius_squared;
-    Eigen::VectorXd lateral = Eigen::VectorXd::Zero(count);
+    GrippingForces result{ .forces = std::vector<TireForce>(gripping.size()), .miss = std::vector<double>(gripping.size()) };
+    auto& forces = result.forces;
+    for (std::size_t k = 0; k < gripping.size(); ++k) {
+      if (not contacts[gripping[k]].track_speed) { forces[k].drive = contacts[gripping[k]].torque; }
+    }
+    const auto component = [&](const Constraint& row, const std::vector<TireForce>& at) {
+      return row.along ? at[row.gripping_index].drive : at[row.gripping_index].lateral;
+    };
+    const auto slip_of = [&](const Constraint& row, const std::vector<TireForce>& at) {
+      if (row.peak_slip <= 0.0) { return TrackSlip{}; }
+      const auto& contact = contacts[gripping[row.gripping_index]];
+      return track_slip(at[row.gripping_index], component(row, at), contact.grip, row.peak_slip);
+    };
     double turn = free_yaw_rate * dt;
-    constexpr int iterations = 20;
+    Eigen::MatrixXd response(count, count);// velocity change of each constraint per unit force, over dt
+    Eigen::VectorXd free(count);// velocity of each constraint with no gripping force
+    constexpr int iterations = 30;
     for (int iteration = 0; iteration < iterations; ++iteration) {
       const Eigen::Matrix2d back = rotation(-turn);
       Eigen::MatrixXd coupling(count, count);
-      Eigen::VectorXd velocity_across(count);
+      Eigen::VectorXd change(count);
       for (Eigen::Index i = 0; i < count; ++i) {
-        const auto& wheel = contacts[gripping[static_cast<std::size_t>(i)]];
-        velocity_across(i) = (back * free_velocity).dot(wheel.across) + free_yaw_rate * wheel.lever;
+        const auto& row = constraints[static_cast<std::size_t>(i)];
+        free(i) = (back * free_velocity).dot(row.direction) + free_yaw_rate * row.lever;
         for (Eigen::Index j = 0; j < count; ++j) {
-          const auto& other = contacts[gripping[static_cast<std::size_t>(j)]];
-          coupling(i, j) = (back * other.across).dot(wheel.across) + wheel.lever * other.lever / yaw_radius_squared;
+          const auto& column = constraints[static_cast<std::size_t>(j)];
+          response(i, j) =
+            (back * column.direction).dot(row.direction) + row.lever * column.lever / yaw_radius_squared;
+          coupling(i, j) = response(i, j) * column.weight;
+        }
+        // The slip, linear about the present force: slip ≈ s₀ + s′ · (F − F₀).
+        const auto slip = slip_of(row, forces);
+        coupling(i, i) += slip.slope / dt * row.weight;
+        change(i) = (row.speed - slip.slip + slip.slope * component(row, forces) - free(i)) / dt;
+      }
+      const Eigen::VectorXd scaled = coupling.completeOrthogonalDecomposition().solve(change);
+      auto next = forces;
+      double moment = 0.0;
+      for (Eigen::Index j = 0; j < count; ++j) {
+        const auto& column = constraints[static_cast<std::size_t>(j)];
+        const double force = scaled(j) * column.weight;
+        (column.along ? next[column.gripping_index].drive : next[column.gripping_index].lateral) = force;
+        moment += force * column.lever;
+      }
+      // A Newton step that takes a track past its grip falls back toward the last force, where the brush curve holds.
+      for (std::size_t k = 0; k < forces.size(); ++k) {
+        const auto& contact = contacts[gripping[k]];
+        if (not contact.track_speed) { continue; }
+        constexpr double inside = 1.0 - 1e-6;
+        constexpr int halvings = 40;
+        for (int halving = 0; halving < halvings and std::hypot(next[k].drive, next[k].lateral) > inside * contact.grip;
+             ++halving) {
+          next[k].drive = 0.5 * (next[k].drive + forces[k].drive);
+          next[k].lateral = 0.5 * (next[k].lateral + forces[k].lateral);
         }
       }
-      lateral = coupling.colPivHouseholderQr().solve(-velocity_across / dt);
-      double moment = 0.0;
-      for (Eigen::Index j = 0; j < count; ++j) { moment += lateral(j) * contacts[gripping[static_cast<std::size_t>(j)]].lever; }
-      const double new_turn = (free_yaw_rate + dt * moment / yaw_radius_squared) * dt;
-      const bool settled = std::abs(new_turn - turn) < 1e-15;
-      turn = new_turn;
+      moment = 0.0;
+      for (Eigen::Index j = 0; j < count; ++j) {
+        const auto& column = constraints[static_cast<std::size_t>(j)];
+        moment += component(column, next) * column.lever;
+      }
+      const double next_turn = (free_yaw_rate + dt * moment / yaw_radius_squared) * dt;
+      double moved = 0.0;
+      for (std::size_t k = 0; k < forces.size(); ++k) {
+        moved = std::max({ moved, std::abs(next[k].drive - forces[k].drive), std::abs(next[k].lateral - forces[k].lateral) });
+      }
+      const bool settled = std::abs(next_turn - turn) < 1e-15 and moved < 1e-10;
+      forces = next;
+      turn = next_turn;
       if (settled) { break; }
     }
-    return lateral;
+    // How far each track misses the velocity that its slip asks for.
+    Eigen::VectorXd applied(count);
+    for (Eigen::Index j = 0; j < count; ++j) { applied(j) = component(constraints[static_cast<std::size_t>(j)], forces); }
+    const Eigen::VectorXd reached = free + dt * response * applied;
+    for (Eigen::Index i = 0; i < count; ++i) {
+      const auto& row = constraints[static_cast<std::size_t>(i)];
+      if (row.peak_slip <= 0.0) { continue; }
+      auto& miss = result.miss[row.gripping_index];
+      miss = std::max(miss, std::abs(reached(i) + slip_of(row, forces).slip - row.speed));
+    }
+    return result;
   }
 
   // The fraction of its grip that a tire force uses. A tire with no grip cannot pass any force.
@@ -121,7 +263,7 @@ namespace {
     return magnitude / grip;
   }
 
-  // The tire force on all wheels that grip or slide, as one load on the body.
+  // The tire force on all contacts that slide, and the torque of the wheels that grip, as one load on the body.
   auto total_load(const Load& other,
     std::span<const Contact> contacts,
     std::span<const TireForce> tires,
@@ -130,7 +272,8 @@ namespace {
     Load load = other;
     for (std::size_t i = 0; i < contacts.size(); ++i) {
       const auto& wheel = contacts[i];
-      const TireForce tire = constrained[i] ? TireForce{ .drive = wheel.torque, .lateral = 0.0 } : tires[i];
+      const TireForce tire =
+        constrained[i] ? TireForce{ .drive = wheel.track_speed ? 0.0 : wheel.torque, .lateral = 0.0 } : tires[i];
       load.add(wheel.offset, wheel.force(tire));
     }
     return load;
@@ -138,18 +281,23 @@ namespace {
 
   // What the tire of a sliding wheel passes:
   // - a wheel that still rolls passes its torque, at the slip that balances it, and the rest of the sliding force across
-  // - a wheel that spins or locks passes the force of its slip.
+  // - a wheel that spins or locks, and a track, pass the force of their slip.
+  // The force does not reverse the slip past `wanted`, the force with which the contact grips.
   struct SlidingTire
   {
     TireForce force;
     std::optional<double> rolling_slip;
   };
 
-  auto sliding_tire(const Contact& wheel, const WheelState& state, double wanted_lateral, const TractionCurve& traction)
+  auto sliding_tire(const Contact& wheel, const WheelState& state, const TireForce& wanted, const TractionCurve& traction)
     -> SlidingTire
   {
-    const TireForce wanted{ .drive = wheel.torque, .lateral = wanted_lateral };
     SlidingTire result;
+    if (wheel.track_speed) {
+      result.force = sliding_force(
+        wheel.ground_speed, *wheel.track_speed, wheel.lateral_speed, wanted, wheel.grip, wheel.peak, traction);
+      return result;
+    }
     const auto rolling = state.slipping ? std::nullopt
                                         : rolling_slide(wheel.lateral_speed,
                                             slip_reference(wheel.ground_speed, wheel.ground_speed),
@@ -163,8 +311,16 @@ namespace {
       result.force =
         sliding_force(wheel.ground_speed, state.speed, wheel.lateral_speed, wanted, wheel.grip, wheel.peak, traction);
     }
-    result.force.lateral = at_most(result.force.lateral, wanted_lateral);
+    result.force.lateral = at_most(result.force.lateral, wanted.lateral);
     return result;
+  }
+
+  // A track runs at its speed. It spins or locks when it slides with a slip along it past the peak slip.
+  auto track_state(double track_speed, double ground_speed, bool grips, const PeakSlip& peak) -> WheelState
+  {
+    const double reference = slip_reference(ground_speed, track_speed);
+    return { .speed = track_speed,
+      .slipping = not grips and std::abs(track_speed - ground_speed) > peak.ratio * reference };
   }
 
   auto contact_mode(const WheelState& wheel, double ground_speed, bool grips) -> ContactMode
@@ -237,10 +393,11 @@ auto step_wheeled_body(WheeledBodyState& state,
     contact.ground_speed = velocity.dot(contact.along);
     contact.lateral_speed = velocity.dot(contact.across);
     contact.torque = wheel.torque;
+    contact.track_speed = wheel.track_speed;
     contact.grip = wheel.traction_coefficient * wheel.load;
     contact.peak = peak_slip(traction, wheel.traction_coefficient);
     contact.rolling =
-      wheel.rolling_resistance * wheel.load * std::tanh(std::max(0.0, contact.ground_speed) / rolling_onset_speed);
+      wheel.rolling_resistance * wheel.load * std::tanh(contact.ground_speed / rolling_onset_speed);
     other.add(contact.offset, -contact.rolling * contact.along);
     contacts.push_back(contact);
   }
@@ -250,32 +407,37 @@ auto step_wheeled_body(WheeledBodyState& state,
   std::vector<std::optional<double>> rolling_slips(count);
   std::vector<bool> grips(count, false);
 
-  // The lateral force that each wheel needs if all of them grip. A sliding wheel cannot reverse its slip past this.
+  // The force that each contact needs if all of them grip. A sliding wheel cannot reverse its slip past this.
   std::vector<std::size_t> gripping(count);
   for (std::size_t i = 0; i < count; ++i) { gripping[i] = i; }
-  const auto all_gripping = gripping_lateral_forces(
-    contacts, gripping, now, total_load(other, contacts, tires, std::vector<bool>(count, true)), radius_squared, dt);
-  std::vector<double> wanted_lateral(count);
-  for (std::size_t i = 0; i < count; ++i) { wanted_lateral[i] = all_gripping(static_cast<Eigen::Index>(i)); }
+  const auto wanted = gripping_forces(contacts,
+    gripping,
+    now,
+    total_load(other, contacts, tires, std::vector<bool>(count, true)),
+    radius_squared,
+    dt)
+                        .forces;
 
-  // Wheels that spin or lock slide from the start.
+  // Wheels that spin or lock slide from the start. A track holds its speed, so it can grip again at once.
   std::vector<bool> constrained(count, true);
-  std::erase_if(gripping, [&](std::size_t i) { return state.wheels[i].slipping; });
+  const auto slips_from_start = [&](std::size_t i) { return state.wheels[i].slipping and not contacts[i].track_speed; };
+  std::erase_if(gripping, slips_from_start);
   for (std::size_t i = 0; i < count; ++i) {
-    if (not state.wheels[i].slipping) { continue; }
+    if (not slips_from_start(i)) { continue; }
     constrained[i] = false;
-    tires[i] = sliding_tire(contacts[i], state.wheels[i], wanted_lateral[i], traction).force;
+    tires[i] = sliding_tire(contacts[i], state.wheels[i], wanted[i], traction).force;
   }
 
-  // The wheel that needs the most of its grip, past its grip, slides. The others grip with its force as a load.
+  // The contact that needs the most of its grip, past its grip, slides. The others grip with its force as a load.
   while (not gripping.empty()) {
-    const auto lateral = gripping_lateral_forces(
+    const auto [forces, miss] = gripping_forces(
       contacts, gripping, now, total_load(other, contacts, tires, constrained), radius_squared, dt);
     std::size_t worst = 0;
     double worst_used = 0.0;
     for (std::size_t k = 0; k < gripping.size(); ++k) {
-      const auto& wheel = contacts[gripping[k]];
-      const double used = grip_used({ .drive = wheel.torque, .lateral = lateral(static_cast<Eigen::Index>(k)) }, wheel.grip);
+      // A track that cannot reach its speed within its peak slip is past its grip.
+      constexpr double reached = 1e-6;// [m/s]
+      const double used = std::max(grip_used(forces[k], contacts[gripping[k]].grip), miss[k] > reached ? 1.0 + miss[k] : 0.0);
       if (used > worst_used) {
         worst_used = used;
         worst = k;
@@ -283,14 +445,13 @@ auto step_wheeled_body(WheeledBodyState& state,
     }
     if (worst_used <= 1.0) {
       for (std::size_t k = 0; k < gripping.size(); ++k) {
-        const auto i = gripping[k];
-        tires[i] = { .drive = contacts[i].torque, .lateral = lateral(static_cast<Eigen::Index>(k)) };
-        grips[i] = true;
+        tires[gripping[k]] = forces[k];
+        grips[gripping[k]] = true;
       }
       break;
     }
     const auto i = gripping[worst];
-    const auto sliding = sliding_tire(contacts[i], state.wheels[i], lateral(static_cast<Eigen::Index>(worst)), traction);
+    const auto sliding = sliding_tire(contacts[i], state.wheels[i], forces[worst], traction);
     tires[i] = sliding.force;
     rolling_slips[i] = sliding.rolling_slip;
     constrained[i] = false;
@@ -339,7 +500,10 @@ auto step_wheeled_body(WheeledBodyState& state,
   for (std::size_t i = 0; i < count; ++i) {
     const auto& wheel = contacts[i];
     const double ground_speed = (new_center_velocity + yaw_rate * left_of(wheel.offset)).dot(wheel.along);
-    update_wheel_speed(state.wheels[i],
+    if (wheel.track_speed) {
+      state.wheels[i] = track_state(*wheel.track_speed, ground_speed, grips[i], wheel.peak);
+    } else {
+      update_wheel_speed(state.wheels[i],
       { .ground_speed = ground_speed,
         .previous_slip = state.wheels[i].speed - wheel.ground_speed,
         .grips = grips[i],
@@ -351,9 +515,11 @@ auto step_wheeled_body(WheeledBodyState& state,
         .inertia_ratio = wheels[i].inertia_ratio,
         .max_speed = max_speed },
       dt);
+    }
     result.contact_modes.push_back(contact_mode(state.wheels[i], ground_speed, grips[i]));
     result.drive += tires[i].drive;
     result.longitudinal_force += wheel.force(tires[i]).x() - wheel.rolling * wheel.along.x();
+    result.lateral_force += wheel.force(tires[i]).y() - wheel.rolling * wheel.along.y();
   }
   result.net_acceleration = (new_base_velocity.x() - base_velocity.x()) / dt;
   result.imu = { .longitudinal_acceleration = imu_acceleration.x(),

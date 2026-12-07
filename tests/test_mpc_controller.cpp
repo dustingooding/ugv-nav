@@ -8,6 +8,8 @@
 #include <utility>
 
 #include "control/mpc_controller.hpp"
+#include "control/terrain_aware_model.hpp"
+#include "control/track_grip.hpp"
 
 using Catch::Approx;
 
@@ -376,6 +378,36 @@ TEST_CASE("MPC reads the slip of driven wheels against their own speed, as tires
   CHECK(controller.grip() == Approx(dry).epsilon(0.02));
 }
 
+TEST_CASE("MPC does not read for grip the slip of a vehicle that turns faster than its slip reading allows",
+  "[mpc][grip]")
+{
+  // A skid-steer turns with opposite track forces. Their slips do not show the net drive.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  config.grip.tire_stiffness = slip_test_stiffness;
+  config.grip.slip_min_drive = 0.2;
+  config.slip_ratio_tolerance = 0.0005;
+  config.slip_max_yaw_rate = 0.2;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dry = 7.0;
+  constexpr double drive = 2.4;
+  constexpr double yaw_rate = 0.5;
+  const double slip_ratio =
+    (1.0 - std::cbrt(1.0 - drive / dry)) * 3.0 * dry / (control::standard_gravity * slip_test_stiffness);
+  const control::VehicleState state{ .speed = 3.0 };
+  auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
+  request.previous_command = { .acceleration = drive, .turn = 0.0 };
+  request.wheel_speed = state.speed / (1.0 - slip_ratio);
+  request.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.0 };
+  request.imu = control::ImuReading{
+    .longitudinal_acceleration = drive, .lateral_acceleration = state.speed * yaw_rate, .yaw_rate = yaw_rate
+  };
+
+  controller.compute(request);
+
+  CHECK(controller.grip() == Approx(8.8));
+}
+
 TEST_CASE("MPC learns the grip from wheels slipping more than a measured drive explains, before they slide",
   "[mpc][grip]")
 {
@@ -618,4 +650,82 @@ TEST_CASE("MPC with front-wheel drive drives straight ahead within the front axl
   const double limit = 0.9 * 2.0;
   const double front_limited = (limit * 1.35 / 2.7) / (1.0 + limit * 0.6 / (control::standard_gravity * 2.7));
   CHECK(most_drive(output) == Approx(front_limited).margin(0.03));
+}
+
+namespace {
+using TerrainSkidSteerMpc = control::MpcController<control::TerrainAwareModel<control::SkidSteerModel>>;
+
+// The controller's copy of a skid-steer on two tracks 1.2 m apart with 1.2 m patches.
+auto track_layout() -> control::TrackGripLayout
+{
+  return { .chassis = { .center_of_mass = control::pose_at(0.0, 0.0, 0.45),
+             .inertia = Eigen::Vector3d{ 90.0, 146.0, 200.0 }.asDiagonal(),
+             .imu = control::pose_at(0.3, 0.0, 0.7) },
+    .tracks = {},
+    .mass = 600.0,
+    .cornering_stiffness = 18.0 };
+}
+
+auto track_grip_config(double grip) -> control::MpcConfig
+{
+  control::MpcConfig config;
+  config.longitudinal = { .max_acceleration = 4.0, .max_deceleration = 4.0, .max_speed = 4.0 };
+  config.weights.turn = 0.5;
+  config.weights.turn_rate = 0.5;
+  config.grip = { .nominal = grip };
+  config.grip_margin = 0.9;
+  config.track_grip = track_layout();
+  return config;
+}
+
+// Mud under the skid-steer: μ about 0.4, and a rolling resistance of 0.34 that takes 3.3 m/s² to hold speed.
+constexpr double mud_rolling_resistance = 0.34;
+
+auto mud_model() -> control::TerrainAwareModel<control::SkidSteerModel>
+{
+  return { .kinematics = {},
+    .terrain = {},
+    .body = { .mass = 600.0, .rolling_resistance = mud_rolling_resistance, .drag_area = 0.0, .traction_coefficient = 0.405 },
+    .grade_trend = {} };
+}
+}// namespace
+
+TEST_CASE("MPC of a skid-steer that understeers on mud learns the grip that its outer track uses, not its lateral "
+          "acceleration",
+  "[mpc][grip][track_grip]")
+{
+  // The tracks yaw the body at 0.3 rad/s of the 0.8 rad/s that they ask for: the outer track is at its grip. It passes
+  // its share of the drive that holds speed and works against the scrub of the inner track.
+  TerrainSkidSteerMpc controller{ mud_model(), track_grip_config(0.9 * control::standard_gravity) };
+  const double hold = mud_rolling_resistance * control::standard_gravity;
+  const double speed = 2.0;
+  const double yaw_rate = 0.3;
+  auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
+  request.previous_command = { .acceleration = hold, .turn = 0.8 };
+  request.measured_turn = 0.8;
+  request.imu = control::ImuReading{ .lateral_acceleration = speed * yaw_rate, .yaw_rate = yaw_rate };
+
+  controller.compute(request);
+
+  const double outer_track_grip = control::grip_at_track_limit(track_layout(), { hold, speed * yaw_rate }, yaw_rate, speed);
+  CHECK(outer_track_grip > 1.2 * std::hypot(hold, speed * yaw_rate));
+  CHECK(controller.grip() == Approx(outer_track_grip).epsilon(0.02));
+}
+
+TEST_CASE("MPC of a skid-steer whose tracks spin on ice learns the grip from the acceleration, which the speed-driven "
+          "tracks can push past the commanded drive",
+  "[mpc][grip]")
+{
+  // The drive holds the track speed ahead of the ground speed after the command drops, so the tracks keep pushing.
+  auto config = track_grip_config(0.9 * control::standard_gravity);
+  config.speed_driven = true;
+  SkidSteerMpc controller{ control::SkidSteerModel{}, config };
+  auto request = request_for({ .speed = 1.4 }, straight_reference(1.4, controller.horizon_steps(), controller.step_dt()));
+  request.previous_command = { .acceleration = 0.1, .turn = 0.0 };
+  request.wheel_speed = 1.9;
+  request.imu = control::ImuReading{ .longitudinal_acceleration = 1.0 };
+
+  controller.compute(request);
+
+  CHECK(controller.grip() == Approx(1.0).epsilon(0.05));
 }

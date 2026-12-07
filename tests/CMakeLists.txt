@@ -11,6 +11,7 @@ add_executable(
   test_vehicle_body.cpp
   test_drivetrain.cpp
   test_chassis.cpp
+  test_track_grip.cpp
   test_terrain_aware_model.cpp
   test_ackermann_model.cpp
   test_skid_steer_model.cpp

@@ -113,15 +113,15 @@ namespace {
 
   auto vehicle_details(const SkidSteerPlant& plant) -> json
   {
-    const auto& geometry = plant.params().geometry;
+    const auto& params = plant.params();
     return { { "kind", "skid_steer" },
-      { "track_width", geometry.track_width },
+      { "track_width", track_width(params.tracks) },
       { "left_track", plant.left_track_speed() },
       { "right_track", plant.right_track_speed() },
-      { "max_track_speed", geometry.max_track_speed },
+      { "max_track_speed", params.limits.max_track_speed },
       { "turn_label", "Yaw rate" },
       { "turn_unit", "deg/s" },
-      { "turn_limit", geometry.max_yaw_rate * radians_to_degrees } };
+      { "turn_limit", params.limits.max_yaw_rate * radians_to_degrees } };
   }
 
   template<typename Simulation>

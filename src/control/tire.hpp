@@ -41,9 +41,6 @@ auto peak_slip(const TractionCurve& traction, double mu) -> PeakSlip;
 // and angles stay finite at rest.
 auto slip_reference(double ground_speed, double wheel_speed) -> double;
 
-// The slip velocity along the heading (wheel speed − ground speed) that a gripping tire needs to pass `force`.
-auto gripping_slip(const TireForce& force, double grip, const PeakSlip& peak, double reference) -> double;
-
 // The sliding force of spinning or locked wheels, or of tracks, from the slip along and across the heading. With no
 // slip, the force points in the direction of `wanted`.
 auto sliding_force(double ground_speed,

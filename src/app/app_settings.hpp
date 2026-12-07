@@ -97,14 +97,15 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
   // The measurement path has its own copy of the IMU mount, for a vehicle with chassis frames.
   if constexpr (requires { setup.plant.chassis; }) { config.imu_mount = setup.plant.chassis.imu; }
   // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling
-  // resistance of the surface, and the axle layout of the vehicle.
+  // resistance of the surface, and the axle or track layout of the vehicle.
   if (settings.terrain_aware_prediction) {
     config.speed_profile.ground = GroundCapability{ .terrain = active_terrain(settings),
       .body = setup.plant.body,
       .limits = setup.plant.longitudinal,
       .surface = active_surface(settings),
       .drive_grip_margin = setup.mpc.grip_margin,
-      .axles = setup.mpc.axle_grip };
+      .axles = setup.mpc.axle_grip,
+      .tracks = setup.mpc.track_grip };
   }
   return config;
 }

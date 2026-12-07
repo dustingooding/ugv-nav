@@ -548,3 +548,101 @@ TEST_CASE("Axle-aware profile: on a side slope that the tires hold with most of 
 
   CHECK(control::curvature_limited_speed(corner, side_slope) > 0.5);
 }
+
+namespace {
+// A skid-steer on two tracks 1.2 m apart: the center of mass between them, 0.45 m above the ground, 600 kg with a yaw
+// inertia of 200 kg·m².
+constexpr double track_spacing = 1.2;
+constexpr double track_height = 0.45;
+constexpr double track_radius_squared = 200.0 / 600.0;
+
+auto on_tracks(control::Terrain terrain, double surface_grip) -> control::SpeedProfileParams
+{
+  auto planned = with_ground(std::move(terrain));
+  planned.cruise_speed = 100.0;
+  planned.max_lateral_acceleration = 100.0;
+  planned.max_acceleration = 100.0;
+  planned.max_deceleration = 100.0;
+  planned.ground->limits.max_acceleration = 100.0;
+  planned.ground->surface = { .grip = surface_grip, .drag = 1.0, .patches = {} };
+  planned.ground->tracks = control::TrackGripLayout{ .chassis = { .center_of_mass = control::pose_at(0.0, 0.0, track_height),
+                                                       .inertia = Eigen::Vector3d{ 90.0, 146.0, 200.0 }.asDiagonal(),
+                                                       .imu = control::pose_at(0.3, 0.0, 0.7) },
+    .tracks = {},
+    .mass = 600.0,
+    .cornering_stiffness = 18.0 };
+  return planned;
+}
+}// namespace
+
+TEST_CASE("Track-aware profile: it starts a turn no faster than the outer track can start the yaw", "[speed_profile][track_grip]")
+{
+  // From straight ahead, the curvature grows at κ'. The yaw acceleration v²·κ' needs a difference of track forces:
+  // k²·v²·κ'/w more on the outer track, which has half of the grip.
+  const auto planned = on_tracks({}, 1.0);
+  const control::PathPoint entry{ .curvature = 0.0, .curvature_rate = 0.2 };
+
+  const double grip = 0.9 * control::standard_gravity;
+  const double expected =
+    std::sqrt(planned.ground->grip_margin * grip * 0.5 * track_spacing / (track_radius_squared * entry.curvature_rate));
+  CHECK(control::curvature_limited_speed(entry, planned) == Approx(expected).epsilon(1e-3));
+}
+
+TEST_CASE("Track-aware profile: in a steady turn, the tracks share the cornering force by their loads, so it corners as "
+          "fast as one friction circle allows",
+  "[speed_profile][track_grip]")
+{
+  const auto planned = on_tracks({}, 1.0);
+  const control::PathPoint corner{ .curvature = 0.1 };
+
+  const double grip = planned.ground->grip_margin * 0.9 * control::standard_gravity;
+  CHECK(control::curvature_limited_speed(corner, planned) == Approx(std::sqrt(grip / corner.curvature)).epsilon(1e-3));
+}
+
+TEST_CASE("Track-aware profile: as it starts a turn, the outer track has less grip left for the drive",
+  "[speed_profile][track_grip]")
+{
+  // The outer track passes half of the drive and the k²·v²·κ'/w that starts the yaw.
+  const auto planned = on_tracks({}, 1.0);
+  const control::PathPoint entry{ .curvature = 0.0, .curvature_rate = 0.2 };
+  const double speed = 3.0;
+
+  const double grip = 0.9 * control::standard_gravity;
+  const double yaw = track_radius_squared * speed * speed * entry.curvature_rate / track_spacing;
+  CHECK(control::available_acceleration(planned, entry, speed) == Approx((0.5 * grip - yaw) / 0.5).epsilon(1e-3));
+}
+
+TEST_CASE("Track-aware profile: as it tightens a turn, the outer track, which the turn loads, has less grip left for the "
+          "drive",
+  "[speed_profile][track_grip]")
+{
+  // The outer track carries its share of the cornering force v²·κ, which moves h·v²·κ/(g·w) of the load onto it, and the
+  // k²·v²·κ'/w that tightens the turn.
+  const auto planned = on_tracks({}, 1.0);
+  const control::PathPoint corner{ .curvature = 0.1, .curvature_rate = 0.2 };
+  const double speed = 3.0;
+
+  const double grip = 0.9 * control::standard_gravity;
+  const double cornering = speed * speed * corner.curvature;
+  const double outer_share = 0.5 + track_height * cornering / (control::standard_gravity * track_spacing);
+  const double yaw = track_radius_squared * speed * speed * corner.curvature_rate / track_spacing;
+  const double expected = std::sqrt(grip * grip - cornering * cornering) - yaw / outer_share;
+  CHECK(control::available_acceleration(planned, corner, speed) == Approx(expected).epsilon(1e-3));
+}
+
+TEST_CASE("Track-aware profile: on straight ground the tracks drive with the whole grip", "[speed_profile][track_grip]")
+{
+  const auto planned = on_tracks({}, 1.0);
+
+  CHECK(control::available_acceleration(planned, control::PathPoint{}, 3.0)
+        == Approx(0.9 * control::standard_gravity).epsilon(1e-3));
+}
+
+TEST_CASE("Track-aware profile: on a side slope that the tracks hold with most of their grip, it still corners at a crawl",
+  "[speed_profile][track_grip]")
+{
+  const auto side_slope = on_tracks({ .grade_north = 0.3 }, 0.4);
+  const control::PathPoint corner{ .curvature = 0.1 };
+
+  CHECK(control::curvature_limited_speed(corner, side_slope) > 0.5);
+}

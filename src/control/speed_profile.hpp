@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "control/axle_grip.hpp"
+#include "control/track_grip.hpp"
 #include "control/path.hpp"
 #include "control/surface.hpp"
 #include "control/terrain.hpp"
@@ -36,6 +37,11 @@ struct GroundCapability
   // axle_shares): its share of the drive or the braking, and of the cornering force and of the force that starts a
   // turn where the curvature changes. Without it, one friction circle holds the tire force of the whole vehicle.
   std::optional<AxleGripLayout> axles{};
+  // The layout of a vehicle on two tracks. With it, each track keeps its force within its share of the grip (see
+  // track_shares): its share of the drive or the braking and of the cornering force, and the difference of track
+  // forces that starts a turn where the curvature changes. The scrub of a turn depends on its curvature and not on the
+  // speed, so the plan cannot slow for it. The controller keeps the scrub within the grip of the outer track.
+  std::optional<TrackGripLayout> tracks{};
 
   auto operator==(const GroundCapability&) const -> bool = default;
 };

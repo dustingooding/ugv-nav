@@ -3,12 +3,21 @@
 #include <algorithm>
 #include <cmath>
 
+#include "control/surface_contact.hpp"
 
 namespace control {
 
 namespace {
   // The maximum amount by which the velocity setpoint of the drive can be ahead of the actual speed (anti-windup).
   constexpr double setpoint_lead_limit = 1.0;
+
+  constexpr std::size_t contact_count = 4;
+  constexpr std::size_t left_front = 0;
+  constexpr std::size_t left_rear = 1;
+  constexpr std::size_t right_front = 2;
+  constexpr std::size_t right_rear = 3;
+
+  auto planar(const Eigen::Isometry3d& pose) -> Eigen::Vector2d { return pose.translation().head<2>(); }
 }// namespace
 
 SkidSteerPlant::SkidSteerPlant(SkidSteerPlantParams params,
@@ -16,7 +25,7 @@ SkidSteerPlant::SkidSteerPlant(SkidSteerPlantParams params,
   Terrain terrain,
   SurfaceField surface)
   : params_{ params }, state_{ initial_state }, terrain_{ std::move(terrain) }, surface_{ std::move(surface) },
-    contact_{ make_contact_state(terrain_, initial_state) }
+    body_{ make_wheeled_body_state(terrain_, initial_state, contact_count) }
 {
   reset(initial_state);
 }
@@ -29,8 +38,10 @@ void SkidSteerPlant::reset(const VehicleState& state)
   speed_setpoint_ = state.speed;
   left_track_speed_ = state.speed;
   right_track_speed_ = state.speed;
-  contact_ = make_contact_state(terrain_, state);
+  body_ = make_wheeled_body_state(terrain_, state, contact_count);
   applied_drive_ = 0.0;
+  ground_force_ = Eigen::Vector2d::Zero();
+  track_loads_ = {};
   imu_ = {};
 }
 
@@ -60,45 +71,83 @@ auto SkidSteerPlant::track_toward(double current, double target, double dt) cons
 void SkidSteerPlant::set_terrain(Terrain terrain)
 {
   terrain_ = std::move(terrain);
-  contact_ = make_contact_state(terrain_, state_);
+  body_ = make_wheeled_body_state(terrain_, state_, contact_count);
 }
 
 void SkidSteerPlant::displace(double lateral_offset, double yaw_offset)
 {
   state_ = displaced(state_, lateral_offset, yaw_offset);
-  contact_ = make_contact_state(terrain_, state_);
+  body_ = make_wheeled_body_state(terrain_, state_, contact_count);
 }
 
 void SkidSteerPlant::step(const ControlInput& command, double dt)
 {
-  const auto& geometry = params_.geometry;
-  const auto body = with_surface(params_.body, surface_.at(state_.x, state_.y));
+  const auto& limits = params_.limits;
+  const double width = params_.track_width_multiplier * track_width(params_.tracks);
+  const auto body = ground_under(Eigen::Vector2d::Zero());
   const double drive = update_speed_setpoint(body, command.acceleration, dt);
 
-  const double yaw_rate_command = std::clamp(command.turn, -geometry.max_yaw_rate, geometry.max_yaw_rate);
-  const double half_differential = yaw_rate_command * geometry.track_width / 2.0;
-  const auto saturate = [&](double speed) {
-    return std::clamp(speed, -geometry.max_track_speed, geometry.max_track_speed);
-  };
+  const double yaw_rate_command = std::clamp(command.turn, -limits.max_yaw_rate, limits.max_yaw_rate);
+  const double half_differential = yaw_rate_command * width / 2.0;
+  const auto saturate = [&](double speed) { return std::clamp(speed, -limits.max_track_speed, limits.max_track_speed); };
   left_track_speed_ = track_toward(left_track_speed_, saturate(speed_setpoint_ - half_differential), dt);
   right_track_speed_ = track_toward(right_track_speed_, saturate(speed_setpoint_ + half_differential), dt);
 
-  const double yaw_rate = params_.turn_efficiency * (right_track_speed_ - left_track_speed_) / geometry.track_width;
-
-  // The tracks drive the ground toward their mean speed, as far as the grip allows.
-  const double track_speed = 0.5 * (left_track_speed_ + right_track_speed_);
-  const auto result = step_contact(contact_,
-    { .forward_speed = track_speed, .yaw_rate = yaw_rate },
+  const auto frame = contact_frame(terrain_, state_.x, state_.y, state_.yaw);
+  const double normal_gravity = standard_gravity * frame.normal.z();
+  track_loads_ = control::track_loads(params_.chassis, params_.tracks, normal_gravity, ground_force_);
+  const auto result = step_wheeled_body(body_,
+    contacts(track_loads_),
+    body_geometry(),
     terrain_,
-    body,
-    params_.tracks,
+    params_.body,
+    params_.traction,
     params_.longitudinal.max_speed,
     dt);
-  state_ = to_pose(contact_, terrain_);
-  actuators_ = { .acceleration = drive, .turn = yaw_rate };
+  state_ = to_pose(body_, terrain_);
+  actuators_ = { .acceleration = drive, .turn = (right_track_speed_ - left_track_speed_) / width };
   applied_drive_ = result.drive;
   net_acceleration_ = result.net_acceleration;
+  ground_force_ = { result.longitudinal_force, result.lateral_force };
   imu_ = result.imu;
+}
+
+auto SkidSteerPlant::ground_under(const Eigen::Vector2d& offset) const -> VehicleBody
+{
+  const double cos_yaw = std::cos(state_.yaw);
+  const double sin_yaw = std::sin(state_.yaw);
+  const double x = state_.x + cos_yaw * offset.x() - sin_yaw * offset.y();
+  const double y = state_.y + sin_yaw * offset.x() + cos_yaw * offset.y();
+  return with_surface(params_.body, surface_.at(x, y));
+}
+
+// Each half of a track patch meets the ground at its middle, a quarter of the patch length from the middle of the patch.
+auto SkidSteerPlant::contacts(const TrackLoads& loads) const -> std::array<WheelInput, 4>
+{
+  const Eigen::Vector2d quarter{ 0.25 * params_.tracks.contact_length, 0.0 };
+  const auto contact = [&](const Eigen::Vector2d& position, double load, double track_speed) {
+    const auto ground = ground_under(position);
+    return WheelInput{ .position = position,
+      .load = load,
+      .traction_coefficient = ground.traction_coefficient,
+      .rolling_resistance = ground.rolling_resistance,
+      .track_speed = track_speed };
+  };
+  const Eigen::Vector2d left = planar(params_.tracks.left);
+  const Eigen::Vector2d right = planar(params_.tracks.right);
+  std::array<WheelInput, contact_count> inputs;
+  inputs[left_front] = contact(left + quarter, loads.left.front, left_track_speed_);
+  inputs[left_rear] = contact(left - quarter, loads.left.rear, left_track_speed_);
+  inputs[right_front] = contact(right + quarter, loads.right.front, right_track_speed_);
+  inputs[right_rear] = contact(right - quarter, loads.right.rear, right_track_speed_);
+  return inputs;
+}
+
+auto SkidSteerPlant::body_geometry() const -> BodyGeometry
+{
+  return { .center_of_mass = planar(params_.chassis.center_of_mass),
+    .yaw_radius_squared = yaw_inertia(params_.chassis) / params_.body.mass,
+    .imu = planar(params_.chassis.imu) };
 }
 
 }// namespace control

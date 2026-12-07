@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Eigen/Dense>
 #include <Eigen/Geometry>
 
 namespace control {
@@ -52,5 +53,34 @@ auto wheelbase(const Axles& axles) -> double;
 //   load to the front axle.
 // An axle never carries less than zero load.
 auto axle_loads(const Chassis& chassis, const Axles& axles, double normal_gravity, double longitudinal_force) -> AxlePair;
+
+// The ground patch of each track: a pose at the middle of the patch, and the length of the patch along the x axis of
+// `base_link`.
+struct Tracks
+{
+  Eigen::Isometry3d left{ pose_at(0.0, 0.6, 0.0) };
+  Eigen::Isometry3d right{ pose_at(0.0, -0.6, 0.0) };
+  double contact_length{ 1.2 };// [m]
+};
+
+// Distance between the middles of the track patches along the y axis of `base_link`.
+auto track_width(const Tracks& tracks) -> double;
+
+// The normal load on the front half and the rear half of each track, per unit mass of the vehicle.
+struct TrackLoads
+{
+  AxlePair left;
+  AxlePair right;
+};
+
+// The normal load under each half of each track. Each half carries its load at its middle, a quarter of the patch
+// length from the middle of the patch.
+// - `normal_gravity`: the gravity that pushes the vehicle onto the ground. The tracks share it by the position of the
+//   center of mass between them, and the halves by its position between their middles.
+// - `ground_force`: the sum of the ground forces on the tracks, in the x-y plane of `base_link`, per unit mass. A force
+//   to the left moves load to the right track. A forward force moves load to the rear halves.
+// A track or a half never carries less than zero load.
+auto track_loads(const Chassis& chassis, const Tracks& tracks, double normal_gravity, const Eigen::Vector2d& ground_force)
+  -> TrackLoads;
 
 }// namespace control

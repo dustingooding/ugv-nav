@@ -29,16 +29,18 @@ auto peak_slip(const TractionCurve& traction, double mu) -> PeakSlip
   return { .ratio = 3.0 * mu / traction.longitudinal_stiffness, .angle = 3.0 * mu / traction.cornering_stiffness };
 }
 
-// The slip velocity along the heading (wheel speed − ground speed) that a gripping tire needs to pass `force`. This
-// is the inverse of the brush curve, applied along the force direction.
-auto gripping_slip(const TireForce& force, double grip, const PeakSlip& peak, double reference) -> double
-{
-  const double magnitude = std::hypot(force.drive, force.lateral);
-  if (magnitude < 1e-12 or grip <= 0.0) { return 0.0; }
-  const double used = std::min(1.0, magnitude / grip);
-  const double slip = 1.0 - std::cbrt(1.0 - used);
-  return slip * (force.drive / magnitude) * peak.ratio * reference;
-}
+namespace {
+  // The slip velocity along the heading (wheel speed − ground speed) that a gripping tire needs to pass `force`. This
+  // is the inverse of the brush curve, applied along the force direction.
+  auto gripping_slip(const TireForce& force, double grip, const PeakSlip& peak, double reference) -> double
+  {
+    const double magnitude = std::hypot(force.drive, force.lateral);
+    if (magnitude < 1e-12 or grip <= 0.0) { return 0.0; }
+    const double used = std::min(1.0, magnitude / grip);
+    const double slip = 1.0 - std::cbrt(1.0 - used);
+    return slip * (force.drive / magnitude) * peak.ratio * reference;
+  }
+}// namespace
 
 // The sliding force of spinning or locked wheels, or of tracks:
 // - Each slip (along and across the heading) is divided by its peak slip. Together they set the force direction.

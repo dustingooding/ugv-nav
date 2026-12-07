@@ -639,8 +639,8 @@ void MpcController<Model>::observe(const VehicleState& measured, const ControlRe
 // - The wheel-speed sensors and the steering show when the tires are at their grip (see wheels_slipping and
 //   understeering).
 // - While the tires grip, their slip shows how near the grip the drive is.
-// - The drive in the friction circle is the IMU acceleration plus the modeled and learned road load. It is at most the
-//   commanded drive.
+// - The drive in the friction circle is the IMU acceleration plus the modeled and learned road load. A torque drive
+//   limits it to the commanded drive. A speed drive does not (see MpcConfig::speed_driven).
 template<MotionModel Model>
 void MpcController<Model>::observe_grip(const VehicleState& measured, const ControlRequest& request)
 {
@@ -650,14 +650,20 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
   const auto command = clamp_to_limits(request.previous_command);
   const double nominal_rate = model_.derivative(measured, { .acceleration = 0.0, .turn = command.turn })[speed_index];
   const double tire_drive = imu.longitudinal_acceleration - nominal_rate + disturbance_.estimate();
-  const double drive =
-    std::clamp(tire_drive, std::min(0.0, command.acceleration), std::max(0.0, command.acceleration));
+  const double drive = config_.speed_driven
+                         ? tire_drive
+                         : std::clamp(tire_drive, std::min(0.0, command.acceleration), std::max(0.0, command.acceleration));
   const double steered_yaw_rate = demanded_yaw_rate(measured, request);
   // The tires supply the cornering force minus the force that the side-slope gravity supplies.
-  grip_.update({ .demanded = { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
-                 .delivered = { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity },
+  const auto [demanded, delivered] = grip_forces(measured,
+    imu,
+    { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
+    steered_yaw_rate,
+    { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity });
+  grip_.update({ .demanded = demanded,
+                 .delivered = delivered,
                  .saturated = wheels_slipping(measured, request) or understeering(measured, request),
-                 .slip = request.wheel_speed.transform([&](double wheel_speed) {
+                 .slip = slip_reading(imu, request).transform([&](double wheel_speed) {
                    // The drive that the wheel torque applies: measured if a sensor is present, else inferred.
                    const auto drive_applied =
                      request.drive.value_or(DriveMeasurement{ .value = tire_drive, .tolerance = config_.inferred_drive_tolerance });
@@ -670,6 +676,37 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
                      .normal_gravity = imu.normal_gravity };
                  }) },
     request.elapsed);
+}
+
+// The demanded and delivered force, as the grip estimator compares them. A vehicle on tracks also uses grip for the
+// scrub of a turn, and its outer track reaches its grip first. Thus both forces are as the track that works hardest
+// feels them (see hardest_track_force), at the grip at which the delivered force puts that track at its grip.
+template<MotionModel Model>
+auto MpcController<Model>::grip_forces(const VehicleState& measured,
+  const ImuReading& imu,
+  const PlanarAcceleration& demanded,
+  double demanded_yaw_rate,
+  const PlanarAcceleration& delivered) const -> std::pair<PlanarAcceleration, PlanarAcceleration>
+{
+  if (not config_.track_grip) { return { demanded, delivered }; }
+  const auto& vehicle = *config_.track_grip;
+  const auto felt = [&](double grip, const PlanarAcceleration& force, double yaw_rate) {
+    const Eigen::Vector2d hardest =
+      hardest_track_force(vehicle, grip, { force.longitudinal, force.lateral }, yaw_rate, measured.speed);
+    return PlanarAcceleration{ .longitudinal = hardest.x(), .lateral = hardest.y() };
+  };
+  const double grip =
+    grip_at_track_limit(vehicle, { delivered.longitudinal, delivered.lateral }, imu.yaw_rate, measured.speed);
+  return { felt(grip, demanded, demanded_yaw_rate), felt(grip, delivered, imu.yaw_rate) };
+}
+
+// The wheel speed for the slip reading. There is none while the vehicle turns faster than the slip reading allows.
+template<MotionModel Model>
+auto MpcController<Model>::slip_reading(const ImuReading& imu, const ControlRequest& request) const
+  -> std::optional<double>
+{
+  if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate) { return std::nullopt; }
+  return request.wheel_speed;
 }
 
 // Wheels that spin or lock show that the tires pass all their grip. This overrides the IMU.

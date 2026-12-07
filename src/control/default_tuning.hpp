@@ -21,6 +21,9 @@ inline constexpr double slip_ratio_tolerance = 0.0005;// from the tire rolling r
 // only well above walking pace.
 inline constexpr double speed_sensing_tolerance = 0.0;
 inline constexpr double slip_min_drive = 0.2;// [m/s²]
+// [rad/s] A skid-steer turns with opposite track forces that scrub the ground. Past this yaw rate the mean slip of its
+// tracks does not show its net drive.
+inline constexpr double skid_steer_slip_max_yaw_rate = 0.1;
 // [m/s³] The rate at which the Ackermann MPC, with its jerk weight, changes from drive up a climb to braking. The
 // headless sweep shows about 2.9. The plan uses a lower value.
 inline constexpr double ackermann_drive_swing_rate = 2.5;
@@ -103,10 +106,16 @@ struct SkidSteerDefaults
     config.grip.initial = cautious_initial_grip;
     config.grip.probe_rate = grip_probe_rate;
     config.grip.caution_rate = grip_caution_rate;
-    config.grip.tire_stiffness = plant().tracks.longitudinal_stiffness;
+    config.grip.tire_stiffness = plant().traction.longitudinal_stiffness;
+    config.slip_max_yaw_rate = skid_steer_slip_max_yaw_rate;
     config.slip_ratio_tolerance = slip_ratio_tolerance;
     config.speed_sensing_tolerance = speed_sensing_tolerance;
     config.grip.slip_min_drive = slip_min_drive;
+    config.speed_driven = true;
+    config.track_grip = TrackGripLayout{ .chassis = plant().chassis,
+      .tracks = plant().tracks,
+      .mass = plant().body.mass,
+      .cornering_stiffness = plant().traction.cornering_stiffness };
     return config;
   }
 };

@@ -259,3 +259,327 @@ TEST_CASE("Wheeled body: it reports an axle that spins its wheels under drive", 
   CHECK(step.contact_modes[0] == control::ContactMode::spins);
   CHECK(step.contact_modes[1] == control::ContactMode::grips);
 }
+
+namespace {
+// Two tracks 1 m apart, each with a contact at the front and at the rear of its 1 m ground patch (±L/4), and the
+// center of mass at base_link between them.
+const control::BodyGeometry tracked{ .center_of_mass = { 0.0, 0.0 }, .yaw_radius_squared = 0.3, .imu = { 0.0, 0.0 } };
+
+struct Track
+{
+  double speed{};
+  double mu{ 0.9 };
+};
+
+auto tracks(const Track& left, const Track& right) -> std::array<control::WheelInput, 4>
+{
+  const auto contact = [](double x, double y, const Track& track) {
+    return control::WheelInput{
+      .position = { x, y }, .load = 0.25 * g, .traction_coefficient = track.mu, .track_speed = track.speed
+    };
+  };
+  return { contact(0.25, 0.5, left), contact(-0.25, 0.5, left), contact(0.25, -0.5, right), contact(-0.25, -0.5, right) };
+}
+
+auto tracked_at(double speed) -> control::WheeledBodyState
+{
+  return control::make_wheeled_body_state({}, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = speed }, 4);
+}
+
+auto run_tracks(control::WheeledBodyState& state,
+  const std::array<control::WheelInput, 4>& contacts,
+  int steps,
+  const control::Terrain& terrain = {}) -> control::WheeledBodyStep
+{
+  control::WheeledBodyStep last;
+  for (int i = 0; i < steps; ++i) {
+    last = control::step_wheeled_body(state, contacts, tracked, terrain, no_drag, tires, 30.0, dt);
+  }
+  return last;
+}
+}// namespace
+
+TEST_CASE("Wheeled body: tracks that grip carry the body at their speed, a little behind it", "[wheeled_body][tracks]")
+{
+  auto state = tracked_at(1.0);
+
+  const auto step = run_tracks(state, tracks({ .speed = 1.1 }, { .speed = 1.1 }), 100);
+
+  CHECK(control::forward_speed(state, {}) == Approx(1.1).margin(0.01));
+  CHECK(control::forward_speed(state, {}) <= 1.1);
+  CHECK(state.wheels[0].speed == Approx(1.1));
+  CHECK(step.contact_modes == std::vector(4, control::ContactMode::grips));
+}
+
+TEST_CASE("Wheeled body: tracks on ice run ahead of the ground, and it reports them as spinning",
+  "[wheeled_body][tracks][contact_mode]")
+{
+  auto state = tracked_at(0.0);
+
+  const auto step = run_tracks(state, tracks({ .speed = 2.0, .mu = 0.1 }, { .speed = 2.0, .mu = 0.1 }), 50);
+
+  CHECK(control::forward_speed(state, {}) < 1.0);
+  CHECK(control::forward_speed(state, {}) > 0.2);
+  CHECK(step.contact_modes == std::vector(4, control::ContactMode::spins));
+}
+
+TEST_CASE("Wheeled body: tracks that run in opposite directions pivot it in place, slower than they ask, as the "
+          "track ends scrub sideways",
+  "[wheeled_body][tracks]")
+{
+  auto state = tracked_at(0.0);
+
+  const auto step = run_tracks(state, tracks({ .speed = -0.5 }, { .speed = 0.5 }), 100);
+
+  CHECK(state.yaw > 0.3);
+  CHECK(state.yaw < 1.0);
+  CHECK(std::hypot(state.position.x(), state.position.y()) < 0.01);
+  CHECK(state.wheels[0].speed == Approx(-0.5));
+  CHECK(step.contact_modes[0] != control::ContactMode::grips);
+}
+
+TEST_CASE("Wheeled body: on a side slope the tracks grip, and the body moves down the slope at a small slip angle",
+  "[wheeled_body][tracks]")
+{
+  const control::Terrain side_slope{ .grade_north = 0.2 };
+  auto state = control::make_wheeled_body_state(side_slope, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 1.0 }, 4);
+
+  const auto step = run_tracks(state, tracks({ .speed = 1.0, .mu = 0.9 }, { .speed = 1.0, .mu = 0.3 }), 20, side_slope);
+
+  CHECK(step.contact_modes == std::vector(4, control::ContactMode::grips));
+  CHECK(control::lateral_slip(state, side_slope) < 0.0);
+  CHECK(control::lateral_slip(state, side_slope) > -0.05);
+}
+
+TEST_CASE("Wheeled body: at rest on a side slope the tracks hold it with no slip", "[wheeled_body][tracks]")
+{
+  const control::Terrain side_slope{ .grade_north = 0.2 };
+  auto state = control::make_wheeled_body_state(side_slope, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 }, 4);
+
+  run_tracks(state, tracks({ .speed = 0.0 }, { .speed = 0.0 }), 300, side_slope);
+
+  CHECK(state.position.y() == Approx(0.0).margin(1e-9));
+  CHECK(state.position.x() == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE("Wheeled body: the sum of its ground forces across the body holds it on a side slope", "[wheeled_body][tracks]")
+{
+  const control::Terrain side_slope{ .grade_north = 0.2 };
+  auto state = control::make_wheeled_body_state(side_slope, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 1.0 }, 4);
+
+  const auto step = run_tracks(state, tracks({ .speed = 1.0 }, { .speed = 1.0 }), 20, side_slope);
+
+  CHECK(step.lateral_force == Approx(g * 0.2 / std::sqrt(1.04)).epsilon(1e-3));
+}
+
+namespace {
+// Slip of a wheel as a fraction of the ground speed.
+auto slip_ratio(const control::WheeledBodyState& state, std::size_t wheel) -> double
+{
+  return state.wheels[wheel].speed / control::forward_speed(state, {}) - 1.0;
+}
+
+auto sliding_sideways(double speed, double slide) -> control::WheeledBodyState
+{
+  auto state = moving_at(speed);
+  state.velocity.y() = slide;
+  return state;
+}
+}// namespace
+
+TEST_CASE("Wheeled body: drive accelerates it along the surface, net of gravity on a grade", "[wheeled_body][tire]")
+{
+  const control::Terrain incline{ .grade_east = 0.1 };
+  auto state = control::make_wheeled_body_state(incline, { .speed = 2.0 }, 2);
+
+  control::WheeledBodyStep step;
+  for (int i = 0; i < 100; ++i) {
+    step = control::step_wheeled_body(state, axles({ .torque = 1.0 }, { .torque = 1.0 }), geometry, incline, no_drag, tires, 30.0, dt);
+  }
+
+  const double gravity_along = g * 0.1 / std::sqrt(1.01);
+  CHECK(step.net_acceleration == Approx(2.0 - gravity_along).epsilon(1e-3));
+  CHECK(step.imu.longitudinal_acceleration == Approx(2.0 - gravity_along).epsilon(1e-3));
+}
+
+TEST_CASE("Wheeled body: below the grip a driven tire slips by a ratio that grows faster than the drive near the grip",
+  "[wheeled_body][tire]")
+{
+  const double grip = 0.15 * g;
+  auto lightly = moving_at(5.0);
+  auto hard = moving_at(5.0);
+
+  run(lightly, axles({ .torque = 0.125 * grip, .mu = 0.15 }, { .torque = 0.125 * grip, .mu = 0.15 }), 50);
+  run(hard, axles({ .torque = 0.45 * grip, .mu = 0.15 }, { .torque = 0.45 * grip, .mu = 0.15 }), 50);
+
+  CHECK(slip_ratio(lightly, 0) > 0.0);
+  CHECK(slip_ratio(hard, 0) > 1.3 * (0.9 / 0.25) * slip_ratio(lightly, 0));// a linear tire slips 3.6 times as much
+  CHECK_FALSE(hard.wheels[0].slipping);
+}
+
+TEST_CASE("Wheeled body: a light drive slips a tire by the same ratio on any ground: its stiffness, not the grip, sets "
+          "the slip",
+  "[wheeled_body][tire]")
+{
+  auto on_dry = moving_at(5.0);
+  auto on_ice = moving_at(5.0);
+
+  run(on_dry, axles({ .torque = 0.1 }, { .torque = 0.1 }), 50);
+  run(on_ice, axles({ .torque = 0.1, .mu = 0.15 }, { .torque = 0.1, .mu = 0.15 }), 50);
+
+  CHECK(slip_ratio(on_dry, 0) > 0.0);
+  CHECK(slip_ratio(on_ice, 0) == Approx(slip_ratio(on_dry, 0)).epsilon(0.1));
+}
+
+TEST_CASE("Wheeled body: a braking tire turns slower than the ground and grips", "[wheeled_body][tire]")
+{
+  auto state = moving_at(5.0);
+
+  const auto step = run(state, axles({ .torque = -1.0 }, { .torque = -1.0 }), 20);
+
+  CHECK(state.wheels[0].speed < control::forward_speed(state, {}));
+  CHECK(step.contact_modes[0] == control::ContactMode::grips);
+}
+
+TEST_CASE("Wheeled body: drive past the grip spins the wheels ahead of the ground and drives with less than the peak "
+          "grip",
+  "[wheeled_body][tire]")
+{
+  const double grip = 0.1 * g;
+  auto state = moving_at(3.0);
+
+  const auto step = run(state, axles({ .torque = 1.5, .mu = 0.1 }, { .torque = 1.5, .mu = 0.1 }), 100);
+
+  CHECK(state.wheels[0].speed > control::forward_speed(state, {}) + 1.0);
+  CHECK(step.drive >= tires.sliding_fraction * grip - 1e-9);
+  CHECK(step.drive < 0.95 * grip);
+}
+
+TEST_CASE("Wheeled body: spinning wheels grip again when the drive eases", "[wheeled_body][tire]")
+{
+  auto state = moving_at(3.0);
+  run(state, axles({ .torque = 1.5, .mu = 0.1 }, { .torque = 1.5, .mu = 0.1 }), 30);
+
+  const auto step = run(state, axles({ .mu = 0.1 }, { .mu = 0.1 }), 200);
+
+  CHECK(state.wheels[0].speed == Approx(control::forward_speed(state, {})).margin(1e-6));
+  CHECK(step.contact_modes[0] == control::ContactMode::grips);
+}
+
+TEST_CASE("Wheeled body: grip to spare stops a sideways slide", "[wheeled_body][tire]")
+{
+  auto state = sliding_sideways(2.0, 1.0);
+
+  run(state, axles({}, {}), 50);
+
+  CHECK(control::lateral_slip(state, {}) == Approx(0.0).margin(1e-6));
+  CHECK(control::forward_speed(state, {}) == Approx(2.0).epsilon(1e-3));
+}
+
+TEST_CASE("Wheeled body: hard braking on ice locks the wheels and leaves little grip to turn with", "[wheeled_body][tire]")
+{
+  const double grip = 0.1 * g;
+  auto state = moving_at(8.0);
+
+  const auto step = run(state, axles({ .steer = 0.1, .torque = -2.5, .mu = 0.1 }, { .torque = -2.5, .mu = 0.1 }), 30);
+
+  CHECK(state.wheels[0].speed == Approx(0.0).margin(1e-9));
+  CHECK(std::abs(step.imu.lateral_acceleration) < 0.25 * grip);
+}
+
+TEST_CASE("Wheeled body: a slick side slope slides it downhill, and a grippy one holds it on the contour",
+  "[wheeled_body][tire]")
+{
+  const control::Terrain rising_north{ .grade_north = 0.3 };
+  auto slick = control::make_wheeled_body_state(rising_north, { .speed = 2.0 }, 2);
+  auto held = control::make_wheeled_body_state(rising_north, { .speed = 2.0 }, 2);
+
+  control::WheeledBodyStep held_step;
+  for (int i = 0; i < 200; ++i) {
+    control::step_wheeled_body(slick, axles({ .mu = 0.1 }, { .mu = 0.1 }), geometry, rising_north, no_drag, tires, 30.0, dt);
+    held_step = control::step_wheeled_body(held, axles({}, {}), geometry, rising_north, no_drag, tires, 30.0, dt);
+  }
+
+  CHECK(slick.position.y() < -0.3);
+  CHECK(held.position.y() == Approx(0.0).margin(1e-6));
+  CHECK(held_step.imu.lateral_gravity == Approx(-g * 0.3 / std::sqrt(1.09)));
+}
+
+TEST_CASE("Wheeled body: rolling resistance scales with the wheel load", "[wheeled_body][tire]")
+{
+  auto full = moving_at(3.0);
+  auto half = moving_at(3.0);
+  auto full_load = axles({}, {});
+  auto half_load = axles({}, {});
+  for (auto& wheel : full_load) { wheel.rolling_resistance = 0.1; }
+  for (auto& wheel : half_load) {
+    wheel.rolling_resistance = 0.1;
+    wheel.load *= 0.5;
+  }
+
+  const auto full_step = control::step_wheeled_body(full, full_load, geometry, {}, no_drag, tires, 30.0, dt);
+  const auto half_step = control::step_wheeled_body(half, half_load, geometry, {}, no_drag, tires, 30.0, dt);
+
+  CHECK(full_step.longitudinal_force == Approx(-0.1 * g).epsilon(1e-3));
+  CHECK(half_step.longitudinal_force == Approx(-0.05 * g).epsilon(1e-3));
+}
+
+TEST_CASE("Wheeled body: braking at the edge of the grip never pushes it forward", "[wheeled_body][tire]")
+{
+  const double grip = 0.1 * g;
+  auto state = moving_at(6.0);
+
+  double most_forward_drive = -grip;
+  for (int i = 0; i < 50; ++i) {
+    const auto step = control::step_wheeled_body(state,
+      axles({ .torque = -0.51 * grip, .mu = 0.1 }, { .torque = -0.51 * grip, .mu = 0.1 }),
+      geometry,
+      {},
+      no_drag,
+      tires,
+      30.0,
+      dt);
+    most_forward_drive = std::max(most_forward_drive, step.drive);
+  }
+
+  CHECK(most_forward_drive <= 0.0);
+}
+
+TEST_CASE("Wheeled body: a tire that starts to slide passes its full grip until its slip passes the peak",
+  "[wheeled_body][tire]")
+{
+  const double grip = 0.15 * g;
+  auto state = moving_at(6.0);
+  run(state, axles({ .torque = -0.45 * grip, .mu = 0.15 }, { .torque = -0.45 * grip, .mu = 0.15 }), 1);
+
+  const auto step = run(state, axles({ .torque = -0.525 * grip, .mu = 0.15 }, { .torque = -0.525 * grip, .mu = 0.15 }), 1);
+
+  CHECK(step.drive == Approx(-grip).epsilon(0.01));
+}
+
+TEST_CASE("Wheeled body: wheels on a body that slides sideways pass the drive asked of them, and roll, not lock",
+  "[wheeled_body][tire]")
+{
+  auto state = sliding_sideways(5.0, 2.0);
+
+  const auto step = run(state, axles({ .torque = -0.5 }, { .torque = -0.5 }), 1);
+
+  CHECK(step.drive == Approx(-1.0).epsilon(1e-6));
+  CHECK(step.contact_modes[0] != control::ContactMode::locks);
+  CHECK(state.wheels[0].speed > 4.0);
+}
+
+TEST_CASE("Wheeled body: wheels with no drive on a body that slides sideways neither brake nor drive it",
+  "[wheeled_body][tire]")
+{
+  auto state = sliding_sideways(5.0, 2.0);
+  for (auto& wheel : state.wheels) { wheel.speed = 4.8; }// a slip that braking left
+
+  double largest_drive = 0.0;
+  for (int i = 0; i < 20; ++i) {
+    const auto step = run(state, axles({}, {}), 1);
+    largest_drive = std::max(largest_drive, std::abs(step.drive));
+  }
+
+  CHECK(largest_drive < 1e-6);
+}

@@ -45,6 +45,7 @@ auto make_skid_steer_simulation(control::SkidSteerPlantParams plant = control::S
   using Defaults = control::SkidSteerDefaults;
   control::SimulationConfig config;
   config.speed_profile = Defaults::speed_profile();
+  config.imu_mount = plant.chassis.imu;
   return SkidSteerSimulation{ config,
     control::SkidSteerPlant{ plant, {} },
     SkidSteerController{
@@ -387,8 +388,8 @@ TEST_CASE(
   "[closed_loop][skid_steer]")
 {
   auto plant = control::SkidSteerDefaults::plant();
-  plant.geometry.track_width = 1.35;
-  plant.turn_efficiency = 0.7;
+  plant.tracks.left = control::pose_at(0.0, 0.675, 0.0);
+  plant.tracks.right = control::pose_at(0.0, -0.675, 0.0);
   plant.track_time_constant = 0.3;
   auto simulation = make_skid_steer_simulation(plant);
   auto config = simulation.config();

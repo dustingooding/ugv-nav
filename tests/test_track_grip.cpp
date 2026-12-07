@@ -1,0 +1,142 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+
+#include "control/track_grip.hpp"
+#include "control/vehicle_state.hpp"
+
+using Catch::Approx;
+
+namespace {
+// Tracks 1.2 m apart with 1.2 m patches, the center of mass 0.45 m above them and 0.1 m left of the middle.
+auto layout() -> control::TrackGripLayout
+{
+  return { .chassis = { .center_of_mass = control::pose_at(0.0, 0.1, 0.45),
+             .inertia = Eigen::Vector3d{ 90.0, 146.0, 200.0 }.asDiagonal(),
+             .imu = control::pose_at(0.3, 0.0, 0.7) },
+    .tracks = { .left = control::pose_at(0.0, 0.6, 0.0),
+      .right = control::pose_at(0.0, -0.6, 0.0),
+      .contact_length = 1.2 },
+    .mass = 400.0,
+    .cornering_stiffness = 18.0 };
+}
+
+constexpr double dry_grip = 0.9 * control::standard_gravity;
+}// namespace
+
+TEST_CASE("Track grip: a pivot scrubs with all the grip at a quarter of the patch length", "[track_grip]")
+{
+  CHECK(control::scrub_moment(layout(), dry_grip, 1.0, 0.0) == Approx(dry_grip * 1.2 / 4.0));
+  CHECK(control::scrub_moment(layout(), dry_grip, -1.0, 0.0) == Approx(-dry_grip * 1.2 / 4.0));
+}
+
+TEST_CASE("Track grip: a wide turn scrubs in proportion to its curvature, by the cornering stiffness of the tracks",
+  "[track_grip]")
+{
+  const double curvature = 0.01;
+  const double speed = 10.0;
+  const double linear = 18.0 * control::standard_gravity * curvature * 1.2 * 1.2 / 16.0;
+
+  CHECK(control::scrub_moment(layout(), dry_grip, curvature * speed, speed) == Approx(linear).epsilon(0.05));
+}
+
+TEST_CASE("Track grip: the scrub of a turn depends on its curvature, not its speed", "[track_grip]")
+{
+  const double curvature = 0.2;
+
+  CHECK(control::scrub_moment(layout(), dry_grip, curvature * 1.0, 1.0)
+        == Approx(control::scrub_moment(layout(), dry_grip, curvature * 4.0, 4.0)));
+}
+
+TEST_CASE("Track grip: a tight turn on slippery ground scrubs with all of its little grip", "[track_grip]")
+{
+  const double ice_grip = 0.1 * control::standard_gravity;
+
+  CHECK(control::scrub_moment(layout(), ice_grip, 0.5, 2.0) == Approx(ice_grip * 1.2 / 4.0));
+}
+
+TEST_CASE("Track grip: a yaw rate that dithers about zero at rest scrubs little", "[track_grip]")
+{
+  CHECK(std::abs(control::scrub_moment(layout(), dry_grip, 0.002, 0.0)) < 0.1 * dry_grip * 1.2 / 4.0);
+}
+
+TEST_CASE("Track grip: the tracks share the load by the position of the center of mass between them", "[track_grip]")
+{
+  const auto shares = control::track_shares(layout());
+
+  CHECK(shares.left.load == Approx(0.7 / 1.2));
+  CHECK(shares.right.load == Approx(0.5 / 1.2));
+}
+
+TEST_CASE("Track grip: a yaw moment adds drive to the right track and takes it from the left track", "[track_grip]")
+{
+  const auto shares = control::track_shares(layout());
+
+  CHECK(shares.left.moment == Approx(-1.0 / 1.2));
+  CHECK(shares.right.moment == Approx(1.0 / 1.2));
+}
+
+TEST_CASE("Track grip: each track works against the scrub of the other track, which grips while it slides along",
+  "[track_grip]")
+{
+  const auto shares = control::track_shares(layout());
+
+  CHECK(shares.left.scrub == Approx(0.5 / 1.2));
+  CHECK(shares.right.scrub == Approx(0.7 / 1.2));
+}
+
+TEST_CASE("Track grip: a side force toward the left moves load to the right track", "[track_grip]")
+{
+  const auto shares = control::track_shares(layout());
+  const double side_force = 2.0;
+  const double transfer = 0.45 * side_force / (control::standard_gravity * 1.2);
+
+  CHECK(shares.left.share(side_force) == Approx(0.7 / 1.2 - transfer));
+  CHECK(shares.right.share(side_force) == Approx(0.5 / 1.2 + transfer));
+}
+
+TEST_CASE("Track grip: a track that a side force lifts carries no share", "[track_grip]")
+{
+  const auto shares = control::track_shares(layout());
+
+  CHECK(shares.left.share(100.0) == 0.0);
+}
+
+TEST_CASE("Track grip: the yaw radius squared is the yaw inertia per unit mass", "[track_grip]")
+{
+  CHECK(control::yaw_radius_squared(layout()) == Approx(200.0 / 400.0));
+}
+
+TEST_CASE("Track grip: straight ahead each track feels the force of the whole vehicle", "[track_grip]")
+{
+  const auto felt = control::hardest_track_force(layout(), dry_grip, { 2.0, 0.0 }, 0.0, 3.0);
+
+  CHECK(felt.x() == Approx(2.0));
+  CHECK(felt.y() == Approx(0.0).margin(1e-12));
+}
+
+TEST_CASE("Track grip: in a turn the outer track also feels the scrub of the inner track", "[track_grip]")
+{
+  // A tight turn scrubs with all of the grip at a quarter of the patch length. The outer (right) track carries its
+  // share of the drive and works against the scrub of the inner track: the scrub moment × scrub / (w × its share).
+  const auto shares = control::track_shares(layout());
+  const double scrub = control::scrub_moment(layout(), dry_grip, 1.0, 1.0);
+
+  const auto felt = control::hardest_track_force(layout(), dry_grip, { 2.0, 0.0 }, 1.0, 1.0);
+
+  CHECK(felt.x() == Approx(2.0 + shares.right.scrub * scrub / (1.2 * shares.right.load)));
+}
+
+TEST_CASE("Track grip: a skid-steer whose outer track drives at its grip through a tight turn on mud shows the grip of "
+          "that track",
+  "[track_grip]")
+{
+  // Symmetric tracks 1.2 m apart with 1.2 m patches. Each track works against half of the scrub moment grip·L/4, so
+  // the outer track feels the drive plus grip·L/(4·w) = grip/4. It is at its grip when grip = drive / (3/4).
+  auto symmetric = layout();
+  symmetric.chassis.center_of_mass = control::pose_at(0.0, 0.0, 0.45);
+  const double drive = 2.94;
+
+  CHECK(control::grip_at_track_limit(symmetric, { drive, 0.0 }, 0.6, 2.0) == Approx(drive / 0.75).epsilon(1e-3));
+}
