@@ -7,12 +7,13 @@
 namespace control {
 
 namespace {
-  constexpr double projection_window = 5.0;
   constexpr double stopped_speed = 0.2;
   constexpr double pass_margin = 0.5;
 }// namespace
 
-WaypointMission::WaypointMission(Course course, double tolerance) : course_{ std::move(course) }, tolerance_{ tolerance } {}
+WaypointMission::WaypointMission(Course course, double tolerance, double projection_window)
+  : course_{ std::move(course) }, tolerance_{ tolerance }, projection_window_{ projection_window }
+{}
 
 auto WaypointMission::laps() const -> int
 {
@@ -44,7 +45,7 @@ void WaypointMission::initialize(const VehicleState& state)
 void WaypointMission::advance_progress(const VehicleState& state)
 {
   const auto& path = course_.path();
-  const double projected = path.project(state.x, state.y, progress_, projection_window);
+  const double projected = path.project(state.x, state.y, progress_, projection_window_);
   double delta = projected - progress_;
   if (path.is_closed()) { delta = std::remainder(delta, path.length()); }
   traveled_ += delta;

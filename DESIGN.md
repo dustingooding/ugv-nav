@@ -48,7 +48,7 @@ There are three layers. They follow ROS conventions (REP-103 axes, REP-105 frame
 
 ```mermaid
 flowchart TD
-  G["<b>Mission / guidance</b><br/>ClosedLoopSimulation + WaypointMission<br/><i>has the map / goal</i>"]
+  G["<b>Mission / guidance</b><br/>GuidanceRunner + WaypointMission<br/><i>has the map / goal</i>"]
   C["<b>Controller (MPC)</b><br/>tracks a reference; local measurements only<br/><i>no map</i>"]
   P["<b>Plant (simulated)</b><br/>true vehicle: lag, limits, terrain, surface slip<br/><i>ground truth</i>"]
   G -->|"ReferenceTrajectory<br/>(path + v(s), map frame)"| C
@@ -76,7 +76,7 @@ split and the height of the center of mass all come from these poses. A payload 
 flowchart TD
   CMD["waypoints / heading+speed command<br/>(HTTP /api/* or headless flags)"]
   KN["AppSettings / knobs<br/>(per-vehicle setup)"]
-  G["<b>GUIDANCE</b><br/>ClosedLoopSimulation guidance + WaypointMission<br/>Course = Path (Catmull-Rom) + speed v(s)"]
+  G["<b>GUIDANCE</b><br/>GuidanceRunner + WaypointMission<br/>Course = Path (Catmull-Rom) + speed v(s)"]
   C["<b>CONTROLLER</b> — MpcController&lt;Model&gt;<br/>compute(): linearize nominal → assemble QP →<br/>warm-start → apply u0 (fallback if unusable)"]
   Q["QpSolver<br/>persistent, in-place OSQP"]
   HK["local_grade_hook<br/>prediction terrain = current local gradient<br/>+ easing grade trend (IMU), no map"]
@@ -497,6 +497,19 @@ vehicle. The skid-steer uses a lower cruise speed, and lower turn weights becaus
 
 ## 8. Guidance
 
+- **Guidance runner** (`guidance_runner.hpp`): it holds the guidance command (a heading and a speed, or a route of
+  waypoints). At each control cycle it takes a `GuidanceObservation`: the time, the measured state, the IMU reading
+  when there is one, and the grip and the resistance that the controller learned. It gives the reference trajectory.
+  It uses no plant, no simulated sensor and no simulation clock, so a vehicle runtime uses it as the simulation does.
+  - `GuidanceParams` holds its settings: the waypoint tolerance, the cross-track deadband (1 m), the projection window
+    (5 m), the recovery distance (4 m) and floor (0.15), the arrival settings and the impasse settings. Each vehicle
+    setup has its own (`Defaults::guidance()`).
+  - Its `WaypointMission` follows the progress along the path from the measured position, at the control rate. Each
+    update searches only `projection_window` from the last progress.
+  - `GuidanceStatus` reports to a supervisor: the mode, the progress, the distance traveled, the lateral error, the
+    next waypoint, the laps, the impasse reports, and two end states of an open route. `path_end_reached`: the
+    progress reached the end of the path, and the vehicle can still move. `arrived`: the vehicle stayed within the
+    waypoint tolerance of the final waypoint, slower than `stopped_speed` (0.2 m/s), for `arrival_dwell` (1 s).
 - **Path** (`path.hpp`): a centripetal Catmull-Rom spline through the waypoints, sampled by arc length, with
   projection.
 - **Speed profile** (`speed_profile.hpp`): `v(s)` comes from the cruise speed and the lateral-acceleration limits. A
@@ -539,10 +552,10 @@ vehicle. The skid-steer uses a lower cruise speed, and lower turn weights becaus
     available acceleration.
   - **Gravity floor:** where gravity exceeds the full brakes, the reference speed increases at least as fast as
     gravity forces it. The vehicle can then meet the reference on its path.
-  - **Recovery governor** (`RecoveryGovernor`, used by `ClosedLoopSimulation::build_reference`): past a 1 m
-    cross-track deadband, the governor scales the reference speed down toward a floor at `recovery_distance`. A
-    vehicle that slides off its path (for example on ice) then slows and comes back to the path. The governor keeps
-    whether it holds the speed at its floor. The impasse monitor reads that state. This is a mitigation. §16 describes
+  - **Recovery governor** (`RecoveryGovernor`, used by `GuidanceRunner`): past the cross-track deadband, the
+    governor scales the reference speed down toward a floor at `recovery_distance`. A vehicle that slides off its path
+    (for example on ice) then slows and comes back to the path. The governor keeps whether it holds the speed at its
+    floor. The impasse monitor reads that state. This is a mitigation. §16 describes
     the full fix.
   - **Rejoining path** (`Course::rejoining_reference`, `dubins.hpp`): this applies past the deadband, when the vehicle
     faces away from the nearest point of the path. The reference then follows the shortest forward path (Dubins). The
@@ -599,12 +612,16 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
   gyro (`YawAccelerationFilter`, 0.03 s) at the IMU rate. At the control rate, the filter lag times the lever arm read
   steering transients as slides (the grip estimator's shortfall threshold is 0.15 m/s²). The controller gets the
   motion of `base_link`.
-- The guidance modes are `heading_speed` and `waypoints`.
+- A `GuidanceRunner` (§8) gives the reference at each control cycle, from the measured state. The guidance modes are
+  `heading_speed` and `waypoints`.
+- The waypoint score (`mission()`) is a second `WaypointMission` on the same course. It follows the true state of the
+  plant every physics step, and it gives the closest approach to each waypoint and pass or fail. The guidance does not
+  read it.
 - The control hook (§9) is optional.
 - The recovery governor and the rejoining path (§8) apply in waypoint mode.
-- **Impasse evidence** (`ImpasseMonitor`, `impasse_monitor.hpp`): in waypoint mode, the closed loop watches the drive
-  for evidence that the route cannot be made, from local measurements only. It only reports
-  (`impasse_evidence()`, and the headless report). It does not change the drive or pass and fail.
+- **Impasse evidence** (`ImpasseMonitor`, `impasse_monitor.hpp`): in waypoint mode, the guidance runner watches the
+  drive for evidence that the route cannot be made, from local measurements only. It only reports
+  (`impasse_reports()`, and the headless report). It does not change the drive or pass and fail.
   - A **stall**: the reference asks for at least 0.2 m/s, but the vehicle covers less than 0.5 m along the path in
     5 s.
   - A **slide off**: the recovery governor is at its speed floor, and the cross-track error still grows by 0.5 m past
@@ -623,8 +640,8 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
   climb on mud where the vehicle stalled, and side slopes of 11 to 14% on the crater rims on ice, where the vehicle
   slid off.
 
-`reset()` restarts an active mission on the same course. Copy the course out before the `emplace`. An `emplace` before
-the copy causes a use-after-free.
+`reset()` restarts an active mission and the guidance on the same course. Copy the course out before the `emplace`. An
+`emplace` before the copy causes a use-after-free.
 
 ## 12. Real-time execution (timing)
 

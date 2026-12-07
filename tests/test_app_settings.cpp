@@ -47,3 +47,28 @@ TEST_CASE("The Ackermann knobs have no slip_lead knob")
 
   CHECK(registry.find(VehicleKind::ackermann, "slip_lead") == nullptr);
 }
+
+TEST_CASE("A new simulation takes the guidance settings of the active vehicle")
+{
+  AppSettings settings;
+  settings.vehicle = VehicleKind::skid_steer;
+  settings.skid_steer.guidance.cross_track_deadband = 0.3;
+  settings.ackermann.guidance.cross_track_deadband = 2.0;
+
+  auto simulation = make_simulation(settings, VehicleState{});
+
+  REQUIRE(std::holds_alternative<SkidSteerSimulation>(simulation));
+  CHECK(std::get<SkidSteerSimulation>(simulation).guidance().params().cross_track_deadband == Approx(0.3));
+}
+
+TEST_CASE("The waypoint_tolerance knob sets the tolerance of the active vehicle only")
+{
+  AppSettings settings;
+  settings.vehicle = VehicleKind::skid_steer;
+  const KnobRegistry registry;
+
+  REQUIRE(registry.apply(settings, "waypoint_tolerance", 0.25));
+
+  CHECK(settings.skid_steer.guidance.waypoint_tolerance == Approx(0.25));
+  CHECK(settings.ackermann.guidance.waypoint_tolerance == Approx(1.0));
+}

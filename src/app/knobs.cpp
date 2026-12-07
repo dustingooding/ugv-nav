@@ -194,8 +194,8 @@ namespace {
         [](auto& s) -> auto& { return s.speed_profile.max_acceleration; }),
       bind_active({ "profile_deceleration", group::guidance, "Profile deceleration", "m/s²", 0.2, 8.0 },
         [](auto& s) -> auto& { return s.speed_profile.max_deceleration; }),
-      bind({ "waypoint_tolerance", group::guidance, "Waypoint tolerance", "m", 0.1, 5.0 },
-        [](auto& s) -> auto& { return s.simulation.waypoint_tolerance; }),
+      bind_active({ "waypoint_tolerance", group::guidance, "Waypoint tolerance", "m", 0.1, 5.0 },
+        [](auto& s) -> auto& { return s.guidance.waypoint_tolerance; }),
     };
   }
 

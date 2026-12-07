@@ -28,7 +28,8 @@ add_library(
   control/impasse_monitor.cpp
   control/grip_estimator.cpp
   control/mpc_controller.cpp
-  control/waypoint_mission.cpp)
+  control/waypoint_mission.cpp
+  control/guidance_runner.cpp)
 add_library(control::control ALIAS vehicle_control)
 target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen PRIVATE osqpstatic)

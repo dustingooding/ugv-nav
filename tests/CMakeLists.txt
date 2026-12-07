@@ -35,6 +35,7 @@ add_executable(
   test_imu_mount.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp
+  test_guidance_runner.cpp
   test_waypoint_input.cpp
   test_elevation_input.cpp
   test_simulation_timing.cpp

@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "control/ackermann_plant.hpp"
+#include "control/guidance_runner.hpp"
 #include "control/mpc_controller.hpp"
 #include "control/skid_steer_plant.hpp"
 #include "control/speed_profile.hpp"
@@ -59,6 +60,8 @@ struct AckermannDefaults
       .turning_radius = ackermann_rejoin_turning_radius(),
       .ground = {} };
   }
+  // Sized for a car: a 1 m deadband about the path and a 4 m recovery distance.
+  static auto guidance() -> GuidanceParams { return GuidanceParams{}; }
   static auto mpc() -> MpcConfig
   {
     MpcConfig config;
@@ -100,6 +103,7 @@ struct SkidSteerDefaults
       .turning_radius = skid_steer_rejoin_turning_radius, .ground = {}
     };
   }
+  static auto guidance() -> GuidanceParams { return GuidanceParams{}; }
   static auto mpc() -> MpcConfig
   {
     MpcConfig config;

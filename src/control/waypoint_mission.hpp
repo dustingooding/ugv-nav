@@ -22,7 +22,8 @@ struct WaypointRecord
 class WaypointMission
 {
 public:
-  WaypointMission(Course course, double tolerance);
+  // Each update searches for the progress only `projection_window` [m] from the last progress.
+  WaypointMission(Course course, double tolerance, double projection_window = 5.0);
 
   void update(const VehicleState& state, double time);
   void set_tolerance(double tolerance) { tolerance_ = tolerance; }
@@ -48,6 +49,7 @@ private:
 
   Course course_;
   double tolerance_;
+  double projection_window_;
   bool initialized_{ false };
   bool completed_{ false };
   double progress_{ 0.0 };

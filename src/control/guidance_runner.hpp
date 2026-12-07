@@ -1,0 +1,122 @@
+#pragma once
+
+#include <cstddef>
+#include <optional>
+#include <vector>
+
+#include "control/impasse_monitor.hpp"
+#include "control/recovery_governor.hpp"
+#include "control/reference.hpp"
+#include "control/vehicle_state.hpp"
+#include "control/waypoint_mission.hpp"
+
+namespace control {
+
+enum class GuidanceMode { heading_speed, waypoints };
+
+// Settings of the guidance. A vehicle profile sets them for the size and the speed of its vehicle.
+struct GuidanceParams
+{
+  double waypoint_tolerance{ 1.0 };// [m] a waypoint passed within this distance is achieved
+  double cross_track_deadband{ 1.0 };// [m] a vehicle within this distance of the path is on it
+  // [m] Each update searches for the progress along the path only this far from the last progress. Thus a path that
+  // passes near itself does not take the progress to its other part.
+  double projection_window{ 5.0 };
+  // Recovery: past recovery_distance beyond the deadband, the speed reference decreases to recovery_speed_floor. Thus a
+  // vehicle that slid off its path (for example on ice) slows and rejoins. It does not chase a reference that jumps.
+  double recovery_distance{ 4.0 };// [m]
+  double recovery_speed_floor{ 0.15 };// fraction of the profiled speed at full cross-track error
+  // Arrival at the end of an open route: the vehicle stays within waypoint_tolerance of the final waypoint, slower than
+  // stopped_speed, for arrival_dwell.
+  double stopped_speed{ 0.2 };// [m/s]
+  double arrival_dwell{ 1.0 };// [s]
+  // What makes evidence that the vehicle cannot make its route (see ImpasseMonitor). The guidance only reports it.
+  ImpasseMonitorParams impasse{};
+
+  auto operator==(const GuidanceParams&) const -> bool = default;
+};
+
+// What the runtime or the simulation measured at one control cycle.
+struct GuidanceObservation
+{
+  double time{};// [s]
+  VehicleState measured;
+  std::optional<ImuReading> imu{};
+  LearnedGround learned{};// the grip and the resistance that the controller learned
+};
+
+// Impasse evidence from the drive, and the planner's verdict on the rest of the route from there. The planner judges
+// the route on its map, within the grip that the vehicle learned (see Course::impasse_from). It judges only when it
+// knows the ground.
+struct ImpasseReport
+{
+  ImpasseEvidence evidence;
+  bool route_judged{ false };
+  std::optional<Impasse> route_impasse{};// where the vehicle stops on the rest of the route, when it does
+};
+
+// What the guidance reports to a supervisor.
+struct GuidanceStatus
+{
+  GuidanceMode mode{ GuidanceMode::heading_speed };
+  // On a route of waypoints, from the measured position:
+  double progress{};// [m] distance along the path of the projection of the vehicle, wrapped on a closed path
+  double traveled{};// [m] distance along the path that the vehicle covered since the start, not wrapped
+  double lateral_error{};// [m] distance from the path, positive to the left of it
+  std::size_t next_waypoint{};
+  int laps{};
+  // On an open route: the progress reached the end of the path. The vehicle can still move.
+  bool path_end_reached{ false };
+  // On an open route: the vehicle stopped within the tolerance of the final waypoint and stayed there for the dwell.
+  bool arrived{ false };
+  std::vector<ImpasseReport> impasse_reports;
+};
+
+// Turns the guidance command (a heading and a speed, or a route of waypoints) and the measurements of each control
+// cycle into the reference trajectory of the controller. It uses no plant, no simulated sensor and no simulation clock,
+// so a simulation and a vehicle runtime use it the same way.
+class GuidanceRunner
+{
+public:
+  explicit GuidanceRunner(const GuidanceParams& params)
+    : params_{ params }, recovery_{ recovery_params(params) }, impasse_{ params.impasse }
+  {}
+
+  void command_heading_speed(const HeadingSpeedCommand& command);
+  // Throws std::invalid_argument when there are fewer than two distinct waypoints.
+  void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile);
+  // Starts the route again from its beginning, with the same course. Keeps the command.
+  void reset();
+  void set_params(const GuidanceParams& params);
+  void set_speed_profile(const SpeedProfileParams& profile);
+
+  // The reference for a controller with `steps` steps of `dt` [s].
+  auto update(const GuidanceObservation& observation, int steps, double dt) -> ReferenceTrajectory;
+
+  [[nodiscard]] auto params() const -> const GuidanceParams& { return params_; }
+  [[nodiscard]] auto status() const -> const GuidanceStatus& { return status_; }
+  [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return heading_command_; }
+  // The progress of the route, from the measurements. Empty in heading mode.
+  [[nodiscard]] auto mission() const -> const std::optional<WaypointMission>& { return mission_; }
+
+private:
+  void report_progress();
+  void watch_for_arrival(const GuidanceObservation& observation);
+  [[nodiscard]] auto waypoint_reference(const GuidanceObservation& observation, int steps, double dt)
+    -> ReferenceTrajectory;
+  [[nodiscard]] auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) const -> bool;
+  void watch_for_impasse(const GuidanceObservation& observation, const ReferenceTrajectory& reference);
+  [[nodiscard]] auto judge_route(const ImpasseEvidence& evidence) const -> ImpasseReport;
+  void restart_reports();
+  [[nodiscard]] static auto recovery_params(const GuidanceParams& params) -> RecoveryGovernorParams;
+
+  GuidanceParams params_;
+  GuidanceStatus status_{};
+  HeadingSpeedCommand heading_command_{};
+  std::optional<WaypointMission> mission_;
+  RecoveryGovernor recovery_;
+  ImpasseMonitor impasse_;
+  std::optional<double> stopped_since_;// [s] when the vehicle last stopped within the tolerance of the end
+};
+
+}// namespace control

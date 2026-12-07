@@ -21,15 +21,17 @@ enum class VehicleKind { ackermann, skid_steer };
 auto to_string(VehicleKind kind) -> const char*;
 auto parse_vehicle_kind(std::string_view text) -> std::optional<VehicleKind>;
 
-// All settings for one vehicle type: the kinematic model of the controller (its model of the geometry), the true plant,
-// the MPC tuning, the speed profile and the drive interface for it. The controller knows the body of the plant (mass,
-// rolling resistance, drag). A vehicle whose drive interface has no parameters has std::monostate as DriveParams.
+// All settings for one vehicle type: the kinematic model of the controller (its model of the geometry), the true
+// plant, the MPC tuning, the speed profile, the guidance settings and the drive interface for it. The controller knows
+// the body of the plant (mass, rolling resistance, drag). A vehicle whose drive interface has no parameters has
+// std::monostate as DriveParams.
 template<typename Model, typename PlantParams, typename DriveParams = std::monostate> struct VehicleSetup
 {
   Model controller_model;
   PlantParams plant;
   MpcConfig mpc;
   SpeedProfileParams speed_profile;
+  GuidanceParams guidance;
   DriveParams drive;
 };
 
@@ -42,6 +44,7 @@ template<typename Defaults, typename Setup> auto default_setup() -> Setup
     .plant = Defaults::plant(),
     .mpc = Defaults::mpc(),
     .speed_profile = Defaults::speed_profile(),
+    .guidance = Defaults::guidance(),
     .drive = {} };
   if constexpr (requires { Defaults::drive(); }) { setup.drive = Defaults::drive(); }
   return setup;
@@ -52,7 +55,7 @@ struct AppSettings
   VehicleKind vehicle{ VehicleKind::ackermann };
   AckermannSetup ackermann{ default_setup<AckermannDefaults, AckermannSetup>() };
   SkidSteerSetup skid_steer{ default_setup<SkidSteerDefaults, SkidSteerSetup>() };
-  // Shared timing, tolerance and noise. The speed_profile comes from the active setup.
+  // Shared timing and noise. The speed_profile and the guidance come from the active setup.
   SimulationConfig simulation{};
   double time_scale{ 1.0 };
   // Geodetic origin of the local east/north frame (default: the Royal Observatory, Greenwich).
@@ -98,6 +101,7 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
 {
   auto config = settings.simulation;
   config.speed_profile = setup.speed_profile;
+  config.guidance = setup.guidance;
   // The measurement path has its own copy of the IMU mount, for a vehicle with chassis frames.
   if constexpr (requires { setup.plant.chassis; }) { config.imu_mount = setup.plant.chassis.imu; }
   // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling
