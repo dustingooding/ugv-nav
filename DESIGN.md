@@ -436,10 +436,13 @@ lower of two ceilings:
   - A certain bend sets both ceilings to the grip that it reads. A slide shows only the lower sliding grip, and the
     slip reading restores the peak.
   - A reading that can be only proportional proves only a lower bound.
+  - The slip ratio uses the faster of the ground speed and the wheel speed, and at least `slip_reference_floor`, as
+    the tire model of the plant does: 1 m/s for wheels, 0 for tracks, which slip as a fraction of their own speed.
 
   The estimator skips readings in these conditions:
   - a skid-steer that turns faster than `slip_max_yaw_rate` (0.1 rad/s): it turns with opposite track forces, and the
     mean slip of its tracks does not show its net drive
+  - a speed below `slip_min_speed` (0.1 m/s for tracks): a track at rest grips with no slip until it slides
   - a light drive
   - a slip opposite to the drive, while the wheels catch up
   - cornering that is larger than the drive, because the lateral slip has no sensor and can use the grip.
@@ -752,8 +755,11 @@ This section records why the design is as it is, and which approaches it replace
   μ, one wheel spinning on an open axle).
 - **Skid-steer on ice:** the slalom (flat and incline) and the hairpins (flat and incline) on ice fail. The learned
   grip stays near the true grip. The hairpins on flat ice miss one gate by 2 cm after a heading overshoot at the exit
-  of a hairpin. At launch, a slip reading at standstill that is below the linear slip of a track reads an unbounded
-  lower limit on the grip. A spin control that scales `slip_lead` with the learned grip is a candidate.
+  of a hairpin. The figure_eight on incline ice misses one gate by 0.19 m. A spin control that scales `slip_lead`
+  with the learned grip is a candidate.
+- **Descent deadlock in the replan:** the replan with the learned grip can find a descent that full braking cannot
+  hold. Its backward pass then plans zero speed up to that descent, and the vehicle stops before it for good: at rest
+  it shows no more grip. The skid-steer hairpins on steep_hill (dry) stop this way after a slide at the crest.
 - **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 

@@ -736,6 +736,66 @@ TEST_CASE("MPC of a skid-steer in a yaw reversal on ice learns the grip that its
   CHECK(controller.grip() == Approx(track_grip).epsilon(0.02));
 }
 
+namespace {
+// A skid-steer that reads the slip of its tracks against a drive sensor. A track slips as a fraction of its own speed.
+auto track_slip_config() -> control::MpcConfig
+{
+  auto config = track_grip_config(0.9 * control::standard_gravity);
+  config.speed_driven = true;
+  config.grip.tire_stiffness = 13.5;
+  config.slip_ratio_tolerance = 0.0005;
+  config.slip_reference_floor = 0.0;
+  config.slip_min_speed = 0.1;
+  return config;
+}
+
+// The track speed at which a track at `speed` passes `drive` and uses `used` of its grip: the brush slip ratio
+// (track − ground) / track.
+auto track_speed_for(double speed, double drive, double used) -> double
+{
+  const double excess = 3.0 * (1.0 - std::cbrt(1.0 - used)) / used;
+  const double ratio = excess * drive / (control::standard_gravity * 13.5);
+  return speed / (1.0 - ratio);
+}
+}// namespace
+
+TEST_CASE("MPC of a skid-steer at a crawl reads the slip of its tracks as a fraction of the track speed",
+  "[mpc][grip][track_grip]")
+{
+  // At 0.5 m/s the tracks pass 1.5 m/s² at 3/4 of a grip of 2.0 m/s².
+  SkidSteerMpc controller{ control::SkidSteerModel{}, track_slip_config() };
+  const double speed = 0.5;
+  const double drive = 1.5;
+  auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
+  request.previous_command = { .acceleration = drive, .turn = 0.0 };
+  request.wheel_speed = track_speed_for(speed, drive, 0.75);
+  request.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.05 };
+  request.imu = control::ImuReading{ .longitudinal_acceleration = drive };
+
+  controller.compute(request);
+
+  CHECK(controller.grip() == Approx(2.0).epsilon(0.1));
+}
+
+TEST_CASE("MPC of a skid-steer at rest reads no grip from the slip of its tracks, which grip with no slip until they "
+          "slide",
+  "[mpc][grip][track_grip]")
+{
+  auto config = track_slip_config();
+  config.grip.initial = 1.5;
+  SkidSteerMpc controller{ control::SkidSteerModel{}, config };
+  // The body creeps 0.1 mm/s past the stopped tracks, as at the start of a launch.
+  auto request = request_for({ .speed = 1e-4 }, straight_reference(0.0, controller.horizon_steps(), controller.step_dt()));
+  request.previous_command = { .acceleration = -0.6, .turn = 0.0 };
+  request.wheel_speed = 0.0;
+  request.drive = control::DriveMeasurement{ .value = -0.6, .tolerance = 0.05 };
+  request.imu = control::ImuReading{};
+
+  controller.compute(request);
+
+  CHECK(controller.grip() == Approx(1.5));
+}
+
 TEST_CASE("MPC of a skid-steer whose tracks spin on ice learns the grip from the acceleration, which the speed-driven "
           "tracks can push past the commanded drive",
   "[mpc][grip]")

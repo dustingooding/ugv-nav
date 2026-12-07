@@ -667,12 +667,11 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
   grip_.update({ .demanded = demanded,
                  .delivered = delivered,
                  .saturated = wheels_slipping(measured, request) or understeering(measured, request),
-                 .slip = slip_reading(imu, request).transform([&](double wheel_speed) {
+                 .slip = slip_reading(measured, imu, request).transform([&](double wheel_speed) {
                    // The drive that the wheel torque applies: measured if a sensor is present, else inferred.
                    const auto drive_applied =
                      request.drive.value_or(DriveMeasurement{ .value = tire_drive, .tolerance = config_.inferred_drive_tolerance });
-                   // The slip ratio uses the largest of ground speed, wheel speed and 1 m/s.
-                   const double reference_speed = std::max({ measured.speed, wheel_speed, 1.0 });
+                   const double reference_speed = slip_reference_speed(measured.speed, wheel_speed);
                    return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
                      .ratio_tolerance = config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
                      .drive = drive_applied.value,
@@ -707,13 +706,22 @@ auto MpcController<Model>::grip_forces(const VehicleState& measured,
   return { felt(grip, demanded, demanded_yaw_rate), felt(grip, delivered, imu.yaw_rate) };
 }
 
-// The wheel speed for the slip reading. There is none while the vehicle turns faster than the slip reading allows.
+// The wheel speed for the slip reading. There is none while the vehicle turns faster than the slip reading allows, and
+// none below the least speed for a slip reading.
 template<MotionModel Model>
-auto MpcController<Model>::slip_reading(const ImuReading& imu, const ControlRequest& request) const
+auto MpcController<Model>::slip_reading(const VehicleState& measured, const ImuReading& imu, const ControlRequest& request) const
   -> std::optional<double>
 {
-  if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate) { return std::nullopt; }
+  if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate or not request.wheel_speed) { return std::nullopt; }
+  if (std::max(std::abs(measured.speed), std::abs(*request.wheel_speed)) < config_.slip_min_speed) { return std::nullopt; }
   return request.wheel_speed;
+}
+
+// The speed that the slip ratio uses: the faster of the ground speed and the wheel speed, and at least the floor.
+template<MotionModel Model>
+auto MpcController<Model>::slip_reference_speed(double ground_speed, double wheel_speed) const -> double
+{
+  return std::max({ std::abs(ground_speed), std::abs(wheel_speed), config_.slip_reference_floor, 1e-9 });
 }
 
 // Wheels that spin or lock show that the tires pass all their grip. This overrides the IMU.

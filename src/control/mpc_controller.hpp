@@ -69,6 +69,13 @@ struct MpcConfig
   double slip_ratio_tolerance{ 0.0 };
   // [m/s] Tolerance of each of the measured ground speed and wheel speed. At low speed it hides more of the slip.
   double speed_sensing_tolerance{ 0.0 };
+  // [m/s] The least speed that the slip ratio uses: (wheel speed − ground speed) / the faster of the two and this value.
+  // It matches the tire model of the plant: a wheel slips against at least 1 m/s, and a track slips as a fraction of
+  // its own speed (0).
+  double slip_reference_floor{ 1.0 };
+  // [m/s] The controller reads the slip for grip only while the faster of the ground speed and the wheel speed is at
+  // least this value. A track at rest grips with no slip until it slides, so its slip shows nothing of its grip.
+  double slip_min_speed{ 0.0 };
   // [rad/s] The controller reads the slip for grip only while the gyro yaw rate is at most this value. A skid-steer
   // turns with opposite track forces, and the mean slip of its tracks does not show its net drive.
   double slip_max_yaw_rate{ std::numeric_limits<double>::infinity() };
@@ -116,7 +123,9 @@ private:
   void observe_grip(const VehicleState& measured, const ControlRequest& request);
   [[nodiscard]] auto demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double;
   [[nodiscard]] auto wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool;
-  [[nodiscard]] auto slip_reading(const ImuReading& imu, const ControlRequest& request) const -> std::optional<double>;
+  [[nodiscard]] auto slip_reading(const VehicleState& measured, const ImuReading& imu, const ControlRequest& request) const
+    -> std::optional<double>;
+  [[nodiscard]] auto slip_reference_speed(double ground_speed, double wheel_speed) const -> double;
   [[nodiscard]] auto grip_forces(const VehicleState& measured,
     const ImuReading& imu,
     const PlanarAcceleration& demanded,
