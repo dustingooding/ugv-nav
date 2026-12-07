@@ -379,6 +379,29 @@ TEST_CASE("A crest that momentum would carry the vehicle over is impassable wher
   CHECK(impasse->kind == control::ImpasseKind::climb);
 }
 
+TEST_CASE("A route judged from a point on it starts there at rest: a crest that momentum carries over stops it",
+  "[speed_profile][impasse]")
+{
+  const control::Terrain bump{ .hills = { { .x = 25.0, .y = 0.0, .height = 0.5, .radius = 2.0 } } };
+  const auto profile = ground_on(bump, 0.1);
+  REQUIRE_FALSE(control::find_impasse(east_path(), profile).has_value());
+
+  const auto impasse = control::find_impasse(east_path(), profile, 22.0);
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::climb);
+  CHECK(impasse->distance > 22.0);
+}
+
+TEST_CASE("A route judged from a point past its impasse is traversable", "[speed_profile][impasse]")
+{
+  const control::Terrain hill{ .hills = { { .x = 10.0, .y = 0.0, .height = 3.0, .radius = 4.0 } } };
+  const auto profile = ground_on(hill, 0.1);
+  REQUIRE(control::find_impasse(east_path(), profile).has_value());
+
+  CHECK_FALSE(control::find_impasse(east_path(), profile, 25.0).has_value());
+}
+
 TEST_CASE("Surface-aware profile: a side slope pulling out of a corner lowers its planned speed; one pulling in raises it",
   "[speed_profile][surface]")
 {
@@ -645,4 +668,15 @@ TEST_CASE("Track-aware profile: on a side slope that the tracks hold with most o
   const control::PathPoint corner{ .curvature = 0.1 };
 
   CHECK(control::curvature_limited_speed(corner, side_slope) > 0.5);
+}
+
+TEST_CASE("A route is impassable across a side slope that takes the grip that the drive needs", "[speed_profile][impasse]")
+{
+  // Ice: the ground rises 15% to the north of a path that goes east. Gravity across the path takes more than the grip.
+  // Along the path the ground is level, and the drive needs only the grip for the rolling resistance.
+  const auto impasse = control::find_impasse(east_path(), ground_on({ .grade_north = 0.15 }, 0.1));
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::side_slope);
+  CHECK(std::abs(impasse->grade) == Approx(0.15));
 }

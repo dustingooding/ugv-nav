@@ -17,7 +17,9 @@ namespace {
 
   auto body_at(const GroundCapability& ground, const PathPoint& point) -> VehicleBody
   {
-    return with_surface(ground.body, ground.surface.at(point.x, point.y));
+    auto body = with_surface(ground.body, ground.surface.at(point.x, point.y));
+    body.rolling_resistance += ground.learned_resistance / standard_gravity;
+    return body;
   }
 
   // Total tire or track force per unit mass that the ground can take at `point`: μ·g·cos θ.
@@ -337,7 +339,28 @@ void allow_for_drive_swing(const SpeedProfileParams& params,
   }
 }
 
-auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::optional<Impasse>
+namespace {
+  // What stops a vehicle at rest at `point`, where it moves at no more than `crawl_speed`:
+  // - a descent, where the brakes cannot hold the vehicle within the grip margin,
+  // - a climb, where the load along the path needs more than the drive grip margin of the grip,
+  // - a side slope otherwise: the grip across the path, for the side slope and any turn, takes what the drive needs.
+  auto impasse_at(const SpeedProfileParams& params, const PathPoint& point, double crawl_speed) -> Impasse
+  {
+    const auto& ground = *params.ground;
+    const double along = slope_at(ground, point);
+    if (available_deceleration(params, point, crawl_speed) < 0.0) {
+      return { .distance = point.distance, .grade = along, .kind = ImpasseKind::descent };
+    }
+    const double load = road_load(body_at(ground, point), crawl_speed, along);
+    if (load > ground.drive_grip_margin * grip_at(ground, point)) {
+      return { .distance = point.distance, .grade = along, .kind = ImpasseKind::climb };
+    }
+    const double across = ground.terrain.slope_along(point.x, point.y, point.yaw + std::numbers::pi / 2.0);
+    return { .distance = point.distance, .grade = across, .kind = ImpasseKind::side_slope };
+  }
+}// namespace
+
+auto find_impasse(const Path& path, const SpeedProfileParams& params, double start_distance) -> std::optional<Impasse>
 {
   if (not params.ground) { return std::nullopt; }
   const auto planned = compute_speed_profile(path, params);
@@ -346,9 +369,11 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::op
   constexpr double crawl_speed = 0.5;
   // A closed path repeats its first sample as its last. Drive the unique samples cyclically.
   const auto unique = path.is_closed() ? points.size() - 1 : points.size();
-  const auto steps = path.is_closed() ? 2 * unique : unique - 1;
+  const auto start = std::min(
+    static_cast<std::size_t>(std::lround(path.normalize_distance(start_distance) / path.spacing())), unique - 1);
+  const auto steps = path.is_closed() ? 2 * unique : unique - 1 - start;
   double speed = 0.0;
-  for (std::size_t step = 1; step <= steps; ++step) {
+  for (std::size_t step = start + 1; step <= start + steps; ++step) {
     const auto i = step % unique;
     const auto& previous = points[(step - 1) % unique];
     const double ds = path.length() / static_cast<double>(points.size() - 1);
@@ -359,10 +384,7 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::op
     speed = std::min(planned[i], reachable_speed(speed, drive, ds));
     const bool at_end = not path.is_closed() and i == unique - 1;
     if (speed > at_rest or at_end) { continue; }
-    const auto& point = points[i];
-    const double drive_at_crawl = available_acceleration(params, point, crawl_speed, params.ground->drive_grip_margin);
-    const auto kind = drive_at_crawl < 0.0 ? ImpasseKind::climb : ImpasseKind::descent;
-    return Impasse{ .distance = point.distance, .grade = slope_at(*params.ground, point), .kind = kind };
+    return impasse_at(params, points[i], crawl_speed);
   }
   return std::nullopt;
 }

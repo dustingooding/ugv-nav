@@ -200,6 +200,37 @@ TEST_CASE("A course reference corners within the grip the vehicle has learned", 
   }
 }
 
+TEST_CASE("A course judged within a learned grip lower than its map shows an impasse that the map grip climbs",
+  "[reference][impasse]")
+{
+  auto ground = ground_profile();
+  ground.ground->terrain = control::Terrain{ .grade_east = 0.12 };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, control::PathClosure::open, ground };
+  REQUIRE_FALSE(course.impasse_from(0.0, {}).has_value());
+
+  const auto impasse = course.impasse_from(10.0, { .grip = 1.0 });
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::climb);
+  CHECK(impasse->distance >= 10.0);
+}
+
+TEST_CASE("A course judged with a road load that the vehicle felt beyond its map shows an impasse that the map grip "
+          "climbs",
+  "[reference][impasse]")
+{
+  // The grip climbs 12% with the map's road load. Mud adds a deceleration of 7 m/s² that the map does not show.
+  auto ground = ground_profile();
+  ground.ground->terrain = control::Terrain{ .grade_east = 0.12 };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, control::PathClosure::open, ground };
+  REQUIRE_FALSE(course.impasse_from(10.0, {}).has_value());
+
+  const auto impasse = course.impasse_from(10.0, { .resistance = 7.0 });
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::climb);
+}
+
 TEST_CASE("A rejoining reference starts at the vehicle beside its path, facing the vehicle's heading", "[reference]")
 {
   const control::Pose vehicle{ .x = 10.0, .y = -6.0, .yaw = 0.6 };

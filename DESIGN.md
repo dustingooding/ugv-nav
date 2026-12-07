@@ -524,8 +524,15 @@ vehicle. The skid-steer uses a lower cruise speed, and lower turn weights becaus
     can hold a descent, the plan holds speed. Where even the full brakes cannot hold it, the plan speeds up by the
     amount that gravity exceeds them. The margin thus keeps a passable descent passable.
 - **Impasse check** (`find_impasse`): it drives the profile from rest within `drive_grip_margin` (the grip margin of the
-  controller). It reports the first climb that the drive cannot carry the vehicle up, momentum included. It also
-  reports the first descent that the brakes cannot hold. The headless runner prints the result.
+  controller), from the start of the path or from a given distance along it. It reports the first place where the
+  vehicle stops, and the cause:
+  - a **climb**: the load along the path (grade, rolling resistance and drag) needs more than the drive grip margin of
+    the grip, with the momentum that the vehicle has,
+  - a **descent**: the brakes cannot hold it within the grip margin,
+  - a **side slope**: the load along the path fits the grip, but the grip across the path, for the side slope and any
+    turn, takes what the drive needs. The report gives the slope across the path.
+
+  The headless runner prints the result for the course from its start.
 - **Reference** (`reference.hpp`, `Course::reference_from`): the points start at the projection of the measured
   position. They advance along the arc at the profiled speed. These features shape the reference:
   - **Reachable-speed ramp:** the reference speed starts at the measured speed. It ramps toward the profile at the
@@ -604,8 +611,17 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
     the least error since it reached the floor.
 
   Each report gives the time, the distance along the path (`WaypointMission::traveled`, not wrapped on a closed
-  path), the cross-track error, the grade from the IMU attitude and the learned grip. Each episode reports once. In
-  the sweep, only `marginal` and `impassable` runs report evidence.
+  path), the cross-track error, the grade from the IMU attitude, the learned grip and the felt resistance (the
+  controller's longitudinal disturbance estimate, zero or more). Each episode reports once.
+  - **Route verdict** (`ImpasseReport`, `impasse_reports()`): the planner judges the rest of the route from the
+    vehicle's progress with `Course::impasse_from`. It uses its map, within the learned grip, with the felt resistance
+    added to the rolling resistance everywhere (`GroundCapability::learned_resistance`). Without a map of the ground
+    it does not judge. Grip alone cannot explain a stall on mud: the learned grip there climbs the grade, but the
+    rolling resistance of mud, five times that of the map, does not let it.
+
+  In the sweep, only `marginal` and `impassable` runs report evidence. Each of their verdicts names an impasse: a
+  climb on mud where the vehicle stalled, and side slopes of 11 to 14% on the crater rims on ice, where the vehicle
+  slid off.
 
 `reset()` restarts an active mission on the same course. Copy the course out before the `emplace`. An `emplace` before
 the copy causes a use-after-free.
@@ -823,14 +839,18 @@ This section records why the design is as it is, and which approaches it replace
 - **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 
-- **Receding-horizon replanner (next):** a supervisor owns the waypoints and the goal. Each planner tick, it plans a new
-  path from the current pose, at a bounded "aggressiveness" rate. A **lock-free double buffer** hands the path to the
-  controller, so the control loop does not wait. This is the full fix for a vehicle far off its path, because no old
-  path remains to lose. It also gives **obstacle avoidance**: the planner routes around obstacles, and the controller
-  stays the same.
-- **Impasse evidence as a trigger for replanning:** the closed loop reports stalls and slides off (§11). A future
-  replanner takes a report as its trigger. It then judges the rest of the route again with `find_impasse` under the
-  learned grip, and routes around it.
+- **Receding-horizon replanner:** the control loop already replans from the pose each cycle where it must: the
+  rejoining path (§8) starts at the vehicle, and the speeds ahead are replanned within the learned grip. The value
+  left in a separate planner is the split of planning from control, which makes the control step shorter and its
+  worst case more certain. A supervisor owns the waypoints and the goal, and plans at its own rate. A lock-free buffer
+  hands the plan to the controller, so the control loop does not wait. A triple buffer lets the planner publish and
+  the controller read the latest plan with no lock and no copy in the control loop. This goes with the work for the
+  deployment target (§18).
+- **Route search around an impasse:** the closed loop reports stalls and slides off, and judges the rest of the route
+  on the ground that the vehicle learned (§11). The next step is a terrain-aware search on the map (for example
+  hybrid A* with a cost for grade, side slope and surface) that routes around the impasse that the verdict names. It
+  must also decide what to do when a waypoint itself is on the impasse. The same search gives **obstacle avoidance**,
+  and the controller stays the same.
 - **Braking late into a steepening descent:** the controller feels only the grade where it is, and it follows only
   easing trends. As a descent steepens, it brakes a little late. Down a flank beyond the brakes (the skid-steer over
   `steep_hill`), it cannot shed that lateness. It turns across the slope, about 5 m off its path on the two-track

@@ -33,6 +33,9 @@ struct GroundCapability
   double drive_grip_margin{ 0.9 };
   // [m/s²] The most grip that the plan uses anywhere, on all surfaces: the grip that the vehicle felt.
   std::optional<double> grip_ceiling{};
+  // [m/s²] The rolling resistance beyond that of the map that the vehicle felt, as a deceleration on level ground. It
+  // adds to the rolling resistance everywhere.
+  double learned_resistance{ 0.0 };
   // The layout of a vehicle on two axles. With it, each axle keeps its tire force within its share of the grip (see
   // axle_shares): its share of the drive or the braking, and of the cornering force and of the force that starts a
   // turn where the curvature changes. Without it, one friction circle holds the tire force of the whole vehicle.
@@ -89,21 +92,23 @@ void allow_for_drive_swing(const SpeedProfileParams& params,
 auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, double next_speed, double distance)
   -> double;
 
-enum class ImpasseKind { climb, descent };
+enum class ImpasseKind { climb, descent, side_slope };
 
 struct Impasse
 {
   double distance{};// along the path [m]
-  double grade{};// rise over run along the path
+  double grade{};// rise over run: along the path for a climb or a descent, across it (to the left) for a side slope
   ImpasseKind kind{};
 };
 
-// Returns the first place on `path` where a vehicle stops before the end. The vehicle starts from rest and drives the
-// speed profile on known ground. It stops at:
-// - a climb that the drive cannot carry it up within the drive grip margin, with the momentum that it has, or
-// - a descent that the brakes cannot hold within that margin, at any entry speed.
-// The check drives a closed path for two laps.
-auto find_impasse(const Path& path, const SpeedProfileParams& params) -> std::optional<Impasse>;
+// Returns the first place on `path` where a vehicle stops before the end. The vehicle starts from rest at
+// `start_distance` and drives the speed profile on known ground. It stops at:
+// - a climb that the drive cannot carry it up within the drive grip margin, with the momentum that it has,
+// - a descent that the brakes cannot hold within the grip margin, at any entry speed, or
+// - a side slope that, with any turn, takes the grip that the drive needs.
+// The check drives a closed path for two laps from its start.
+auto find_impasse(const Path& path, const SpeedProfileParams& params, double start_distance = 0.0)
+  -> std::optional<Impasse>;
 
 // Speed at each path sample. The cruise speed and the lateral acceleration limit set the first values. A forward pass
 // (acceleration) and a backward pass (braking) then smooth them with the available acceleration and deceleration. An

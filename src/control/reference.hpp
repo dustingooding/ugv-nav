@@ -47,6 +47,15 @@ struct VehicleCondition
   std::optional<double> learned_grip{};// [m/s²] the grip that the controller felt the ground give
 };
 
+// What the vehicle learned of the ground where it is, from its own measurements:
+// - grip: the grip that the controller felt the ground give [m/s²], when it learned one,
+// - resistance: the deceleration beyond the road load of the map that the controller felt [m/s²], as mud gives.
+struct LearnedGround
+{
+  std::optional<double> grip{};
+  double resistance{ 0.0 };
+};
+
 // A path through waypoints and the speed profile for it.
 class Course
 {
@@ -84,6 +93,11 @@ public:
     int steps,
     double dt,
     const VehicleCondition& condition = {}) const -> ReferenceTrajectory;
+
+  // The first impasse on the rest of the course for a vehicle at rest at `start_distance` (see find_impasse), on the
+  // ground that the vehicle learned: the ground of the map, within the learned grip, with the learned resistance added
+  // to its road load. Empty when the course is traversable or the ground is not known.
+  [[nodiscard]] auto impasse_from(double start_distance, const LearnedGround& learned) const -> std::optional<Impasse>;
 
 private:
   // The planned speed at each distance along the path, for a reference that starts at `start_distance`.

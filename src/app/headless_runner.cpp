@@ -141,37 +141,48 @@ namespace {
       simulation.controller().turn_response());
   }
 
+  // The planner's verdict on a route, as a phrase.
+  auto describe_route(const std::optional<Impasse>& impasse) -> std::string
+  {
+    if (not impasse) { return "traversable"; }
+    const char* kind = impasse->kind == ImpasseKind::climb     ? "climb"
+                       : impasse->kind == ImpasseKind::descent ? "descent"
+                                                               : "side slope";
+    return std::format("impassable, a {} of {:.1f}% at {:.1f} m", kind, 100.0 * std::abs(impasse->grade), impasse->distance);
+  }
+
   // Whether the planner judges the course traversable on the ground that it knows. If not, where and why.
   void report_route(const Course& course)
   {
-    const auto impasse = find_impasse(course.path(), course.profile());
-    if (not impasse) {
-      std::cout << "route: traversable\n";
-      return;
-    }
-    const char* kind = impasse->kind == ImpasseKind::climb ? "climb" : "descent";
-    std::cout << std::format(
-      "route: impassable, a {} of {:.1f}% at {:.1f} m\n", kind, 100.0 * std::abs(impasse->grade), impasse->distance);
+    std::cout << "route: " << describe_route(find_impasse(course.path(), course.profile())) << "\n";
   }
 
-  // What the drive showed of an impasse. It is a report only: it does not change pass or fail.
-  void report_impasse_evidence(const std::vector<ImpasseEvidence>& evidence)
+  // What the drive showed of an impasse, and the planner's verdict on the rest of the route from there. It is a report
+  // only: it does not change pass or fail.
+  void report_impasse_evidence(const std::vector<ImpasseReport>& reports)
   {
-    if (evidence.empty()) {
+    if (reports.empty()) {
       std::cout << "impasse evidence: none\n";
       return;
     }
-    for (const auto& item : evidence) {
+    for (const auto& report : reports) {
+      const auto& item = report.evidence;
       const char* kind = item.kind == ImpasseEvidenceKind::stall ? "stall" : "slide off";
       const std::string grip = item.learned_grip ? std::format("{:.2f} m/s²", *item.learned_grip) : "not learned";
+      const std::string route =
+        report.route_judged ? describe_route(report.route_impasse) : std::string{ "not judged, the ground is not known" };
       std::cout << std::format(
-        "impasse evidence: {} at {:.2f} s, {:.1f} m along the path, {:.2f} m off it, grade {:.1f}%, learned grip {}\n",
+        "impasse evidence: {} at {:.2f} s, {:.1f} m along the path, {:.2f} m off it, grade {:.1f}%, learned grip {}, "
+        "felt resistance {:.2f} m/s²\n"
+        "  route ahead on the ground that the vehicle learned: {}\n",
         kind,
         item.time,
         item.traveled,
         item.cross_track,
         100.0 * item.grade,
-        grip);
+        grip,
+        item.learned_resistance,
+        route);
     }
   }
 
@@ -193,7 +204,7 @@ namespace {
       mission.history().size(),
       mission.laps(),
       mission.completed() ? "yes" : "no");
-    report_impasse_evidence(simulation.impasse_evidence());
+    report_impasse_evidence(simulation.impasse_reports());
     return all_achieved and finished and not mission.history().empty();
   }
 

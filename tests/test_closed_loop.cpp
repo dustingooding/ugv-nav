@@ -579,12 +579,38 @@ TEST_CASE("Skid-steer closed loop: reports a stall on a slope that it cannot cli
 
   run_for(simulation, 30.0);
 
-  const auto& evidence = simulation.impasse_evidence();
-  REQUIRE(evidence.size() == 1);
-  CHECK(evidence.front().kind == control::ImpasseEvidenceKind::stall);
-  CHECK(evidence.front().traveled < 20.0);
-  CHECK(evidence.front().grade > 0.2);
-  CHECK(evidence.front().learned_grip.has_value());
+  const auto& reports = simulation.impasse_reports();
+  REQUIRE(reports.size() == 1);
+  const auto& evidence = reports.front().evidence;
+  CHECK(evidence.kind == control::ImpasseEvidenceKind::stall);
+  CHECK(evidence.traveled < 20.0);
+  CHECK(evidence.grade > 0.2);
+  CHECK(evidence.learned_grip.has_value());
+  CHECK_FALSE(reports.front().route_judged);
+}
+
+TEST_CASE("Skid-steer closed loop: judges the route ahead of a stall impassable within the grip that it learned",
+  "[closed_loop][skid_steer][impasse]")
+{
+  // The map shows a 15% climb and dry ground, where the vehicle can climb it. The ground is mud. Holding speed on mud
+  // takes most of the grip, and the climb takes more than the drive grip margin leaves.
+  auto simulation = make_skid_steer_simulation();
+  set_terrain(simulation, { .grade_east = 0.15 });
+  set_surface(simulation, control::SurfaceField{ .grip = 0.45, .drag = 5.0, .patches = {} });
+  REQUIRE_FALSE(control::find_impasse(
+    control::Path::through_waypoints(std::vector<control::Waypoint>{ { 0, 0 }, { 30, 0 }, { 60, 0 } }, control::PathClosure::open),
+    simulation.config().speed_profile)
+                  .has_value());
+  simulation.follow_waypoints({ { 0, 0 }, { 30, 0 }, { 60, 0 } }, control::PathClosure::open);
+
+  run_for(simulation, 30.0);
+
+  const auto& reports = simulation.impasse_reports();
+  REQUIRE_FALSE(reports.empty());
+  CHECK(reports.front().route_judged);
+  REQUIRE(reports.front().route_impasse.has_value());
+  CHECK(reports.front().route_impasse->kind == control::ImpasseKind::climb);
+  CHECK(reports.front().route_impasse->distance >= reports.front().evidence.traveled);
 }
 
 TEST_CASE("Skid-steer closed loop: reports no impasse evidence on a path that it can drive",
@@ -595,5 +621,5 @@ TEST_CASE("Skid-steer closed loop: reports no impasse evidence on a path that it
 
   run_for(simulation, 40.0);
 
-  CHECK(simulation.impasse_evidence().empty());
+  CHECK(simulation.impasse_reports().empty());
 }

@@ -20,7 +20,8 @@ struct ImpasseMonitorParams
 // - asked_speed: the highest speed of the reference [m/s],
 // - at_speed_floor: true when the recovery governor holds the reference at its speed floor,
 // - grade: the rise per unit of run along the body, from the IMU attitude,
-// - learned_grip: the grip that the controller learned [m/s²], when it learns one.
+// - learned_grip: the grip that the controller learned [m/s²], when it learns one,
+// - learned_resistance: the deceleration that the controller felt beyond its model [m/s²], zero or more.
 struct ImpasseObservation
 {
   double time{};
@@ -30,6 +31,7 @@ struct ImpasseObservation
   bool at_speed_floor{ false };
   double grade{};
   std::optional<double> learned_grip{};
+  double learned_resistance{};
 };
 
 enum class ImpasseEvidenceKind { stall, slide_off };
@@ -43,6 +45,7 @@ struct ImpasseEvidence
   double cross_track{};
   double grade{};
   std::optional<double> learned_grip{};
+  double learned_resistance{};
 };
 
 // Watches the drive for evidence that the route cannot be made. It only reports. It does not change the drive.

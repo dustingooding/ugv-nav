@@ -40,7 +40,8 @@ auto stuck_at(double traveled, double grade) -> control::ImpasseObservation
     .asked_speed = 1.0,
     .at_speed_floor = false,
     .grade = grade,
-    .learned_grip = 3.5 };
+    .learned_grip = 3.5,
+    .learned_resistance = 2.4 };
 }
 }// namespace
 
@@ -61,6 +62,7 @@ TEST_CASE("Impasse monitor reports a stall when the vehicle makes no progress wh
   CHECK(reports.front().traveled == Approx(42.0));
   CHECK(reports.front().grade == Approx(0.35));
   CHECK(reports.front().learned_grip == Approx(3.5));
+  CHECK(reports.front().learned_resistance == Approx(2.4));
 }
 
 TEST_CASE("Impasse monitor reports no stall while the vehicle makes progress", "[impasse]")

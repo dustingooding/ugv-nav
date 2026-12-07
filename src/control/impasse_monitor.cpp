@@ -12,7 +12,8 @@ namespace {
       .traveled = observation.traveled,
       .cross_track = observation.cross_track,
       .grade = observation.grade,
-      .learned_grip = observation.learned_grip };
+      .learned_grip = observation.learned_grip,
+      .learned_resistance = observation.learned_resistance };
   }
 }// namespace
 

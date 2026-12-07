@@ -56,6 +56,16 @@ struct SimulationConfig
   ImpasseMonitorParams impasse{};
 };
 
+// Impasse evidence from the drive, and the planner's verdict on the rest of the route from there. The planner judges
+// the route on its map, within the grip that the vehicle learned (see Course::impasse_from). It judges only when it
+// knows the ground.
+struct ImpasseReport
+{
+  ImpasseEvidence evidence;
+  bool route_judged{ false };
+  std::optional<Impasse> route_impasse{};// where the vehicle stops on the rest of the route, when it does
+};
+
 enum class GuidanceMode { heading_speed, waypoints };
 
 struct TrackingErrors
@@ -102,7 +112,7 @@ public:
     yaw_acceleration_estimate_ = 0.0;
     imu_sample_.reset();
     impasse_.reset();
-    impasse_evidence_.clear();
+    impasse_reports_.clear();
     recovery_.reset();
     if (mission_) {
       // Copy the course first: emplace destroys the current mission and its course before it constructs the new one.
@@ -127,7 +137,7 @@ public:
     mode_ = GuidanceMode::waypoints;
     controller_.reset();
     impasse_.reset();
-    impasse_evidence_.clear();
+    impasse_reports_.clear();
     recovery_.reset();
   }
 
@@ -164,7 +174,7 @@ public:
   [[nodiscard]] auto mode() const -> GuidanceMode { return mode_; }
   [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return heading_command_; }
   [[nodiscard]] auto errors() const -> const TrackingErrors& { return errors_; }
-  [[nodiscard]] auto impasse_evidence() const -> const std::vector<ImpasseEvidence>& { return impasse_evidence_; }
+  [[nodiscard]] auto impasse_reports() const -> const std::vector<ImpasseReport>& { return impasse_reports_; }
 
   // Optional callback that runs at each control cycle before the controller solves. It receives the controller, the
   // plant and the measured state. It gives the controller conditions that it can measure locally (for example the IMU
@@ -221,8 +231,20 @@ private:
       .asked_speed = asked_speed,
       .at_speed_floor = recovery_.at_floor(),
       .grade = grade,
-      .learned_grip = learned_grip() });
-    if (evidence) { impasse_evidence_.push_back(*evidence); }
+      .learned_grip = learned_grip(),
+      .learned_resistance = learned_resistance() });
+    if (evidence) { impasse_reports_.push_back(judge_route(*evidence)); }
+  }
+
+  // The planner's verdict on the rest of the route from the vehicle's progress, within the grip in the evidence.
+  [[nodiscard]] auto judge_route(const ImpasseEvidence& evidence) const -> ImpasseReport
+  {
+    const auto& course = mission_->course();
+    if (not course.profile().ground) { return { .evidence = evidence }; }
+    return { .evidence = evidence,
+      .route_judged = true,
+      .route_impasse = course.impasse_from(
+        mission_->progress(), { .grip = evidence.learned_grip, .resistance = evidence.learned_resistance }) };
   }
 
   // The grip that the controller learned, when it learns one. The reference plans within it.
@@ -232,6 +254,17 @@ private:
       return controller_.grip();
     } else {
       return std::nullopt;
+    }
+  }
+
+  // The deceleration beyond its model that the controller felt, when it learns one. A deceleration lower than the
+  // model gives zero: the planner does not plan with ground that is easier than its map.
+  [[nodiscard]] auto learned_resistance() const -> double
+  {
+    if constexpr (requires { controller_.disturbance(); }) {
+      return std::max(0.0, controller_.disturbance());
+    } else {
+      return 0.0;
     }
   }
 
@@ -391,7 +424,7 @@ private:
   typename Drive::Command drive_command_{};
   TrackingErrors errors_{};
   ImpasseMonitor impasse_;
-  std::vector<ImpasseEvidence> impasse_evidence_;
+  std::vector<ImpasseReport> impasse_reports_;
   RecoveryGovernor recovery_;
   std::int64_t step_count_{ 0 };
   std::optional<std::int64_t> last_control_step_;

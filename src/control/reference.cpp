@@ -169,6 +169,16 @@ auto Course::rejoining_reference(const Pose& pose,
     dt);
 }
 
+auto Course::impasse_from(double start_distance, const LearnedGround& learned) const -> std::optional<Impasse>
+{
+  auto params = profile_;
+  if (params.ground) {
+    if (learned.grip) { params.ground->grip_ceiling = learned.grip; }
+    params.ground->learned_resistance = learned.resistance;
+  }
+  return find_impasse(path_, params, start_distance);
+}
+
 // The distance in which the vehicle can need to stop from cruise. The walk spends the kinetic energy at cruise against
 // the braking that each part of the path allows. On a descent, gravity takes much of that braking.
 auto Course::stopping_distance(const SpeedProfileParams& params, double start_distance) const -> double
