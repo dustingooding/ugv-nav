@@ -118,6 +118,7 @@ struct SkidSteerDefaults
     config.speed_sensing_tolerance = speed_sensing_tolerance;
     config.grip.slip_min_drive = slip_min_drive;
     config.speed_driven = true;
+    config.turn_response = { .time_constant = 1.0, .min_yaw_rate = 0.05, .least_response = 0.1 };
     config.track_grip = TrackGripLayout{ .chassis = plant().chassis,
       .tracks = plant().tracks,
       .mass = plant().body.mass,

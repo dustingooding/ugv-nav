@@ -581,7 +581,8 @@ namespace {
 template<MotionModel Model>
 MpcController<Model>::MpcController(Model model, MpcConfig config)
   : model_{ std::move(model) }, config_{ std::move(config) },
-    disturbance_{ config_.disturbance_time_constant, disturbance_bound(config_.longitudinal) }, grip_{ config_.grip }
+    disturbance_{ config_.disturbance_time_constant, disturbance_bound(config_.longitudinal) }, grip_{ config_.grip },
+    turn_response_{ config_.turn_response }
 {}
 
 template<MotionModel Model> void MpcController<Model>::reset()
@@ -589,6 +590,7 @@ template<MotionModel Model> void MpcController<Model>::reset()
   forget_plan();
   disturbance_.reset();
   grip_.reset();
+  turn_response_.reset();
   lateral_gravity_ = 0.0;
   last_measured_.reset();
 }
@@ -606,8 +608,10 @@ template<MotionModel Model> void MpcController<Model>::set_config(const MpcConfi
   const bool estimator_changed = config.disturbance_time_constant != config_.disturbance_time_constant
                                  or disturbance_bound(config.longitudinal) != disturbance_bound(config_.longitudinal);
   const bool grip_changed = config.grip != config_.grip;
+  const bool turn_response_changed = config.turn_response != config_.turn_response;
   config_ = config;
   if (grip_changed) { grip_ = GripEstimator{ config_.grip }; }
+  if (turn_response_changed) { turn_response_ = TurnResponseEstimator{ config_.turn_response }; }
   if (estimator_changed) {
     disturbance_ = LongitudinalDisturbanceEstimator{ config_.disturbance_time_constant,
       disturbance_bound(config_.longitudinal) };
@@ -625,6 +629,7 @@ template<MotionModel Model>
 void MpcController<Model>::observe(const VehicleState& measured, const ControlRequest& request)
 {
   observe_grip(measured, request);
+  observe_turn(measured, request);
   // While the tires slide, the grip explains the missing drive. The estimator does not learn it as a load.
   if (last_measured_ and request.elapsed > 0.0 and not grip_.sliding()) {
     auto applied = clamp_to_limits(request.previous_command);
@@ -635,6 +640,15 @@ void MpcController<Model>::observe(const VehicleState& measured, const ControlRe
     disturbance_.update(std::max(0.0, predicted.speed), measured.speed, request.elapsed);
   }
   last_measured_ = measured;
+}
+
+// The gyro yaw rate against the yaw rate that the measured turn actuator commands (see TurnResponseEstimator).
+template<MotionModel Model>
+void MpcController<Model>::observe_turn(const VehicleState& measured, const ControlRequest& request)
+{
+  if (not request.imu or not request.measured_turn) { return; }
+  const double commanded = model_.derivative(measured, { .acceleration = 0.0, .turn = *request.measured_turn })[yaw_index];
+  turn_response_.update(commanded, request.imu->yaw_rate, request.elapsed);
 }
 
 // Compares the tire force that the cornering demands with the force that the IMU measures.
@@ -799,11 +813,12 @@ auto MpcController<Model>::initial_nominal_inputs(const ControlRequest& request,
   if (std::cmp_equal(previous_inputs_.size(), config_.horizon_steps)) {
     return shift_inputs(previous_inputs_, request.elapsed / config_.step_dt);
   }
+  const WithTurnResponse turned{ .model = model_, .response = turn_response_.estimate() };
   std::vector<ControlInput> inputs;
   for (int k = 0; k < config_.horizon_steps; ++k) {
     const auto& point = reference[static_cast<std::size_t>(k)];
     inputs.push_back(
-      clamp_to_limits({ .acceleration = 0.0, .turn = model_.feedforward_turn(point.curvature, point.speed) }));
+      clamp_to_limits({ .acceleration = 0.0, .turn = turned.feedforward_turn(point.curvature, point.speed) }));
   }
   return inputs;
 }
@@ -816,9 +831,15 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   const auto turn_limits = model_.turn_limits();
   const auto measured = clamp_speed(request.state, config_.longitudinal);
   observe(measured, request);
-  // Plan with the load that the controller observed: the dynamics predict it and the acceleration reference feeds it
-  // forward.
-  const WithLongitudinalDisturbance predictor{ .model = model_, .deceleration = disturbance_.estimate() };
+  // Plan with the load and the turn response that the controller observed: the dynamics predict them and the
+  // references feed them forward.
+  const WithTurnResponse turned{ .model = model_, .response = turn_response_.estimate() };
+  const WithLongitudinalDisturbance predictor{ .model = turned, .deceleration = disturbance_.estimate() };
+  // The turn weights weigh the yaw rate of the body, so they scale with the square of the turn response.
+  auto weights = config_.weights;
+  const double response_squared = turn_response_.estimate() * turn_response_.estimate();
+  weights.turn *= response_squared;
+  weights.turn_rate *= response_squared;
   const auto previous_command = clamp_to_limits(request.previous_command);
   const auto reference = prepare_reference(request, predictor, config_);
   const double first_dt = request.elapsed > 0.0 ? std::min(request.elapsed, config_.step_dt) : config_.step_dt;
@@ -831,10 +852,10 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
     const auto nominal_states = rollout(predictor, measured, nominal_inputs, config_.step_dt);
 
     CostTerms cost{ .hessian = {}, .gradient = Eigen::VectorXd::Zero(layout.variable_count()) };
-    add_tracking_cost(cost, layout, reference, config_.weights);
-    add_input_cost(cost, layout, reference, config_.weights);
-    add_rate_cost(cost, layout, reference, config_.weights, to_vector(previous_command), first_dt, config_.step_dt);
-    add_slack_cost(cost, layout, config_.weights);
+    add_tracking_cost(cost, layout, reference, weights);
+    add_input_cost(cost, layout, reference, weights);
+    add_rate_cost(cost, layout, reference, weights, to_vector(previous_command), first_dt, config_.step_dt);
+    add_slack_cost(cost, layout, weights);
 
     ConstraintBuilder constraints;
     add_initial_state_constraint(constraints, layout, to_vector(measured));

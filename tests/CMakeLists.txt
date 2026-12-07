@@ -26,6 +26,7 @@ add_executable(
   test_qp_solver.cpp
   test_reference.cpp
   test_disturbance_estimator.cpp
+  test_turn_response.cpp
   test_grip_estimator.cpp
   test_surface_contact.cpp
   test_wheeled_body.cpp

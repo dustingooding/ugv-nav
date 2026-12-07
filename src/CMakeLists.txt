@@ -24,6 +24,7 @@ add_library(
   control/qp_solver.cpp
   control/reference.cpp
   control/disturbance_estimator.cpp
+  control/turn_response.cpp
   control/grip_estimator.cpp
   control/mpc_controller.cpp
   control/waypoint_mission.cpp)

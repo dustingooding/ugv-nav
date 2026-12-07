@@ -862,3 +862,65 @@ TEST_CASE("MPC of speed-driven tracks learns the road load from the drive that i
 
   CHECK(controller.disturbance() == Approx(hold - 0.06 * control::standard_gravity).epsilon(0.05));
 }
+
+namespace {
+auto turn_response_mpc() -> SkidSteerMpc
+{
+  auto controller = make_skid_steer_mpc();
+  auto config = controller.config();
+  config.turn_response = { .time_constant = 0.5, .min_yaw_rate = 0.05, .least_response = 0.1 };
+  controller.set_config(config);
+  return controller;
+}
+
+// Cycles in which the tracks command `commanded` yaw rate and the gyro reads `measured`.
+void teach_turn_response(SkidSteerMpc& controller, double commanded, double measured)
+{
+  auto request = request_for({ .speed = 2.0 }, straight_reference(2.0, controller.horizon_steps(), controller.step_dt()));
+  request.previous_command = { .acceleration = 0.0, .turn = commanded };
+  request.measured_turn = commanded;
+  request.imu = control::ImuReading{ .yaw_rate = measured };
+  for (int cycle = 0; cycle < 100; ++cycle) { controller.compute(request); }
+}
+}// namespace
+
+TEST_CASE("MPC of a skid-steer learns the fraction of the commanded yaw rate that the body turns", "[mpc][turn_response]")
+{
+  auto controller = turn_response_mpc();
+
+  teach_turn_response(controller, 0.8, 0.24);
+
+  CHECK(controller.turn_response() == Approx(0.3).margin(0.02));
+}
+
+namespace {
+// [rad] The heading error after `seconds` toward a heading of 0.5 rad, for a body that yaws at 0.3 of the commanded yaw
+// rate.
+auto heading_error_with_weak_turn(SkidSteerMpc& controller, double seconds) -> double
+{
+  constexpr double response = 0.3;
+  constexpr double heading = 0.5;
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 2.0 };
+  control::ControlInput command{};
+  for (double t = 0.0; t < seconds; t += dt) {
+    auto request = request_for(state, heading_reference(heading, 2.0, controller.horizon_steps()));
+    request.previous_command = command;
+    request.measured_turn = command.turn;
+    request.imu = control::ImuReading{ .yaw_rate = response * command.turn };
+    command = controller.compute(request).command;
+    state.yaw += response * command.turn * dt;
+  }
+  return std::abs(heading - state.yaw);
+}
+}// namespace
+
+TEST_CASE("MPC of a skid-steer whose body turns at a fraction of the command reaches a heading sooner when it learns "
+          "that fraction",
+  "[mpc][turn_response]")
+{
+  auto learning = turn_response_mpc();
+  auto not_learning = make_skid_steer_mpc();
+
+  CHECK(heading_error_with_weak_turn(learning, 2.0) < 0.5 * heading_error_with_weak_turn(not_learning, 2.0));
+}

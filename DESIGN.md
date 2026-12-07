@@ -472,6 +472,17 @@ least grip (golden-section searches). Thus the scrub comes from the measured for
 `track_grip_calibration` checks the reading against the grip use of the plant (`SkidSteerPlant::track_grip_used`):
 within 0.05 below the grip, and between 0.9 and 1.1 of the grip at the grip on ice, mud and dry ground.
 
+**Turn response** (`MpcConfig::turn_response`, `TurnResponseEstimator`): tracks that slip turn the body less than the
+difference of their speeds. The controller learns the fraction of the commanded yaw rate that the body turns: the
+gyro yaw rate over the yaw rate of the measured turn actuator, low-pass filtered (1 s for the skid-steer), between
+0.1 and 1. It learns nothing while the command is below 0.05 rad/s, or while the body turns against the command. In a
+yaw reversal on ice the body lags the tracks and then overshoots. The reading takes the overshoot up to twice the
+command, so the overshoot balances the lag. The prediction (`WithTurnResponse`) scales the yaw rate and its Jacobians
+by the estimate, and the feedforward turn divides the curvature by it. The turn weights weigh the yaw rate of the
+body, so they scale with the square of the estimate. The estimate is on the headless CSV (`turn_response`). The
+Ackermann does not use it: there an understeer is a slide that the grip reading takes, and more steering makes it
+worse.
+
 **Speed-driven tracks** (`MpcConfig::speed_driven`): the tracks hold a speed, so they can push harder than the
 commanded drive. The reading then does not clamp the drive to the command. Without this, spinning tracks on ice read
 as a low grip, and the estimate locked low.
@@ -749,6 +760,11 @@ This section records why the design is as it is, and which approaches it replace
   (`hardest_track_force`) took the scrub from the assumed grip. Against the plant, it read up to 40% low in light
   turns on ice, 13% high in hard turns, and 2 to 3 times low on dry ground. The total forces cannot show the scrub,
   because the drive difference and the scrub cancel in the yaw moment. The drive of each track shows it.
+- **A learned turn response in the controller.** On mud the tracks commanded up to 1.5 rad/s and the body turned at
+  0.02 to 0.08 rad/s, while the MPC predicted the commanded turn. The controller now learns the response from the gyro.
+  The first estimator read a yaw reversal on ice as no response and clipped the overshoot, so it fell to 0.2 on ice.
+  The larger commands then gave larger overshoots. It now skips the reversal and takes the overshoot. Sweep: 357 to
+  358 of 360 (the slalom on flat mud passes).
 - **A calibrated drive, not a turn efficiency.** `turn_efficiency` scaled the yaw rate of the body: the plant moved
   less than its tracks asked, with no force cost. The track width multiplier is a calibration in the drive. The
   tracks really run further apart, and the scrub stays in the physics, so it changes with the ground.
@@ -779,9 +795,9 @@ This section records why the design is as it is, and which approaches it replace
 - **Skid-steer turn on mud and ice:** the controller model is a unicycle. The yaw rate is the commanded turn, and the
   drive and the turn do not share the grip. On mud, holding speed takes 74% of the grip (rolling resistance 0.3 against
   traction 0.405), and the body yaws at 0.02 to 0.15 rad/s against 0.2 to 1.0 rad/s commanded at 1 to 2 m/s. On ice a
-  turn costs speed. The slalom on flat mud fails at gate 1. The next steps: the controller learns the yaw rate that
-  the body delivers for the commanded turn, then the MPC keeps the drive and the turn force difference within the grip
-  of each track.
+  turn costs speed. The learned turn response (§7) brings the slalom on flat mud through all gates. The next step: the
+  MPC keeps the drive and the turn force difference within the grip of each track, so that it does not ask for a full
+  drive and a full turn together.
 - **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 

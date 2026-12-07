@@ -8,6 +8,7 @@
 #include "control/ackermann_model.hpp"
 #include "control/axle_grip.hpp"
 #include "control/track_grip.hpp"
+#include "control/turn_response.hpp"
 #include "control/disturbance_estimator.hpp"
 #include "control/grip_estimator.hpp"
 #include "control/motion_model.hpp"
@@ -60,6 +61,9 @@ struct MpcConfig
   // The drive holds a wheel or track speed, not a torque. Then the ground force can be more than the commanded drive
   // while the tracks catch up to their speed, so the grip reading takes the drive from the IMU alone.
   bool speed_driven{ false };
+  // Learns the fraction of the commanded yaw rate that the body turns, and predicts with it (see
+  // TurnResponseEstimator). Tracks that slip turn less than the difference of their speeds. The default disables it.
+  TurnResponseParams turn_response{};
   // [m/s²] Tolerance of the inferred drive (IMU acceleration minus the modeled and learned road load). The controller
   // uses it when no drive sensor is available. The default is infinite, so the slip is read only against a measured
   // drive. Reasons: an unmodeled load (mud) can put the inferred drive off by more than the drive until the load is
@@ -114,6 +118,8 @@ public:
   [[nodiscard]] auto disturbance() const -> double { return disturbance_.estimate(); }
   // [m/s²] The estimated grip: the radius of the friction circle of the ground below the vehicle.
   [[nodiscard]] auto grip() const -> double { return grip_.estimate(); }
+  // The fraction of the commanded yaw rate that the controller predicts the body turns.
+  [[nodiscard]] auto turn_response() const -> double { return turn_response_.estimate(); }
 
 private:
   [[nodiscard]] auto initial_nominal_inputs(const ControlRequest& request,
@@ -121,6 +127,7 @@ private:
   [[nodiscard]] auto clamp_to_limits(ControlInput input) const -> ControlInput;
   void observe(const VehicleState& measured, const ControlRequest& request);
   void observe_grip(const VehicleState& measured, const ControlRequest& request);
+  void observe_turn(const VehicleState& measured, const ControlRequest& request);
   [[nodiscard]] auto demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double;
   [[nodiscard]] auto wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool;
   [[nodiscard]] auto slip_reading(const VehicleState& measured, const ImuReading& imu, const ControlRequest& request) const
@@ -143,6 +150,7 @@ private:
   QpSolver qp_solver_;
   LongitudinalDisturbanceEstimator disturbance_;
   GripEstimator grip_;
+  TurnResponseEstimator turn_response_;
   double lateral_gravity_{};// cross-slope pull that the tires also hold, from the latest IMU attitude
   std::optional<VehicleState> last_measured_;
 };
