@@ -61,11 +61,23 @@ namespace {
     double lateral_speed{};// across the heading
     double torque{};
     std::optional<double> track_speed;
+    std::optional<MotorLimits> motor;
+    std::optional<double> motor_drive;// the limit force of a track motor that cannot hold the track speed
     double grip{};
     PeakSlip peak;
     double rolling{};// rolling resistance force
 
     [[nodiscard]] auto force(const TireForce& tire) const -> Vector2 { return tire.drive * along + tire.lateral * across; }
+
+    // A track whose motor holds its speed.
+    [[nodiscard]] auto held() const -> bool { return track_speed and not motor_drive; }
+
+    // The drive that does not come from the solve: the torque of a wheel, or the limit force of a track motor.
+    [[nodiscard]] auto fixed_drive() const -> std::optional<double>
+    {
+      if (not track_speed) { return torque; }
+      return motor_drive;
+    }
   };
 
   // The motion of the center of mass at the start of the step: its velocity and the yaw rate.
@@ -131,7 +143,7 @@ namespace {
         .weight = weight,
         .speed = 0.0,
         .peak_slip = across_slip });
-      if (contact.track_speed) {
+      if (contact.held()) {
         constraints.push_back({ .gripping_index = k,
           .along = true,
           .direction = contact.along,
@@ -174,7 +186,7 @@ namespace {
     GrippingForces result{ .forces = std::vector<TireForce>(gripping.size()), .miss = std::vector<double>(gripping.size()) };
     auto& forces = result.forces;
     for (std::size_t k = 0; k < gripping.size(); ++k) {
-      if (not contacts[gripping[k]].track_speed) { forces[k].drive = contacts[gripping[k]].torque; }
+      if (const auto drive = contacts[gripping[k]].fixed_drive()) { forces[k].drive = *drive; }
     }
     const auto component = [&](const Constraint& row, const std::vector<TireForce>& at) {
       return row.along ? at[row.gripping_index].drive : at[row.gripping_index].lateral;
@@ -273,7 +285,7 @@ namespace {
     for (std::size_t i = 0; i < contacts.size(); ++i) {
       const auto& wheel = contacts[i];
       const TireForce tire =
-        constrained[i] ? TireForce{ .drive = wheel.track_speed ? 0.0 : wheel.torque, .lateral = 0.0 } : tires[i];
+        constrained[i] ? TireForce{ .drive = wheel.fixed_drive().value_or(0.0), .lateral = 0.0 } : tires[i];
       load.add(wheel.offset, wheel.force(tire));
     }
     return load;
@@ -296,6 +308,7 @@ namespace {
     if (wheel.track_speed) {
       result.force = sliding_force(
         wheel.ground_speed, *wheel.track_speed, wheel.lateral_speed, wanted, wheel.grip, wheel.peak, traction);
+      if (wheel.motor) { result.force.drive = std::clamp(result.force.drive, -wheel.motor->backward, wheel.motor->forward); }
       return result;
     }
     const auto rolling = state.slipping ? std::nullopt
@@ -321,6 +334,35 @@ namespace {
     const double reference = slip_reference(ground_speed, track_speed);
     return { .speed = track_speed,
       .slipping = not grips and std::abs(track_speed - ground_speed) > peak.ratio * reference };
+  }
+
+  // A track whose motor is at its limit runs at the slip of the limit force, or at the ground speed while it slides.
+  auto limited_track_state(const Contact& track, const TireForce& force, double ground_speed, bool grips) -> WheelState
+  {
+    if (not grips) { return { .speed = ground_speed, .slipping = false }; }
+    const double scale = track.peak.ratio * std::abs(ground_speed);
+    return { .speed = ground_speed + track_slip(force, force.drive, track.grip, scale).slip, .slipping = false };
+  }
+
+  // A track motor that cannot apply the force that holds its track speed applies its limit. The motor of a track on
+  // ground with less grip than its limit always can: the track slides first, with less force than the grip. Returns
+  // true when a motor reached its limit.
+  auto limit_track_motors(std::vector<Contact>& contacts, std::span<const TireForce> wanted) -> bool
+  {
+    bool limited = false;
+    for (std::size_t i = 0; i < contacts.size(); ++i) {
+      auto& track = contacts[i];
+      if (not track.held() or not track.motor) { continue; }
+      const double drive = wanted[i].drive;
+      if (drive > track.motor->forward and track.motor->forward < track.grip) {
+        track.motor_drive = track.motor->forward;
+        limited = true;
+      } else if (drive < -track.motor->backward and track.motor->backward < track.grip) {
+        track.motor_drive = -track.motor->backward;
+        limited = true;
+      }
+    }
+    return limited;
   }
 
   auto contact_mode(const WheelState& wheel, double ground_speed, bool grips) -> ContactMode
@@ -394,6 +436,7 @@ auto step_wheeled_body(WheeledBodyState& state,
     contact.lateral_speed = velocity.dot(contact.across);
     contact.torque = wheel.torque;
     contact.track_speed = wheel.track_speed;
+    contact.motor = wheel.motor;
     contact.grip = wheel.traction_coefficient * wheel.load;
     contact.peak = peak_slip(traction, wheel.traction_coefficient);
     contact.rolling =
@@ -410,13 +453,13 @@ auto step_wheeled_body(WheeledBodyState& state,
   // The force that each contact needs if all of them grip. A sliding wheel cannot reverse its slip past this.
   std::vector<std::size_t> gripping(count);
   for (std::size_t i = 0; i < count; ++i) { gripping[i] = i; }
-  const auto wanted = gripping_forces(contacts,
-    gripping,
-    now,
-    total_load(other, contacts, tires, std::vector<bool>(count, true)),
-    radius_squared,
-    dt)
-                        .forces;
+  const auto all_gripping = [&] {
+    return gripping_forces(
+      contacts, gripping, now, total_load(other, contacts, tires, std::vector<bool>(count, true)), radius_squared, dt)
+      .forces;
+  };
+  auto wanted = all_gripping();
+  while (limit_track_motors(contacts, wanted)) { wanted = all_gripping(); }
 
   // Wheels that spin or lock slide from the start. A track holds its speed, so it can grip again at once.
   std::vector<bool> constrained(count, true);
@@ -500,7 +543,9 @@ auto step_wheeled_body(WheeledBodyState& state,
   for (std::size_t i = 0; i < count; ++i) {
     const auto& wheel = contacts[i];
     const double ground_speed = (new_center_velocity + yaw_rate * left_of(wheel.offset)).dot(wheel.along);
-    if (wheel.track_speed) {
+    if (wheel.motor_drive) {
+      state.wheels[i] = limited_track_state(wheel, tires[i], ground_speed, grips[i]);
+    } else if (wheel.track_speed) {
       state.wheels[i] = track_state(*wheel.track_speed, ground_speed, grips[i], wheel.peak);
     } else {
       update_wheel_speed(state.wheels[i],

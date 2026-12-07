@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "control/angles.hpp"
+#include "control/drive_interface.hpp"
 #include "control/imu_mount.hpp"
 #include "control/reference.hpp"
 #include "control/tracking_controller.hpp"
@@ -60,20 +61,23 @@ struct TrackingErrors
   double speed{};
 };
 
-// Plant, controller and guidance. The controller runs every control period, with zero-order hold. The plant integrates
-// every physics step. Any VehiclePlant and TrackingController can be injected.
-template<VehiclePlant Plant, TrackingController Controller> class ClosedLoopSimulation
+// Plant, controller, drive interface and guidance. The controller and the drive interface run every control period,
+// with zero-order hold. The plant integrates every physics step. Any VehiclePlant, TrackingController and
+// DriveInterface can be injected.
+template<typename Plant, TrackingController Controller, DriveInterface Drive = DirectDrive>
+  requires VehiclePlant<Plant, typename Drive::Command>
+class ClosedLoopSimulation
 {
 public:
-  ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller)
-    : config_{ config }, plant_{ std::move(plant) }, controller_{ std::move(controller) }, random_{ config.seed },
-      yaw_acceleration_{ config.yaw_acceleration_time_constant }
+  ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller, Drive drive = {})
+    : config_{ config }, plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
+      random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant }
   {}
 
   void step()
   {
     if (step_count_ % control_interval_steps() == 0) { run_controller(); }
-    plant_.step(command_, config_.physics_dt);
+    plant_.step(drive_command_, config_.physics_dt);
     sample_imu();
     ++step_count_;
     if (mission_) { mission_->update(plant_.state(), time()); }
@@ -83,7 +87,9 @@ public:
   {
     plant_.reset(state);
     controller_.reset();
+    drive_.reset();
     command_ = {};
+    drive_command_ = {};
     step_count_ = 0;
     last_control_step_.reset();
     last_output_ = {};
@@ -135,6 +141,9 @@ public:
   [[nodiscard]] auto controller() const -> const Controller& { return controller_; }
   [[nodiscard]] auto plant() -> Plant& { return plant_; }
   [[nodiscard]] auto plant() const -> const Plant& { return plant_; }
+  [[nodiscard]] auto drive() -> Drive& { return drive_; }
+  [[nodiscard]] auto drive() const -> const Drive& { return drive_; }
+  [[nodiscard]] auto drive_command() const -> const typename Drive::Command& { return drive_command_; }
   [[nodiscard]] auto command() const -> const ControlInput& { return command_; }
   [[nodiscard]] auto last_output() const -> const ControllerOutput& { return last_output_; }
   [[nodiscard]] auto reference() const -> const ReferenceTrajectory& { return reference_; }
@@ -175,6 +184,8 @@ private:
       .wheel_speed = measure_wheel_speed(),
       .drive = measure_drive() });
     command_ = last_output_.command;
+    drive_command_ = drive_.command(
+      { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed });
     update_errors();
   }
 
@@ -326,6 +337,7 @@ private:
   SimulationConfig config_;
   Plant plant_;
   Controller controller_;
+  Drive drive_;
   std::mt19937 random_;
   YawAccelerationFilter yaw_acceleration_;
   double yaw_acceleration_estimate_{};
@@ -336,6 +348,7 @@ private:
   ReferenceTrajectory reference_;
   ControllerOutput last_output_;
   ControlInput command_{};
+  typename Drive::Command drive_command_{};
   TrackingErrors errors_{};
   std::int64_t step_count_{ 0 };
   std::optional<std::int64_t> last_control_step_;

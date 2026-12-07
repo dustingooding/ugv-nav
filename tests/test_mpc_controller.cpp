@@ -729,3 +729,26 @@ TEST_CASE("MPC of a skid-steer whose tracks spin on ice learns the grip from the
 
   CHECK(controller.grip() == Approx(1.0).epsilon(0.05));
 }
+
+TEST_CASE("MPC of speed-driven tracks learns the road load from the drive that its sensor reads, while the speed "
+          "follows the plan",
+  "[mpc][disturbance]")
+{
+  // Mud takes 3.3 m/s² to hold speed, and the model knows only the dry rolling resistance. The tracks hold the planned
+  // speed, so the speed shows no load. The drive sensor reads the force that the tracks pass.
+  auto config = track_grip_config(0.4 * control::standard_gravity);
+  config.speed_driven = true;
+  const control::VehicleBody dry{ .mass = 600.0, .rolling_resistance = 0.06, .drag_area = 0.0, .traction_coefficient = 0.9 };
+  TerrainSkidSteerMpc controller{ { .kinematics = {}, .terrain = {}, .body = dry, .grade_trend = {} }, config };
+  const double hold = mud_rolling_resistance * control::standard_gravity;
+  const double speed = 2.0;
+  auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
+  request.drive = control::DriveMeasurement{ .value = hold, .tolerance = 0.05 };
+  request.imu = control::ImuReading{};
+
+  for (int cycle = 0; cycle < 100; ++cycle) {
+    request.previous_command = controller.compute(request).command;
+  }
+
+  CHECK(controller.disturbance() == Approx(hold - 0.06 * control::standard_gravity).epsilon(0.05));
+}

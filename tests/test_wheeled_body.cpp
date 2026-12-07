@@ -362,6 +362,65 @@ TEST_CASE("Wheeled body: at rest on a side slope the tracks hold it with no slip
   CHECK(state.position.x() == Approx(0.0).margin(1e-9));
 }
 
+namespace {
+auto with_motors(std::array<control::WheelInput, 4> contacts, const control::MotorLimits& motor)
+  -> std::array<control::WheelInput, 4>
+{
+  for (auto& contact : contacts) { contact.motor = motor; }
+  return contacts;
+}
+}// namespace
+
+TEST_CASE("Wheeled body: a track whose motor cannot hold its speed passes the motor's force and runs at the slip of "
+          "that force",
+  "[wheeled_body][tracks][motor]")
+{
+  auto state = tracked_at(1.0);
+  const auto contacts = with_motors(tracks({ .speed = 3.0 }, { .speed = 3.0 }), { .forward = 0.5, .backward = 3.0 });
+
+  const auto step = run_tracks(state, contacts, 1);
+
+  CHECK(step.drive == Approx(4 * 0.5));
+  CHECK(state.wheels[0].speed > control::forward_speed(state, {}));
+  CHECK(state.wheels[0].speed < 1.1);
+  CHECK(step.contact_modes == std::vector(4, control::ContactMode::grips));
+}
+
+TEST_CASE("Wheeled body: a track whose motor cannot brake it to its speed passes the motor's braking force",
+  "[wheeled_body][tracks][motor]")
+{
+  auto state = tracked_at(3.0);
+  const auto contacts = with_motors(tracks({ .speed = 0.0 }, { .speed = 0.0 }), { .forward = 3.0, .backward = 0.5 });
+
+  const auto step = run_tracks(state, contacts, 1);
+
+  CHECK(step.drive == Approx(-4 * 0.5));
+  CHECK(state.wheels[0].speed < control::forward_speed(state, {}));
+  CHECK(state.wheels[0].speed > 2.9);
+}
+
+TEST_CASE("Wheeled body: a track whose motor can hold its speed runs at its speed", "[wheeled_body][tracks][motor]")
+{
+  auto state = tracked_at(1.0);
+  const auto contacts = with_motors(tracks({ .speed = 1.05 }, { .speed = 1.05 }), { .forward = 2.0, .backward = 2.0 });
+
+  run_tracks(state, contacts, 1);
+
+  CHECK(state.wheels[0].speed == Approx(1.05));
+}
+
+TEST_CASE("Wheeled body: a track whose motor is weaker than the ice spins at its speed", "[wheeled_body][tracks][motor]")
+{
+  auto state = tracked_at(0.0);
+  const auto contacts =
+    with_motors(tracks({ .speed = 2.0, .mu = 0.1 }, { .speed = 2.0, .mu = 0.1 }), { .forward = 2.0, .backward = 2.0 });
+
+  const auto step = run_tracks(state, contacts, 50);
+
+  CHECK(state.wheels[0].speed == Approx(2.0));
+  CHECK(step.contact_modes == std::vector(4, control::ContactMode::spins));
+}
+
 TEST_CASE("Wheeled body: the sum of its ground forces across the body holds it on a side slope", "[wheeled_body][tracks]")
 {
   const control::Terrain side_slope{ .grade_north = 0.2 };

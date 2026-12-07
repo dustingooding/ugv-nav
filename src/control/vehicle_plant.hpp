@@ -7,10 +7,11 @@
 
 namespace control {
 
-// The simulated "real" vehicle: it receives commands and integrates its own dynamics, which differ from the model.
-template<typename Plant>
+// The simulated "real" vehicle: it receives commands of its drive and integrates its own dynamics, which differ from
+// the model.
+template<typename Plant, typename Command = ControlInput>
 concept VehiclePlant =
-  requires(Plant plant, const Plant& const_plant, const ControlInput& command, const VehicleState& state, double value) {
+  requires(Plant plant, const Plant& const_plant, const Command& command, const VehicleState& state, double value) {
     plant.step(command, value);
     plant.reset(state);
     plant.displace(value, value);

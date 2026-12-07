@@ -7,6 +7,7 @@
 #include "control/imu_mount.hpp"
 #include "control/surface.hpp"
 #include "control/terrain.hpp"
+#include "control/track_drive_command.hpp"
 #include "control/vehicle_body.hpp"
 #include "control/vehicle_plant.hpp"
 #include "control/wheeled_body.hpp"
@@ -31,6 +32,10 @@ struct SkidSteerPlantParams
   double track_width_multiplier{ 1.35 };
   double track_time_constant{ 0.15 };
   double max_track_acceleration{ 4.0 };
+  // [m/s²] The most force of the motor of each track, per unit mass of the vehicle, to drive or to brake. The motors
+  // share `body.max_drive_power`: a motor drives with at least half of it, and with the power that the other motor
+  // does not use. A motor that brakes its track gives its power to the other motor.
+  double max_track_force{ 5.0 };
   LongitudinalLimits longitudinal{ .max_acceleration = 5.0, .max_deceleration = 3.0, .max_speed = 4.0 };
   // Tracked vehicles: high rolling resistance, low top speed, modest power. Tracks grip loose ground well, so the drive
   // can climb on mud, where rolling resistance takes most of the traction.
@@ -49,10 +54,12 @@ struct SkidSteerPlantParams
 };
 
 // Skid-steer drive on two tracks:
-// - The drive acceleration command (limited by power), minus the road load (grade, rolling resistance, drag),
-//   integrates into a body velocity setpoint.
-// - The setpoint and the yaw rate command mix into left and right track speed targets, with the calibrated track width. Lagged, acceleration-limited
-//   and saturated track drives follow the targets.
+// - The speed setpoint of the drive moves to the commanded speed at the commanded rate (see TrackDriveCommand).
+// - The setpoint and the yaw rate command mix into left and right track speed targets, with the calibrated track
+//   width. Lagged, acceleration-limited and saturated track drives follow the targets.
+// - Each track motor holds its track speed while its force and its power allow. Past them, it applies its limit and
+//   the track runs at the slip of that force. The drive has no limit on the slip: a track spins as fast as its speed
+//   target on ground that cannot take its force.
 // - Each track meets the ground at the front half and the rear half of its patch (see step_wheeled_body). Each half
 //   has the load that the load transfer gives it, and the grip of the ground under it.
 // - A turn needs the patch ends to slide sideways (scrub). Thus the body yaws slower than the track speeds ask.
@@ -66,7 +73,7 @@ public:
     Terrain terrain = {},
     SurfaceField surface = {});
 
-  void step(const ControlInput& command, double dt);
+  void step(const TrackDriveCommand& command, double dt);
   void reset(const VehicleState& state);
   void set_params(const SkidSteerPlantParams& params) { params_ = params; }
   void set_terrain(Terrain terrain);
@@ -92,8 +99,8 @@ public:
   [[nodiscard]] auto applied_drive() const -> double { return applied_drive_; }
 
 private:
-  // Returns the drive acceleration that the plant applies.
-  auto update_speed_setpoint(const VehicleBody& body, double commanded_acceleration, double dt) -> double;
+  void update_speed_setpoint(const TrackDriveCommand& command, double dt);
+  [[nodiscard]] auto motor_limits(double track_speed, double load_share, double other_power) const -> MotorLimits;
   [[nodiscard]] auto track_toward(double current, double target, double dt) const -> double;
   // The ground under a point of the vehicle at `offset` in base_link.
   [[nodiscard]] auto ground_under(const Eigen::Vector2d& offset) const -> VehicleBody;
@@ -105,17 +112,19 @@ private:
   Terrain terrain_;
   SurfaceField surface_;
   WheeledBodyState body_;
-  ControlInput actuators_{};// drive acceleration and yaw rate that the actuators give
+  ControlInput actuators_{};// the drive that the tracks pass and the yaw rate that the track speeds ask for
   double net_acceleration_{};
   double speed_setpoint_{};
   double left_track_speed_{};
   double right_track_speed_{};
   double applied_drive_{};
+  double left_track_power_{};// [W/kg] the power of the left motor in the last step, negative while it brakes
+  double right_track_power_{};
   Eigen::Vector2d ground_force_{ Eigen::Vector2d::Zero() };// the sum of the ground forces in base_link
   TrackLoads track_loads_{};
   ImuReading imu_{};// at the mount point, in the axes of base_link
 };
 
-static_assert(VehiclePlant<SkidSteerPlant>);
+static_assert(VehiclePlant<SkidSteerPlant, TrackDriveCommand>);
 
 }// namespace control

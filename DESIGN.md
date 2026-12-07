@@ -108,7 +108,7 @@ flowchart TD
   QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;<br/>grip_estimator · disturbance_estimator"]
   GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission"]
   PLANT["vehicle_plant (concept)<br/>ackermann_plant · skid_steer_plant"]
-  SIM["closed_loop_simulation<br/>geodesy (MapFrame) · default_tuning"]
+  SIM["closed_loop_simulation · drive_interface · track_speed_drive<br/>geodesy (MapFrame) · default_tuning"]
   APP["app/ — variant sim, knobs, telemetry,<br/>server, headless"]
   WEB["web/ — dashboard (HTML/CSS/JS)"]
 
@@ -132,9 +132,11 @@ classDiagram
   class MotionModel
   class VehiclePlant
   class TrackingController
+  class DriveInterface
   <<concept>> MotionModel
   <<concept>> VehiclePlant
   <<concept>> TrackingController
+  <<concept>> DriveInterface
 
   MotionModel <|.. AckermannModel
   MotionModel <|.. SkidSteerModel
@@ -142,15 +144,18 @@ classDiagram
   VehiclePlant <|.. AckermannPlant
   VehiclePlant <|.. SkidSteerPlant
   TrackingController <|.. MpcController~Model~
+  DriveInterface <|.. DirectDrive
+  DriveInterface <|.. TrackSpeedDrive
 
   MpcController~Model~ ..> MotionModel : templated on
   ClosedLoopSimulation ..> VehiclePlant : templated on
   ClosedLoopSimulation ..> TrackingController : templated on
+  ClosedLoopSimulation ..> DriveInterface : templated on
   TerrainAwareModel~Kinematics~ ..> MotionModel : wraps + is one
 ```
 
 The app instantiates `ClosedLoopSimulation<AckermannPlant, MpcController<TerrainAwareModel<AckermannModel>>>` and the
-skid-steer equivalent. `AnySimulation` holds the two in a `std::variant`, and `std::visit` dispatches to them.
+skid-steer equivalent with `TrackSpeedDrive`. `AnySimulation` holds the two in a `std::variant`, and `std::visit` dispatches to them.
 
 ### 3d. Runtime (app / server / web)
 
@@ -172,7 +177,7 @@ flowchart LR
 
 ## 4. Core abstractions (the spine of the design)
 
-Three C++ concepts connect the pieces, and dispatch occurs at compile time. To add a vehicle, write a model and a
+Four C++ concepts connect the pieces, and dispatch occurs at compile time. To add a vehicle, write a model and a
 plant. The QP code stays the same.
 
 - **`MotionModel`** (`motion_model.hpp`) is the *prediction* model of the controller. It requires
@@ -183,13 +188,16 @@ plant. The QP code stays the same.
   - `linearize()` gives A = I+dt·J_z and B = dt·J_u. It chooses the affine term c so that the linear model gives the
     same result as `step()` at the operating point.
 - **`VehiclePlant`** (`vehicle_plant.hpp`) is the true simulated vehicle. It requires `step(command,dt)`,
-  `reset(state)`, `displace(lateral,yaw)`, `state()` and `actuators()`.
+  `reset(state)`, `displace(lateral,yaw)`, `state()` and `actuators()`. The command is what its drive takes.
+- **`DriveInterface`** (`drive_interface.hpp`) turns the `ControllerOutput` into the command of the drive, at the
+  control rate, on the controller side. `DirectDrive` passes the command as it is (Ackermann: drive torque and
+  steering). `TrackSpeedDrive` gives the speed loop of a skid-steer (§7).
 - **`TrackingController`** (`tracking_controller.hpp`) turns a `ControlRequest` into a `ControllerOutput`. It requires
   `compute(request)`, `reset()`, `horizon_steps()` and `step_dt()`.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
-`SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller>` composes any
-plant with any controller.
+`SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes
+any plant with any controller and the drive interface between them.
 
 ## 5. State and models
 
@@ -259,9 +267,13 @@ Gravity, the normal reaction, rolling resistance (proportional to the normal loa
   slides sideways balance their torque. They pass the drive that the controller asks for, at the slip that it takes.
   Torque-driven wheels spin or lock only when the drive is more than the slide can pass. The rotating mass of the
   wheels sets how fast they spin or lock.
-- **Tracks** are speed-controlled. They run at the speed that the drive asks for, and the ground force comes from the
-  slip between the track and the ground. Tracks keep their grip to a higher slip, and they lose little of it when
-  they slide.
+- **Tracks** are speed-controlled. The drive takes a `TrackDriveCommand` (speed, ramp rate, yaw rate). Each track runs
+  at the speed that the drive asks for, and the ground force comes from the slip between the track and the ground.
+  Tracks keep their grip to a higher slip, and they lose little of it when they slide.
+  - The motor of each track has a force limit (`max_track_force`) and a power limit. The motors share the power: each
+    has at least half of it, and all that the other motor does not use. A motor that cannot apply the force that
+    holds its track speed applies its limit, and the track runs at the slip of that force (`WheelInput::motor`).
+  - The drive has no limit on the slip. On ground that cannot take the force, a track spins as fast as its target.
 - **Steering** turns the body only as fast as the cornering force can turn its velocity. The cornering force is the
   grip that remains after the drive. The pull of a side slope adds to that force:
   - when the vehicle turns down the slope, the tires carry more turn than their grip alone
@@ -395,7 +407,16 @@ Each control cycle has these steps:
    fallback: `fallback_turn`, a gentle brake, and no warm start for the next solve.
 
 **Offset-free tracking** (`disturbance_estimator.*`): the estimator learns an unmodeled longitudinal load from the
-speed error. Examples are mud, or a grade that the hook did not capture. The plan includes the learned load.
+speed error. Examples are mud, or a grade that the hook did not capture. The plan includes the learned load. The
+prediction for the speed error uses the applied drive. A speed drive applies the force that holds its speed whatever
+the load, so its speed shows no load. For a speed drive (`MpcConfig::speed_driven`) with a drive sensor, the applied
+drive is the drive that the sensor reads.
+
+**Track speed drive** (`track_speed_drive.*`, skid-steer): each control cycle, the speed setpoint moves by the net
+acceleration of the first step of the plan. The plan includes the road load that the controller estimates. A setpoint
+ahead of the ground speed gives the tracks the slip that their force needs. The setpoint stays within `slip_lead`
+(1.0 m/s) of the measured ground speed, and at or above zero. This limits the windup while the tracks spin or lock, and
+thus how far they spin or lock. The command asks the drive to reach the setpoint in one control period.
 
 **Grip estimation** (`grip_estimator.*`) supplies the radius of the polygon from local sensors only. The estimate is the
 lower of two ceilings:
@@ -688,6 +709,17 @@ This section records why the design is as it is, and which approaches it replace
   (0.07–0.085).
 - **A speed-driven grip reading for tracks.** Tracks that hold a speed push past the commanded drive while they spin.
   A reading clamped to the command locked the learned grip low on ice.
+- **The speed loop of the tracks on the controller side, not in the plant.** The plant added up the commanded drive
+  less the true road load into its speed setpoint, and kept the setpoint within 1.0 m/s of the ground speed. That was
+  a hidden slip limiter (a traction control and an ABS) and a use of ground truth in the drive. `TrackSpeedDrive` now
+  holds the setpoint and its windup limit against the measured ground speed. The plant tracks spin as far as the
+  command tells them. Skid-steer sweep failures went from 12 to 6.
+- **Shared motor power.** With half of the power for each motor, the outer track on mud reached its power limit in a
+  3 m/s bend, and the vehicle could not turn. One engine or one DC bus feeds both motors, so a track that brakes gives
+  its power to the other.
+- **The load from the drive sensor for a speed drive.** With the speed loop on the controller side, the speed follows
+  the plan whatever the load. The disturbance estimator then learned no mud load, the grip reading added too little
+  road load, and the learned grip fell until the plan stopped the vehicle.
 - **A calibrated drive, not a turn efficiency.** `turn_efficiency` scaled the yaw rate of the body: the plant moved
   less than its tracks asked, with no force cost. The track width multiplier is a calibration in the drive. The
   tracks really run further apart, and the scrub stays in the physics, so it changes with the ground.
@@ -712,10 +744,10 @@ This section records why the design is as it is, and which approaches it replace
   WCET) on dry ground, past the 1 ms budget. A dedicated optimization pass is to come.
 - **Contact fidelity, continued:** per-wheel Ackermann contacts with roll load transfer and axle differentials (split
   μ, one wheel spinning on an open axle).
-- **Skid-steer setpoint windup on ice:** the track drive holds a speed setpoint up to `setpoint_lead_limit` (1.0 m/s)
-  ahead of the ground. While the tracks spin, the setpoint winds up to that lead, and after a braking command the
-  vehicle overspeeds. A lead of 0.3 m/s cuts the skid-steer sweep failures from 12 to 8. The value is a plant
-  decision still open.
+- **Skid-steer late braking on ice:** in the ice slalom the vehicle reaches 3.5 m/s against a planned 2.8 m/s. The
+  tracks do not spin, but braking on ice takes only about 0.3 m/s², and the vehicle runs wide. Five ice runs and the
+  mud slalom fail. A spin control that scales `slip_lead` with the learned grip is a candidate after the cause is
+  measured.
 - **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 

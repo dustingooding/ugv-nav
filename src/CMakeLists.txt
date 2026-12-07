@@ -11,6 +11,7 @@ add_library(
   control/drivetrain.cpp
   control/axle_grip.cpp
   control/track_grip.cpp
+  control/track_speed_drive.cpp
   control/chassis.cpp
   control/imu_mount.cpp
   control/ackermann_model.cpp

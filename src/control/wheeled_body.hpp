@@ -39,6 +39,14 @@ struct BodyGeometry
   Eigen::Vector2d imu{ Eigen::Vector2d::Zero() };
 };
 
+// The most force that the motor of a track can apply at a contact, per unit mass of the vehicle: along the heading of
+// the contact (forward) and against it (backward). Both are positive.
+struct MotorLimits
+{
+  double forward{};
+  double backward{};
+};
+
 // One contact for one step: a wheel, one axle as one lumped wheel, or a part of the ground patch of a track.
 struct WheelInput
 {
@@ -52,6 +60,9 @@ struct WheelInput
   // A track: its drive holds its surface speed at this value (negative backward), and `torque` has no effect. The
   // ground force comes from the slip between the track and the ground.
   std::optional<double> track_speed{};
+  // The motor of a track. When it cannot apply the force that holds the track speed, it applies its limit, and the
+  // track runs at the slip of that force. Empty: the motor holds the track speed with any force.
+  std::optional<MotorLimits> motor{};
 };
 
 // How a wheel meets the ground after a step:

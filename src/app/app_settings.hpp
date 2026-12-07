@@ -78,7 +78,7 @@ template<typename Settings, typename Function> decltype(auto) with_active_setup(
 using AckermannController = MpcController<TerrainAwareModel<AckermannModel>>;
 using SkidSteerController = MpcController<TerrainAwareModel<SkidSteerModel>>;
 using AckermannSimulation = ClosedLoopSimulation<AckermannPlant, AckermannController>;
-using SkidSteerSimulation = ClosedLoopSimulation<SkidSteerPlant, SkidSteerController>;
+using SkidSteerSimulation = ClosedLoopSimulation<SkidSteerPlant, SkidSteerController, TrackSpeedDrive>;
 using AnySimulation = std::variant<AckermannSimulation, SkidSteerSimulation>;
 
 template<typename Simulation> auto setup_for(const AppSettings& settings) -> const auto&

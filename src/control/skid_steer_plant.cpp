@@ -8,9 +8,6 @@
 namespace control {
 
 namespace {
-  // The maximum amount by which the velocity setpoint of the drive can be ahead of the actual speed (anti-windup).
-  constexpr double setpoint_lead_limit = 1.0;
-
   constexpr std::size_t contact_count = 4;
   constexpr std::size_t left_front = 0;
   constexpr std::size_t left_rear = 1;
@@ -40,24 +37,31 @@ void SkidSteerPlant::reset(const VehicleState& state)
   right_track_speed_ = state.speed;
   body_ = make_wheeled_body_state(terrain_, state, contact_count);
   applied_drive_ = 0.0;
+  left_track_power_ = 0.0;
+  right_track_power_ = 0.0;
   ground_force_ = Eigen::Vector2d::Zero();
   track_loads_ = {};
   imu_ = {};
 }
 
-auto SkidSteerPlant::update_speed_setpoint(const VehicleBody& body, double commanded_acceleration, double dt) -> double
+void SkidSteerPlant::update_speed_setpoint(const TrackDriveCommand& command, double dt)
 {
-  const auto& limits = params_.longitudinal;
-  const double slope = terrain_.slope_along(state_.x, state_.y, state_.yaw);
-  // The track drives run at the commanded speed, within their power. The ground sets how much of that drive it takes.
-  const double drive = std::clamp(commanded_acceleration,
-    -limits.max_deceleration,
-    std::min(limits.max_acceleration, power_limited_drive(body, wheel_speed())));
-  const double net = drive - road_load(body, state_.speed, slope);
-  speed_setpoint_ = std::clamp(speed_setpoint_ + net * dt,
-    std::max(0.0, state_.speed - setpoint_lead_limit),
-    std::min(limits.max_speed, state_.speed + setpoint_lead_limit));
-  return drive;
+  const double ramp = std::abs(command.acceleration) * dt;
+  const double gap = command.speed - speed_setpoint_;
+  speed_setpoint_ = ramp > 0.0 ? speed_setpoint_ + std::clamp(gap, -ramp, ramp) : command.speed;
+}
+
+// Each contact of a track gets the share of its motor's limits that its load gives it. The force that drives the track
+// along its motion has a power limit: at least half of the power, and all of the power that the other motor did not
+// use in the last step. The force that brakes it has only the force limit.
+auto SkidSteerPlant::motor_limits(double track_speed, double load_share, double other_power) const -> MotorLimits
+{
+  const double force = params_.max_track_force;
+  const double total_power = params_.body.max_drive_power / params_.body.mass;
+  const double available = std::clamp(1.0 - other_power / total_power, 0.5, 2.0);
+  const double powered = std::min(force, available * power_limited_drive(params_.body, std::abs(track_speed)));
+  const bool forward = track_speed >= 0.0;
+  return { .forward = load_share * (forward ? powered : force), .backward = load_share * (forward ? force : powered) };
 }
 
 auto SkidSteerPlant::track_toward(double current, double target, double dt) const -> double
@@ -80,14 +84,13 @@ void SkidSteerPlant::displace(double lateral_offset, double yaw_offset)
   body_ = make_wheeled_body_state(terrain_, state_, contact_count);
 }
 
-void SkidSteerPlant::step(const ControlInput& command, double dt)
+void SkidSteerPlant::step(const TrackDriveCommand& command, double dt)
 {
   const auto& limits = params_.limits;
   const double width = params_.track_width_multiplier * track_width(params_.tracks);
-  const auto body = ground_under(Eigen::Vector2d::Zero());
-  const double drive = update_speed_setpoint(body, command.acceleration, dt);
+  update_speed_setpoint(command, dt);
 
-  const double yaw_rate_command = std::clamp(command.turn, -limits.max_yaw_rate, limits.max_yaw_rate);
+  const double yaw_rate_command = std::clamp(command.yaw_rate, -limits.max_yaw_rate, limits.max_yaw_rate);
   const double half_differential = yaw_rate_command * width / 2.0;
   const auto saturate = [&](double speed) { return std::clamp(speed, -limits.max_track_speed, limits.max_track_speed); };
   left_track_speed_ = track_toward(left_track_speed_, saturate(speed_setpoint_ - half_differential), dt);
@@ -105,8 +108,14 @@ void SkidSteerPlant::step(const ControlInput& command, double dt)
     params_.longitudinal.max_speed,
     dt);
   state_ = to_pose(body_, terrain_);
-  actuators_ = { .acceleration = drive, .turn = (right_track_speed_ - left_track_speed_) / width };
+  // A track whose motor is at its limit runs slower than its target.
+  left_track_speed_ = 0.5 * (body_.wheels[left_front].speed + body_.wheels[left_rear].speed);
+  right_track_speed_ = 0.5 * (body_.wheels[right_front].speed + body_.wheels[right_rear].speed);
+  actuators_ = { .acceleration = result.drive, .turn = (right_track_speed_ - left_track_speed_) / width };
   applied_drive_ = result.drive;
+  const auto& tires = result.tire_forces;
+  left_track_power_ = (tires[left_front].drive + tires[left_rear].drive) * left_track_speed_;
+  right_track_power_ = (tires[right_front].drive + tires[right_rear].drive) * right_track_speed_;
   net_acceleration_ = result.net_acceleration;
   ground_force_ = { result.longitudinal_force, result.lateral_force };
   imu_ = result.imu;
@@ -125,21 +134,29 @@ auto SkidSteerPlant::ground_under(const Eigen::Vector2d& offset) const -> Vehicl
 auto SkidSteerPlant::contacts(const TrackLoads& loads) const -> std::array<WheelInput, 4>
 {
   const Eigen::Vector2d quarter{ 0.25 * params_.tracks.contact_length, 0.0 };
-  const auto contact = [&](const Eigen::Vector2d& position, double load, double track_speed) {
+  const auto contact = [&](const Eigen::Vector2d& position,
+                         double load,
+                         double track_load,
+                         double track_speed,
+                         double other_power) {
     const auto ground = ground_under(position);
+    const double share = track_load > 0.0 ? load / track_load : 0.5;
     return WheelInput{ .position = position,
       .load = load,
       .traction_coefficient = ground.traction_coefficient,
       .rolling_resistance = ground.rolling_resistance,
-      .track_speed = track_speed };
+      .track_speed = track_speed,
+      .motor = motor_limits(track_speed, share, other_power) };
   };
+  const double left_load = loads.left.front + loads.left.rear;
+  const double right_load = loads.right.front + loads.right.rear;
   const Eigen::Vector2d left = planar(params_.tracks.left);
   const Eigen::Vector2d right = planar(params_.tracks.right);
   std::array<WheelInput, contact_count> inputs;
-  inputs[left_front] = contact(left + quarter, loads.left.front, left_track_speed_);
-  inputs[left_rear] = contact(left - quarter, loads.left.rear, left_track_speed_);
-  inputs[right_front] = contact(right + quarter, loads.right.front, right_track_speed_);
-  inputs[right_rear] = contact(right - quarter, loads.right.rear, right_track_speed_);
+  inputs[left_front] = contact(left + quarter, loads.left.front, left_load, left_track_speed_, right_track_power_);
+  inputs[left_rear] = contact(left - quarter, loads.left.rear, left_load, left_track_speed_, right_track_power_);
+  inputs[right_front] = contact(right + quarter, loads.right.front, right_load, right_track_speed_, left_track_power_);
+  inputs[right_rear] = contact(right - quarter, loads.right.rear, right_load, right_track_speed_, left_track_power_);
   return inputs;
 }
 

@@ -6,6 +6,7 @@
 #include "control/mpc_controller.hpp"
 #include "control/skid_steer_plant.hpp"
 #include "control/speed_profile.hpp"
+#include "control/track_speed_drive.hpp"
 
 namespace control {
 
@@ -89,6 +90,7 @@ struct SkidSteerDefaults
 {
   static auto model() -> SkidSteerModel { return SkidSteerModel{}; }
   static auto plant() -> SkidSteerPlantParams { return SkidSteerPlantParams{}; }
+  static auto drive() -> TrackSpeedDriveParams { return TrackSpeedDriveParams{}; }
   static auto speed_profile() -> SpeedProfileParams
   {
     return SpeedProfileParams{

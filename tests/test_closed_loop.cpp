@@ -18,7 +18,8 @@ namespace {
 using AckermannController = control::MpcController<control::TerrainAwareModel<control::AckermannModel>>;
 using SkidSteerController = control::MpcController<control::TerrainAwareModel<control::SkidSteerModel>>;
 using AckermannSimulation = control::ClosedLoopSimulation<control::AckermannPlant, AckermannController>;
-using SkidSteerSimulation = control::ClosedLoopSimulation<control::SkidSteerPlant, SkidSteerController>;
+using SkidSteerSimulation =
+  control::ClosedLoopSimulation<control::SkidSteerPlant, SkidSteerController, control::TrackSpeedDrive>;
 
 constexpr double two_degrees = 2.0 * std::numbers::pi / 180.0;
 
@@ -49,7 +50,8 @@ auto make_skid_steer_simulation(control::SkidSteerPlantParams plant = control::S
   return SkidSteerSimulation{ config,
     control::SkidSteerPlant{ plant, {} },
     SkidSteerController{
-      { .kinematics = Defaults::model(), .terrain = {}, .body = Defaults::plant().body }, Defaults::mpc() } };
+      { .kinematics = Defaults::model(), .terrain = {}, .body = Defaults::plant().body }, Defaults::mpc() },
+    control::TrackSpeedDrive{ Defaults::drive() } };
 }
 
 // Puts the terrain under the plant. The controller learns only the current local grade, through the local-grade hook

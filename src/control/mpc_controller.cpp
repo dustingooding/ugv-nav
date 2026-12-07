@@ -616,17 +616,21 @@ template<MotionModel Model> void MpcController<Model>::set_config(const MpcConfi
 }
 
 // The load that the model does not include: the speed that the model predicted over the last interval, minus the
-// measured speed. The prediction starts from the previous measurement and uses the applied command.
+// measured speed. The prediction starts from the previous measurement and uses the applied drive:
+// - a torque drive applies the command. The ground transmits no more drive or braking than its grip, so the prediction
+//   uses the command limited to the grip. Thus the estimator does not learn a traction-limited command as a load.
+// - a speed drive applies the force that holds its speed, whatever the load. With a drive sensor, the prediction uses
+//   the drive that the sensor reads.
 template<MotionModel Model>
 void MpcController<Model>::observe(const VehicleState& measured, const ControlRequest& request)
 {
   observe_grip(measured, request);
   // While the tires slide, the grip explains the missing drive. The estimator does not learn it as a load.
   if (last_measured_ and request.elapsed > 0.0 and not grip_.sliding()) {
-    // The ground transmits no more drive or braking than its grip. The prediction uses the command limited to the grip,
-    // so the estimator does not learn a traction-limited command as a load.
     auto applied = clamp_to_limits(request.previous_command);
-    applied.acceleration = std::clamp(applied.acceleration, -grip_.estimate(), grip_.estimate());
+    applied.acceleration = config_.speed_driven and request.drive
+                             ? request.drive->value
+                             : std::clamp(applied.acceleration, -grip_.estimate(), grip_.estimate());
     const auto predicted = step(model_, *last_measured_, applied, request.elapsed);
     disturbance_.update(std::max(0.0, predicted.speed), measured.speed, request.elapsed);
   }

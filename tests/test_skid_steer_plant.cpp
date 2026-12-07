@@ -44,11 +44,11 @@ auto track_yaw_rate(const control::SkidSteerPlant& vehicle) -> double
   return (vehicle.right_track_speed() - vehicle.left_track_speed()) / control::track_width(vehicle.params().tracks);
 }
 
-void run(control::SkidSteerPlant& plant, const control::ControlInput& command, double seconds)
+void run(control::SkidSteerPlant& plant, const control::TrackDriveCommand& command, double seconds)
 {
   for (int i = 0; i < static_cast<int>(seconds / 0.01); ++i) { plant.step(command, 0.01); }
 }
-static_assert(control::VehiclePlant<control::SkidSteerPlant>);
+static_assert(control::VehiclePlant<control::SkidSteerPlant, control::TrackDriveCommand>);
 }// namespace
 
 TEST_CASE("Skid-steer plant: a yaw command at rest pivots it in place with opposite track speeds, slower than the "
@@ -57,7 +57,7 @@ TEST_CASE("Skid-steer plant: a yaw command at rest pivots it in place with oppos
 {
   control::SkidSteerPlant plant{ ideal_params(), { .x = 2.0, .y = 3.0, .yaw = 0.0, .speed = 0.0 } };
 
-  run(plant, { .acceleration = 0.0, .turn = 1.0 }, 1.0);
+  run(plant, { .yaw_rate = 1.0 }, 1.0);
 
   CHECK(plant.left_track_speed() == Approx(-0.5));
   CHECK(plant.right_track_speed() == Approx(0.5));
@@ -74,7 +74,7 @@ TEST_CASE("Skid-steer plant: track speeds saturate at the track speed limit", "[
   const auto params = ideal_params();
   control::SkidSteerPlant plant{ params, { .speed = 3.0 } };
 
-  run(plant, { .acceleration = 2.0, .turn = 2.0 }, 2.0);
+  run(plant, { .speed = 3.0, .yaw_rate = 2.0 }, 2.0);
 
   CHECK(std::abs(plant.left_track_speed()) <= Approx(params.limits.max_track_speed));
   CHECK(std::abs(plant.right_track_speed()) <= Approx(params.limits.max_track_speed));
@@ -88,7 +88,7 @@ TEST_CASE("Skid-steer plant: with its drive calibrated for the scrub, it pivots 
   params.body.traction_coefficient = 0.9;
   control::SkidSteerPlant plant{ params, {} };
 
-  run(plant, { .acceleration = 0.0, .turn = 0.5 }, 2.0);
+  run(plant, { .yaw_rate = 0.5 }, 2.0);
 
   CHECK(plant.actuators().turn == Approx(0.5));
   CHECK(steady_imu(plant).yaw_rate == Approx(0.5).epsilon(0.05));
@@ -98,7 +98,7 @@ TEST_CASE("Skid-steer plant: in a turn on the move it yaws slower than its track
 {
   control::SkidSteerPlant plant{ ideal_params(), { .speed = 1.0 } };
 
-  run(plant, { .acceleration = 0.0, .turn = 1.0 }, 1.0);
+  run(plant, { .speed = 1.0, .yaw_rate = 1.0 }, 1.0);
 
   CHECK(plant.actuators().turn == Approx(track_yaw_rate(plant)));
   CHECK(steady_imu(plant).yaw_rate < 0.95 * track_yaw_rate(plant));
@@ -117,7 +117,7 @@ TEST_CASE("Skid-steer plant: with its left track on ice, it accelerates only as 
   }
   control::SkidSteerPlant plant{ ideal_params(), {}, {}, ice_strip };
 
-  run(plant, { .acceleration = 2.0, .turn = 0.0 }, 1.0);
+  run(plant, { .speed = 3.0, .acceleration = 2.0 }, 1.0);
 
   CHECK(plant.state().speed < 1.6);
   CHECK(plant.state().speed > 0.8);
@@ -130,7 +130,7 @@ TEST_CASE("Skid-steer plant: across a slope its downhill track carries more of t
   const control::Terrain side_slope{ .grade_north = 0.3 };
   control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 }, side_slope };
 
-  run(plant, {}, 0.5);
+  run(plant, { .speed = 1.0 }, 0.5);
 
   const auto loads = plant.track_loads();
   CHECK(loads.right.front + loads.right.rear > 1.2 * (loads.left.front + loads.left.rear));
@@ -146,32 +146,84 @@ TEST_CASE(
   params.max_track_acceleration = 1.0;
   control::SkidSteerPlant plant{ params, {} };
 
-  run(plant, { .acceleration = 2.0, .turn = 0.0 }, 0.5);
+  run(plant, { .speed = 3.0, .acceleration = 2.0 }, 0.5);
 
   CHECK(plant.state().speed <= Approx(0.5));
   CHECK(plant.state().speed > 0.1);
 }
 
-TEST_CASE("Skid-steer plant: braking at rest does not drive the vehicle backwards", "[skid_steer_plant]")
+TEST_CASE("Skid-steer plant: a command to stop at rest does not drive the vehicle backwards", "[skid_steer_plant]")
 {
   control::SkidSteerPlant plant{ ideal_params(), {} };
 
-  run(plant, { .acceleration = -3.0, .turn = 0.0 }, 1.0);
+  run(plant, { .speed = 0.0, .acceleration = 3.0 }, 1.0);
 
   CHECK(plant.state().speed == Approx(0.0).margin(1e-9));
 }
 
-TEST_CASE(
-  "Skid-steer plant: coasting uphill loses speed while the drive holds "
-  "no setpoint",
-  "[skid_steer_plant][terrain]")
+TEST_CASE("Skid-steer plant: its tracks hold their speed uphill while their motors can", "[skid_steer_plant][terrain]")
 {
   control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, { .grade_east = 0.1 } };
 
-  run(plant, {}, 1.0);
+  run(plant, { .speed = 2.0 }, 1.0);
 
-  const double gravity_along_slope = control::standard_gravity * std::sin(std::atan(0.1));
-  CHECK(plant.state().speed == Approx(2.0 - gravity_along_slope).margin(0.1));
+  CHECK(plant.state().speed == Approx(2.0).margin(0.05));
+}
+
+TEST_CASE("Skid-steer plant: on a climb past the power of its motors, its tracks slow with the vehicle below the "
+          "commanded speed",
+  "[skid_steer_plant][terrain][motor]")
+{
+  // Up a 50% grade, gravity and rolling resistance take about 4.9 m/s². The 8 kW of the motors give that up to about
+  // 2.7 m/s.
+  const control::SkidSteerPlantParams params{};
+  control::SkidSteerPlant plant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 3.5 }, { .grade_east = 0.5 } };
+
+  run(plant, { .speed = 3.5 }, 5.0);
+
+  CHECK(plant.state().speed < 3.0);
+  CHECK(plant.state().speed > 2.4);
+  CHECK(plant.wheel_speed() < 3.0);
+}
+
+TEST_CASE("Skid-steer plant: its track motors share the drive power, so one track can climb with all of it",
+  "[skid_steer_plant][terrain][motor]")
+{
+  // A strip of ice under the left track. Up a 30% grade, gravity and rolling resistance take about 3.4 m/s², which the
+  // right track alone pushes. At 3 m/s that is about 6 kW, more than half of the 8 kW.
+  control::SurfaceField ice_strip{ .grip = 1.0, .drag = 1.0, .patches = {} };
+  for (int i = 0; i <= 80; ++i) {
+    ice_strip.patches.push_back({ .x = 0.25 * i - 1.0, .y = 0.5, .radius = 0.3, .grip = 0.01 });
+  }
+  const control::SkidSteerPlantParams params{};
+  control::SkidSteerPlant plant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 3.0 }, { .grade_east = 0.3 }, ice_strip };
+
+  run(plant, { .speed = 3.0 }, 2.0);
+
+  CHECK(plant.state().speed > 2.8);
+}
+
+TEST_CASE("Skid-steer plant: a speed command on ice spins its tracks at the commanded speed, with no limit on the slip",
+  "[skid_steer_plant][wheel_speed][motor]")
+{
+  const control::SkidSteerPlantParams params{};
+  const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
+  control::SkidSteerPlant plant{ params, {}, {}, ice };
+
+  run(plant, { .speed = 3.0 }, 2.0);
+
+  CHECK(plant.wheel_speed() == Approx(3.0).margin(0.01));
+  CHECK(plant.state().speed < 2.0);
+}
+
+TEST_CASE("Skid-steer plant: its speed setpoint moves to the commanded speed at the commanded rate",
+  "[skid_steer_plant]")
+{
+  control::SkidSteerPlant plant{ ideal_params(), {} };
+
+  run(plant, { .speed = 2.0, .acceleration = 1.0 }, 1.0);
+
+  CHECK(plant.wheel_speed() == Approx(1.0).margin(0.02));
 }
 
 TEST_CASE(
@@ -185,7 +237,7 @@ TEST_CASE(
     params, { .x = 0, .y = 0, .yaw = std::numbers::pi / 2.0, .speed = 0.0 }, { .grade_north = 0.6 }
   };
 
-  run(plant, { .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 3.0);
+  run(plant, { .speed = 3.0, .acceleration = params.longitudinal.max_acceleration }, 3.0);
 
   CHECK(plant.state().speed == Approx(0.0).margin(1e-9));
   CHECK(plant.state().y == Approx(0.0).margin(1e-4));
@@ -195,7 +247,7 @@ TEST_CASE("Skid-steer plant: pivoting in place works on a slope", "[skid_steer_p
 {
   control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 0.0 }, { .grade_east = 0.1 } };
 
-  run(plant, { .acceleration = 0.0, .turn = 1.0 }, 1.0);
+  run(plant, { .yaw_rate = 1.0 }, 1.0);
 
   // As on flat ground, the patch ends scrub (see the pivot test above).
   CHECK(plant.state().yaw > 0.6);
@@ -213,7 +265,7 @@ TEST_CASE(
   const control::Terrain side_slope{ .grade_north = 0.3 };// gravity pulls south
   control::SkidSteerPlant plant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
 
-  run(plant, { .acceleration = 0.0, .turn = 0.0 }, 3.0);
+  run(plant, { .speed = 2.0 }, 3.0);
 
   CHECK(plant.state().y < -0.3);// drifted downhill (south)
   CHECK(plant.lateral_slip() < 0.0);
@@ -225,7 +277,7 @@ TEST_CASE("Skid-steer plant: on a grippy side slope it moves down the slope only
   const control::Terrain side_slope{ .grade_north = 0.3 };
   control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
 
-  run(plant, { .acceleration = 0.0, .turn = 0.0 }, 3.0);
+  run(plant, { .speed = 2.0 }, 3.0);
 
   CHECK(plant.state().y < 0.0);
   CHECK(plant.state().y > -0.03 * plant.state().x);
@@ -236,7 +288,7 @@ TEST_CASE("Skid-steer plant: parked on a side slope it stays put", "[skid_steer_
   const control::Terrain side_slope{ .grade_north = 0.3 };
   control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 0.0 }, side_slope };
 
-  run(plant, { .acceleration = 0.0, .turn = 0.0 }, 3.0);
+  run(plant, {}, 3.0);
 
   CHECK(plant.state().x == Approx(0.0).margin(1e-9));
   CHECK(plant.state().y == Approx(0.0).margin(1e-9));
@@ -247,7 +299,7 @@ TEST_CASE("Skid-steer plant: its IMU reads the cornering and drive acceleration 
 {
   control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 } };
 
-  run(plant, { .acceleration = 0.5, .turn = 0.5 }, 1.0);
+  run(plant, { .speed = 3.0, .acceleration = 0.5, .yaw_rate = 0.5 }, 1.0);
 
   CHECK(steady_imu(plant).lateral_acceleration
         == Approx(plant.state().speed * steady_imu(plant).yaw_rate).epsilon(0.02));
@@ -260,7 +312,7 @@ TEST_CASE("Skid-steer plant: on a grippy side slope its IMU reads no sideways ac
   const control::Terrain side_slope{ .grade_north = 0.3 };
   control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
 
-  run(plant, { .acceleration = 0.0, .turn = 0.0 }, 3.0);
+  run(plant, { .speed = 2.0 }, 3.0);
 
   CHECK(steady_imu(plant).lateral_acceleration == Approx(0.0).margin(1e-9));
 }
@@ -271,7 +323,7 @@ TEST_CASE("Skid-steer plant: its IMU reads the side slope's pull of gravity from
   const control::Terrain side_slope{ .grade_north = 0.3 };
   control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
 
-  run(plant, { .acceleration = 0.0, .turn = 0.0 }, 0.1);
+  run(plant, { .speed = 2.0 }, 0.1);
 
   CHECK(plant.imu().lateral_gravity == Approx(-control::standard_gravity * 0.3 / std::sqrt(1.09)).epsilon(0.01));
 }
@@ -282,7 +334,7 @@ TEST_CASE("Skid-steer plant: its track encoders read a little ahead of the groun
   const control::SkidSteerPlantParams params{};
   control::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 } };
 
-  for (int i = 0; i < 200; ++i) { vehicle.step({ .acceleration = 1.0, .turn = 0.2 }, 0.01); }
+  for (int i = 0; i < 200; ++i) { vehicle.step({ .speed = 4.0, .acceleration = 1.0, .yaw_rate = 0.2 }, 0.01); }
 
   CHECK(vehicle.wheel_speed() > vehicle.state().speed);
   CHECK(vehicle.wheel_speed() < 1.02 * vehicle.state().speed);
@@ -294,7 +346,7 @@ TEST_CASE("Skid-steer plant: full drive on ice runs the tracks faster than the g
   const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
   control::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 }, {}, ice };
 
-  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = params.longitudinal.max_acceleration, .turn = 0.0 }, 0.01); }
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .speed = 4.0, .acceleration = params.longitudinal.max_acceleration }, 0.01); }
 
   CHECK(vehicle.wheel_speed() > vehicle.state().speed + 0.1);
 }
@@ -304,7 +356,7 @@ TEST_CASE("Skid-steer plant: its drive sensor reads the drive the tracks pass", 
   const control::SkidSteerPlantParams params{};
   control::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 } };
 
-  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = 1.0, .turn = 0.0 }, 0.01); }
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .speed = 4.0, .acceleration = 1.0 }, 0.01); }
 
   const double road_load = control::road_load(params.body, vehicle.state().speed, 0.0);
   CHECK(vehicle.applied_drive() == Approx(vehicle.net_acceleration() + road_load).margin(0.02));
