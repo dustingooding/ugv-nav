@@ -568,3 +568,32 @@ TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its tr
   const double ice_grip = control::SkidSteerDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
   CHECK(simulation.controller().grip() < 1.3 * ice_grip);
 }
+
+TEST_CASE("Skid-steer closed loop: reports a stall on a slope that it cannot climb, with the grade there",
+  "[closed_loop][skid_steer][impasse]")
+{
+  // The planner does not know the slope, so the reference keeps asking the vehicle to move.
+  auto simulation = make_skid_steer_simulation();
+  set_terrain(simulation, { .hills = { { .x = 20.0, .y = 0.0, .height = 15.0, .radius = 8.0 } } }, false);
+  simulation.follow_waypoints({ { 0, 0 }, { 30, 0 }, { 60, 0 } }, control::PathClosure::open);
+
+  run_for(simulation, 30.0);
+
+  const auto& evidence = simulation.impasse_evidence();
+  REQUIRE(evidence.size() == 1);
+  CHECK(evidence.front().kind == control::ImpasseEvidenceKind::stall);
+  CHECK(evidence.front().traveled < 20.0);
+  CHECK(evidence.front().grade > 0.2);
+  CHECK(evidence.front().learned_grip.has_value());
+}
+
+TEST_CASE("Skid-steer closed loop: reports no impasse evidence on a path that it can drive",
+  "[closed_loop][skid_steer][impasse]")
+{
+  auto simulation = make_skid_steer_simulation();
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
+
+  run_for(simulation, 40.0);
+
+  CHECK(simulation.impasse_evidence().empty());
+}

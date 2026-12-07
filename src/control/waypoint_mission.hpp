@@ -31,6 +31,8 @@ public:
   [[nodiscard]] auto course() const -> const Course& { return course_; }
   [[nodiscard]] auto tolerance() const -> double { return tolerance_; }
   [[nodiscard]] auto progress() const -> double { return progress_; }
+  // [m] The distance along the path that the vehicle covered since the start, not wrapped on a closed path.
+  [[nodiscard]] auto traveled() const -> double { return traveled_; }
   [[nodiscard]] auto lateral_error() const -> double { return lateral_error_; }
   [[nodiscard]] auto next_waypoint() const -> std::size_t { return next_target_ % course_.waypoints().size(); }
   [[nodiscard]] auto completed() const -> bool { return completed_; }

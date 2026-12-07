@@ -27,6 +27,8 @@ add_executable(
   test_reference.cpp
   test_disturbance_estimator.cpp
   test_turn_response.cpp
+  test_impasse_monitor.cpp
+  test_recovery_governor.cpp
   test_grip_estimator.cpp
   test_surface_contact.cpp
   test_wheeled_body.cpp

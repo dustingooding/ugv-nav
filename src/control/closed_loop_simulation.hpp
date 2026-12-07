@@ -12,7 +12,9 @@
 
 #include "control/angles.hpp"
 #include "control/drive_interface.hpp"
+#include "control/impasse_monitor.hpp"
 #include "control/imu_mount.hpp"
+#include "control/recovery_governor.hpp"
 #include "control/reference.hpp"
 #include "control/tracking_controller.hpp"
 #include "control/vehicle_plant.hpp"
@@ -50,6 +52,8 @@ struct SimulationConfig
   Eigen::Isometry3d imu_mount{ Eigen::Isometry3d::Identity() };
   // [s] Filter of the gyro derivative (see YawAccelerationFilter). The filter runs at the IMU rate, every physics step.
   double yaw_acceleration_time_constant{ 0.03 };
+  // What makes evidence that the vehicle cannot make its route (see ImpasseMonitor). The closed loop only reports it.
+  ImpasseMonitorParams impasse{};
 };
 
 enum class GuidanceMode { heading_speed, waypoints };
@@ -71,7 +75,8 @@ class ClosedLoopSimulation
 public:
   ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller, Drive drive = {})
     : config_{ config }, plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
-      random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant }
+      random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant }, impasse_{ config.impasse },
+      recovery_{ recovery_params(config) }
   {}
 
   void step()
@@ -96,6 +101,9 @@ public:
     yaw_acceleration_.reset();
     yaw_acceleration_estimate_ = 0.0;
     imu_sample_.reset();
+    impasse_.reset();
+    impasse_evidence_.clear();
+    recovery_.reset();
     if (mission_) {
       // Copy the course first: emplace destroys the current mission and its course before it constructs the new one.
       auto course = mission_->course();
@@ -118,6 +126,9 @@ public:
     mission_->update(plant_.state(), time());
     mode_ = GuidanceMode::waypoints;
     controller_.reset();
+    impasse_.reset();
+    impasse_evidence_.clear();
+    recovery_.reset();
   }
 
   void disturb(double lateral_offset, double yaw_offset) { plant_.displace(lateral_offset, yaw_offset); }
@@ -128,6 +139,8 @@ public:
     if (config.yaw_acceleration_time_constant != config_.yaw_acceleration_time_constant) {
       yaw_acceleration_ = YawAccelerationFilter{ config.yaw_acceleration_time_constant };
     }
+    if (config.impasse != config_.impasse) { impasse_ = ImpasseMonitor{ config.impasse }; }
+    if (recovery_params(config) != recovery_params(config_)) { recovery_ = RecoveryGovernor{ recovery_params(config) }; }
     config_ = config;
     if (mission_) {
       mission_->set_tolerance(config.waypoint_tolerance);
@@ -151,6 +164,7 @@ public:
   [[nodiscard]] auto mode() const -> GuidanceMode { return mode_; }
   [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return heading_command_; }
   [[nodiscard]] auto errors() const -> const TrackingErrors& { return errors_; }
+  [[nodiscard]] auto impasse_evidence() const -> const std::vector<ImpasseEvidence>& { return impasse_evidence_; }
 
   // Optional callback that runs at each control cycle before the controller solves. It receives the controller, the
   // plant and the measured state. It gives the controller conditions that it can measure locally (for example the IMU
@@ -175,11 +189,12 @@ private:
                              : config_.control_period;
     last_control_step_ = step_count_;
 
+    const auto imu = measure_imu();
     last_output_ = controller_.compute(ControlRequest{ .state = measured,
       .reference = reference_,
       .previous_command = command_,
       .elapsed = elapsed,
-      .imu = measure_imu(),
+      .imu = imu,
       .measured_turn = plant_.actuators().turn,
       .wheel_speed = measure_wheel_speed(),
       .drive = measure_drive() });
@@ -187,6 +202,27 @@ private:
     drive_command_ = drive_.command(
       { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed });
     update_errors();
+    watch_for_impasse(measured, imu);
+  }
+
+  // Gives the impasse monitor what the closed loop measured in this cycle, while it follows a path.
+  void watch_for_impasse(const VehicleState& measured, const std::optional<ImuReading>& imu)
+  {
+    if (mode_ != GuidanceMode::waypoints or not mission_) { return; }
+    const auto& path = mission_->course().path();
+    const auto nearest = path.sample(mission_->progress());
+    const double cross_track = std::hypot(measured.x - nearest.x, measured.y - nearest.y);
+    double asked_speed = 0.0;
+    for (const auto& point : reference_.points) { asked_speed = std::max(asked_speed, point.speed); }
+    const double grade = imu and imu->normal_gravity > 0.0 ? -imu->longitudinal_gravity / imu->normal_gravity : 0.0;
+    const auto evidence = impasse_.observe({ .time = time(),
+      .traveled = mission_->traveled(),
+      .cross_track = cross_track,
+      .asked_speed = asked_speed,
+      .at_speed_floor = recovery_.at_floor(),
+      .grade = grade,
+      .learned_grip = learned_grip() });
+    if (evidence) { impasse_evidence_.push_back(*evidence); }
   }
 
   // The grip that the controller learned, when it learns one. The reference plans within it.
@@ -286,7 +322,7 @@ private:
     return measured;
   }
 
-  [[nodiscard]] auto build_reference(const VehicleState& measured) const -> ReferenceTrajectory
+  [[nodiscard]] auto build_reference(const VehicleState& measured) -> ReferenceTrajectory
   {
     const int steps = controller_.horizon_steps();
     const double dt = controller_.step_dt();
@@ -296,7 +332,7 @@ private:
       const double start = course.path().project(measured.x, measured.y, mission_->progress(), projection_window);
       const auto nearest = course.path().sample(start);
       const VehicleCondition condition{ .measured_speed = measured.speed,
-        .speed_scale = recovery_speed_scale(measured, nearest),
+        .speed_scale = recovery_.govern(std::hypot(measured.x - nearest.x, measured.y - nearest.y)),
         .learned_grip = learned_grip() };
       const double turning_radius = course.profile().turning_radius;
       if (turning_radius > 0.0 and facing_away_from_path(measured, nearest)) {
@@ -305,6 +341,7 @@ private:
       }
       return course.reference_from(start, steps, dt, condition);
     }
+    recovery_.reset();
     return make_heading_reference(measured, heading_command_, steps, dt);
   }
 
@@ -319,16 +356,11 @@ private:
     return off_path and std::cos(measured.yaw) * to_path_x + std::sin(measured.yaw) * to_path_y < 0.0;
   }
 
-  // Fraction of the profiled speed for the plan. Past a 1 m cross-track deadband it decreases as the cross-track error
-  // increases. It reaches recovery_speed_floor at recovery_distance past the deadband. Thus a vehicle that slid off its
-  // path rejoins slowly. It scales the profile, not the ramp from the measured speed, so a stopped vehicle still has a
-  // speed to ramp to.
-  [[nodiscard]] auto recovery_speed_scale(const VehicleState& measured, const PathPoint& nearest) const -> double
+  [[nodiscard]] static auto recovery_params(const SimulationConfig& config) -> RecoveryGovernorParams
   {
-    const double cross_track = std::hypot(measured.x - nearest.x, measured.y - nearest.y);
-    if (cross_track <= cross_track_deadband or config_.recovery_distance <= 0.0) { return 1.0; }
-    const double excess = std::min(1.0, (cross_track - cross_track_deadband) / config_.recovery_distance);
-    return 1.0 - excess * (1.0 - config_.recovery_speed_floor);
+    return { .deadband = cross_track_deadband,
+      .distance = config.recovery_distance,
+      .speed_floor = config.recovery_speed_floor };
   }
 
   void update_errors()
@@ -358,6 +390,9 @@ private:
   ControlInput command_{};
   typename Drive::Command drive_command_{};
   TrackingErrors errors_{};
+  ImpasseMonitor impasse_;
+  std::vector<ImpasseEvidence> impasse_evidence_;
+  RecoveryGovernor recovery_;
   std::int64_t step_count_{ 0 };
   std::optional<std::int64_t> last_control_step_;
   ControlHook control_hook_;

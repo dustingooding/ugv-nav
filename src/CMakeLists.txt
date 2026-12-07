@@ -25,6 +25,7 @@ add_library(
   control/reference.cpp
   control/disturbance_estimator.cpp
   control/turn_response.cpp
+  control/impasse_monitor.cpp
   control/grip_estimator.cpp
   control/mpc_controller.cpp
   control/waypoint_mission.cpp)

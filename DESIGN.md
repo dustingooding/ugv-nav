@@ -532,9 +532,11 @@ vehicle. The skid-steer uses a lower cruise speed, and lower turn weights becaus
     available acceleration.
   - **Gravity floor:** where gravity exceeds the full brakes, the reference speed increases at least as fast as
     gravity forces it. The vehicle can then meet the reference on its path.
-  - **Recovery governor** (in `ClosedLoopSimulation::build_reference`): past a 1 m cross-track deadband, the governor
-    scales the reference speed down toward a floor at `recovery_distance`. A vehicle that slides off its path (for
-    example on ice) then slows and comes back to the path. This is a mitigation. §16 describes the full fix.
+  - **Recovery governor** (`RecoveryGovernor`, used by `ClosedLoopSimulation::build_reference`): past a 1 m
+    cross-track deadband, the governor scales the reference speed down toward a floor at `recovery_distance`. A
+    vehicle that slides off its path (for example on ice) then slows and comes back to the path. The governor keeps
+    whether it holds the speed at its floor. The impasse monitor reads that state. This is a mitigation. §16 describes
+    the full fix.
   - **Rejoining path** (`Course::rejoining_reference`, `dubins.hpp`): this applies past the deadband, when the vehicle
     faces away from the nearest point of the path. The reference then follows the shortest forward path (Dubins). The
     path goes from the vehicle pose to the course point `2R + cross-track` ahead. Its turns are no tighter than R, the
@@ -593,6 +595,17 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
 - The guidance modes are `heading_speed` and `waypoints`.
 - The control hook (§9) is optional.
 - The recovery governor and the rejoining path (§8) apply in waypoint mode.
+- **Impasse evidence** (`ImpasseMonitor`, `impasse_monitor.hpp`): in waypoint mode, the closed loop watches the drive
+  for evidence that the route cannot be made, from local measurements only. It only reports
+  (`impasse_evidence()`, and the headless report). It does not change the drive or pass and fail.
+  - A **stall**: the reference asks for at least 0.2 m/s, but the vehicle covers less than 0.5 m along the path in
+    5 s.
+  - A **slide off**: the recovery governor is at its speed floor, and the cross-track error still grows by 0.5 m past
+    the least error since it reached the floor.
+
+  Each report gives the time, the distance along the path (`WaypointMission::traveled`, not wrapped on a closed
+  path), the cross-track error, the grade from the IMU attitude and the learned grip. Each episode reports once. In
+  the sweep, only `marginal` and `impassable` runs report evidence.
 
 `reset()` restarts an active mission on the same course. Copy the course out before the `emplace`. An `emplace` before
 the copy causes a use-after-free.
@@ -815,16 +828,9 @@ This section records why the design is as it is, and which approaches it replace
   controller, so the control loop does not wait. This is the full fix for a vehicle far off its path, because no old
   path remains to lose. It also gives **obstacle avoidance**: the planner routes around obstacles, and the controller
   stays the same.
-- **Impasse evidence from the drive (a trigger for replanning):** `find_impasse` judges a route from the map before the
-  vehicle drives it. Nothing yet reports when the drive itself shows that the route cannot be made. The closed loop must
-  report these events from local measurements only:
-  - a **stall**: no progress for some seconds while the controller asks for drive. The report gives the path distance,
-    the grade and the learned grip there.
-  - a **slide off**: the cross-track error still grows at the speed floor of the recovery governor.
-
-  For now the report is the full scope. A future replanner takes the report as its trigger. It then judges the rest
-  of the route again with `find_impasse` under the learned grip, and routes around it. At present a stalled vehicle stays
-  silent at the foot of the climb until the run ends.
+- **Impasse evidence as a trigger for replanning:** the closed loop reports stalls and slides off (§11). A future
+  replanner takes a report as its trigger. It then judges the rest of the route again with `find_impasse` under the
+  learned grip, and routes around it.
 - **Braking late into a steepening descent:** the controller feels only the grade where it is, and it follows only
   easing trends. As a descent steepens, it brakes a little late. Down a flank beyond the brakes (the skid-steer over
   `steep_hill`), it cannot shed that lateness. It turns across the slope, about 5 m off its path on the two-track

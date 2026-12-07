@@ -154,6 +154,27 @@ namespace {
       "route: impassable, a {} of {:.1f}% at {:.1f} m\n", kind, 100.0 * std::abs(impasse->grade), impasse->distance);
   }
 
+  // What the drive showed of an impasse. It is a report only: it does not change pass or fail.
+  void report_impasse_evidence(const std::vector<ImpasseEvidence>& evidence)
+  {
+    if (evidence.empty()) {
+      std::cout << "impasse evidence: none\n";
+      return;
+    }
+    for (const auto& item : evidence) {
+      const char* kind = item.kind == ImpasseEvidenceKind::stall ? "stall" : "slide off";
+      const std::string grip = item.learned_grip ? std::format("{:.2f} m/s²", *item.learned_grip) : "not learned";
+      std::cout << std::format(
+        "impasse evidence: {} at {:.2f} s, {:.1f} m along the path, {:.2f} m off it, grade {:.1f}%, learned grip {}\n",
+        kind,
+        item.time,
+        item.traveled,
+        item.cross_track,
+        100.0 * item.grade,
+        grip);
+    }
+  }
+
   template<typename Simulation> auto report_mission(const Simulation& simulation) -> bool
   {
     const auto& mission = *simulation.mission();
@@ -172,6 +193,7 @@ namespace {
       mission.history().size(),
       mission.laps(),
       mission.completed() ? "yes" : "no");
+    report_impasse_evidence(simulation.impasse_evidence());
     return all_achieved and finished and not mission.history().empty();
   }
 
