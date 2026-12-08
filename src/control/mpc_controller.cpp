@@ -664,6 +664,11 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
 {
   lateral_gravity_ = request.imu ? request.imu->lateral_gravity : 0.0;
   if (not request.imu or request.elapsed <= 0.0) { return; }
+  if (at_rest(measured, request)) {
+    // The ground holds the vehicle. The estimator sees no force and no slide, so its caution rises with time.
+    grip_.update({}, request.elapsed);
+    return;
+  }
   const auto& imu = *request.imu;
   const auto command = clamp_to_limits(request.previous_command);
   const double nominal_rate = model_.derivative(measured, { .acceleration = 0.0, .turn = command.turn })[speed_index];
@@ -736,6 +741,15 @@ auto MpcController<Model>::grip_forces(const VehicleState& measured,
   };
   const double grip = grip_at_track_limit(vehicle, { delivered.longitudinal, delivered.lateral }, motion(imu.yaw_rate));
   return { felt(grip, demanded, demanded_yaw_rate), felt(grip, delivered, imu.yaw_rate) };
+}
+
+// True when the ground speed and the wheel or track speed are both below the least speed for a slip reading. Wheels
+// that spin or lock under a vehicle at rest move faster than that speed, so they do not count as at rest.
+template<MotionModel Model>
+auto MpcController<Model>::at_rest(const VehicleState& measured, const ControlRequest& request) const -> bool
+{
+  const double wheel_speed = request.wheel_speed.value_or(measured.speed);
+  return std::max(std::abs(measured.speed), std::abs(wheel_speed)) < config_.slip_min_speed;
 }
 
 // The wheel speed for the slip reading. There is none while the vehicle turns faster than the slip reading allows, and

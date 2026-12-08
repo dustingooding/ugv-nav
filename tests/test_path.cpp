@@ -145,3 +145,27 @@ TEST_CASE("Sampling a path between its points interpolates the curvature rate", 
 
   CHECK(between.curvature_rate == Approx(0.5 * (before.curvature_rate + after.curvature_rate)));
 }
+
+TEST_CASE("A projection on a closed path finds a point just before its seam", "[path]")
+{
+  const auto path = circle_path();
+  const double expected = path.length() - 0.03;
+  const auto point = path.sample(expected);
+
+  for (const double hint : { 0.0, 0.02, path.length() - 0.02 }) {
+    const double projected = path.project(point.x, point.y, hint, 5.0);
+    CHECK(std::remainder(projected - expected, path.length()) == Approx(0.0).margin(1e-3));
+  }
+}
+
+TEST_CASE("A projection on a closed path finds a point just after its seam", "[path]")
+{
+  const auto path = circle_path();
+  const double expected = 0.03;
+  const auto point = path.sample(expected);
+
+  for (const double hint : { 0.0, 0.02, path.length() - 0.02 }) {
+    const double projected = path.project(point.x, point.y, hint, 5.0);
+    CHECK(std::remainder(projected - expected, path.length()) == Approx(0.0).margin(1e-3));
+  }
+}

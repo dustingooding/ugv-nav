@@ -351,7 +351,7 @@ skid_steer slalom flat mud pass
 skid_steer slalom flat mud_patches pass
 skid_steer slalom flat wet pass
 skid_steer slalom incline dry pass
-skid_steer slalom incline ice pass
+skid_steer slalom incline ice marginal
 skid_steer slalom incline ice_patches pass
 skid_steer slalom incline mud impassable
 skid_steer slalom incline mud_patches pass

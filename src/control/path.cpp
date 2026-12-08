@@ -283,15 +283,24 @@ auto Path::project(double x, double y, double hint, double search_window) const 
     }
   }
 
-  const auto index = std::min(static_cast<std::size_t>(best_s / spacing_), points_.size() - 2);
+  // The closest point is on the segment of the best sample or on a segment next to it. On a closed path, the segments
+  // next to the seam are the first and the last segment.
+  const std::size_t last_segment = points_.size() - 2;
+  const auto index = std::min(static_cast<std::size_t>(best_s / spacing_), last_segment);
   double refined = project_onto_segment(index, x, y);
+  const auto try_segment = [&](std::size_t segment) {
+    const double candidate = project_onto_segment(segment, x, y);
+    if (squared_distance_at(candidate) < squared_distance_at(refined)) { refined = candidate; }
+  };
   if (index > 0) {
-    const double previous = project_onto_segment(index - 1, x, y);
-    if (squared_distance_at(previous) < squared_distance_at(refined)) { refined = previous; }
+    try_segment(index - 1);
+  } else if (is_closed()) {
+    try_segment(last_segment);
   }
-  if (index + 2 < points_.size()) {
-    const double next = project_onto_segment(index + 1, x, y);
-    if (squared_distance_at(next) < squared_distance_at(refined)) { refined = next; }
+  if (index < last_segment) {
+    try_segment(index + 1);
+  } else if (is_closed()) {
+    try_segment(0);
   }
   return normalize_distance(refined);
 }

@@ -796,6 +796,64 @@ TEST_CASE("MPC of a skid-steer at rest reads no grip from the slip of its tracks
   CHECK(controller.grip() == Approx(1.5));
 }
 
+namespace {
+// A skid-steer at rest whose track motors push against each other, as a speed drive does when it holds a small turn
+// against the scrub of the ground. Static friction holds the tracks. The body neither moves nor turns.
+auto request_at_rest_with_opposed_tracks(const SkidSteerMpc& controller) -> control::ControlRequest
+{
+  const control::TrackDrives drives{ .left = -1.5, .right = 1.5 };
+  auto request =
+    request_for({ .speed = 0.005 }, straight_reference(0.0, controller.horizon_steps(), controller.step_dt()));
+  request.previous_command = { .acceleration = 0.0, .turn = 0.0002 };
+  request.measured_turn = 0.0002;
+  request.wheel_speed = 0.005;
+  request.drive =
+    control::DriveMeasurement{ .value = drives.left + drives.right, .tolerance = 0.05, .tracks = drives };
+  request.imu = control::ImuReading{};
+  return request;
+}
+}// namespace
+
+TEST_CASE("MPC of a skid-steer at rest reads no grip from track forces that static friction holds",
+  "[mpc][grip][track_grip]")
+{
+  auto config = track_slip_config();
+  config.grip.initial = 1.5;
+  SkidSteerMpc controller{ control::SkidSteerModel{}, config };
+
+  for (int cycle = 0; cycle < 20; ++cycle) { controller.compute(request_at_rest_with_opposed_tracks(controller)); }
+
+  CHECK(controller.grip() == Approx(1.5));
+}
+
+TEST_CASE("MPC of a skid-steer at rest raises its caution with time while static friction holds its tracks",
+  "[mpc][grip][track_grip]")
+{
+  auto config = track_slip_config();
+  config.grip.initial = 1.5;
+  config.grip.caution_rate = 0.5;
+  SkidSteerMpc controller{ control::SkidSteerModel{}, config };
+
+  constexpr int cycles = 20;
+  for (int cycle = 0; cycle < cycles; ++cycle) { controller.compute(request_at_rest_with_opposed_tracks(controller)); }
+
+  CHECK(controller.grip() == Approx(1.5 + 0.5 * cycles * 0.05));
+}
+
+TEST_CASE("MPC of a skid-steer whose tracks spin under a body at rest learns the grip from the acceleration",
+  "[mpc][grip][track_grip]")
+{
+  SkidSteerMpc controller{ control::SkidSteerModel{}, track_slip_config() };
+  auto request = request_for({ .speed = 0.0 }, straight_reference(0.0, controller.horizon_steps(), controller.step_dt()));
+  request.previous_command = { .acceleration = 2.0, .turn = 0.0 };
+  request.wheel_speed = 0.6;
+  request.imu = control::ImuReading{ .longitudinal_acceleration = 0.3 };
+
+  controller.compute(request);
+
+  CHECK(controller.grip() == Approx(0.3).epsilon(0.05));
+}
+
 TEST_CASE("MPC of a skid-steer with a torque sensor on each track motor learns the grip from the forces of the halves "
           "of the track patches",
   "[mpc][grip][track_grip]")

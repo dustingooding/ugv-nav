@@ -430,6 +430,12 @@ lower of two ceilings:
 - **Caution** for ground that the vehicle did not feel yet: it starts low and increases with time. It increases faster
   while the vehicle uses most of it without a slide. A driver does the same: pull away gently, then push harder while
   the ground holds.
+- **At rest:** below `slip_min_speed` (0.1 m/s for tracks), by both the ground speed and the wheel speed, the
+  estimator gets no force and no slide. Static friction holds the tracks whatever force they apply below the grip, so
+  the forces show nothing of it. A speed drive that holds a small turn at a crawl pushes the two tracks against each
+  other. Read as a moving turn, these forces gave false slides and false grip, and on mud the estimate fell while the
+  plan held zero speed, so the vehicle did not pull away. At rest, caution still increases with time. Wheels that spin
+  or lock under a vehicle at rest move faster than `slip_min_speed`, so they still confirm a slide.
 - **The slip of the wheels** reads the grip before a slide occurs. On the brush curve, a light drive slips in
   proportion to the drive, at the tire stiffness for the normal load that the IMU senses. The extra slip past that
   proportion shows how much of the grip the drive used. Each reading gives an interval of grip, from the tolerances
@@ -511,7 +517,8 @@ vehicle. The skid-steer uses a lower cruise speed, and lower turn weights becaus
     progress reached the end of the path, and the vehicle can still move. `arrived`: the vehicle stayed within the
     waypoint tolerance of the final waypoint, slower than `stopped_speed` (0.2 m/s), for `arrival_dwell` (1 s).
 - **Path** (`path.hpp`): a centripetal Catmull-Rom spline through the waypoints, sampled by arc length, with
-  projection.
+  projection. The projection searches the samples, then refines on the segment of the best sample and the segments
+  next to it. On a closed path the segments next to the seam are the first and the last segment.
 - **Speed profile** (`speed_profile.hpp`): `v(s)` comes from the cruise speed and the lateral-acceleration limits. A
   forward (acceleration) pass and a backward (braking) pass then limit it.
   - **Grade:** with a `GroundCapability` (terrain, body and limits), the passes use the *available* net acceleration
@@ -840,7 +847,8 @@ This section records why the design is as it is, and which approaches it replace
   the true values. In each yaw reversal the body lags the commanded turn by about a second (a 63% rise in 1.2 s at
   2.5 m/s, against 0.15 s on dry ground) and slides sideways by up to 0.25 rad. Holding speed on ice takes 0.59 of the
   1.32 m/s² of grip, and the plan accelerates out of each gate during the reversal. A plan acceleration of 0.3 m/s²
-  passes both runs. These did not fix it:
+  passes both runs. The slalom on incline ice passes its gates within 0.23 m, but the same lag slows it: it closes its
+  lap at about 120.3 s, at the limit of the 120 s run. The sweep marks it `marginal` too. These did not fix it:
   - a grip limit for each track in the MPC: a speed drive applies the force that holds the planned speed, so a limit
     on the drive command does not limit the track force (sweep 346 of 360, mean solve 1.7 ms),
   - the scrub of the turn in the drive limit of the profile: the scrub is near zero at the inflection of the path,

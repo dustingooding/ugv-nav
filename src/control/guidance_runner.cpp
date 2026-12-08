@@ -92,11 +92,7 @@ auto GuidanceRunner::waypoint_reference(const GuidanceObservation& observation, 
 {
   const auto& measured = observation.measured;
   const auto& course = mission_->course();
-  // Path::project does not refine across the seam of a closed path, so its result there changes with where its search
-  // grid falls. A second projection, from the progress of the mission, gives the result that the sweep expectations
-  // record.
-  const double start =
-    course.path().project(measured.x, measured.y, mission_->progress(), params_.projection_window);
+  const double start = mission_->progress();
   const auto nearest = course.path().sample(start);
   const VehicleCondition condition{ .measured_speed = measured.speed,
     .speed_scale = recovery_.govern(std::hypot(measured.x - nearest.x, measured.y - nearest.y)),
