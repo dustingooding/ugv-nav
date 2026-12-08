@@ -633,6 +633,13 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
     5 s.
   - A **slide off**: the recovery governor is at its speed floor, and the cross-track error still grows by 0.5 m past
     the least error since it reached the floor.
+  - **Held**: the plan asks the vehicle to stand while its route goes on, and the vehicle covers less than 0.5 m in
+    5 s. The plan, not the drive, then keeps it where it is: for example, the grip that it learned is less than the
+    road load ahead. Each stop gives at most one stall report and one held report.
+
+  At the end of an open route (the end of the path reached, or within the waypoint tolerance of the final waypoint)
+  there is no stall and no held report. There the reference can still ask for speed to close a gap that is within
+  tolerance.
 
   Each report gives the time, the distance along the path (`WaypointMission::traveled`, not wrapped on a closed
   path), the cross-track error, the grade from the IMU attitude, the learned grip and the felt resistance (the

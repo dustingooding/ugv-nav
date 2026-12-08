@@ -167,7 +167,9 @@ namespace {
     }
     for (const auto& report : reports) {
       const auto& item = report.evidence;
-      const char* kind = item.kind == ImpasseEvidenceKind::stall ? "stall" : "slide off";
+      const char* kind = item.kind == ImpasseEvidenceKind::stall       ? "stall"
+                         : item.kind == ImpasseEvidenceKind::slide_off ? "slide off"
+                                                                        : "held by the plan";
       const std::string grip = item.learned_grip ? std::format("{:.2f} m/s²", *item.learned_grip) : "not learned";
       const std::string route =
         report.route_judged ? describe_route(report.route_impasse) : std::string{ "not judged, the ground is not known" };

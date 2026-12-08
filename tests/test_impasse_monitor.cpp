@@ -78,7 +78,39 @@ TEST_CASE("Impasse monitor reports no stall while the vehicle makes progress", "
   CHECK(reports.empty());
 }
 
-TEST_CASE("Impasse monitor reports no stall while the reference asks the vehicle to stand", "[impasse]")
+TEST_CASE("Impasse monitor reports nothing while the reference asks the vehicle to stand at the end of its route",
+  "[impasse]")
+{
+  auto watcher = monitor();
+
+  const auto reports = run(watcher, 0.0, 20.0, [](double t) {
+    auto observation = stuck_at(10.0, 0.0);
+    observation.time = t;
+    observation.asked_speed = 0.0;
+    observation.route_goes_on = false;
+    return observation;
+  });
+
+  CHECK(reports.empty());
+}
+
+TEST_CASE("Impasse monitor reports no stall at the end of its route, where the reference closes a gap within tolerance",
+  "[impasse]")
+{
+  auto watcher = monitor();
+
+  const auto reports = run(watcher, 0.0, 20.0, [](double t) {
+    auto observation = stuck_at(99.8, 0.0);
+    observation.time = t;
+    observation.route_goes_on = false;
+    return observation;
+  });
+
+  CHECK(reports.empty());
+}
+
+TEST_CASE("Impasse monitor reports the vehicle held when the reference asks it to stand while its route goes on",
+  "[impasse]")
 {
   auto watcher = monitor();
 
@@ -89,7 +121,58 @@ TEST_CASE("Impasse monitor reports no stall while the reference asks the vehicle
     return observation;
   });
 
-  CHECK(reports.empty());
+  REQUIRE(reports.size() == 1);
+  CHECK(reports.front().kind == control::ImpasseEvidenceKind::held);
+  CHECK(reports.front().time == Approx(5.0).margin(period));
+  CHECK(reports.front().traveled == Approx(10.0));
+}
+
+TEST_CASE("Impasse monitor reports one held vehicle for each stop, while the reference asks for speed in short bursts",
+  "[impasse]")
+{
+  auto watcher = monitor();
+  const auto held = [](double t) {
+    auto observation = stuck_at(10.0, 0.0);
+    observation.time = t;
+    observation.asked_speed = 0.0;
+    return observation;
+  };
+  const auto asked = [](double t) {
+    auto observation = stuck_at(10.0, 0.0);
+    observation.time = t;
+    return observation;
+  };
+
+  auto reports = run(watcher, 0.0, 6.0, held);
+  const auto burst = run(watcher, 6.0, 1.0, asked);
+  const auto again = run(watcher, 7.0, 6.0, held);
+
+  CHECK(reports.size() == 1);
+  CHECK(burst.empty());
+  CHECK(again.empty());
+}
+
+TEST_CASE("Impasse monitor reports a stall after a held vehicle is asked to move and stays where it is", "[impasse]")
+{
+  auto watcher = monitor();
+  const auto held = run(watcher, 0.0, 6.0, [](double t) {
+    auto observation = stuck_at(10.0, 0.0);
+    observation.time = t;
+    observation.asked_speed = 0.0;
+    return observation;
+  });
+
+  const auto stalled = run(watcher, 6.0, 6.0, [](double t) {
+    auto observation = stuck_at(10.0, 0.0);
+    observation.time = t;
+    return observation;
+  });
+
+  REQUIRE(held.size() == 1);
+  CHECK(held.front().kind == control::ImpasseEvidenceKind::held);
+  REQUIRE(stalled.size() == 1);
+  CHECK(stalled.front().kind == control::ImpasseEvidenceKind::stall);
+  CHECK(stalled.front().time == Approx(11.0).margin(period));
 }
 
 TEST_CASE("Impasse monitor reports one stall for each time the vehicle stops", "[impasse]")

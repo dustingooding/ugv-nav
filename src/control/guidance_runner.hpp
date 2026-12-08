@@ -106,6 +106,7 @@ private:
     -> ReferenceTrajectory;
   [[nodiscard]] auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) const -> bool;
   void watch_for_impasse(const GuidanceObservation& observation, const ReferenceTrajectory& reference);
+  [[nodiscard]] auto at_route_end(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto judge_route(const ImpasseEvidence& evidence) const -> ImpasseReport;
   void restart_reports();
   [[nodiscard]] static auto recovery_params(const GuidanceParams& params) -> RecoveryGovernorParams;

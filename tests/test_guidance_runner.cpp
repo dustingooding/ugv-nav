@@ -230,3 +230,31 @@ TEST_CASE("A vehicle that moves again before the dwell ends starts the dwell aga
 
   CHECK_FALSE(runner.status().arrived);
 }
+
+TEST_CASE("A vehicle that the plan holds at rest in the middle of its route gives one held report",
+  "[guidance][impasse]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .impasse = { .stall_time = 5.0 } } };
+  // A 30% climb that the drive cannot make: the plan holds the vehicle at its foot.
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 100.0, 0.0 } },
+    control::PathClosure::open,
+    { .cruise_speed = 8.0,
+      .ground = control::GroundCapability{ .terrain = control::Terrain{ .grade_east = 0.3 },
+        .body = { .rolling_resistance = 0.0, .drag_area = 0.0 },
+        .limits = { .max_acceleration = 1.0, .max_deceleration = 6.0, .max_speed = 20.0 } } });
+
+  observe_over(runner, 0.0, 6.0, 10.0, 0.0, 0.0);
+
+  REQUIRE(runner.status().impasse_reports.size() == 1);
+  CHECK(runner.status().impasse_reports.front().evidence.kind == control::ImpasseEvidenceKind::held);
+}
+
+TEST_CASE("A vehicle that stays stopped at the end of its open route gives no impasse report", "[guidance][impasse]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .impasse = { .stall_time = 5.0 } } };
+  follow_straight_route(runner);
+
+  observe_over(runner, 0.0, 10.0, 99.8, 0.0, 0.0);
+
+  CHECK(runner.status().impasse_reports.empty());
+}

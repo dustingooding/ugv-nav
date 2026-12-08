@@ -132,8 +132,19 @@ void GuidanceRunner::watch_for_impasse(const GuidanceObservation& observation, c
     .at_speed_floor = recovery_.at_floor(),
     .grade = grade,
     .learned_grip = observation.learned.grip,
-    .learned_resistance = observation.learned.resistance });
+    .learned_resistance = observation.learned.resistance,
+    .route_goes_on = not at_route_end(measured) });
   if (evidence) { status_.impasse_reports.push_back(judge_route(*evidence)); }
+}
+
+// True at the end of an open route: the progress reached the end of the path, or the vehicle is within the waypoint
+// tolerance of the final waypoint.
+auto GuidanceRunner::at_route_end(const VehicleState& measured) const -> bool
+{
+  if (mission_->course().path().is_closed()) { return false; }
+  const auto& end = mission_->course().waypoints().back();
+  return status_.path_end_reached
+         or std::hypot(measured.x - end.x, measured.y - end.y) <= params_.waypoint_tolerance;
 }
 
 // The planner's verdict on the rest of the route from the vehicle's progress, within the grip in the evidence.
