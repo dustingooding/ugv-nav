@@ -102,9 +102,9 @@ void SimulationServer::simulation_loop(const std::stop_token& stop)
       const std::scoped_lock lock{ simulation_mutex_ };
       if (not paused_) {
         pending_time += real_step * settings_.time_scale;
-        const double dt = settings_.simulation.physics_dt;
         std::visit(
           [&](auto& simulation) {
+            const double dt = simulation.physics_dt();
             while (pending_time >= dt) {
               simulation.step();
               pending_time -= dt;

@@ -95,7 +95,7 @@ namespace {
         [](auto& setup) -> auto& { return setup.mpc.horizon_steps; }),
       bind_active({ "step_dt", group::horizon, "Prediction step", "s", 0.02, 0.3 },
         [](auto& setup) -> auto& { return setup.mpc.step_dt; }),
-      bind({ "control_period", group::horizon, "Control period", "s", 0.01, 0.2 },
+      bind({ "control_period", group::horizon, "Control period", "s", 0.001, 0.2 },
         [](auto& settings) -> auto& { return settings.simulation.control_period; }),
       bind_active({ "sqp_iterations", group::horizon, "SQP iterations", "", 1, 5, 1, false, true },
         [](auto& setup) -> auto& { return setup.mpc.sqp_iterations; }),

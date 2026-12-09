@@ -7,6 +7,7 @@
 #include <functional>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -34,7 +35,9 @@ struct MeasurementNoise
 
 struct SimulationConfig
 {
-  double physics_dt{ 0.01 };
+  // [s] The longest physics step. The simulation uses the longest step that is not longer than this and that divides
+  // the control period into whole steps (see physics_step_for).
+  double max_physics_dt{ 0.01 };
   double control_period{ 0.05 };
   SpeedProfileParams speed_profile{};
   GuidanceParams guidance{};
@@ -48,6 +51,18 @@ struct SimulationConfig
   // [s] Filter of the gyro derivative (see YawAccelerationFilter). The filter runs at the IMU rate, every physics step.
   double yaw_acceleration_time_constant{ 0.03 };
 };
+
+// [s] The longest physics step that is not longer than max_physics_dt and that divides the control period into whole
+// steps. Throws std::invalid_argument when a value is not positive.
+[[nodiscard]] inline auto physics_step_for(double control_period, double max_physics_dt) -> double
+{
+  if (not(control_period > 0.0) or not(max_physics_dt > 0.0)) {
+    throw std::invalid_argument("the control period and the longest physics step must be positive");
+  }
+  constexpr double ratio_tolerance{ 1e-9 };
+  const double steps = std::max(1.0, std::ceil(control_period / max_physics_dt - ratio_tolerance));
+  return control_period / steps;
+}
 
 struct TrackingErrors
 {
@@ -66,14 +81,15 @@ class ClosedLoopSimulation
 {
 public:
   ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller, Drive drive = {})
-    : config_{ config }, plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
+    : config_{ config }, physics_dt_{ physics_step_for(config.control_period, config.max_physics_dt) },
+      plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
       random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant }, guidance_{ config.guidance }
   {}
 
   void step()
   {
     if (step_count_ % control_interval_steps() == 0) { run_controller(); }
-    plant_.step(drive_command_, config_.physics_dt);
+    plant_.step(drive_command_, physics_dt_);
     sample_imu();
     ++step_count_;
     if (mission_) { mission_->update(plant_.state(), time()); }
@@ -87,7 +103,10 @@ public:
     command_ = {};
     drive_command_ = {};
     step_count_ = 0;
+    step_at_step_change_ = 0;
+    time_at_step_change_ = 0.0;
     last_control_step_.reset();
+    last_control_time_.reset();
     last_output_ = {};
     yaw_acceleration_.reset();
     yaw_acceleration_estimate_ = 0.0;
@@ -121,6 +140,7 @@ public:
 
   void set_config(const SimulationConfig& config)
   {
+    const double physics_dt = physics_step_for(config.control_period, config.max_physics_dt);
     const bool profile_changed = config.speed_profile != config_.speed_profile;
     if (config.yaw_acceleration_time_constant != config_.yaw_acceleration_time_constant) {
       yaw_acceleration_ = YawAccelerationFilter{ config.yaw_acceleration_time_constant };
@@ -128,13 +148,27 @@ public:
     guidance_.set_params(config.guidance);
     if (profile_changed) { guidance_.set_speed_profile(config.speed_profile); }
     config_ = config;
+    if (physics_dt != physics_dt_) {
+      time_at_step_change_ = time();
+      step_at_step_change_ = step_count_;
+      physics_dt_ = physics_dt;
+    }
     if (mission_) {
       mission_->set_tolerance(config.guidance.waypoint_tolerance);
       if (profile_changed) { mission_->set_speed_profile(config.speed_profile); }
     }
   }
 
-  [[nodiscard]] auto time() const -> double { return static_cast<double>(step_count_) * config_.physics_dt; }
+  [[nodiscard]] auto time() const -> double
+  {
+    return time_at_step_change_ + static_cast<double>(step_count_ - step_at_step_change_) * physics_dt_;
+  }
+  [[nodiscard]] auto physics_dt() const -> double { return physics_dt_; }
+  // The physics steps in each control period.
+  [[nodiscard]] auto control_interval_steps() const -> std::int64_t
+  {
+    return std::llround(config_.control_period / physics_dt_);
+  }
   [[nodiscard]] auto config() const -> const SimulationConfig& { return config_; }
   [[nodiscard]] auto controller() -> Controller& { return controller_; }
   [[nodiscard]] auto controller() const -> const Controller& { return controller_; }
@@ -164,11 +198,6 @@ public:
   void set_control_hook(ControlHook hook) { control_hook_ = std::move(hook); }
 
 private:
-  [[nodiscard]] auto control_interval_steps() const -> std::int64_t
-  {
-    return std::max<std::int64_t>(1, std::llround(config_.control_period / config_.physics_dt));
-  }
-
   void run_controller()
   {
     const auto measured = measure();
@@ -182,10 +211,9 @@ private:
       controller_.horizon_steps(),
       controller_.step_dt());
 
-    const double elapsed = last_control_step_
-                             ? static_cast<double>(step_count_ - *last_control_step_) * config_.physics_dt
-                             : config_.control_period;
+    const double elapsed = time_since_last_control();
     last_control_step_ = step_count_;
+    last_control_time_ = time();
 
     last_output_ = controller_.compute(ControlRequest{ .state = measured,
       .reference = reference_,
@@ -199,6 +227,16 @@ private:
     drive_command_ = drive_.command(
       { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed });
     update_errors();
+  }
+
+  // A count of steps gives the time exactly while the physics step stays the same.
+  [[nodiscard]] auto time_since_last_control() const -> double
+  {
+    if (not last_control_step_) { return config_.control_period; }
+    if (*last_control_step_ >= step_at_step_change_) {
+      return static_cast<double>(step_count_ - *last_control_step_) * physics_dt_;
+    }
+    return time() - *last_control_time_;
   }
 
   // The grip that the controller learned, when it learns one. The reference plans within it.
@@ -267,7 +305,7 @@ private:
           add_noise(reading.angular_rate[axis], config_.noise.yaw_rate);
         }
         const double yaw_rate = (config_.imu_mount.linear() * reading.angular_rate).z();
-        yaw_acceleration_estimate_ = yaw_acceleration_.update(yaw_rate, config_.physics_dt);
+        yaw_acceleration_estimate_ = yaw_acceleration_.update(yaw_rate, physics_dt_);
         imu_sample_ = reading;
       }
     }
@@ -319,6 +357,7 @@ private:
   }
 
   SimulationConfig config_;
+  double physics_dt_;
   Plant plant_;
   Controller controller_;
   Drive drive_;
@@ -335,6 +374,9 @@ private:
   TrackingErrors errors_{};
   std::int64_t step_count_{ 0 };
   std::optional<std::int64_t> last_control_step_;
+  std::optional<double> last_control_time_;
+  std::int64_t step_at_step_change_{ 0 };
+  double time_at_step_change_{ 0.0 };
   ControlHook control_hook_;
 };
 

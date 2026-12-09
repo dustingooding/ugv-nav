@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <fstream>
 #include <iostream>
@@ -277,10 +278,9 @@ namespace {
     }
 
     RunStatistics statistics;
-    const auto control_steps =
-      std::max<long>(1, std::lround(settings.simulation.control_period / settings.simulation.physics_dt));
+    const auto control_steps = simulation.control_interval_steps();
     const double budget_ms = simulation.controller().config().real_time_budget_ms;
-    long step = 0;
+    std::int64_t step = 0;
     while (simulation.time() < options.duration) {
       simulation.step();
       if (step++ % control_steps == 0) {
