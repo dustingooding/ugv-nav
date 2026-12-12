@@ -478,7 +478,7 @@ TEST_CASE(
 }
 
 TEST_CASE(
-  "Skid-steer closed loop: stops at the foot of an impassable slope "
+  "Skid-steer closed loop: stops at the foot of an impassable slope on its commanded heading, "
   "with the solver still healthy",
   "[closed_loop][skid_steer][terrain]")
 {
@@ -487,12 +487,15 @@ TEST_CASE(
   simulation.command_heading_speed({ .heading = 0.0, .speed = 3.0 });
 
   bool solver_always_usable = true;
+  double largest_heading_error = 0.0;
   run_for(simulation, 20.0, [&](const SkidSteerSimulation& sim) {
     solver_always_usable = solver_always_usable and control::is_usable(sim.last_output().diagnostics.status);
+    largest_heading_error = std::max(largest_heading_error, std::abs(sim.plant().state().yaw));
   });
 
   CHECK(simulation.plant().state().x < 20.0);
   CHECK(simulation.plant().state().speed < 0.1);
+  CHECK(largest_heading_error < 0.1);
   CHECK(solver_always_usable);
 }
 

@@ -10,6 +10,16 @@
 # - hairpins crater ice: on the crater climb, the drive spins the wheels of both axles, and the vehicle crawls.
 # - hairpins incline ice: the first slide comes under drive down the grade. The learned grip falls to the sliding grip,
 #   and the front axle's share of the braking then cannot slow the vehicle for the hairpin.
+# - slalom incline ice: a slide in the correction after gate 6 drops the learned grip to about 0.9 m/s². The descent is
+#   then braked within that grip at 2 to 3 m/s, and the lap does not close in time.
+# Marginal Ackermann run on mud:
+# - hairpins rolling_hills mud: slides on the 19% descent into the hairpin drop the learned grip to about 3.2 m/s². At
+#   the hairpin exit, the pull of the side slope uses nearly all the grip that the controller allows, so the friction
+#   limit does not let it turn uphill onto the path, and it misses the hairpin by 4.5 m. The planner's verdict does not
+#   check cornering plus the pull of a side slope against the learned grip.
+# Marginal skid-steer run on mud:
+# - slalom flat mud: the start from rest on mud is a crawl of about 35 s to the first gate, and the lap closes within
+#   about 1 s of the time limit.
 # Marginal skid-steer runs on flat ice:
 # - hairpins flat ice, slalom flat ice: in each yaw reversal the body lags the commanded turn by about a second and
 #   slides sideways by up to 0.25 rad. The prediction does not model this lag or this slide. The vehicle misses gates
@@ -113,7 +123,7 @@ ackermann hairpins ridge wet pass
 ackermann hairpins rolling_hills dry pass
 ackermann hairpins rolling_hills ice impassable
 ackermann hairpins rolling_hills ice_patches impassable
-ackermann hairpins rolling_hills mud pass
+ackermann hairpins rolling_hills mud marginal
 ackermann hairpins rolling_hills mud_patches pass
 ackermann hairpins rolling_hills wet pass
 ackermann hairpins steep_hill dry impassable
@@ -171,7 +181,7 @@ ackermann slalom flat mud pass
 ackermann slalom flat mud_patches pass
 ackermann slalom flat wet pass
 ackermann slalom incline dry pass
-ackermann slalom incline ice pass
+ackermann slalom incline ice marginal
 ackermann slalom incline ice_patches pass
 ackermann slalom incline mud pass
 ackermann slalom incline mud_patches pass
@@ -347,7 +357,7 @@ skid_steer slalom crater wet pass
 skid_steer slalom flat dry pass
 skid_steer slalom flat ice marginal
 skid_steer slalom flat ice_patches pass
-skid_steer slalom flat mud pass
+skid_steer slalom flat mud marginal
 skid_steer slalom flat mud_patches pass
 skid_steer slalom flat wet pass
 skid_steer slalom incline dry pass

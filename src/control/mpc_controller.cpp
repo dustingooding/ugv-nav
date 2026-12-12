@@ -116,6 +116,28 @@ namespace {
     TrackingMode tracking{ TrackingMode::heading_speed };
   };
 
+  // A heading command asks for a speed, but it has no plan that the vehicle can reach it. The speed of the reference
+  // rises from the measured speed at most at the acceleration that the model can give along the commanded heading,
+  // after the grade and the road load at each point. On a grade that the vehicle cannot climb, the reference speed is
+  // zero. Thus the plan does not turn away from the commanded heading to gain speed.
+  template<MotionModel Model>
+  void limit_to_reachable_speed(std::vector<ReferencePoint>& points,
+    const VehicleState& measured,
+    const Model& model,
+    double max_acceleration,
+    double step_dt)
+  {
+    double reachable = std::max(0.0, measured.speed);
+    points.front().speed = std::min(points.front().speed, reachable);
+    for (std::size_t k = 1; k < points.size(); ++k) {
+      const auto& previous = points[k - 1];
+      const double load =
+        model.feedforward_acceleration({ .x = previous.x, .y = previous.y, .yaw = previous.yaw, .speed = previous.speed }, 0.0);
+      reachable = std::max(0.0, reachable + (max_acceleration - load) * step_dt);
+      points[k].speed = std::min(points[k].speed, reachable);
+    }
+  }
+
   template<MotionModel Model>
   auto prepare_reference(const ControlRequest& request, const Model& model, const MpcConfig& config) -> HorizonReference
   {
@@ -131,6 +153,10 @@ namespace {
       .imposed_inputs = {},
       .points = points,
       .tracking = request.reference.tracking };
+    if (request.reference.tracking == TrackingMode::heading_speed) {
+      limit_to_reachable_speed(points, request.state, model, longitudinal.max_acceleration, config.step_dt);
+    }
+
     double previous_yaw = request.state.yaw;
     for (const auto& point : points) {
       previous_yaw = unwrap_near(point.yaw, previous_yaw);
@@ -199,11 +225,14 @@ namespace {
     }
   }
 
-  // Sum over k of ((Δu_k − Δv_k) / dt_k)' W ((Δu_k − Δv_k) / dt_k), where:
+  // Sum over k of (dt_k / step_dt) ((Δu_k − Δv_k) / dt_k)' W ((Δu_k − Δv_k) / dt_k), where:
   // - Δu_k = u_k − u_{k-1}, and u_{-1} is the previous command.
   // - Δv_k is the change in the feedforward that the environment sets (road load, path curvature).
+  // - dt_k / step_dt weights each interval by its length. The first interval is one control period long, the others
+  //   step_dt.
   // Thus a change in terrain or path force (a crest, a bend) is not jerk. Changes of the speed plan and of the feedback
-  // correction are jerk.
+  // correction are jerk. The cost of a rate is the same at any control rate, and the first command lies on the ramp from
+  // the previous command to the next one.
   void add_rate_cost(CostTerms& cost,
     const HorizonLayout& layout,
     const HorizonReference& reference,
@@ -213,7 +242,7 @@ namespace {
     double step_dt)
   {
     const Eigen::Vector2d rate_weights{ weights.acceleration_rate, weights.turn_rate };
-    const Eigen::Matrix2d first_weight = (rate_weights / (first_dt * first_dt)).asDiagonal();
+    const Eigen::Matrix2d first_weight = (rate_weights / (first_dt * step_dt)).asDiagonal();
     const Eigen::Matrix2d weight = (rate_weights / (step_dt * step_dt)).asDiagonal();
     const auto& feedforward = reference.imposed_inputs;
     const auto planned_change = [&](int k) -> InputVector {

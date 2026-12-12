@@ -371,6 +371,10 @@ Each control cycle has these steps:
 1. **Reference** (§8): it gives N+1 target points. Their yaw is unwrapped to be continuous with the vehicle. It also
    gives the feedforward inputs: the curvature feedforward and `a_ff` = road load + planned Δv/dt. The controller
    tracks the *imposed* part of the feedforward (road load, curvature) separately from the speed-plan part.
+   A heading command has no speed plan. Its reference speed rises from the measured speed at most at the acceleration
+   that the model gives along the commanded heading, after the grade and the road load. On a grade that the vehicle
+   cannot climb, the reference speed is zero. Thus the plan does not turn away from the commanded heading to gain
+   speed.
 2. **Nominal trajectory:** the previous optimal inputs, shifted by the elapsed time, rolled out from the measured state
    with the nonlinear model. The first solve uses the feedforward.
 3. **Linearize** along the nominal: `z_{k+1} = A_k z_k + B_k u_k + c_k`.
@@ -382,7 +386,8 @@ Each control cycle has these steps:
    - input effort relative to the feedforward
    - **input-rate cost relative to the rate of the *imposed* feedforward**. A planned change (grade over a crest,
      curvature into a bend) thus has no jerk cost. Only changes of the speed plan and feedback corrections have a
-     jerk cost.
+     jerk cost. Each interval counts by its length (`dt_k / step_dt`). The first interval is one control period long,
+     so the cost of a rate is the same at any control rate, and the first command lies on the ramp to the next one.
    - slack penalties (L1 and L2).
 5. **Constraints:**
    - the initial state and the dynamics

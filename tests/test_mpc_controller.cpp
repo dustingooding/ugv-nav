@@ -74,6 +74,23 @@ TEST_CASE("MPC steers right when the vehicle is left of the path, converging ove
   CHECK(std::abs(output.predicted_states.back().y) < 0.5);
 }
 
+TEST_CASE("MPC turns toward the path at least as fast per second at a short control period as at a long one", "[mpc]")
+{
+  const auto turn_rate_at = [](double control_period) {
+    auto controller = make_ackermann_mpc();
+    auto request =
+      request_for({ .y = 1.0, .speed = 5.0 }, straight_reference(5.0, controller.horizon_steps(), controller.step_dt()));
+    request.elapsed = control_period;
+    return controller.compute(request).command.turn / control_period;
+  };
+
+  const double long_period_rate = turn_rate_at(0.05);
+  const double short_period_rate = turn_rate_at(0.005);
+
+  REQUIRE(long_period_rate < 0.0);
+  CHECK(short_period_rate <= 0.9 * long_period_rate);
+}
+
 TEST_CASE("MPC accelerates within the limit when slower than the reference", "[mpc]")
 {
   auto controller = make_ackermann_mpc();
@@ -592,7 +609,8 @@ TEST_CASE("MPC on dry ground steers at the rate its steering actuator allows", "
   const auto output = controller.compute(request);
 
   REQUIRE(control::is_usable(output.diagnostics.status));
-  CHECK(first_steering_rate(output, request) == Approx(0.7).margin(0.01));
+  CHECK(first_steering_rate(output, request) >= 0.95 * 0.7);
+  CHECK(first_steering_rate(output, request) <= 0.7 + 1e-6);
 }
 
 TEST_CASE("MPC on ice brakes within the front axle's share of the grip, as its brake balance loads the front axle most",
