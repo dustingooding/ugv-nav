@@ -50,11 +50,15 @@ add_test(NAME "build: the control library has no simulation symbols"
   COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_control>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
 
-# Headless command line: the timing flags set the control rate and the loop delay, and the report states the timing
+# Headless command line: the timing flags set the control rate and the two delays, and the report states the timing
 # that ran.
-add_test(NAME "headless: timing flags" COMMAND vehicle_sim --headless --control-rate 200 --loop-delay 0.0125 --duration 1)
+add_test(NAME "headless: timing flags"
+  COMMAND vehicle_sim --headless --control-rate 200 --sensing-delay 0.005 --actuation-delay 0.0125 --duration 1)
 set_tests_properties("headless: timing flags" PROPERTIES
-  PASS_REGULAR_EXPRESSION "timing: control 200\\.0 Hz, physics step 2\\.500 ms, loop delay 12\\.5 ms")
+  PASS_REGULAR_EXPRESSION
+  "timing: control 200\\.0 Hz, physics step 2\\.500 ms, sensing delay 5\\.0 ms, actuation delay 12\\.5 ms")
+add_test(NAME "headless: refuses a negative sensing delay" COMMAND vehicle_sim --headless --sensing-delay -0.01)
+set_tests_properties("headless: refuses a negative sensing delay" PROPERTIES WILL_FAIL TRUE)
 add_test(NAME "headless: writes a summary of the run"
   COMMAND ${CMAKE_COMMAND} -D VEHICLE_SIM=$<TARGET_FILE:vehicle_sim> -D OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/summary_check.csv
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_summary.cmake)
@@ -91,8 +95,8 @@ foreach(line IN LISTS sweep_lines)
   set_tests_properties("${name}" PROPERTIES LABELS sweep)
 endforeach()
 
-# Timing sweep: runs of the headless sweep at other control rates and with a loop delay (label "timing", run by the
-# timing test preset). A combination expected to pass must complete its mission. Each run writes a summary row to
+# Timing sweep: runs of the headless sweep at other control rates and with an actuation delay (label "timing", run by
+# the timing test preset). A combination expected to pass must complete its mission. Each run writes a summary row to
 # timing/, and the timing_table target collects the rows into timing_table.md.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS timing_expectations.txt)
 set(timing_dir "${CMAKE_CURRENT_BINARY_DIR}/timing")
@@ -111,7 +115,7 @@ foreach(line IN LISTS timing_lines)
   set(summary "${timing_dir}/${vehicle}_${scenario}_${terrain}_${surface}_${rate}hz_${delay}s.csv")
   add_test(NAME "${name}"
     COMMAND vehicle_sim --headless --vehicle ${vehicle} --scenario ${scenario} --terrain ${terrain} --surface ${surface}
-            --control-rate ${rate} --loop-delay ${delay} --summary ${summary})
+            --control-rate ${rate} --actuation-delay ${delay} --summary ${summary})
   if(expectation STREQUAL "pass")
     set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION "route: impassable")
   elseif(expectation STREQUAL "marginal")

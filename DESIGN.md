@@ -211,7 +211,9 @@ plant. The QP code stays the same.
   control rate, on the controller side. `DirectDrive` passes the command as it is (Ackermann: drive torque and
   steering). `TrackSpeedDrive` gives the speed loop of a skid-steer (§7).
 - **`TrackingController`** (`tracking_controller.hpp`) turns a `ControlRequest` into a `ControllerOutput`. It requires
-  `compute(request)`, `reset()`, `horizon_steps()` and `step_dt()`.
+  `compute(request)`, `reset()`, `horizon_steps()` and `step_dt()`. The request carries the time of the control cycle
+  (`time`) and the time at which the sensors read its measurements (`measured_at`). The difference is the age of the
+  measurement. The controller does not use the two times yet: delay compensation will.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
 `SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes
@@ -527,9 +529,11 @@ vehicle. The skid-steer uses a lower cruise speed, and lower turn weights becaus
 ## 8. Guidance
 
 - **Guidance runner** (`guidance_runner.hpp`): it holds the guidance command (a heading and a speed, or a route of
-  waypoints). At each control cycle it takes a `GuidanceObservation`: the time, the measured state, the IMU reading
-  when there is one, and the grip and the resistance that the controller learned. It gives the reference trajectory.
-  It uses no plant, no simulated sensor and no simulation clock, so a vehicle runtime uses it as the simulation does.
+  waypoints). At each control cycle it takes a `GuidanceObservation`: the time of the measurement (`measured_at`), the
+  measured state, the IMU reading when there is one, and the grip and the resistance that the controller learned. It
+  gives the reference trajectory. It times the waypoints, the arrival dwell and the impasse evidence from
+  `measured_at`, because that is when the vehicle was where the measurement says. It uses no plant, no simulated sensor
+  and no simulation clock, so a vehicle runtime uses it as the simulation does.
   - `GuidanceParams` holds its settings: the waypoint tolerance, the cross-track deadband (1 m), the projection window
     (5 m), the recovery distance (4 m) and floor (0.15), the arrival settings and the impasse settings. Each vehicle
     setup has its own (`Defaults::guidance()`).
@@ -634,13 +638,21 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
 
 - The controller runs with ZOH every `control_period`, at any rate (for example 20 Hz to 1 kHz).
 - The plant integrates at the physics step: the longest step that is not longer than `max_physics_dt` (10 ms) and that
-  divides the control period and the loop delay into whole steps (`physics_step_for`, not shorter than 0.1 ms). With
+  divides the control period and each delay into whole steps (`physics_step_for`, not shorter than 0.1 ms). With
   no delay, 50 ms control gives 10 ms steps, 25 ms control gives 8.33 ms steps, and 1 ms control gives 1 ms steps. A
   change of the control period during a run keeps the simulation time continuous.
-- The loop delay (`loop_delay`, zero by default) is the time from the measurement to the command that answers it at
-  the plant: the compute and the transport together. The commands wait in a queue, in their order, so the delay can be
-  shorter or longer than the control period. The controller is not told about the delay. Its `previous_command` is the
-  command that it issued, and `drive_command()` is the command that the plant applies now.
+- Two delays, zero by default, of which the controller is not told:
+  - The sensing delay (`sensing_delay`) is the age of the measurement when the controller reads it: the sensors, their
+    filters and the transport to the controller. The harness records what the sensors read at the start of each
+    physics step, with its time, and the controller reads the record that is one sensing delay old. The noise of the
+    reading is added when the controller reads it. Before one sensing delay has passed, the controller reads the first
+    record.
+  - The actuation delay (`actuation_delay`) is the time from the command to the plant that applies it: the compute
+    after the read and the transport to the drive. The commands wait in a queue, in their order.
+  Each delay can be shorter or longer than the control period. Without delay compensation, the tracking depends on the
+  sum of the two delays: ackermann s_curve flat dry at 20 Hz has a rms lateral error of 0.069 m with 50 ms on either
+  side or 25 ms on each. The controller's `previous_command` is the command that it issued, and `drive_command()` is
+  the command that the plant applies now.
 - Measurement noise is optional for position, yaw, speed, IMU, wheel speed and drive. The drive sensor is optional too
   (leave `drive_sensor_tolerance` unset).
 - An IMU at a mount samples every physics step, with its noise in its own axes. The measurement path has its own copy
@@ -772,10 +784,10 @@ surface against `tests/sweep_expectations.txt`. Each combination has one of thes
   these but does not judge them. The impasse check must first learn to judge such routes (§16).
 
 The **timing sweep** (`ctest --preset=gcc-release-timing`) runs six routes (both vehicles on s_curve flat dry,
-hairpins flat wet and slalom rolling_hills wet) at control rates of 20, 50, 100, 250 and 1000 Hz, with no loop delay,
-a delay of one control period and a delay of 50 ms. Each run must finish its course (`tests/timing_expectations.txt`).
-Each run writes a summary row (`--summary`), and the `timing_table` target collects the rows into
-`tests/timing_table.md` in the build directory.
+hairpins flat wet and slalom rolling_hills wet) at control rates of 20, 50, 100, 250 and 1000 Hz, with no actuation
+delay, an actuation delay of one control period and one of 50 ms. Each run must finish its course
+(`tests/timing_expectations.txt`). Each run writes a summary row (`--summary`), and the `timing_table` target collects
+the rows into `tests/timing_table.md` in the build directory.
 
 ## 15. Decision log (the non-obvious calls)
 
@@ -872,6 +884,11 @@ This section records why the design is as it is, and which approaches it replace
   solution lagged the problem: on the s_curve the vehicle held a heading error of 0.03 rad and drifted 0.26 m. At 1e-4
   the rms lateral error at 1 kHz is 0.046 m (was 0.067), equal to that at 20 Hz. The first interval of the dynamics at
   the length of the control period did not help: the tracking was worse at every rate.
+- **A sensing delay and an actuation delay, not one loop delay.** A real vehicle has both: its sensors and their filters
+  give a measurement that is old when the controller reads it, and its command reaches the drive later. Without delay
+  compensation the tracking depends only on their sum. Delay compensation must know which part is which: it predicts
+  the measured state forward over the age of the measurement and the actuation delay, with the commands that are
+  already in flight.
 - **Separate dependency directories for each preset.** A shared directory let the presets overwrite the OSQP build of
   each other. A release build could then link a `-O0` solver.
 - **Instrument before optimizing, and measure the tail in CPU time.** The first two guesses about the slow millisecond

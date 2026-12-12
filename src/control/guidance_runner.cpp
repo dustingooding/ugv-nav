@@ -48,7 +48,7 @@ void GuidanceRunner::set_speed_profile(const SpeedProfileParams& profile)
 auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, double dt) -> ReferenceTrajectory
 {
   if (status_.mode == GuidanceMode::waypoints and mission_) {
-    mission_->update(observation.measured, observation.time);
+    mission_->update(observation.measured, observation.measured_at);
     report_progress();
     watch_for_arrival(observation);
     auto reference = waypoint_reference(observation, steps, dt);
@@ -83,8 +83,8 @@ void GuidanceRunner::watch_for_arrival(const GuidanceObservation& observation)
     stopped_since_.reset();
     return;
   }
-  if (not stopped_since_) { stopped_since_ = observation.time; }
-  status_.arrived = status_.arrived or observation.time - *stopped_since_ >= params_.arrival_dwell - 1e-9;
+  if (not stopped_since_) { stopped_since_ = observation.measured_at; }
+  status_.arrived = status_.arrived or observation.measured_at - *stopped_since_ >= params_.arrival_dwell - 1e-9;
 }
 
 auto GuidanceRunner::waypoint_reference(const GuidanceObservation& observation, int steps, double dt)
@@ -125,7 +125,7 @@ void GuidanceRunner::watch_for_impasse(const GuidanceObservation& observation, c
   for (const auto& point : reference.points) { asked_speed = std::max(asked_speed, point.speed); }
   const auto& imu = observation.imu;
   const double grade = imu and imu->normal_gravity > 0.0 ? -imu->longitudinal_gravity / imu->normal_gravity : 0.0;
-  const auto evidence = impasse_.observe({ .time = observation.time,
+  const auto evidence = impasse_.observe({ .time = observation.measured_at,
     .traveled = mission_->traveled(),
     .cross_track = std::hypot(measured.x - nearest.x, measured.y - nearest.y),
     .asked_speed = asked_speed,

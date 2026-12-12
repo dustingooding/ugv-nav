@@ -28,6 +28,10 @@ struct ControlRequest
   ReferenceTrajectory reference;
   ControlInput previous_command;
   double elapsed{};// [s] time since the controller issued previous_command
+  double time{};// [s] time of this control cycle
+  // [s] Time at which the sensors read the measurements in this request. It is earlier than `time` by the sensing
+  // delay.
+  double measured_at{};
   std::optional<ImuReading> imu{};// inertial measurement, when the vehicle has one
   // Measured position of the turn actuator (steering angle, or the yaw rate from the track speed difference), when
   // sensed.

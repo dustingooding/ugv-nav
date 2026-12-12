@@ -1,6 +1,7 @@
-# Expected outcome of each timing combination: vehicle scenario terrain surface control_rate_hz loop_delay_s expectation.
-# The runs are those of tests/sweep_expectations.txt, at other control rates and with a loop delay (the time from the
-# measurement to its command at the plant). The delays are none, one control period and 50 ms.
+# Expected outcome of each timing combination: vehicle scenario terrain surface control_rate_hz actuation_delay_s
+# expectation.
+# The runs are those of tests/sweep_expectations.txt, at other control rates and with an actuation delay (the time from
+# the command to the plant that applies it). The delays are none, one control period and 50 ms.
 #   pass        the vehicle completes the mission. This is the hard rule: stable, and the course finished.
 #   marginal    run, but how it ends does not count. Each marginal line needs its cause in a comment.
 # Each run writes a summary row to <build>/tests/timing/. The timing_table target collects the rows into one table.

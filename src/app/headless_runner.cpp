@@ -246,15 +246,16 @@ namespace {
     const double samples = std::max(1, statistics.control_samples);
     const auto lap = first_lap_time(simulation);
     const auto waypoints_passed = simulation.mission() ? simulation.mission()->history().size() : std::size_t{ 0 };
-    file << "vehicle,scenario,terrain,surface,control_rate_hz,loop_delay_ms,result,max_lateral_m,rms_lateral_m,"
+    file << "vehicle,scenario,terrain,surface,control_rate_hz,sensing_delay_ms,actuation_delay_ms,result,max_lateral_m,rms_lateral_m,"
             "max_speed_error_mps,waypoints_passed,first_lap_s\n";
-    file << std::format("{},{},{},{},{:.1f},{:.1f},{},{:.3f},{:.3f},{:.3f},{},{}\n",
+    file << std::format("{},{},{},{},{:.1f},{:.1f},{:.1f},{},{:.3f},{:.3f},{:.3f},{},{}\n",
       to_string(settings.vehicle),
       options.heading_deg ? "heading" : options.waypoints_path ? *options.waypoints_path : options.scenario,
       settings.terrain,
       settings.surface,
       1.0 / simulation.config().control_period,
-      1000.0 * simulation.config().loop_delay,
+      1000.0 * simulation.config().sensing_delay,
+      1000.0 * simulation.config().actuation_delay,
       success ? "PASS" : "FAIL",
       statistics.max_lateral,
       std::sqrt(statistics.sum_squared_lateral / samples),
@@ -302,10 +303,12 @@ namespace {
 
   template<typename Simulation> void report_timing(const Simulation& simulation)
   {
-    std::cout << std::format("timing: control {:.1f} Hz, physics step {:.3f} ms, loop delay {:.1f} ms\n",
+    std::cout << std::format(
+      "timing: control {:.1f} Hz, physics step {:.3f} ms, sensing delay {:.1f} ms, actuation delay {:.1f} ms\n",
       1.0 / simulation.config().control_period,
       1000.0 * simulation.physics_dt(),
-      1000.0 * simulation.config().loop_delay);
+      1000.0 * simulation.config().sensing_delay,
+      1000.0 * simulation.config().actuation_delay);
   }
 
   template<typename Simulation>

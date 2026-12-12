@@ -25,7 +25,8 @@ struct CommandLine
   bool terrain_aware{ true };
   std::optional<std::string> surface;
   std::optional<double> control_rate;
-  std::optional<double> loop_delay;
+  std::optional<double> sensing_delay;
+  std::optional<double> actuation_delay;
 };
 
 void print_usage()
@@ -45,7 +46,8 @@ void print_usage()
                "  --speed MPS        commanded speed for --heading (default 8)\n"
                "  --duration S       headless simulated duration (default 120)\n"
                "  --control-rate HZ  control rate (default 20)\n"
-               "  --loop-delay S     delay from the measurement to its command at the plant (default 0)\n"
+               "  --sensing-delay S  age of the measurement when the controller reads it (default 0)\n"
+               "  --actuation-delay S  delay from the command to the plant that applies it (default 0)\n"
                "  --csv PATH         headless: write control-rate telemetry to a CSV "
                "file\n"
                "  --summary PATH     headless: write a one-row CSV summary of the run\n"
@@ -67,6 +69,16 @@ auto parse_number(std::string_view text) -> double
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
   if (error != std::errc{} or end != text.data() + text.size()) { throw std::invalid_argument(std::string{ text }); }
   return value;
+}
+
+// A delay in seconds: finite and not negative.
+auto parse_delay(std::string_view flag, std::string_view text) -> double
+{
+  const double delay = parse_number(text);
+  if (not(delay >= 0.0) or not std::isfinite(delay)) {
+    throw std::invalid_argument(std::string{ flag } + " must not be negative");
+  }
+  return delay;
 }
 
 auto parse_datum(std::string_view text) -> control::GeodeticPosition
@@ -116,11 +128,10 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       if (not(*options.control_rate > 0.0) or not std::isfinite(*options.control_rate)) {
         throw std::invalid_argument("--control-rate must be positive");
       }
-    } else if (flag == "--loop-delay") {
-      options.loop_delay = parse_number(next_value());
-      if (not(*options.loop_delay >= 0.0) or not std::isfinite(*options.loop_delay)) {
-        throw std::invalid_argument("--loop-delay must not be negative");
-      }
+    } else if (flag == "--sensing-delay") {
+      options.sensing_delay = parse_delay(flag, next_value());
+    } else if (flag == "--actuation-delay") {
+      options.actuation_delay = parse_delay(flag, next_value());
     } else if (flag == "--summary") {
       options.headless_options.summary_path = std::string{ next_value() };
     } else if (flag == "--csv") {
@@ -162,7 +173,8 @@ auto main(int argc, char* argv[]) -> int
     if (options.terrain) { settings.terrain = *options.terrain; }
     if (options.surface) { settings.surface = *options.surface; }
     if (options.control_rate) { settings.simulation.control_period = 1.0 / *options.control_rate; }
-    if (options.loop_delay) { settings.simulation.loop_delay = *options.loop_delay; }
+    if (options.sensing_delay) { settings.simulation.sensing_delay = *options.sensing_delay; }
+    if (options.actuation_delay) { settings.simulation.actuation_delay = *options.actuation_delay; }
     settings.terrain_aware_prediction = options.terrain_aware;
     if (options.headless) { return app::run_headless(settings, options.headless_options); }
 

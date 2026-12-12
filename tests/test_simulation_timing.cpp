@@ -1,6 +1,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <vector>
 
@@ -65,6 +67,70 @@ struct NumberingController
   [[nodiscard]] auto step_dt() const -> double { return 0.1; }
 };
 static_assert(control::TrackingController<NumberingController>);
+
+// Keeps the x position of each measured state that the controller reads.
+struct PositionRecordingController
+{
+  std::vector<double> seen_x;
+
+  auto compute(const control::ControlRequest& request) -> control::ControllerOutput
+  {
+    seen_x.push_back(request.state.x);
+    return control::ControllerOutput{ .command = { .acceleration = 0.5, .turn = 0.1 } };
+  }
+  void reset() { seen_x.clear(); }
+  [[nodiscard]] auto horizon_steps() const -> int { return 5; }
+  [[nodiscard]] auto step_dt() const -> double { return 0.1; }
+};
+static_assert(control::TrackingController<PositionRecordingController>);
+
+struct RequestTimes
+{
+  double time{};
+  double measured_at{};
+};
+
+// Keeps the time of the cycle and the time of the measurement of each request.
+struct TimeRecordingController
+{
+  std::vector<RequestTimes> requests;
+
+  auto compute(const control::ControlRequest& request) -> control::ControllerOutput
+  {
+    requests.push_back({ .time = request.time, .measured_at = request.measured_at });
+    return control::ControllerOutput{ .command = { .acceleration = 0.5, .turn = 0.0 } };
+  }
+  void reset() { requests.clear(); }
+  [[nodiscard]] auto horizon_steps() const -> int { return 5; }
+  [[nodiscard]] auto step_dt() const -> double { return 0.1; }
+};
+static_assert(control::TrackingController<TimeRecordingController>);
+
+struct TruePosition
+{
+  double time{};
+  double x{};
+};
+
+// Steps the simulation to the end time, and records the true x position of the plant at the start of each step.
+template<typename Simulation>
+auto record_true_positions(Simulation& simulation, double end_time) -> std::vector<TruePosition>
+{
+  std::vector<TruePosition> positions;
+  while (simulation.time() < end_time - 1e-9) {
+    positions.push_back({ .time = simulation.time(), .x = simulation.plant().state().x });
+    simulation.step();
+  }
+  return positions;
+}
+
+auto true_position_at(const std::vector<TruePosition>& positions, double time) -> double
+{
+  const auto found = std::ranges::find_if(
+    positions, [time](const TruePosition& position) { return std::abs(position.time - time) < 1e-9; });
+  REQUIRE(found != positions.end());
+  return found->x;
+}
 
 struct AppliedChange
 {
@@ -167,7 +233,48 @@ TEST_CASE("The physics step refuses a control period or a longest step that is n
   CHECK_THROWS_AS(sim::physics_step_for(0.05, 0.0), std::invalid_argument);
 }
 
-TEST_CASE("Without a loop delay, the plant applies each command in the step that the controller issues it",
+TEST_CASE("The controller is told the time of the cycle and the time of the measurement that it reads",
+  "[simulation]")
+{
+  sim::SimulationConfig config;
+  config.control_period = 0.05;
+  config.sensing_delay = 0.02;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, TimeRecordingController{} };
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+
+  while (simulation.time() < 0.2 - 1e-9) { simulation.step(); }
+
+  const auto& requests = simulation.controller().requests;
+  REQUIRE(requests.size() == 4);
+  CHECK(requests[0].time == Catch::Approx(0.0).margin(1e-9));
+  CHECK(requests[0].measured_at == Catch::Approx(0.0).margin(1e-9));
+  for (std::size_t cycle = 1; cycle < requests.size(); ++cycle) {
+    const double cycle_time = 0.05 * static_cast<double>(cycle);
+    CHECK(requests[cycle].time == Catch::Approx(cycle_time));
+    CHECK(requests[cycle].measured_at == Catch::Approx(cycle_time - 0.02));
+  }
+}
+
+TEST_CASE("With a sensing delay, the guidance times each waypoint at the time of the measurement", "[simulation]")
+{
+  sim::SimulationConfig config;
+  config.control_period = 0.05;
+  config.sensing_delay = 0.2;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, CountingController{} };
+  simulation.reset({ .speed = 5.0 });
+  simulation.follow_waypoints({ { 0.0, 0.0 }, { 20.0, 0.0 }, { 40.0, 0.0 } }, control::PathClosure::open);
+
+  while (simulation.time() < 6.0 - 1e-9) { simulation.step(); }
+
+  const auto& scored = simulation.mission()->history();
+  const auto& guided = simulation.guidance().mission()->history();
+  REQUIRE(scored.size() >= 2);
+  REQUIRE(guided.size() >= 2);
+  CHECK(guided[1].index == scored[1].index);
+  CHECK(guided[1].time == Catch::Approx(scored[1].time).margin(config.control_period + 1e-9));
+}
+
+TEST_CASE("Without an actuation delay, the plant applies each command in the step that the controller issues it",
   "[simulation]")
 {
   sim::SimulationConfig config;
@@ -182,11 +289,11 @@ TEST_CASE("Without a loop delay, the plant applies each command in the step that
   CHECK(changes[2].time == Catch::Approx(0.10));
 }
 
-TEST_CASE("A command reaches the plant one loop delay after the controller issues it", "[simulation]")
+TEST_CASE("A command reaches the plant one actuation delay after the controller issues it", "[simulation]")
 {
   sim::SimulationConfig config;
   config.control_period = 0.05;
-  config.loop_delay = 0.02;
+  config.actuation_delay = 0.02;
   sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, NumberingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
@@ -199,11 +306,12 @@ TEST_CASE("A command reaches the plant one loop delay after the controller issue
   CHECK(changes[1].acceleration == Catch::Approx(2.0));
 }
 
-TEST_CASE("A loop delay longer than the control period keeps the commands in flight in their order", "[simulation]")
+TEST_CASE("An actuation delay longer than the control period keeps the commands in flight in their order",
+  "[simulation]")
 {
   sim::SimulationConfig config;
   config.control_period = 0.05;
-  config.loop_delay = 0.125;
+  config.actuation_delay = 0.125;
   sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, NumberingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
@@ -221,7 +329,7 @@ TEST_CASE("A reset drops the commands in flight", "[simulation]")
 {
   sim::SimulationConfig config;
   config.control_period = 0.05;
-  config.loop_delay = 0.2;
+  config.actuation_delay = 0.2;
   sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, NumberingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
   while (simulation.time() < 0.3 - 1e-9) { simulation.step(); }
@@ -234,21 +342,61 @@ TEST_CASE("A reset drops the commands in flight", "[simulation]")
   for (const auto& change : changes) { CHECK(change.acceleration > 100.0); }
 }
 
-TEST_CASE("The physics step divides the loop delay into whole steps as well as the control period", "[simulation]")
+TEST_CASE("The physics step divides each delay into whole steps as well as the control period", "[simulation]")
 {
-  CHECK(sim::physics_step_for(0.05, 0.01, 0.05) == Catch::Approx(0.01));
-  CHECK(sim::physics_step_for(0.05, 0.01, 0.125) == Catch::Approx(0.05 / 6.0));
-  CHECK(sim::physics_step_for(0.05, 0.01, 0.033) == Catch::Approx(0.001));
+  CHECK(sim::physics_step_for(0.05, 0.01, { 0.05 }) == Catch::Approx(0.01));
+  CHECK(sim::physics_step_for(0.05, 0.01, { 0.125 }) == Catch::Approx(0.05 / 6.0));
+  CHECK(sim::physics_step_for(0.05, 0.01, { 0.033 }) == Catch::Approx(0.001));
+  CHECK(sim::physics_step_for(0.05, 0.01, { 0.02, 0.125 }) == Catch::Approx(0.005));
 }
 
-TEST_CASE("The physics step refuses a negative loop delay", "[simulation]")
+TEST_CASE("The physics step refuses a negative delay", "[simulation]")
 {
-  CHECK_THROWS_AS(sim::physics_step_for(0.05, 0.01, -0.01), std::invalid_argument);
+  CHECK_THROWS_AS(sim::physics_step_for(0.05, 0.01, { -0.01 }), std::invalid_argument);
+  CHECK_THROWS_AS(sim::physics_step_for(0.05, 0.01, { 0.0, -0.01 }), std::invalid_argument);
 }
 
-TEST_CASE("The physics step refuses a loop delay that no step of at least the shortest step divides", "[simulation]")
+TEST_CASE("The physics step refuses a delay that no step of at least the shortest step divides", "[simulation]")
 {
-  CHECK_THROWS_AS(sim::physics_step_for(0.05, 0.01, 0.00005), std::invalid_argument);
+  CHECK_THROWS_AS(sim::physics_step_for(0.05, 0.01, { 0.00005 }), std::invalid_argument);
+}
+
+TEST_CASE("The controller reads the measurement of one sensing delay ago", "[simulation]")
+{
+  sim::SimulationConfig config;
+  config.control_period = 0.05;
+  config.sensing_delay = 0.02;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, PositionRecordingController{} };
+  simulation.reset({ .speed = 5.0 });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+
+  const auto true_positions = record_true_positions(simulation, 0.5);
+
+  const auto& seen = simulation.controller().seen_x;
+  REQUIRE(seen.size() == 10);
+  for (std::size_t cycle = 1; cycle < seen.size(); ++cycle) {
+    const double measured_at = 0.05 * static_cast<double>(cycle) - 0.02;
+    CHECK(seen[cycle] == Catch::Approx(true_position_at(true_positions, measured_at)));
+  }
+}
+
+TEST_CASE("Before one sensing delay has passed, the controller reads the first measurement", "[simulation]")
+{
+  sim::SimulationConfig config;
+  config.control_period = 0.05;
+  config.sensing_delay = 0.12;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, PositionRecordingController{} };
+  simulation.reset({ .x = 3.0, .speed = 5.0 });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+
+  const auto true_positions = record_true_positions(simulation, 0.2);
+
+  const auto& seen = simulation.controller().seen_x;
+  REQUIRE(seen.size() == 4);
+  CHECK(seen[0] == Catch::Approx(3.0));
+  CHECK(seen[1] == Catch::Approx(3.0));
+  CHECK(seen[2] == Catch::Approx(3.0));
+  CHECK(seen[3] == Catch::Approx(true_position_at(true_positions, 0.03)));
 }
 
 TEST_CASE("The simulation gives the controller the drive of each track of a plant that senses them", "[simulation]")

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <initializer_list>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -38,6 +39,7 @@ using control::MountedImuReading;
 using control::PathClosure;
 using control::ReferenceTrajectory;
 using control::SpeedProfileParams;
+using control::TrackDrives;
 using control::TrackingController;
 using control::Waypoint;
 using control::WaypointMission;
@@ -61,9 +63,12 @@ struct SimulationConfig
   // the control period into whole steps (see physics_step_for).
   double max_physics_dt{ 0.01 };
   double control_period{ 0.05 };
-  // [s] The time from the measurement to the command that answers it at the plant: the compute and the transport
-  // together. The controller is not told about it.
-  double loop_delay{ 0.0 };
+  // [s] The age of the measurement when the controller reads it: the sensors, their filters and the transport to the
+  // controller. The controller is not told about it.
+  double sensing_delay{ 0.0 };
+  // [s] The time from the command to the plant that applies it: the compute after the read and the transport to the
+  // drive. The controller is not told about it.
+  double actuation_delay{ 0.0 };
   SpeedProfileParams speed_profile{};
   GuidanceParams guidance{};
   MeasurementNoise noise{};
@@ -80,15 +85,17 @@ struct SimulationConfig
 // [s] The shortest physics step that physics_step_for gives.
 inline constexpr double min_physics_dt{ 1e-4 };
 
-// [s] The longest physics step that is not longer than max_physics_dt and that divides the control period and the loop
+// [s] The longest physics step that is not longer than max_physics_dt and that divides the control period and each
 // delay into whole steps. Throws std::invalid_argument when the control period or max_physics_dt is not positive, when
-// the loop delay is negative, or when no step of at least min_physics_dt divides them.
-[[nodiscard]] inline auto physics_step_for(double control_period, double max_physics_dt, double loop_delay = 0.0)
-  -> double
+// a delay is negative, or when no step of at least min_physics_dt divides them.
+[[nodiscard]] inline auto physics_step_for(double control_period,
+  double max_physics_dt,
+  std::initializer_list<double> delays = {}) -> double
 {
-  if (not(control_period > 0.0) or not(max_physics_dt > 0.0) or not(loop_delay >= 0.0)) {
+  const bool delays_valid = std::ranges::all_of(delays, [](double delay) { return delay >= 0.0; });
+  if (not(control_period > 0.0) or not(max_physics_dt > 0.0) or not delays_valid) {
     throw std::invalid_argument(
-      "the control period and the longest physics step must be positive, and the loop delay must not be negative");
+      "the control period and the longest physics step must be positive, and a delay must not be negative");
   }
   constexpr double ratio_tolerance{ 1e-9 };
   const auto is_whole = [](double count) { return std::abs(count - std::round(count)) <= 1e-6 * std::max(1.0, count); };
@@ -96,9 +103,15 @@ inline constexpr double min_physics_dt{ 1e-4 };
   const double most_steps = std::max(fewest_steps, std::floor(control_period / min_physics_dt + ratio_tolerance));
   for (double steps = fewest_steps; steps <= most_steps; ++steps) {
     const double step = control_period / steps;
-    if (is_whole(loop_delay / step)) { return step; }
+    if (std::ranges::all_of(delays, [&](double delay) { return is_whole(delay / step); })) { return step; }
   }
-  throw std::invalid_argument("no physics step of at least min_physics_dt divides the control period and the loop delay");
+  throw std::invalid_argument("no physics step of at least min_physics_dt divides the control period and the delays");
+}
+
+[[nodiscard]] inline auto physics_step_for(const SimulationConfig& config) -> double
+{
+  return physics_step_for(
+    config.control_period, config.max_physics_dt, { config.sensing_delay, config.actuation_delay });
 }
 
 struct TrackingErrors
@@ -118,13 +131,14 @@ class ClosedLoopSimulation
 {
 public:
   ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller, Drive drive = {})
-    : config_{ config }, physics_dt_{ physics_step_for(config.control_period, config.max_physics_dt, config.loop_delay) },
+    : config_{ config }, physics_dt_{ physics_step_for(config) },
       plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
       random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant }, guidance_{ config.guidance }
   {}
 
   void step()
   {
+    record_sensors();
     if (step_count_ % control_interval_steps() == 0) { run_controller(); }
     apply_commands_that_arrive();
     plant_.step(drive_command_, physics_dt_);
@@ -141,6 +155,7 @@ public:
     command_ = {};
     drive_command_ = {};
     commands_in_flight_.clear();
+    sensor_history_.clear();
     step_count_ = 0;
     step_at_step_change_ = 0;
     time_at_step_change_ = 0.0;
@@ -179,7 +194,7 @@ public:
 
   void set_config(const SimulationConfig& config)
   {
-    const double physics_dt = physics_step_for(config.control_period, config.max_physics_dt, config.loop_delay);
+    const double physics_dt = physics_step_for(config);
     const bool profile_changed = config.speed_profile != config_.speed_profile;
     if (config.yaw_acceleration_time_constant != config_.yaw_acceleration_time_constant) {
       yaw_acceleration_ = YawAccelerationFilter{ config.yaw_acceleration_time_constant };
@@ -215,8 +230,8 @@ public:
   [[nodiscard]] auto plant() const -> const Plant& { return plant_; }
   [[nodiscard]] auto drive() -> Drive& { return drive_; }
   [[nodiscard]] auto drive() const -> const Drive& { return drive_; }
-  // The drive command that the plant applies now. With a loop delay, it is the command that the controller issued one
-  // delay ago.
+  // The drive command that the plant applies now. With an actuation delay, it is the command that the controller issued
+  // one delay ago.
   [[nodiscard]] auto drive_command() const -> const typename Drive::Command& { return drive_command_; }
   [[nodiscard]] auto command() const -> const ControlInput& { return command_; }
   [[nodiscard]] auto last_output() const -> const ControllerOutput& { return last_output_; }
@@ -241,11 +256,12 @@ public:
 private:
   void run_controller()
   {
-    const auto measured = measure();
+    auto& record = delayed_record();
+    const auto measured = measure(record);
     if (control_hook_) { control_hook_(controller_, plant_, measured); }
-    const auto imu = measure_imu();
+    const auto imu = measure_imu(record);
     reference_ = guidance_.update(
-      { .time = time(),
+      { .measured_at = record.time,
         .measured = measured,
         .imu = imu,
         .learned = { .grip = learned_grip(), .resistance = learned_resistance() } },
@@ -260,18 +276,69 @@ private:
       .reference = reference_,
       .previous_command = command_,
       .elapsed = elapsed,
+      .time = time(),
+      .measured_at = record.time,
       .imu = imu,
-      .measured_turn = plant_.actuators().turn,
-      .wheel_speed = measure_wheel_speed(),
-      .drive = measure_drive() });
+      .measured_turn = record.turn,
+      .wheel_speed = measure_wheel_speed(record),
+      .drive = measure_drive(record) });
     command_ = last_output_.command;
-    commands_in_flight_.push_back({ .arrival_step = step_count_ + loop_delay_steps(),
+    commands_in_flight_.push_back({ .arrival_step = step_count_ + actuation_delay_steps(),
       .command = drive_.command(
         { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed }) });
     update_errors();
   }
 
-  [[nodiscard]] auto loop_delay_steps() const -> std::int64_t { return std::llround(config_.loop_delay / physics_dt_); }
+  [[nodiscard]] auto actuation_delay_steps() const -> std::int64_t
+  {
+    return std::llround(config_.actuation_delay / physics_dt_);
+  }
+
+  // What the sensors read at the start of one physics step, before the noise of the reading. A sample of an IMU at a
+  // mount has its noise already (see sample_imu).
+  struct SensorRecord
+  {
+    double time{};// [s]
+    VehicleState state;
+    double turn{};
+    std::optional<MountedImuReading> imu_sample{};
+    double yaw_acceleration{};// [rad/s²] the filtered gyro derivative at the time of imu_sample
+    std::optional<ImuReading> imu{};// an IMU without a mount
+    std::optional<double> wheel_speed{};
+    std::optional<double> drive{};
+    std::optional<TrackDrives> track_drives{};
+  };
+
+  void record_sensors()
+  {
+    SensorRecord record{ .time = time(), .state = plant_.state(), .turn = plant_.actuators().turn };
+    if constexpr (requires { plant_.imu(); }) {
+      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
+        record.imu_sample = imu_sample_;
+        record.yaw_acceleration = yaw_acceleration_estimate_;
+      } else {
+        record.imu = plant_.imu();
+      }
+    }
+    if constexpr (requires { plant_.wheel_speed(); }) { record.wheel_speed = plant_.wheel_speed(); }
+    if constexpr (requires { plant_.applied_drive(); }) {
+      record.drive = plant_.applied_drive();
+      if constexpr (requires { plant_.applied_track_drives(); }) {
+        record.track_drives = plant_.applied_track_drives();
+      }
+    }
+    sensor_history_.push_back(std::move(record));
+  }
+
+  // The record that is one sensing delay old, or the first record when less than one sensing delay has passed. The
+  // records before it go.
+  [[nodiscard]] auto delayed_record() -> SensorRecord&
+  {
+    constexpr double time_tolerance{ 1e-9 };
+    const double measured_by = time() - config_.sensing_delay + time_tolerance;
+    while (sensor_history_.size() > 1 and sensor_history_[1].time <= measured_by) { sensor_history_.pop_front(); }
+    return sensor_history_.front();
+  }
 
   // The plant applies the latest command that has arrived. The commands arrive in the order that the controller issued
   // them.
@@ -315,36 +382,30 @@ private:
   }
 
   // The surface speed of the driven wheels or tracks, when the plant senses it.
-  [[nodiscard]] auto measure_wheel_speed() -> std::optional<double>
+  [[nodiscard]] auto measure_wheel_speed(const SensorRecord& record) -> std::optional<double>
   {
-    if constexpr (requires { plant_.wheel_speed(); }) {
-      double reading = plant_.wheel_speed();
-      add_noise(reading, config_.noise.wheel_speed);
-      return reading;
-    } else {
-      return std::nullopt;
-    }
+    if (not record.wheel_speed) { return std::nullopt; }
+    double reading = *record.wheel_speed;
+    add_noise(reading, config_.noise.wheel_speed);
+    return reading;
   }
 
   // The drive that the motors of the plant apply, with the tolerance of the sensors, when the plant senses it. A plant
   // with a motor for each track gives the reading of each motor, and the drive is their sum.
-  [[nodiscard]] auto measure_drive() -> std::optional<DriveMeasurement>
+  [[nodiscard]] auto measure_drive(const SensorRecord& record) -> std::optional<DriveMeasurement>
   {
-    if constexpr (requires { plant_.applied_drive(); }) {
-      if (not config_.drive_sensor_tolerance) { return std::nullopt; }
-      if constexpr (requires { plant_.applied_track_drives(); }) {
-        auto tracks = plant_.applied_track_drives();
-        add_noise(tracks.left, config_.noise.drive);
-        add_noise(tracks.right, config_.noise.drive);
-        return DriveMeasurement{ .value = tracks.left + tracks.right, .tolerance = *config_.drive_sensor_tolerance, .tracks = tracks };
-      } else {
-        double reading = plant_.applied_drive();
-        add_noise(reading, config_.noise.drive);
-        return DriveMeasurement{ .value = reading, .tolerance = *config_.drive_sensor_tolerance };
-      }
-    } else {
-      return std::nullopt;
+    if (not record.drive or not config_.drive_sensor_tolerance) { return std::nullopt; }
+    if (record.track_drives) {
+      auto tracks = *record.track_drives;
+      add_noise(tracks.left, config_.noise.drive);
+      add_noise(tracks.right, config_.noise.drive);
+      return DriveMeasurement{
+        .value = tracks.left + tracks.right, .tolerance = *config_.drive_sensor_tolerance, .tracks = tracks
+      };
     }
+    double reading = *record.drive;
+    add_noise(reading, config_.noise.drive);
+    return DriveMeasurement{ .value = reading, .tolerance = *config_.drive_sensor_tolerance };
   }
 
   // An IMU at a mount samples every physics step, in its own axes, with its noise there. The yaw acceleration filter
@@ -368,14 +429,18 @@ private:
   // The inertial measurement of the plant, when it has an IMU, as the motion of base_link. For an IMU at a mount, the
   // measurement path turns the latest sample into the axes of base_link and removes the lever arm of the mount, with
   // the filtered yaw acceleration.
-  [[nodiscard]] auto measure_imu() -> std::optional<ImuReading>
+  [[nodiscard]] auto measure_imu(SensorRecord& record) -> std::optional<ImuReading>
   {
     if constexpr (requires { plant_.imu(); }) {
       if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
-        if (not imu_sample_) { sample_imu(); }
-        return to_base_link(*imu_sample_, config_.imu_mount, yaw_acceleration_estimate_);
+        if (not record.imu_sample) {
+          sample_imu();
+          record.imu_sample = imu_sample_;
+          record.yaw_acceleration = yaw_acceleration_estimate_;
+        }
+        return to_base_link(*record.imu_sample, config_.imu_mount, record.yaw_acceleration);
       } else {
-        auto reading = plant_.imu();
+        auto reading = *record.imu;
         add_noise(reading.longitudinal_acceleration, config_.noise.acceleration);
         add_noise(reading.lateral_acceleration, config_.noise.acceleration);
         add_noise(reading.yaw_rate, config_.noise.yaw_rate);
@@ -391,9 +456,9 @@ private:
     if (standard_deviation > 0.0) { value += std::normal_distribution<double>{ 0.0, standard_deviation }(random_); }
   }
 
-  [[nodiscard]] auto measure() -> VehicleState
+  [[nodiscard]] auto measure(const SensorRecord& record) -> VehicleState
   {
-    auto measured = plant_.state();
+    auto measured = record.state;
     add_noise(measured.x, config_.noise.position);
     add_noise(measured.y, config_.noise.position);
     add_noise(measured.yaw, config_.noise.yaw);
@@ -432,6 +497,7 @@ private:
     typename Drive::Command command{};
   };
   std::deque<CommandInFlight> commands_in_flight_;
+  std::deque<SensorRecord> sensor_history_;
   std::int64_t step_count_{ 0 };
   std::optional<std::int64_t> last_control_step_;
   std::optional<double> last_control_time_;

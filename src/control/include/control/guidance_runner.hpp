@@ -39,7 +39,7 @@ struct GuidanceParams
 // What the runtime or the simulation measured at one control cycle.
 struct GuidanceObservation
 {
-  double time{};// [s]
+  double measured_at{};// [s] time at which the sensors read the measurements
   VehicleState measured;
   std::optional<ImuReading> imu{};
   LearnedGround learned{};// the grip and the resistance that the controller learned

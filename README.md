@@ -28,7 +28,7 @@ cmake --preset=gcc-release
 cmake --build --preset=gcc-release
 ctest --preset=gcc-release
 ctest --preset=gcc-release-sweep   # every vehicle × scenario × terrain × surface against tests/sweep_expectations.txt
-ctest --preset=gcc-release-timing  # control rates × loop delays against tests/timing_expectations.txt (about 20 min)
+ctest --preset=gcc-release-timing  # control rates × actuation delays against tests/timing_expectations.txt (about 20 min)
 cmake --build --preset=gcc-release --target timing_table   # the timing results as one table
 
 # Real-time visualizer, then open http://127.0.0.1:8080/
@@ -42,7 +42,7 @@ out/build/gcc-release/src/vehicle_sim --headless --vehicle skid_steer --heading 
 out/build/gcc-release/src/vehicle_sim --headless --terrain rolling_hills --scenario s_curve
 out/build/gcc-release/src/vehicle_sim --headless --terrain ridge --heading 0 --speed 8 --terrain-unaware
 out/build/gcc-release/src/vehicle_sim --headless --surface ice --scenario s_curve        # learns the low grip
-out/build/gcc-release/src/vehicle_sim --headless --control-rate 100 --loop-delay 0.03    # 100 Hz, 30 ms loop delay
+out/build/gcc-release/src/vehicle_sim --headless --control-rate 100 --sensing-delay 0.01 --actuation-delay 0.02
 ```
 
 **Scenarios:** `s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops on one shared
