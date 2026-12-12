@@ -10,6 +10,7 @@
 #include "control/closed_loop_simulation.hpp"
 #include "control/default_tuning.hpp"
 #include "control/local_grade.hpp"
+#include "control/path.hpp"
 #include "control/surface.hpp"
 
 using Catch::Approx;
@@ -166,6 +167,30 @@ TEST_CASE(
   CHECK(heading_error(simulation.plant().state(), std::numbers::pi / 2.0) < two_degrees);
   CHECK(simulation.plant().state().speed == Approx(6.0).margin(0.2));
   CHECK(peak_steering <= Approx(simulation.plant().params().steering.max_steering_angle));
+}
+
+TEST_CASE("Ackermann closed loop: tracks S-bends as closely at a 1 kHz control rate as at 100 Hz", "[closed_loop]")
+{
+  const std::vector<control::Waypoint> bends{ { 0, 10 }, { 25, -5 }, { 50, 12 }, { 75, -5 }, { 100, 10 } };
+  const auto largest_lateral_error_at = [&](double control_rate) {
+    auto simulation = make_ackermann_simulation();
+    auto config = simulation.config();
+    config.control_period = 1.0 / control_rate;
+    simulation.set_config(config);
+    const auto start = control::Path::through_waypoints(bends, control::PathClosure::open).sample(0.0);
+    simulation.reset({ .x = start.x, .y = start.y, .yaw = start.yaw, .speed = 0.0 });
+    simulation.follow_waypoints(bends, control::PathClosure::open);
+    double largest = 0.0;
+    run_for(simulation, 10.0, [&](const AckermannSimulation& sim) {
+      largest = std::max(largest, std::abs(sim.mission()->lateral_error()));
+    });
+    return largest;
+  };
+
+  const double at_100_hz = largest_lateral_error_at(100.0);
+  const double at_1_khz = largest_lateral_error_at(1000.0);
+
+  CHECK(at_1_khz <= 1.5 * at_100_hz);
 }
 
 TEST_CASE("Ackermann closed loop: completes a U-turn to reverse direction of travel", "[closed_loop]")

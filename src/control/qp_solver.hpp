@@ -21,12 +21,15 @@ struct QpProblem
 struct QpSettings
 {
   // Defaults for a deterministic real-time WCET: a limit on iterations and no polish.
-  // - With warm starting, a solve converges in about 75 iterations, so the limit seldom applies. When it applies, the
+  // - With warm starting, a solve converges in about 30 to 60 iterations, so the limit seldom applies. When it applies, the
   //   warm-started solution is still usable. This is the real-time-iteration trade.
   // - Polish is a refinement after the solve with a variable time. The controller does not need it.
+  // - A warm start that is within the tolerance stops at the first check. At a high control rate each solve changes
+  //   the problem by less than a loose tolerance, so the solution lags the problem. 1e-4 holds the tracking at 1 kHz
+  //   to that at 100 Hz.
   int max_iterations{ 100 };
-  double absolute_tolerance{ 1e-3 };
-  double relative_tolerance{ 1e-3 };
+  double absolute_tolerance{ 1e-4 };
+  double relative_tolerance{ 1e-4 };
   bool polish{ false };
   // Adaptive rho re-factorizes the KKT system during some solves, which can make a slow solve. It is on because it
   // gives a better solution for the coupled limits of the skid-steer (see DESIGN.md, decision log).

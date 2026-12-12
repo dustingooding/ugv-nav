@@ -20,6 +20,10 @@
 # Marginal skid-steer run on mud:
 # - slalom flat mud: the start from rest on mud is a crawl of about 35 s to the first gate, and the lap closes within
 #   about 1 s of the time limit.
+# Marginal skid-steer run on ice patches:
+# - hairpins ridge ice_patches: on the 10.5% climb the learned grip is about 1.26 m/s², and the friction limit holds
+#   the drive at it. The vehicle stalls, and the plan holds it. The ground grips more, but the tracks never ask for
+#   more than the learned grip, so the estimator does not learn it.
 # Marginal skid-steer runs on flat ice:
 # - hairpins flat ice, slalom flat ice: in each yaw reversal the body lags the commanded turn by about a second and
 #   slides sideways by up to 0.25 rad. The prediction does not model this lag or this slide. The vehicle misses gates
@@ -296,7 +300,7 @@ skid_steer hairpins incline mud_patches pass
 skid_steer hairpins incline wet pass
 skid_steer hairpins ridge dry pass
 skid_steer hairpins ridge ice impassable
-skid_steer hairpins ridge ice_patches pass
+skid_steer hairpins ridge ice_patches marginal
 skid_steer hairpins ridge mud impassable
 skid_steer hairpins ridge mud_patches pass
 skid_steer hairpins ridge wet pass

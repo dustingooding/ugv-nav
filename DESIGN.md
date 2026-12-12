@@ -679,9 +679,10 @@ The timing design has these parts:
 1. **Instrumentation** (`SolverDiagnostics`): it splits the assembly time from the solve time. It tracks the
    **maximum**, the mean, and the deadline misses against `MpcConfig::real_time_budget_ms`.
 2. **Bounded ADMM iterations** (`QpSettings` defaults): `max_iterations` is 100, `polish` is off, and the tolerance is
-   1e-3 (control grade). The ADMM iteration count sets the tail. Assembly (about 0.06 ms) and factorization are small.
-   With a warm start the solve converges in about 75 iterations, so the cap seldom applies. When it applies, the
-   warm-started solution is still usable (the RTI trade). `adaptive_rho` is on (§15).
+   1e-4. The ADMM iteration count sets the tail. Assembly (about 0.06 ms) and factorization are small. With a warm
+   start the solve converges in about 30 to 60 iterations, so the cap seldom applies. When it applies, the
+   warm-started solution is still usable (the RTI trade). `adaptive_rho` is on (§15). The tolerance sets how far the
+   solution can lag the problem (§15).
 3. **Persistent, in-place solver** (`QpSolver`, `qp_solver.*`): it factorizes once for each problem structure. While
    the sparsity pattern of the Hessian and the constraints stays the same (the usual case), it updates the values in
    place (`osqp_update_data_mat/vec`). This skips the symbolic factorization and the allocation in each cycle. A change
@@ -751,6 +752,12 @@ surface against `tests/sweep_expectations.txt`. Each combination has one of thes
 - `marginal`: the planner judges the route traversable, but the drive needs about all of the grip margin. Examples are
   a long climb on mud, a side slope steeper than the grip, and a climb beyond the drive from a crawl. The sweep runs
   these but does not judge them. The impasse check must first learn to judge such routes (§16).
+
+The **timing sweep** (`ctest --preset=gcc-release-timing`) runs six routes (both vehicles on s_curve flat dry,
+hairpins flat wet and slalom rolling_hills wet) at control rates of 20, 50, 100, 250 and 1000 Hz, with no loop delay,
+a delay of one control period and a delay of 50 ms. Each run must finish its course (`tests/timing_expectations.txt`).
+Each run writes a summary row (`--summary`), and the `timing_table` target collects the rows into
+`tests/timing_table.md` in the build directory.
 
 ## 15. Decision log (the non-obvious calls)
 
@@ -842,6 +849,11 @@ This section records why the design is as it is, and which approaches it replace
   tracks really run further apart, and the scrub stays in the physics, so it changes with the ground.
 - **Adaptive rho stays on.** A fixed rho made the solution for the coupled limits of the skid-steer worse and did not
   help the timing.
+- **Solver tolerance 1e-4, not 1e-3.** A warm start that is already within the tolerance stops at the first check (25
+  iterations). At 1 kHz each solve changes the problem by less than 1e-3, so 99.5% of the solves stopped there, and the
+  solution lagged the problem: on the s_curve the vehicle held a heading error of 0.03 rad and drifted 0.26 m. At 1e-4
+  the rms lateral error at 1 kHz is 0.046 m (was 0.067), equal to that at 20 Hz. The first interval of the dynamics at
+  the length of the control period did not help: the tracking was worse at every rate.
 - **Separate dependency directories for each preset.** A shared directory let the presets overwrite the OSQP build of
   each other. A release build could then link a `-O0` solver.
 - **Instrument before optimizing, and measure the tail in CPU time.** The first two guesses about the slow millisecond
