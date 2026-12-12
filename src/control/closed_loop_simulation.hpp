@@ -4,6 +4,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <random>
@@ -39,6 +40,9 @@ struct SimulationConfig
   // the control period into whole steps (see physics_step_for).
   double max_physics_dt{ 0.01 };
   double control_period{ 0.05 };
+  // [s] The time from the measurement to the command that answers it at the plant: the compute and the transport
+  // together. The controller is not told about it.
+  double loop_delay{ 0.0 };
   SpeedProfileParams speed_profile{};
   GuidanceParams guidance{};
   MeasurementNoise noise{};
@@ -52,16 +56,28 @@ struct SimulationConfig
   double yaw_acceleration_time_constant{ 0.03 };
 };
 
-// [s] The longest physics step that is not longer than max_physics_dt and that divides the control period into whole
-// steps. Throws std::invalid_argument when a value is not positive.
-[[nodiscard]] inline auto physics_step_for(double control_period, double max_physics_dt) -> double
+// [s] The shortest physics step that physics_step_for gives.
+inline constexpr double min_physics_dt{ 1e-4 };
+
+// [s] The longest physics step that is not longer than max_physics_dt and that divides the control period and the loop
+// delay into whole steps. Throws std::invalid_argument when the control period or max_physics_dt is not positive, when
+// the loop delay is negative, or when no step of at least min_physics_dt divides them.
+[[nodiscard]] inline auto physics_step_for(double control_period, double max_physics_dt, double loop_delay = 0.0)
+  -> double
 {
-  if (not(control_period > 0.0) or not(max_physics_dt > 0.0)) {
-    throw std::invalid_argument("the control period and the longest physics step must be positive");
+  if (not(control_period > 0.0) or not(max_physics_dt > 0.0) or not(loop_delay >= 0.0)) {
+    throw std::invalid_argument(
+      "the control period and the longest physics step must be positive, and the loop delay must not be negative");
   }
   constexpr double ratio_tolerance{ 1e-9 };
-  const double steps = std::max(1.0, std::ceil(control_period / max_physics_dt - ratio_tolerance));
-  return control_period / steps;
+  const auto is_whole = [](double count) { return std::abs(count - std::round(count)) <= 1e-6 * std::max(1.0, count); };
+  const double fewest_steps = std::max(1.0, std::ceil(control_period / max_physics_dt - ratio_tolerance));
+  const double most_steps = std::max(fewest_steps, std::floor(control_period / min_physics_dt + ratio_tolerance));
+  for (double steps = fewest_steps; steps <= most_steps; ++steps) {
+    const double step = control_period / steps;
+    if (is_whole(loop_delay / step)) { return step; }
+  }
+  throw std::invalid_argument("no physics step of at least min_physics_dt divides the control period and the loop delay");
 }
 
 struct TrackingErrors
@@ -81,7 +97,7 @@ class ClosedLoopSimulation
 {
 public:
   ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller, Drive drive = {})
-    : config_{ config }, physics_dt_{ physics_step_for(config.control_period, config.max_physics_dt) },
+    : config_{ config }, physics_dt_{ physics_step_for(config.control_period, config.max_physics_dt, config.loop_delay) },
       plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
       random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant }, guidance_{ config.guidance }
   {}
@@ -89,6 +105,7 @@ public:
   void step()
   {
     if (step_count_ % control_interval_steps() == 0) { run_controller(); }
+    apply_commands_that_arrive();
     plant_.step(drive_command_, physics_dt_);
     sample_imu();
     ++step_count_;
@@ -102,6 +119,7 @@ public:
     drive_.reset();
     command_ = {};
     drive_command_ = {};
+    commands_in_flight_.clear();
     step_count_ = 0;
     step_at_step_change_ = 0;
     time_at_step_change_ = 0.0;
@@ -140,7 +158,7 @@ public:
 
   void set_config(const SimulationConfig& config)
   {
-    const double physics_dt = physics_step_for(config.control_period, config.max_physics_dt);
+    const double physics_dt = physics_step_for(config.control_period, config.max_physics_dt, config.loop_delay);
     const bool profile_changed = config.speed_profile != config_.speed_profile;
     if (config.yaw_acceleration_time_constant != config_.yaw_acceleration_time_constant) {
       yaw_acceleration_ = YawAccelerationFilter{ config.yaw_acceleration_time_constant };
@@ -176,6 +194,8 @@ public:
   [[nodiscard]] auto plant() const -> const Plant& { return plant_; }
   [[nodiscard]] auto drive() -> Drive& { return drive_; }
   [[nodiscard]] auto drive() const -> const Drive& { return drive_; }
+  // The drive command that the plant applies now. With a loop delay, it is the command that the controller issued one
+  // delay ago.
   [[nodiscard]] auto drive_command() const -> const typename Drive::Command& { return drive_command_; }
   [[nodiscard]] auto command() const -> const ControlInput& { return command_; }
   [[nodiscard]] auto last_output() const -> const ControllerOutput& { return last_output_; }
@@ -224,9 +244,22 @@ private:
       .wheel_speed = measure_wheel_speed(),
       .drive = measure_drive() });
     command_ = last_output_.command;
-    drive_command_ = drive_.command(
-      { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed });
+    commands_in_flight_.push_back({ .arrival_step = step_count_ + loop_delay_steps(),
+      .command = drive_.command(
+        { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed }) });
     update_errors();
+  }
+
+  [[nodiscard]] auto loop_delay_steps() const -> std::int64_t { return std::llround(config_.loop_delay / physics_dt_); }
+
+  // The plant applies the latest command that has arrived. The commands arrive in the order that the controller issued
+  // them.
+  void apply_commands_that_arrive()
+  {
+    while (not commands_in_flight_.empty() and commands_in_flight_.front().arrival_step <= step_count_) {
+      drive_command_ = commands_in_flight_.front().command;
+      commands_in_flight_.pop_front();
+    }
   }
 
   // A count of steps gives the time exactly while the physics step stays the same.
@@ -372,6 +405,12 @@ private:
   ControlInput command_{};
   typename Drive::Command drive_command_{};
   TrackingErrors errors_{};
+  struct CommandInFlight
+  {
+    std::int64_t arrival_step{};
+    typename Drive::Command command{};
+  };
+  std::deque<CommandInFlight> commands_in_flight_;
   std::int64_t step_count_{ 0 };
   std::optional<std::int64_t> last_control_step_;
   std::optional<double> last_control_time_;

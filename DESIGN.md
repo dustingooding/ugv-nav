@@ -611,9 +611,13 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
 
 - The controller runs with ZOH every `control_period`, at any rate (for example 20 Hz to 1 kHz).
 - The plant integrates at the physics step: the longest step that is not longer than `max_physics_dt` (10 ms) and that
-  divides the control period into whole steps (`physics_step_for`). 50 ms control gives 10 ms steps, 25 ms control
-  gives 8.33 ms steps, and 1 ms control gives 1 ms steps. A change of the control period during a run keeps the
-  simulation time continuous.
+  divides the control period and the loop delay into whole steps (`physics_step_for`, not shorter than 0.1 ms). With
+  no delay, 50 ms control gives 10 ms steps, 25 ms control gives 8.33 ms steps, and 1 ms control gives 1 ms steps. A
+  change of the control period during a run keeps the simulation time continuous.
+- The loop delay (`loop_delay`, zero by default) is the time from the measurement to the command that answers it at
+  the plant: the compute and the transport together. The commands wait in a queue, in their order, so the delay can be
+  shorter or longer than the control period. The controller is not told about the delay. Its `previous_command` is the
+  command that it issued, and `drive_command()` is the command that the plant applies now.
 - Measurement noise is optional for position, yaw, speed, IMU, wheel speed and drive. The drive sensor is optional too
   (leave `drive_sensor_tolerance` unset).
 - An IMU at a mount samples every physics step, with its noise in its own axes. The measurement path has its own copy
