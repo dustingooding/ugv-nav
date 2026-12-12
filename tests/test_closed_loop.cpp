@@ -7,8 +7,10 @@
 #include <vector>
 
 #include "control/angles.hpp"
+#include "control/guided_drive.hpp"
 #include "control/path.hpp"
 #include "control/surface.hpp"
+#include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
 #include "sim/default_tuning.hpp"
 #include "sim/local_grade.hpp"
@@ -19,6 +21,8 @@ namespace {
 using AckermannController = control::MpcController<control::TerrainAwareModel<control::AckermannModel>>;
 using SkidSteerController = control::MpcController<control::TerrainAwareModel<control::SkidSteerModel>>;
 using AckermannSimulation = sim::ClosedLoopSimulation<sim::AckermannPlant, AckermannController>;
+using GuidedAckermannSimulation =
+  sim::ClosedLoopSimulation<sim::AutopilotPlant, AckermannController, control::GuidedDrive>;
 using SkidSteerSimulation =
   sim::ClosedLoopSimulation<sim::SkidSteerPlant, SkidSteerController, control::TrackSpeedDrive>;
 
@@ -220,6 +224,34 @@ TEST_CASE(
   require_all_waypoints_achieved(simulation, s_curve.size());
   CHECK(simulation.mission()->completed());
   CHECK(simulation.plant().state().speed < 0.2);
+  CHECK(max_lateral_error < 0.5);
+}
+
+TEST_CASE("Ackermann closed loop: behind a tuned autopilot in guided mode, reaches every waypoint of an open S-curve",
+  "[closed_loop]")
+{
+  using Defaults = sim::AckermannDefaults;
+  const auto plant = Defaults::plant();
+  sim::SimulationConfig config;
+  config.speed_profile = Defaults::speed_profile();
+  config.imu_mount = plant.chassis.imu;
+  // The speed loop of the autopilot applies the drive, so the controller predicts with the drive that its sensor reads.
+  auto mpc = Defaults::mpc();
+  mpc.speed_driven = true;
+  GuidedAckermannSimulation simulation{ config,
+    sim::AutopilotPlant{
+      sim::AckermannPlant{ plant, {} }, sim::tuned_autopilot(plant, Defaults::speed_profile().cruise_speed) },
+    AckermannController{ { .kinematics = Defaults::model(), .terrain = {}, .body = plant.body }, mpc },
+    control::GuidedDrive{} };
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
+
+  double max_lateral_error = 0.0;
+  run_for(simulation, 60.0, [&](const GuidedAckermannSimulation& sim) {
+    max_lateral_error = std::max(max_lateral_error, std::abs(sim.mission()->lateral_error()));
+  });
+
+  require_all_waypoints_achieved(simulation, s_curve.size());
+  CHECK(simulation.mission()->completed());
   CHECK(max_lateral_error < 0.5);
 }
 

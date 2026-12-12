@@ -1,0 +1,132 @@
+#include "sim/autopilot_plant.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+#include "control/angles.hpp"
+#include "control/chassis.hpp"
+#include "control/vehicle_body.hpp"
+
+namespace sim {
+
+using control::road_load;
+using control::standard_gravity;
+using control::wheelbase;
+using control::wrap_angle;
+
+namespace {
+  constexpr double timing_tolerance{ 1e-9 };// [s]
+  constexpr double steering_speed_min{ 1.0 };// [m/s] AR_ATTCONTROL_STEER_SPEED_MIN
+  constexpr double turn_rate_floor{ std::numbers::pi / 180.0 };// [rad/s] the turn limit never goes below 1 deg/s
+}// namespace
+
+auto tuned_autopilot(const AckermannPlantParams& plant, double cruise_speed) -> AutopilotParams
+{
+  AutopilotParams params;
+  params.cruise_speed = cruise_speed;
+  params.cruise_throttle = road_load(plant.body, cruise_speed, 0.0) / plant.longitudinal.max_acceleration;
+  params.steering.ff = wheelbase(plant.axles) / (cruise_speed * plant.steering.max_steering_angle);
+  params.acceleration_max = plant.longitudinal.max_acceleration;
+  params.deceleration_max = plant.longitudinal.max_deceleration;
+  return params;
+}
+
+auto AutopilotLoop::update(double target, double measured, double dt, bool output_limited) -> double
+{
+  const double error = target - measured;
+  const double alpha = dt / (dt + 1.0 / (2.0 * std::numbers::pi * gains_.error_filter));
+  filtered_error_ = filtered_error_ ? *filtered_error_ + alpha * (error - *filtered_error_) : error;
+  const double increment = gains_.i * *filtered_error_ * dt;
+  const bool grows = increment * integral_ > 0.0 or integral_ == 0.0;
+  if (not(output_limited and grows)) { integral_ = std::clamp(integral_ + increment, -gains_.imax, gains_.imax); }
+  return gains_.p * *filtered_error_ + integral_ + gains_.ff * target;
+}
+
+void AutopilotLoop::reset()
+{
+  filtered_error_.reset();
+  integral_ = 0.0;
+}
+
+AutopilotPlant::AutopilotPlant(AckermannPlant vehicle, AutopilotParams params)
+  : vehicle_{ std::move(vehicle) }, params_{ params }, speed_loop_{ params.speed }, steering_loop_{ params.steering }
+{
+  reset(vehicle_.state());
+}
+
+void AutopilotPlant::step(const GuidedCommand& command, double dt)
+{
+  if (not time_since_loops_) {
+    run_loops(command, params_.loop_period);
+    time_since_loops_ = 0.0;
+  } else if (*time_since_loops_ >= params_.loop_period - timing_tolerance) {
+    run_loops(command, *time_since_loops_);
+    time_since_loops_ = 0.0;
+  }
+  const auto& limits = vehicle_.params();
+  const double acceleration = throttle_ >= 0.0 ? throttle_ * limits.longitudinal.max_acceleration
+                                               : throttle_ * limits.longitudinal.max_deceleration;
+  vehicle_.step({ .acceleration = acceleration, .turn = steering_ * limits.steering.max_steering_angle }, dt);
+  *time_since_loops_ += dt;
+}
+
+void AutopilotPlant::reset(const VehicleState& state)
+{
+  vehicle_.reset(state);
+  speed_loop_.reset();
+  steering_loop_.reset();
+  desired_speed_.reset();
+  desired_turn_rate_.reset();
+  time_since_loops_.reset();
+  yaw_at_loops_ = state.yaw;
+  measured_turn_rate_ = 0.0;
+  throttle_ = 0.0;
+  steering_ = 0.0;
+}
+
+void AutopilotPlant::run_loops(const GuidedCommand& command, double dt)
+{
+  if (time_since_loops_) { measured_turn_rate_ = wrap_angle(state().yaw - yaw_at_loops_) / dt; }
+  yaw_at_loops_ = state().yaw;
+  update_throttle(command.speed, dt);
+  update_steering(command.yaw_rate, dt);
+}
+
+void AutopilotPlant::update_throttle(double commanded_speed, double dt)
+{
+  const double speed = state().speed;
+  const double previous = desired_speed_.value_or(speed);
+  double desired = commanded_speed;
+  if (params_.acceleration_max > 0.0) {
+    const bool slowing = std::abs(commanded_speed) < std::abs(previous) and params_.deceleration_max > 0.0;
+    const double change_max = (slowing ? params_.deceleration_max : params_.acceleration_max) * dt;
+    desired = std::clamp(commanded_speed, previous - change_max, previous + change_max);
+  }
+  desired_speed_ = desired;
+
+  const bool cruise_known = params_.cruise_speed > 0.0 and params_.cruise_throttle > 0.0;
+  const double throttle_base = cruise_known ? desired * params_.cruise_throttle / params_.cruise_speed : 0.0;
+  const bool limited = std::abs(throttle_) >= 1.0;
+  throttle_ = std::clamp(speed_loop_.update(desired, speed, dt, limited) + throttle_base, -1.0, 1.0);
+}
+
+void AutopilotPlant::update_steering(double commanded_turn_rate, double dt)
+{
+  const double previous = desired_turn_rate_.value_or(measured_turn_rate_);
+  double desired = commanded_turn_rate;
+  if (params_.turn_acceleration_max > 0.0) {
+    const double change_max = params_.turn_acceleration_max * dt;
+    desired = std::clamp(desired, previous - change_max, previous + change_max);
+  }
+  if (params_.turn_rate_max > 0.0) { desired = std::clamp(desired, -params_.turn_rate_max, params_.turn_rate_max); }
+  const double lateral_limit = std::max(params_.turn_max_g, 0.1) * standard_gravity;
+  const double steering_speed = std::max(std::abs(state().speed), steering_speed_min);
+  const double turn_limit = std::max(lateral_limit / steering_speed, turn_rate_floor);
+  desired = std::clamp(desired, -turn_limit, turn_limit);
+  desired_turn_rate_ = desired;
+
+  const bool limited = std::abs(steering_) >= 1.0;
+  steering_ = std::clamp(steering_loop_.update(desired, measured_turn_rate_, dt, limited), -1.0, 1.0);
+}
+
+}// namespace sim

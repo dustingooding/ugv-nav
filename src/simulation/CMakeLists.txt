@@ -5,6 +5,7 @@ add_library(
   surface_contact.cpp
   wheeled_body.cpp
   ackermann_plant.cpp
+  autopilot_plant.cpp
   skid_steer_plant.cpp)
 add_library(sim::simulation ALIAS vehicle_simulation)
 target_include_directories(vehicle_simulation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

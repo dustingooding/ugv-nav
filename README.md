@@ -235,6 +235,7 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   vehicle_plant           VehiclePlant concept for the "true" simulated vehicles
   ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
   skid_steer_plant        track mixer: per-track lag, saturation, turn efficiency, surface contact
+  autopilot_plant         Ackermann plant behind an ArduRover autopilot in guided mode: speed and yaw-rate loops
   closed_loop_simulation  ClosedLoopSimulation<VehiclePlant, TrackingController>: ZOH control, plant at physics rate
   local_grade             local_grade_hook: gives the controller only the current gradient and its trend (IMU)
   default_tuning          tuned starting configuration for each vehicle type

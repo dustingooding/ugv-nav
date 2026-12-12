@@ -1,0 +1,115 @@
+#pragma once
+
+#include <numbers>
+#include <optional>
+
+#include "control/guided_drive.hpp"
+#include "sim/ackermann_plant.hpp"
+
+namespace sim {
+
+using control::GuidedCommand;
+
+// The gains of one loop of the autopilot, in the form of the ArduPilot AC_PID: the error goes through a low-pass
+// filter, and the output is P + I on the filtered error plus FF times the target.
+struct AutopilotLoopGains
+{
+  double p{ 0.2 };
+  double i{ 0.2 };
+  double ff{ 0.0 };
+  double imax{ 1.0 };// the largest magnitude of the I term
+  double error_filter{ 10.0 };// [Hz] cutoff of the error filter
+};
+
+// The settings of the ArduRover attitude controller (AR_AttitudeControl) that a guided command passes through. The
+// defaults are those of ArduRover. They are start values for system identification.
+struct AutopilotParams
+{
+  double loop_period{ 0.02 };// [s]
+  // Speed loop (ATC_SPEED_*): its output is the throttle, from -1 (full brake) to 1 (full drive).
+  AutopilotLoopGains speed{};
+  double acceleration_max{ 1.0 };// [m/s²] ATC_ACCEL_MAX: the most that the speed target changes per second
+  double deceleration_max{ 0.0 };// [m/s²] ATC_DECEL_MAX: the same when the target slows; zero uses acceleration_max
+  // CRUISE_SPEED and CRUISE_THROTTLE: the throttle that holds the cruise speed. The throttle feedforward is the speed
+  // target times their ratio. Zero in either turns it off.
+  double cruise_speed{ 0.0 };// [m/s]
+  double cruise_throttle{ 0.0 };
+  // Yaw-rate loop (ATC_STR_RAT_*): its output is the steering, from -1 to 1 (full lock).
+  AutopilotLoopGains steering{ .ff = 0.2 };
+  double turn_rate_max{ 120.0 * std::numbers::pi / 180.0 };// [rad/s] ATC_STR_RAT_MAX
+  double turn_acceleration_max{ 120.0 * std::numbers::pi / 180.0 };// [rad/s²] ATC_STR_ACC_MAX
+  double turn_max_g{ 0.6 };// ATC_TURN_MAX_G: the yaw-rate target stays within this lateral acceleration
+};
+
+// The autopilot settings that the owner of the vehicle sets for it. The cruise throttle holds the cruise speed against
+// the road load on flat ground. The steering feedforward gives the yaw rate of a kinematic turn at the cruise speed.
+// The acceleration limits are those of the drive. The loop gains keep the ArduRover defaults.
+auto tuned_autopilot(const AckermannPlantParams& plant, double cruise_speed) -> AutopilotParams;
+
+// One loop of the autopilot (see AutopilotLoopGains). The I term does not grow while the output is at its limit.
+class AutopilotLoop
+{
+public:
+  explicit AutopilotLoop(AutopilotLoopGains gains) : gains_{ gains } {}
+
+  auto update(double target, double measured, double dt, bool output_limited) -> double;
+  void reset();
+
+private:
+  AutopilotLoopGains gains_;
+  std::optional<double> filtered_error_;
+  double integral_{};
+};
+
+// An Ackermann vehicle behind an ArduRover autopilot in guided mode. It takes a speed and a yaw rate. At each loop
+// period the autopilot moves its speed target toward the command within its acceleration limits, and its yaw-rate
+// target within its turn limits. Its loops give the throttle and the steering from the ground speed and the yaw rate,
+// which the vehicle measures itself. The throttle and the steering hold between loop periods. The plant has no driver
+// aids: the autopilot sees slip only in the ground speed and the yaw rate.
+class AutopilotPlant
+{
+public:
+  AutopilotPlant(AckermannPlant vehicle, AutopilotParams params);
+
+  void step(const GuidedCommand& command, double dt);
+  void reset(const VehicleState& state);
+  void displace(double lateral_offset, double yaw_offset) { vehicle_.displace(lateral_offset, yaw_offset); }
+
+  [[nodiscard]] auto state() const -> const VehicleState& { return vehicle_.state(); }
+  [[nodiscard]] auto actuators() const -> const ControlInput& { return vehicle_.actuators(); }
+  [[nodiscard]] auto imu() const -> MountedImuReading { return vehicle_.imu(); }
+  [[nodiscard]] auto wheel_speed() const -> double { return vehicle_.wheel_speed(); }
+  [[nodiscard]] auto applied_drive() const -> double { return vehicle_.applied_drive(); }
+
+  [[nodiscard]] auto vehicle() -> AckermannPlant& { return vehicle_; }
+  [[nodiscard]] auto vehicle() const -> const AckermannPlant& { return vehicle_; }
+  [[nodiscard]] auto params() const -> const AutopilotParams& { return params_; }
+  // [m/s] The speed target of the autopilot after its acceleration limits.
+  [[nodiscard]] auto desired_speed() const -> double { return desired_speed_.value_or(state().speed); }
+  // [rad/s] The yaw-rate target of the autopilot after its turn limits.
+  [[nodiscard]] auto desired_turn_rate() const -> double { return desired_turn_rate_.value_or(0.0); }
+  // The throttle and the steering command that the vehicle applies now, from -1 to 1.
+  [[nodiscard]] auto throttle() const -> double { return throttle_; }
+  [[nodiscard]] auto steering() const -> double { return steering_; }
+
+private:
+  void run_loops(const GuidedCommand& command, double dt);
+  void update_throttle(double commanded_speed, double dt);
+  void update_steering(double commanded_turn_rate, double dt);
+
+  AckermannPlant vehicle_;
+  AutopilotParams params_;
+  AutopilotLoop speed_loop_;
+  AutopilotLoop steering_loop_;
+  std::optional<double> desired_speed_;
+  std::optional<double> desired_turn_rate_;
+  std::optional<double> time_since_loops_;
+  double yaw_at_loops_{};
+  double measured_turn_rate_{};
+  double throttle_{};
+  double steering_{};
+};
+
+static_assert(VehiclePlant<AutopilotPlant, GuidedCommand>);
+
+}// namespace sim

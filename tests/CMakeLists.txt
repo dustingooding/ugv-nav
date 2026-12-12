@@ -20,6 +20,7 @@ add_executable(
   test_ackermann_model.cpp
   test_skid_steer_model.cpp
   test_ackermann_plant.cpp
+  test_autopilot_plant.cpp
   test_skid_steer_plant.cpp
   test_path.cpp
   test_dubins.cpp

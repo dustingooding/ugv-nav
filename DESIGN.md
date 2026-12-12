@@ -122,7 +122,7 @@ flowchart TD
     DRIVE["drive_interface · track_speed_drive · guided_drive"]
   end
   subgraph sim["src/simulation — namespace sim"]
-    PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant"]
+    PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
     SIM["closed_loop_simulation · local_grade · default_tuning"]
   end
   APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
@@ -381,6 +381,28 @@ The plants wrap `step_wheeled_body` with their actuators (`ackermann_plant.*`, `
   `track_width_multiplier` (1.35), as the wheel separation multiplier of a ROS `diff_drive_controller` does. The
   calibration makes the body yaw at about the commanded rate on firm ground. On ice the body still yaws slower, so the
   controller sees the understeer.
+
+The **autopilot plant** (`autopilot_plant.*`) puts an Ackermann plant behind an ArduRover autopilot in guided mode. It
+takes the speed and yaw-rate setpoints of `GuidedDrive`. Every 20 ms it runs the loops of ArduRover's
+`AR_AttitudeControl`:
+
+- Speed: the target moves toward the command within `ATC_ACCEL_MAX` and `ATC_DECEL_MAX`. The throttle is the cruise
+  feedforward (target × `CRUISE_THROTTLE` / `CRUISE_SPEED`) plus a PI on the filtered speed error. Full throttle is
+  the largest drive, and full negative throttle the largest braking.
+- Yaw rate: the target moves within `ATC_STR_ACC_MAX`, and stays within `ATC_STR_RAT_MAX` and the lateral acceleration
+  of `ATC_TURN_MAX_G`. The steering is FF × target plus a PI on the filtered yaw-rate error. Full steering is full lock.
+- The autopilot measures the ground speed and the yaw rate itself. The I term does not grow while its output is at
+  the limit.
+
+The gains are ArduRover's defaults. `tuned_autopilot` sets what an owner sets for the vehicle: the cruise throttle
+against the road load at cruise speed, the steering feedforward of a kinematic turn at cruise speed, and the
+acceleration limits of the drive. The PID internals follow AC_PID as far as the public source shows; they are start
+values for system identification.
+
+The speed loop of the autopilot applies the drive, so a controller behind it is speed-driven (`MpcConfig::speed_driven`)
+and predicts with the drive that the sensor reads. Without it, the disturbance estimator learns the gap between its
+own acceleration command and the drive as a load, and the plan crawls: 1 of 6 waypoints of the S-curve in 60 s. With
+it, the S-curve takes 29.3 s with a largest lateral error of 0.37 m, against 27.0 s and 0.09 m with direct drive.
 
 ## 7. The MPC
 
