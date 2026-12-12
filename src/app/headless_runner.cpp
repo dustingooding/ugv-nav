@@ -248,9 +248,18 @@ namespace {
       .closure = request->closure };
   }
 
+  template<typename Simulation> void report_timing(const Simulation& simulation)
+  {
+    std::cout << std::format("timing: control {:.1f} Hz, physics step {:.3f} ms, loop delay {:.1f} ms\n",
+      1.0 / simulation.config().control_period,
+      1000.0 * simulation.physics_dt(),
+      1000.0 * simulation.config().loop_delay);
+  }
+
   template<typename Simulation>
   auto run_scenario(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options) -> int
   {
+    report_timing(simulation);
     if (options.heading_deg) {
       simulation.command_heading_speed(
         { .heading = *options.heading_deg / radians_to_degrees, .speed = options.speed });

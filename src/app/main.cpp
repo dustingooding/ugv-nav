@@ -24,6 +24,8 @@ struct CommandLine
   std::optional<std::string> terrain;
   bool terrain_aware{ true };
   std::optional<std::string> surface;
+  std::optional<double> control_rate;
+  std::optional<double> loop_delay;
 };
 
 void print_usage()
@@ -42,6 +44,8 @@ void print_usage()
                "scenario\n"
                "  --speed MPS        commanded speed for --heading (default 8)\n"
                "  --duration S       headless simulated duration (default 120)\n"
+               "  --control-rate HZ  control rate (default 20)\n"
+               "  --loop-delay S     delay from the measurement to its command at the plant (default 0)\n"
                "  --csv PATH         headless: write control-rate telemetry to a CSV "
                "file\n"
                "  --waypoints FILE   headless: JSON waypoints in the map (x/y) or "
@@ -106,6 +110,16 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       options.headless_options.speed = parse_number(next_value());
     } else if (flag == "--duration") {
       options.headless_options.duration = parse_number(next_value());
+    } else if (flag == "--control-rate") {
+      options.control_rate = parse_number(next_value());
+      if (not(*options.control_rate > 0.0) or not std::isfinite(*options.control_rate)) {
+        throw std::invalid_argument("--control-rate must be positive");
+      }
+    } else if (flag == "--loop-delay") {
+      options.loop_delay = parse_number(next_value());
+      if (not(*options.loop_delay >= 0.0) or not std::isfinite(*options.loop_delay)) {
+        throw std::invalid_argument("--loop-delay must not be negative");
+      }
     } else if (flag == "--csv") {
       options.headless_options.csv_path = std::string{ next_value() };
     } else if (flag == "--waypoints") {
@@ -144,6 +158,8 @@ auto main(int argc, char* argv[]) -> int
     if (options.datum) { settings.datum = *options.datum; }
     if (options.terrain) { settings.terrain = *options.terrain; }
     if (options.surface) { settings.surface = *options.surface; }
+    if (options.control_rate) { settings.simulation.control_period = 1.0 / *options.control_rate; }
+    if (options.loop_delay) { settings.simulation.loop_delay = *options.loop_delay; }
     settings.terrain_aware_prediction = options.terrain_aware;
     if (options.headless) { return control::app::run_headless(settings, options.headless_options); }
 

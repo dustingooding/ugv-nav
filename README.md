@@ -40,6 +40,7 @@ out/build/gcc-release/src/vehicle_sim --headless --vehicle skid_steer --heading 
 out/build/gcc-release/src/vehicle_sim --headless --terrain rolling_hills --scenario s_curve
 out/build/gcc-release/src/vehicle_sim --headless --terrain ridge --heading 0 --speed 8 --terrain-unaware
 out/build/gcc-release/src/vehicle_sim --headless --surface ice --scenario s_curve        # learns the low grip
+out/build/gcc-release/src/vehicle_sim --headless --control-rate 100 --loop-delay 0.03    # 100 Hz, 30 ms loop delay
 ```
 
 **Scenarios:** `s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops on one shared

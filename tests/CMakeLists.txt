@@ -43,6 +43,14 @@ add_executable(
 target_link_libraries(controller_tests PRIVATE control::control app::support Catch2::Catch2WithMain)
 catch_discover_tests(controller_tests)
 
+# Headless command line: the timing flags set the control rate and the loop delay, and the report states the timing
+# that ran.
+add_test(NAME "headless: timing flags" COMMAND vehicle_sim --headless --control-rate 200 --loop-delay 0.0125 --duration 1)
+set_tests_properties("headless: timing flags" PROPERTIES
+  PASS_REGULAR_EXPRESSION "timing: control 200\\.0 Hz, physics step 2\\.500 ms, loop delay 12\\.5 ms")
+add_test(NAME "headless: refuses a control rate that is not positive" COMMAND vehicle_sim --headless --control-rate 0)
+set_tests_properties("headless: refuses a control rate that is not positive" PROPERTIES WILL_FAIL TRUE)
+
 # Headless sweep over every vehicle, scenario, terrain and surface (label "sweep", run by the sweep test presets). A
 # combination expected to pass must have its route judged traversable and complete its mission; one expected
 # impassable must have its route judged so by the planner, after a short drive. One marginal is run to its end
