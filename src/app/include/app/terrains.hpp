@@ -7,7 +7,9 @@
 
 #include "control/terrain.hpp"
 
-namespace control::app {
+namespace app {
+
+using control::Terrain;
 
 struct TerrainPreset
 {
@@ -23,4 +25,4 @@ auto find_terrain(std::string_view name) -> std::optional<TerrainPreset>;
 // Scales every height and grade (0 = flat, 1 = as designed).
 auto scaled(Terrain terrain, double scale) -> Terrain;
 
-}// namespace control::app
+}// namespace app

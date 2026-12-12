@@ -4,7 +4,9 @@
 
 #include "control/terrain.hpp"
 
-namespace control {
+namespace sim {
+
+using control::Terrain;
 
 // Orthonormal frame of the ground below the vehicle, in the east-north-up axes of the map: the surface normal, the
 // heading projected into the surface, and the left direction.
@@ -17,4 +19,4 @@ struct ContactFrame
 
 auto contact_frame(const Terrain& terrain, double x, double y, double yaw) -> ContactFrame;
 
-}// namespace control
+}// namespace sim

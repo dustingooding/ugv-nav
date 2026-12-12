@@ -5,7 +5,7 @@
 
 #include "app/app_settings.hpp"
 
-namespace control::app {
+namespace app {
 
 struct HeadlessOptions
 {
@@ -25,4 +25,4 @@ struct HeadlessOptions
 // every waypoint within tolerance, or met the heading and speed command.
 auto run_headless(const AppSettings& settings, const HeadlessOptions& options) -> int;
 
-}// namespace control::app
+}// namespace app

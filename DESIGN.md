@@ -98,29 +98,47 @@ flowchart TD
 The seams are `ReferenceTrajectory` in, `ControlInput` out and `VehicleState` back. Only these cross between layers.
 The controller sees only a reference and a measured state.
 
-### 3b. Module hierarchy (library `src/control/`, an arrow means "depends on")
+### 3b. Module hierarchy (an arrow means "depends on")
+
+Three libraries, each with its headers in `include/<namespace>/`:
+
+- `src/control/` (`control::control`, namespace `control`): guidance and control. It runs on the vehicle, so it has
+  no I/O and no plant.
+- `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
+  depends on `control`.
+- `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner.
+
+The control library does not see the simulation headers. `guidance_tests` links only the control library, and the
+CTest case "build: the control library has no simulation symbols" fails if the control library defines one.
 
 ```mermaid
 flowchart TD
-  VS["vehicle_state · angles<br/>shared types"]
-  MODELS["motion_model (concept, step, linearize)<br/>ackermann_model · skid_steer_model"]
-  PHYS["terrain · surface · vehicle_body · tire · surface_contact<br/>chassis · drivetrain · wheeled_body<br/>axle_grip · track_grip<br/>terrain_aware_model · local_grade"]
-  QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;<br/>grip_estimator · disturbance_estimator"]
-  GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission"]
-  PLANT["vehicle_plant (concept)<br/>ackermann_plant · skid_steer_plant"]
-  SIM["closed_loop_simulation · drive_interface · track_speed_drive<br/>geodesy (MapFrame) · default_tuning"]
-  APP["app/ — variant sim, knobs, telemetry,<br/>server, headless"]
+  subgraph control["src/control — namespace control"]
+    VS["vehicle_state · angles<br/>shared types"]
+    MODELS["motion_model (concept, step, linearize)<br/>ackermann_model · skid_steer_model"]
+    PHYS["terrain · surface · vehicle_body<br/>chassis · drivetrain · imu_mount<br/>axle_grip · track_grip · terrain_aware_model"]
+    QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;<br/>grip_estimator · disturbance_estimator"]
+    GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission · impasse_monitor · guidance_runner<br/>geodesy (MapFrame)"]
+    DRIVE["drive_interface · track_speed_drive"]
+  end
+  subgraph sim["src/simulation — namespace sim"]
+    PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant"]
+    SIM["closed_loop_simulation · local_grade · default_tuning"]
+  end
+  APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
   WEB["web/ — dashboard (HTML/CSS/JS)"]
 
   MODELS --> VS
   PHYS --> MODELS
   QP --> MODELS
-  GUID --> VS
-  PLANT --> PHYS
   QP --> PHYS
+  GUID --> VS
+  DRIVE --> QP
+  PLANT --> PHYS
+  SIM --> PLANT
   SIM --> QP
   SIM --> GUID
-  SIM --> PLANT
+  SIM --> DRIVE
   APP --> SIM
   WEB --> APP
 ```

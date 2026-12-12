@@ -65,7 +65,7 @@ The frames follow the ROS conventions: REP-103 for axes, REP-105 for frame names
 | `map` | east-north-up plane tangent to the ellipsoid at a datum: x = east, y = north [m], yaw counter-clockwise from east | planning, control, simulation, drawing |
 | `base_link` | the vehicle reference point (rear axle for the Ackermann, center for the skid-steer) | vehicle state |
 
-Planning, control and simulation all run in `map`. `control::MapFrame` (`src/control/geodesy.hpp`) is the only
+Planning, control and simulation all run in `map`. `control::MapFrame` (`control/geodesy.hpp`) is the only
 translation between `wgs84` and `map`. It converts exactly through ECEF. Within a few kilometers of the datum, the
 tangent plane matches the ground to millimeters. The project has only these frames. The simulation has no odometry
 drift, so an `odom` frame is the identity and is not modeled.
@@ -204,7 +204,7 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
 ## Architecture
 
 ```
-src/control/              library: no I/O, fully unit tested
+src/control/              library control::control (namespace control): guidance and control, no I/O, no plant
   vehicle_state           shared 4-state / 2-input types and limit structs
   angles                  angle wrapping and unwrapping
   motion_model            MotionModel concept; generic RK4 step + discrete linearization (A, B, c)
@@ -214,20 +214,12 @@ src/control/              library: no I/O, fully unit tested
   terrain                 height field: constant grade + Gaussian hills, analytic gradient, slope, in-plane gravity
   surface                 grip and rolling-resistance field; with_surface() gives the local body
   vehicle_body            point-mass longitudinal physics: road load (grade, rolling, drag), traction/power limits
-  tire                    brush-model tire and track force: slip curve, sliding force, wheel spin and lockup
-  surface_contact         3D point-mass contact (skid-steer): tire and track force on the surface
   chassis                 vehicle geometry as poses in base_link; axle loads with load transfer; yaw inertia
   drivetrain              driven axles and center differential (open, limited-slip, locked): splits the drive
-  wheeled_body            3D rigid body on wheel contacts: grip as a lateral constraint, slides, yaw dynamics
   terrain_aware_model     TerrainAwareModel<Kinematics>: wraps a kinematic model with terrain + body; a MotionModel
   disturbed_model         a MotionModel with a learned constant longitudinal load
-  local_grade             local_grade_hook: gives the controller only the current gradient and its trend (IMU)
   grip_estimator          learns the grip from slides and wheel slip, with caution on new ground
   disturbance_estimator   learns the unmodeled longitudinal load from the speed error
-  vehicle_plant           VehiclePlant concept for the "true" simulated vehicles
-  ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
-  skid_steer_plant        track mixer: per-track lag, saturation, turn efficiency, surface contact
-  default_tuning          tuned starting configuration for each vehicle type
   path                    centripetal Catmull-Rom spline through waypoints, arc-length sampled; projection
   dubins                  shortest forward path between two poses at a turning radius
   speed_profile           v(s) from cruise speed, lateral accel, grade, grip, drive swing; impasse check
@@ -236,14 +228,28 @@ src/control/              library: no I/O, fully unit tested
   mpc_controller          MpcController<MotionModel>: QP assembly, SQP iterations, warm start, safe fallback
   waypoint_mission        progress along the course, laps, closest approach to each waypoint
   tracking_controller     ControlRequest/ControllerOutput and the TrackingController concept
+src/simulation/           library sim::simulation (namespace sim): the simulated vehicles and the closed-loop harness
+  tire                    brush-model tire and track force: slip curve, sliding force, wheel spin and lockup
+  surface_contact         3D point-mass contact (skid-steer): tire and track force on the surface
+  wheeled_body            3D rigid body on wheel contacts: grip as a lateral constraint, slides, yaw dynamics
+  vehicle_plant           VehiclePlant concept for the "true" simulated vehicles
+  ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
+  skid_steer_plant        track mixer: per-track lag, saturation, turn efficiency, surface contact
   closed_loop_simulation  ClosedLoopSimulation<VehiclePlant, TrackingController>: ZOH control, plant at physics rate
-src/app/                  vehicle_sim executable: per-vehicle settings and knobs, scenarios, terrain + surface presets,
-                          waypoint input (map/wgs84), telemetry JSON, HTTP/SSE server (std::variant over both
-                          simulation types), headless runner
+  local_grade             local_grade_hook: gives the controller only the current gradient and its trend (IMU)
+  default_tuning          tuned starting configuration for each vehicle type
+src/app/                  app::support and the vehicle_sim executable (namespace app): per-vehicle settings and
+                          knobs, scenarios, terrain + surface presets, waypoint input (map/wgs84), telemetry JSON,
+                          HTTP/SSE server (std::variant over both simulation types), headless runner
 examples/                 waypoint files in the map and wgs84 frames
 web/                      dashboard (plain HTML/CSS/JS, no build step), served by the executable
 tests/                    Catch2 unit tests and closed-loop acceptance tests for both vehicles
 ```
+
+Each library keeps its headers in `include/<namespace>/`, apart from its sources: for example
+`src/simulation/include/sim/ackermann_plant.hpp`, included as `"sim/ackermann_plant.hpp"`. Guidance and control run on
+the vehicle, so the control library does not see the simulation headers. The `guidance_tests` executable links only
+the control library, and a test checks that the control library defines no simulation symbol.
 
 Concepts compose all the parts:
 

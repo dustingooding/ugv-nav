@@ -5,7 +5,10 @@
 
 #include "control/vehicle_state.hpp"
 
-namespace control {
+namespace sim {
+
+using control::ControlInput;
+using control::VehicleState;
 
 // The simulated "real" vehicle: it receives commands of its drive and integrates its own dynamics, which differ from
 // the model.
@@ -20,9 +23,9 @@ concept VehiclePlant =
     { const_plant.actuators() } -> std::convertible_to<ControlInput>;
   };
 
-}// namespace control
+}// namespace sim
 
-namespace control {
+namespace sim {
 
 // Moves a pose sideways (positive = left) and rotates it. Tests use it to inject disturbances.
 inline auto displaced(VehicleState state, double lateral_offset, double yaw_offset) -> VehicleState
@@ -33,4 +36,4 @@ inline auto displaced(VehicleState state, double lateral_offset, double yaw_offs
   return state;
 }
 
-}// namespace control
+}// namespace sim

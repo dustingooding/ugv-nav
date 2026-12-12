@@ -4,10 +4,10 @@
 #include <stdexcept>
 #include <vector>
 
-#include "control/ackermann_plant.hpp"
-#include "control/closed_loop_simulation.hpp"
-#include "control/skid_steer_plant.hpp"
 #include "control/track_speed_drive.hpp"
+#include "sim/ackermann_plant.hpp"
+#include "sim/closed_loop_simulation.hpp"
+#include "sim/skid_steer_plant.hpp"
 
 namespace {
 // Records each call. It shows that any TrackingController can be injected.
@@ -93,10 +93,10 @@ auto record_applied_changes(Simulation& simulation, double end_time) -> std::vec
 
 TEST_CASE("The simulation runs the injected controller at its control period and applies its command", "[simulation]")
 {
-  control::SimulationConfig config;
+  sim::SimulationConfig config;
   config.max_physics_dt = 0.01;
   config.control_period = 0.05;
-  control::ClosedLoopSimulation simulation{ config, control::AckermannPlant{ {}, {} }, CountingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, CountingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
   while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
@@ -108,10 +108,10 @@ TEST_CASE("The simulation runs the injected controller at its control period and
 
 TEST_CASE("The simulation runs the controller at a control period shorter than the longest physics step", "[simulation]")
 {
-  control::SimulationConfig config;
+  sim::SimulationConfig config;
   config.max_physics_dt = 0.01;
   config.control_period = 0.001;
-  control::ClosedLoopSimulation simulation{ config, control::AckermannPlant{ {}, {} }, CountingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, CountingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
   while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
@@ -124,10 +124,10 @@ TEST_CASE("The simulation runs the controller at a control period shorter than t
 TEST_CASE("The simulation divides a control period into whole physics steps no longer than the longest step",
   "[simulation]")
 {
-  control::SimulationConfig config;
+  sim::SimulationConfig config;
   config.max_physics_dt = 0.01;
   config.control_period = 0.025;
-  control::ClosedLoopSimulation simulation{ config, control::AckermannPlant{ {}, {} }, CountingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, CountingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
   while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
@@ -140,9 +140,9 @@ TEST_CASE("The simulation divides a control period into whole physics steps no l
 
 TEST_CASE("A change of the control period during a run keeps the simulation time continuous", "[simulation]")
 {
-  control::SimulationConfig config;
+  sim::SimulationConfig config;
   config.control_period = 0.05;
-  control::ClosedLoopSimulation simulation{ config, control::AckermannPlant{ {}, {} }, CountingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, CountingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
   while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
 
@@ -157,21 +157,21 @@ TEST_CASE("A change of the control period during a run keeps the simulation time
 
 TEST_CASE("The physics step is the longest step when it divides the control period", "[simulation]")
 {
-  CHECK(control::physics_step_for(0.05, 0.01) == Catch::Approx(0.01));
-  CHECK(control::physics_step_for(1.0 / 30.0, 0.01) == Catch::Approx(1.0 / 120.0));
+  CHECK(sim::physics_step_for(0.05, 0.01) == Catch::Approx(0.01));
+  CHECK(sim::physics_step_for(1.0 / 30.0, 0.01) == Catch::Approx(1.0 / 120.0));
 }
 
 TEST_CASE("The physics step refuses a control period or a longest step that is not positive", "[simulation]")
 {
-  CHECK_THROWS_AS(control::physics_step_for(0.0, 0.01), std::invalid_argument);
-  CHECK_THROWS_AS(control::physics_step_for(0.05, 0.0), std::invalid_argument);
+  CHECK_THROWS_AS(sim::physics_step_for(0.0, 0.01), std::invalid_argument);
+  CHECK_THROWS_AS(sim::physics_step_for(0.05, 0.0), std::invalid_argument);
 }
 
 TEST_CASE("Without a loop delay, the plant applies each command in the step that the controller issues it",
   "[simulation]")
 {
-  control::SimulationConfig config;
-  control::ClosedLoopSimulation simulation{ config, control::AckermannPlant{ {}, {} }, NumberingController{} };
+  sim::SimulationConfig config;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, NumberingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
   const auto changes = record_applied_changes(simulation, 0.12);
@@ -184,10 +184,10 @@ TEST_CASE("Without a loop delay, the plant applies each command in the step that
 
 TEST_CASE("A command reaches the plant one loop delay after the controller issues it", "[simulation]")
 {
-  control::SimulationConfig config;
+  sim::SimulationConfig config;
   config.control_period = 0.05;
   config.loop_delay = 0.02;
-  control::ClosedLoopSimulation simulation{ config, control::AckermannPlant{ {}, {} }, NumberingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, NumberingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
   const auto changes = record_applied_changes(simulation, 0.12);
@@ -201,10 +201,10 @@ TEST_CASE("A command reaches the plant one loop delay after the controller issue
 
 TEST_CASE("A loop delay longer than the control period keeps the commands in flight in their order", "[simulation]")
 {
-  control::SimulationConfig config;
+  sim::SimulationConfig config;
   config.control_period = 0.05;
   config.loop_delay = 0.125;
-  control::ClosedLoopSimulation simulation{ config, control::AckermannPlant{ {}, {} }, NumberingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, NumberingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
   const auto changes = record_applied_changes(simulation, 0.26);
@@ -219,10 +219,10 @@ TEST_CASE("A loop delay longer than the control period keeps the commands in fli
 
 TEST_CASE("A reset drops the commands in flight", "[simulation]")
 {
-  control::SimulationConfig config;
+  sim::SimulationConfig config;
   config.control_period = 0.05;
   config.loop_delay = 0.2;
-  control::ClosedLoopSimulation simulation{ config, control::AckermannPlant{ {}, {} }, NumberingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, NumberingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
   while (simulation.time() < 0.3 - 1e-9) { simulation.step(); }
 
@@ -236,27 +236,27 @@ TEST_CASE("A reset drops the commands in flight", "[simulation]")
 
 TEST_CASE("The physics step divides the loop delay into whole steps as well as the control period", "[simulation]")
 {
-  CHECK(control::physics_step_for(0.05, 0.01, 0.05) == Catch::Approx(0.01));
-  CHECK(control::physics_step_for(0.05, 0.01, 0.125) == Catch::Approx(0.05 / 6.0));
-  CHECK(control::physics_step_for(0.05, 0.01, 0.033) == Catch::Approx(0.001));
+  CHECK(sim::physics_step_for(0.05, 0.01, 0.05) == Catch::Approx(0.01));
+  CHECK(sim::physics_step_for(0.05, 0.01, 0.125) == Catch::Approx(0.05 / 6.0));
+  CHECK(sim::physics_step_for(0.05, 0.01, 0.033) == Catch::Approx(0.001));
 }
 
 TEST_CASE("The physics step refuses a negative loop delay", "[simulation]")
 {
-  CHECK_THROWS_AS(control::physics_step_for(0.05, 0.01, -0.01), std::invalid_argument);
+  CHECK_THROWS_AS(sim::physics_step_for(0.05, 0.01, -0.01), std::invalid_argument);
 }
 
 TEST_CASE("The physics step refuses a loop delay that no step of at least the shortest step divides", "[simulation]")
 {
-  CHECK_THROWS_AS(control::physics_step_for(0.05, 0.01, 0.00005), std::invalid_argument);
+  CHECK_THROWS_AS(sim::physics_step_for(0.05, 0.01, 0.00005), std::invalid_argument);
 }
 
 TEST_CASE("The simulation gives the controller the drive of each track of a plant that senses them", "[simulation]")
 {
-  control::SimulationConfig config;
+  sim::SimulationConfig config;
   config.noise.drive = 0.0;
-  control::ClosedLoopSimulation simulation{ config,
-    control::SkidSteerPlant{ {}, {} },
+  sim::ClosedLoopSimulation simulation{ config,
+    sim::SkidSteerPlant{ {}, {} },
     DriveRecordingController{},
     control::TrackSpeedDrive{ {} } };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 2.0 });

@@ -2,7 +2,7 @@
 
 #include <optional>
 
-namespace control {
+namespace sim {
 
 // Force-slip curve of a tire or track (a brush model):
 // - A force needs slip. At a light force the stiffness sets the slip, the same on all ground.
@@ -99,4 +99,4 @@ struct WheelStep
 //   drag of the tire brings them back below it.
 void update_wheel_speed(WheelState& wheel, const WheelStep& step, double dt);
 
-}// namespace control
+}// namespace sim

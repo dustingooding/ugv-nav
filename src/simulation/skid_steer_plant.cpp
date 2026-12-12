@@ -1,12 +1,23 @@
-#include "control/skid_steer_plant.hpp"
+#include "sim/skid_steer_plant.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <span>
 
-#include "control/surface_contact.hpp"
+#include "sim/surface_contact.hpp"
 
-namespace control {
+namespace sim {
+
+using control::power_limited_drive;
+using control::standard_gravity;
+using control::SurfaceField;
+using control::Terrain;
+using control::track_width;
+using control::TrackDriveCommand;
+using control::TrackLoads;
+using control::VehicleBody;
+using control::VehicleState;
+using control::yaw_inertia;
 
 namespace {
   constexpr std::size_t contact_count = 4;
@@ -190,4 +201,4 @@ auto SkidSteerPlant::body_geometry() const -> BodyGeometry
     .imu = planar(params_.chassis.imu) };
 }
 
-}// namespace control
+}// namespace sim

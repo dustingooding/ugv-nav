@@ -2,7 +2,9 @@
 
 #include <algorithm>
 
-namespace control::app {
+namespace app {
+
+using control::SurfaceField;
 
 auto surface_presets() -> const std::vector<SurfacePreset>&
 {
@@ -45,4 +47,4 @@ auto grip_scaled(SurfaceField surface, double scale) -> SurfaceField
   return surface;
 }
 
-}// namespace control::app
+}// namespace app

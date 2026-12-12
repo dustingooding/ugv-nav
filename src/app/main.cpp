@@ -19,7 +19,7 @@ struct CommandLine
   std::string host{ "127.0.0.1" };
   int port{ 8080 };
   std::string web_root{ CONTROLLER_WEB_ROOT };
-  control::app::HeadlessOptions headless_options{};
+  app::HeadlessOptions headless_options{};
   std::optional<control::GeodeticPosition> datum;
   std::optional<std::string> terrain;
   bool terrain_aware{ true };
@@ -102,7 +102,7 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
     } else if (flag == "--scenario") {
       options.headless_options.scenario = next_value();
     } else if (flag == "--vehicle") {
-      const auto vehicle = control::app::parse_vehicle_kind(next_value());
+      const auto vehicle = app::parse_vehicle_kind(next_value());
       if (not vehicle) { throw std::invalid_argument("--vehicle must be ackermann or skid_steer"); }
       options.headless_options.vehicle = *vehicle;
     } else if (flag == "--heading") {
@@ -131,14 +131,14 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       options.datum = parse_datum(next_value());
     } else if (flag == "--terrain") {
       options.terrain = std::string{ next_value() };
-      if (not control::app::find_terrain(*options.terrain)) {
+      if (not app::find_terrain(*options.terrain)) {
         throw std::invalid_argument("unknown terrain " + *options.terrain);
       }
     } else if (flag == "--terrain-unaware") {
       options.terrain_aware = false;
     } else if (flag == "--surface") {
       options.surface = std::string{ next_value() };
-      if (not control::app::find_surface(*options.surface)) {
+      if (not app::find_surface(*options.surface)) {
         throw std::invalid_argument("unknown surface " + *options.surface);
       }
     } else if (flag == "--help" or flag == "-h") {
@@ -157,16 +157,16 @@ auto main(int argc, char* argv[]) -> int
 {
   try {
     const auto options = parse_command_line(std::span{ argv, static_cast<std::size_t>(argc) });
-    control::app::AppSettings settings;
+    app::AppSettings settings;
     if (options.datum) { settings.datum = *options.datum; }
     if (options.terrain) { settings.terrain = *options.terrain; }
     if (options.surface) { settings.surface = *options.surface; }
     if (options.control_rate) { settings.simulation.control_period = 1.0 / *options.control_rate; }
     if (options.loop_delay) { settings.simulation.loop_delay = *options.loop_delay; }
     settings.terrain_aware_prediction = options.terrain_aware;
-    if (options.headless) { return control::app::run_headless(settings, options.headless_options); }
+    if (options.headless) { return app::run_headless(settings, options.headless_options); }
 
-    control::app::SimulationServer server{ settings, options.web_root };
+    app::SimulationServer server{ settings, options.web_root };
     return server.run(options.host, options.port) ? 0 : 1;
   } catch (const std::exception& error) {
     std::cerr << "error: " << error.what() << '\n';

@@ -7,7 +7,7 @@
 
 #include "app/app_settings.hpp"
 
-namespace control::app {
+namespace app {
 
 // One tunable parameter. Values are in SI units. display_scale converts them for display (for example rad -> deg).
 struct Knob
@@ -43,4 +43,4 @@ private:
   std::vector<Knob> skid_steer_knobs_;
 };
 
-}// namespace control::app
+}// namespace app

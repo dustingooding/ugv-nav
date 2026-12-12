@@ -8,12 +8,12 @@
 
 using Catch::Approx;
 using control::VehicleState;
-using control::app::AppSettings;
-using control::app::apply_settings;
-using control::app::KnobRegistry;
-using control::app::make_simulation;
-using control::app::SkidSteerSimulation;
-using control::app::VehicleKind;
+using app::AppSettings;
+using app::apply_settings;
+using app::KnobRegistry;
+using app::make_simulation;
+using app::SkidSteerSimulation;
+using app::VehicleKind;
 
 TEST_CASE("A new skid-steer simulation takes the slip lead of the settings")
 {

@@ -6,7 +6,10 @@
 #include <type_traits>
 #include <utility>
 
-namespace control::app {
+namespace app {
+
+using control::LongitudinalLimits;
+using control::track_width;
 
 namespace {
   constexpr double degrees = 180.0 / std::numbers::pi;
@@ -351,4 +354,4 @@ auto KnobRegistry::apply(AppSettings& settings, std::string_view key, double val
   return true;
 }
 
-}// namespace control::app
+}// namespace app

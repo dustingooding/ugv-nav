@@ -1,8 +1,10 @@
-#include "control/surface_contact.hpp"
+#include "sim/surface_contact.hpp"
 
 #include <cmath>
 
-namespace control {
+namespace sim {
+
+using control::Terrain;
 
 namespace {
   auto tangential(const Eigen::Vector3d& vector, const Eigen::Vector3d& normal) -> Eigen::Vector3d
@@ -20,4 +22,4 @@ auto contact_frame(const Terrain& terrain, double x, double y, double yaw) -> Co
   return { .normal = normal, .forward = forward, .left = normal.cross(forward) };
 }
 
-}// namespace control
+}// namespace sim

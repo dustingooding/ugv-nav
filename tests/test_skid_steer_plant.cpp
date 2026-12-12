@@ -6,16 +6,16 @@
 #include <numbers>
 
 #include "control/imu_mount.hpp"
-#include "control/skid_steer_plant.hpp"
+#include "sim/skid_steer_plant.hpp"
 
 using Catch::Approx;
 
 namespace {
-auto ideal_params() -> control::SkidSteerPlantParams
+auto ideal_params() -> sim::SkidSteerPlantParams
 {
   // Tracks 1 m apart with 1 m ground patches, on dry ground. A track turns the body only when the ends of its patch
   // slide, so a track that cannot slide (very high μ) cannot turn it.
-  return control::SkidSteerPlantParams{
+  return sim::SkidSteerPlantParams{
     .limits = { .max_track_speed = 3.0, .max_yaw_rate = 2.0 },
     .track_width_multiplier = 1.0,
     .track_time_constant = 0.0,
@@ -33,29 +33,29 @@ auto ideal_params() -> control::SkidSteerPlantParams
 }
 
 // The IMU reading in base_link, in a steady state (no yaw acceleration).
-auto steady_imu(const control::SkidSteerPlant& vehicle) -> control::ImuReading
+auto steady_imu(const sim::SkidSteerPlant& vehicle) -> control::ImuReading
 {
   return control::to_base_link(vehicle.imu(), vehicle.params().chassis.imu, 0.0);
 }
 
 // The yaw rate that the track speeds ask for.
-auto track_yaw_rate(const control::SkidSteerPlant& vehicle) -> double
+auto track_yaw_rate(const sim::SkidSteerPlant& vehicle) -> double
 {
   return (vehicle.right_track_speed() - vehicle.left_track_speed()) / control::track_width(vehicle.params().tracks);
 }
 
-void run(control::SkidSteerPlant& plant, const control::TrackDriveCommand& command, double seconds)
+void run(sim::SkidSteerPlant& plant, const control::TrackDriveCommand& command, double seconds)
 {
   for (int i = 0; i < static_cast<int>(seconds / 0.01); ++i) { plant.step(command, 0.01); }
 }
-static_assert(control::VehiclePlant<control::SkidSteerPlant, control::TrackDriveCommand>);
+static_assert(sim::VehiclePlant<sim::SkidSteerPlant, control::TrackDriveCommand>);
 }// namespace
 
 TEST_CASE("Skid-steer plant: a yaw command at rest pivots it in place with opposite track speeds, slower than the "
           "tracks ask, as the ends of the track patches scrub sideways",
   "[skid_steer_plant]")
 {
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 2.0, .y = 3.0, .yaw = 0.0, .speed = 0.0 } };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 2.0, .y = 3.0, .yaw = 0.0, .speed = 0.0 } };
 
   run(plant, { .yaw_rate = 1.0 }, 1.0);
 
@@ -72,7 +72,7 @@ TEST_CASE("Skid-steer plant: a yaw command at rest pivots it in place with oppos
 TEST_CASE("Skid-steer plant: track speeds saturate at the track speed limit", "[skid_steer_plant]")
 {
   const auto params = ideal_params();
-  control::SkidSteerPlant plant{ params, { .speed = 3.0 } };
+  sim::SkidSteerPlant plant{ params, { .speed = 3.0 } };
 
   run(plant, { .speed = 3.0, .yaw_rate = 2.0 }, 2.0);
 
@@ -84,9 +84,9 @@ TEST_CASE("Skid-steer plant: with its drive calibrated for the scrub, it pivots 
           "ground",
   "[skid_steer_plant]")
 {
-  auto params = control::SkidSteerPlantParams{};
+  auto params = sim::SkidSteerPlantParams{};
   params.body.traction_coefficient = 0.9;
-  control::SkidSteerPlant plant{ params, {} };
+  sim::SkidSteerPlant plant{ params, {} };
 
   run(plant, { .yaw_rate = 0.5 }, 2.0);
 
@@ -96,7 +96,7 @@ TEST_CASE("Skid-steer plant: with its drive calibrated for the scrub, it pivots 
 
 TEST_CASE("Skid-steer plant: in a turn on the move it yaws slower than its tracks ask", "[skid_steer_plant]")
 {
-  control::SkidSteerPlant plant{ ideal_params(), { .speed = 1.0 } };
+  sim::SkidSteerPlant plant{ ideal_params(), { .speed = 1.0 } };
 
   run(plant, { .speed = 1.0, .yaw_rate = 1.0 }, 1.0);
 
@@ -115,7 +115,7 @@ TEST_CASE("Skid-steer plant: with its left track on ice, it accelerates only as 
   for (int i = 0; i <= 40; ++i) {
     ice_strip.patches.push_back({ .x = 0.25 * i - 1.0, .y = 0.5, .radius = 0.3, .grip = 0.01 });
   }
-  control::SkidSteerPlant plant{ ideal_params(), {}, {}, ice_strip };
+  sim::SkidSteerPlant plant{ ideal_params(), {}, {}, ice_strip };
 
   run(plant, { .speed = 3.0, .acceleration = 2.0 }, 1.0);
 
@@ -128,7 +128,7 @@ TEST_CASE("Skid-steer plant: across a slope its downhill track carries more of t
 {
   // Heading east across a slope that rises to the north: the right track is downhill.
   const control::Terrain side_slope{ .grade_north = 0.3 };
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 }, side_slope };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 }, side_slope };
 
   run(plant, { .speed = 1.0 }, 0.5);
 
@@ -144,7 +144,7 @@ TEST_CASE(
   auto params = ideal_params();
   params.track_time_constant = 0.3;
   params.max_track_acceleration = 1.0;
-  control::SkidSteerPlant plant{ params, {} };
+  sim::SkidSteerPlant plant{ params, {} };
 
   run(plant, { .speed = 3.0, .acceleration = 2.0 }, 0.5);
 
@@ -154,7 +154,7 @@ TEST_CASE(
 
 TEST_CASE("Skid-steer plant: a command to stop at rest does not drive the vehicle backwards", "[skid_steer_plant]")
 {
-  control::SkidSteerPlant plant{ ideal_params(), {} };
+  sim::SkidSteerPlant plant{ ideal_params(), {} };
 
   run(plant, { .speed = 0.0, .acceleration = 3.0 }, 1.0);
 
@@ -163,7 +163,7 @@ TEST_CASE("Skid-steer plant: a command to stop at rest does not drive the vehicl
 
 TEST_CASE("Skid-steer plant: its tracks hold their speed uphill while their motors can", "[skid_steer_plant][terrain]")
 {
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, { .grade_east = 0.1 } };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, { .grade_east = 0.1 } };
 
   run(plant, { .speed = 2.0 }, 1.0);
 
@@ -176,8 +176,8 @@ TEST_CASE("Skid-steer plant: on a climb past the power of its motors, its tracks
 {
   // Up a 50% grade, gravity and rolling resistance take about 4.9 m/s². The 8 kW of the motors give that up to about
   // 2.7 m/s.
-  const control::SkidSteerPlantParams params{};
-  control::SkidSteerPlant plant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 3.5 }, { .grade_east = 0.5 } };
+  const sim::SkidSteerPlantParams params{};
+  sim::SkidSteerPlant plant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 3.5 }, { .grade_east = 0.5 } };
 
   run(plant, { .speed = 3.5 }, 5.0);
 
@@ -195,8 +195,8 @@ TEST_CASE("Skid-steer plant: its track motors share the drive power, so one trac
   for (int i = 0; i <= 80; ++i) {
     ice_strip.patches.push_back({ .x = 0.25 * i - 1.0, .y = 0.5, .radius = 0.3, .grip = 0.01 });
   }
-  const control::SkidSteerPlantParams params{};
-  control::SkidSteerPlant plant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 3.0 }, { .grade_east = 0.3 }, ice_strip };
+  const sim::SkidSteerPlantParams params{};
+  sim::SkidSteerPlant plant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 3.0 }, { .grade_east = 0.3 }, ice_strip };
 
   run(plant, { .speed = 3.0 }, 2.0);
 
@@ -206,9 +206,9 @@ TEST_CASE("Skid-steer plant: its track motors share the drive power, so one trac
 TEST_CASE("Skid-steer plant: a speed command on ice spins its tracks at the commanded speed, with no limit on the slip",
   "[skid_steer_plant][wheel_speed][motor]")
 {
-  const control::SkidSteerPlantParams params{};
+  const sim::SkidSteerPlantParams params{};
   const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
-  control::SkidSteerPlant plant{ params, {}, {}, ice };
+  sim::SkidSteerPlant plant{ params, {}, {}, ice };
 
   run(plant, { .speed = 3.0 }, 2.0);
 
@@ -219,7 +219,7 @@ TEST_CASE("Skid-steer plant: a speed command on ice spins its tracks at the comm
 TEST_CASE("Skid-steer plant: its speed setpoint moves to the commanded speed at the commanded rate",
   "[skid_steer_plant]")
 {
-  control::SkidSteerPlant plant{ ideal_params(), {} };
+  sim::SkidSteerPlant plant{ ideal_params(), {} };
 
   run(plant, { .speed = 2.0, .acceleration = 1.0 }, 1.0);
 
@@ -233,7 +233,7 @@ TEST_CASE(
 {
   auto params = ideal_params();
   params.body.traction_coefficient = 0.4;
-  control::SkidSteerPlant plant{
+  sim::SkidSteerPlant plant{
     params, { .x = 0, .y = 0, .yaw = std::numbers::pi / 2.0, .speed = 0.0 }, { .grade_north = 0.6 }
   };
 
@@ -245,7 +245,7 @@ TEST_CASE(
 
 TEST_CASE("Skid-steer plant: pivoting in place works on a slope", "[skid_steer_plant][terrain]")
 {
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 0.0 }, { .grade_east = 0.1 } };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 0.0 }, { .grade_east = 0.1 } };
 
   run(plant, { .yaw_rate = 1.0 }, 1.0);
 
@@ -263,7 +263,7 @@ TEST_CASE(
   auto params = ideal_params();
   params.body.traction_coefficient = 0.15;// slick
   const control::Terrain side_slope{ .grade_north = 0.3 };// gravity pulls south
-  control::SkidSteerPlant plant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
+  sim::SkidSteerPlant plant{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
 
   run(plant, { .speed = 2.0 }, 3.0);
 
@@ -275,7 +275,7 @@ TEST_CASE("Skid-steer plant: on a grippy side slope it moves down the slope only
   "[skid_steer_plant][slip]")
 {
   const control::Terrain side_slope{ .grade_north = 0.3 };
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
 
   run(plant, { .speed = 2.0 }, 3.0);
 
@@ -286,7 +286,7 @@ TEST_CASE("Skid-steer plant: on a grippy side slope it moves down the slope only
 TEST_CASE("Skid-steer plant: parked on a side slope it stays put", "[skid_steer_plant][slip]")
 {
   const control::Terrain side_slope{ .grade_north = 0.3 };
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 0.0 }, side_slope };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 0.0 }, side_slope };
 
   run(plant, {}, 3.0);
 
@@ -297,7 +297,7 @@ TEST_CASE("Skid-steer plant: parked on a side slope it stays put", "[skid_steer_
 TEST_CASE("Skid-steer plant: its IMU reads the cornering and drive acceleration when the tracks grip",
   "[skid_steer_plant][imu]")
 {
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 } };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 } };
 
   run(plant, { .speed = 3.0, .acceleration = 0.5, .yaw_rate = 0.5 }, 1.0);
 
@@ -310,7 +310,7 @@ TEST_CASE("Skid-steer plant: on a grippy side slope its IMU reads no sideways ac
   "[skid_steer_plant][imu]")
 {
   const control::Terrain side_slope{ .grade_north = 0.3 };
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
 
   run(plant, { .speed = 2.0 }, 3.0);
 
@@ -321,7 +321,7 @@ TEST_CASE("Skid-steer plant: its IMU reads the side slope's pull of gravity from
 {
   // Heading east across a slope that rises to the north. Gravity pulls to the right (south).
   const control::Terrain side_slope{ .grade_north = 0.3 };
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 0, .y = 0, .yaw = 0.0, .speed = 2.0 }, side_slope };
 
   run(plant, { .speed = 2.0 }, 0.1);
 
@@ -331,8 +331,8 @@ TEST_CASE("Skid-steer plant: its IMU reads the side slope's pull of gravity from
 TEST_CASE("Skid-steer plant: its track encoders read a little ahead of the ground while the tracks grip",
   "[skid_steer_plant][wheel_speed]")
 {
-  const control::SkidSteerPlantParams params{};
-  control::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 } };
+  const sim::SkidSteerPlantParams params{};
+  sim::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 } };
 
   for (int i = 0; i < 200; ++i) { vehicle.step({ .speed = 4.0, .acceleration = 1.0, .yaw_rate = 0.2 }, 0.01); }
 
@@ -342,9 +342,9 @@ TEST_CASE("Skid-steer plant: its track encoders read a little ahead of the groun
 
 TEST_CASE("Skid-steer plant: full drive on ice runs the tracks faster than the ground", "[skid_steer_plant][wheel_speed]")
 {
-  const control::SkidSteerPlantParams params{};
+  const sim::SkidSteerPlantParams params{};
   const control::SurfaceField ice{ .grip = 0.12, .drag = 1.0, .patches = {} };
-  control::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 }, {}, ice };
+  sim::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 }, {}, ice };
 
   for (int i = 0; i < 100; ++i) { vehicle.step({ .speed = 4.0, .acceleration = params.longitudinal.max_acceleration }, 0.01); }
 
@@ -353,8 +353,8 @@ TEST_CASE("Skid-steer plant: full drive on ice runs the tracks faster than the g
 
 TEST_CASE("Skid-steer plant: its drive sensor reads the drive the tracks pass", "[skid_steer_plant][drive]")
 {
-  const control::SkidSteerPlantParams params{};
-  control::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 } };
+  const sim::SkidSteerPlantParams params{};
+  sim::SkidSteerPlant vehicle{ params, { .x = 0, .y = 0, .yaw = 0.0, .speed = 1.0 } };
 
   for (int i = 0; i < 100; ++i) { vehicle.step({ .speed = 4.0, .acceleration = 1.0 }, 0.01); }
 
@@ -369,7 +369,7 @@ TEST_CASE("Skid-steer plant: a track that drives straight ahead uses the fractio
   // The center of mass on the ground: no load transfer, so each half of each patch carries a quarter of the load.
   auto params = ideal_params();
   params.chassis.center_of_mass = control::pose_at(0.0, 0.0, 0.0);
-  control::SkidSteerPlant plant{ params, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
+  sim::SkidSteerPlant plant{ params, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
 
   run(plant, { .speed = 3.0, .acceleration = 1.0 }, 1.0);
 
@@ -382,7 +382,7 @@ TEST_CASE("Skid-steer plant: a track that slides uses all of its grip", "[skid_s
 {
   auto params = ideal_params();
   params.body.traction_coefficient = 0.05;
-  control::SkidSteerPlant plant{ params, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
+  sim::SkidSteerPlant plant{ params, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
 
   run(plant, { .speed = 3.0 }, 0.5);
 
@@ -393,7 +393,7 @@ TEST_CASE("Skid-steer plant: a track that slides uses all of its grip", "[skid_s
 TEST_CASE("Skid-steer plant: the motor of each track reads the drive of its track, and the two add up to the drive",
   "[skid_steer_plant]")
 {
-  control::SkidSteerPlant plant{ ideal_params(), { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
+  sim::SkidSteerPlant plant{ ideal_params(), { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 } };
 
   run(plant, { .speed = 1.5, .acceleration = 1.0, .yaw_rate = 0.5 }, 3.0);
 

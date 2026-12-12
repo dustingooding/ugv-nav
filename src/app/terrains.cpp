@@ -2,7 +2,9 @@
 
 #include <algorithm>
 
-namespace control::app {
+namespace app {
+
+using control::Terrain;
 
 namespace {
   // A row of overlapping hills along y makes a continuous ridge from north to south at x = 50 m, across the middle of
@@ -56,4 +58,4 @@ auto scaled(Terrain terrain, double scale) -> Terrain
   return terrain;
 }
 
-}// namespace control::app
+}// namespace app

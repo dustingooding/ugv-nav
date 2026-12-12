@@ -1,12 +1,25 @@
-#include "control/ackermann_plant.hpp"
+#include "sim/ackermann_plant.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 
-#include "control/surface_contact.hpp"
+#include "sim/surface_contact.hpp"
 
-namespace control {
+namespace sim {
+
+using control::axle_loads;
+using control::AxleContacts;
+using control::AxlePair;
+using control::ControlInput;
+using control::DrivenAxles;
+using control::power_limited_drive;
+using control::standard_gravity;
+using control::SurfaceField;
+using control::Terrain;
+using control::VehicleBody;
+using control::VehicleState;
+using control::yaw_inertia;
 
 namespace {
   // Rate at which a first-order lag moves `current` toward `target`. A zero time constant reaches the target at once.
@@ -180,4 +193,4 @@ auto AckermannPlant::body_geometry() const -> BodyGeometry
     .imu = planar(params_.chassis.imu) };
 }
 
-}// namespace control
+}// namespace sim

@@ -8,7 +8,11 @@
 #include "control/path.hpp"
 #include "control/vehicle_state.hpp"
 
-namespace control::app {
+namespace app {
+
+using control::PathClosure;
+using control::VehicleState;
+using control::Waypoint;
 
 struct Scenario
 {
@@ -24,4 +28,4 @@ auto find_scenario(std::string_view name) -> std::optional<Scenario>;
 // Rest pose on the first waypoint, aligned with the path tangent there.
 auto start_pose(const Scenario& scenario) -> VehicleState;
 
-}// namespace control::app
+}// namespace app

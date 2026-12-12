@@ -7,7 +7,9 @@
 
 #include "control/terrain.hpp"
 
-namespace control::app {
+namespace app {
+
+using control::HeightGrid;
 
 // The largest grid that a client can post, per axis. A 4096x4096 grid of doubles is about 134 MB. This limit is large,
 // and it still rejects accidental or hostile grids.
@@ -20,4 +22,4 @@ inline constexpr int max_height_grid_dimension = 4096;
 // (missing or wrong-type fields) throws a json exception.
 auto parse_height_grid(const nlohmann::json& body) -> std::expected<HeightGrid, std::string>;
 
-}// namespace control::app
+}// namespace app

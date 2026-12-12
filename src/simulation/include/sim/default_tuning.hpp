@@ -2,14 +2,24 @@
 
 #include <cmath>
 
-#include "control/ackermann_plant.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/mpc_controller.hpp"
-#include "control/skid_steer_plant.hpp"
 #include "control/speed_profile.hpp"
 #include "control/track_speed_drive.hpp"
+#include "sim/ackermann_plant.hpp"
+#include "sim/skid_steer_plant.hpp"
 
-namespace control {
+namespace sim {
+
+using control::AckermannModel;
+using control::AxleGripLayout;
+using control::GuidanceParams;
+using control::MpcConfig;
+using control::SkidSteerModel;
+using control::SpeedProfileParams;
+using control::standard_gravity;
+using control::TrackGripLayout;
+using control::TrackSpeedDriveParams;
 
 // The grip that the controllers assume on ground that they did not feel yet, and the rates at which they increase it
 // while the ground holds.
@@ -131,4 +141,4 @@ struct SkidSteerDefaults
   }
 };
 
-}// namespace control
+}// namespace sim

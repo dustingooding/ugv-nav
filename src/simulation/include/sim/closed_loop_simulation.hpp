@@ -18,10 +18,31 @@
 #include "control/imu_mount.hpp"
 #include "control/reference.hpp"
 #include "control/tracking_controller.hpp"
-#include "control/vehicle_plant.hpp"
 #include "control/waypoint_mission.hpp"
+#include "sim/vehicle_plant.hpp"
 
-namespace control {
+namespace sim {
+
+using control::ControllerOutput;
+using control::ControlRequest;
+using control::DirectDrive;
+using control::DriveInterface;
+using control::DriveMeasurement;
+using control::GuidanceMode;
+using control::GuidanceParams;
+using control::GuidanceRunner;
+using control::HeadingSpeedCommand;
+using control::ImpasseReport;
+using control::ImuReading;
+using control::MountedImuReading;
+using control::PathClosure;
+using control::ReferenceTrajectory;
+using control::SpeedProfileParams;
+using control::TrackingController;
+using control::Waypoint;
+using control::WaypointMission;
+using control::wrap_angle;
+using control::YawAccelerationFilter;
 
 struct MeasurementNoise
 {
@@ -419,4 +440,4 @@ private:
   ControlHook control_hook_;
 };
 
-}// namespace control
+}// namespace sim

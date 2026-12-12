@@ -3,7 +3,12 @@
 #include <cmath>
 #include <string>
 
-namespace control::app {
+namespace app {
+
+using control::GeodeticPosition;
+using control::MapFrame;
+using control::path_closure;
+using control::Waypoint;
 
 auto parse_geodetic_position(const nlohmann::json& pair) -> std::expected<GeodeticPosition, std::string>
 {
@@ -94,4 +99,4 @@ auto geodetic_to_json(const GeodeticPosition& position) -> nlohmann::json
   return nlohmann::json::array({ position.latitude_deg, position.longitude_deg });
 }
 
-}// namespace control::app
+}// namespace app

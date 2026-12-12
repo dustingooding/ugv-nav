@@ -4,10 +4,10 @@
 #include <algorithm>
 #include <utility>
 
-#include "control/default_tuning.hpp"
 #include "control/imu_mount.hpp"
-#include "control/skid_steer_plant.hpp"
 #include "control/track_grip.hpp"
+#include "sim/default_tuning.hpp"
+#include "sim/skid_steer_plant.hpp"
 
 using Catch::Approx;
 
@@ -25,10 +25,10 @@ struct SteadyTurn
 // The default skid-steer on ground with `traction`, in a steady turn at `yaw_rate` after it reaches `speed`.
 auto steady_turn(double traction, double speed, double yaw_rate) -> SteadyTurn
 {
-  auto params = control::SkidSteerDefaults::plant();
+  auto params = sim::SkidSteerDefaults::plant();
   params.body.traction_coefficient = traction;
-  const auto layout = *control::SkidSteerDefaults::mpc().track_grip;
-  control::SkidSteerPlant plant{ params, {} };
+  const auto layout = *sim::SkidSteerDefaults::mpc().track_grip;
+  sim::SkidSteerPlant plant{ params, {} };
   constexpr double dt = 0.01;
   const double turn_start = 2.0 * speed;
   for (double t = 0.0; t < turn_start + 8.0; t += dt) {

@@ -3,7 +3,7 @@
 
 #include <cmath>
 
-#include "control/surface_contact.hpp"
+#include "sim/surface_contact.hpp"
 
 using Catch::Approx;
 
@@ -11,7 +11,7 @@ TEST_CASE("The contact frame lies in the surface, forward along the heading and 
 {
   const control::Terrain uphill_east{ .grade_east = 0.5 };
 
-  const auto frame = control::contact_frame(uphill_east, 0.0, 0.0, 0.0);
+  const auto frame = sim::contact_frame(uphill_east, 0.0, 0.0, 0.0);
 
   CHECK(frame.normal.dot(frame.forward) == Approx(0.0).margin(1e-12));
   CHECK(frame.normal.dot(frame.left) == Approx(0.0).margin(1e-12));

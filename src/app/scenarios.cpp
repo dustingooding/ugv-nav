@@ -4,7 +4,12 @@
 #include <cmath>
 #include <numbers>
 
-namespace control::app {
+namespace app {
+
+using control::Path;
+using control::PathClosure;
+using control::VehicleState;
+using control::Waypoint;
 
 namespace {
   // All presets are closed loops on one footprint (core band x 0..100 m, y 0..40 m). Thus the terrain and surface
@@ -68,4 +73,4 @@ auto start_pose(const Scenario& scenario) -> VehicleState
   return VehicleState{ .x = start.x, .y = start.y, .yaw = start.yaw, .speed = 0.0 };
 }
 
-}// namespace control::app
+}// namespace app

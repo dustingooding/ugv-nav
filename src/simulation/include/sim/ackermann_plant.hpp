@@ -7,12 +7,26 @@
 #include "control/imu_mount.hpp"
 #include "control/surface.hpp"
 #include "control/terrain.hpp"
-#include "control/tire.hpp"
 #include "control/vehicle_body.hpp"
-#include "control/vehicle_plant.hpp"
-#include "control/wheeled_body.hpp"
+#include "sim/tire.hpp"
+#include "sim/vehicle_plant.hpp"
+#include "sim/wheeled_body.hpp"
 
-namespace control {
+namespace sim {
+
+using control::AxleContacts;
+using control::AxlePair;
+using control::Axles;
+using control::Chassis;
+using control::ControlInput;
+using control::Drivetrain;
+using control::ImuReading;
+using control::LongitudinalLimits;
+using control::MountedImuReading;
+using control::SurfaceField;
+using control::Terrain;
+using control::VehicleBody;
+using control::VehicleState;
 
 struct SteeringLimits
 {
@@ -74,7 +88,7 @@ public:
   // Rate of change of speed over the last step, with the road load.
   [[nodiscard]] auto net_acceleration() const -> double { return net_acceleration_; }
   // [m/s] Lateral slip velocity of the body. It is not zero when the tires slide.
-  [[nodiscard]] auto lateral_slip() const -> double { return control::lateral_slip(body_, terrain_); }
+  [[nodiscard]] auto lateral_slip() const -> double { return sim::lateral_slip(body_, terrain_); }
   // What the IMU at its mount (`Chassis::imu`) reads, in its own axes.
   [[nodiscard]] auto imu() const -> MountedImuReading { return at_mount(imu_, params_.chassis.imu); }
   // [m/s] Speed of the vehicle that its driven wheels show, as the wheel-speed sensors give it: the mean of the driven
@@ -112,4 +126,4 @@ private:
 
 static_assert(VehiclePlant<AckermannPlant>);
 
-}// namespace control
+}// namespace sim

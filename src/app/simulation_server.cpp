@@ -16,7 +16,16 @@
 #include "app/telemetry.hpp"
 #include "app/terrains.hpp"
 
-namespace control::app {
+namespace app {
+
+using control::GuidanceMode;
+using control::HeadingSpeedCommand;
+using control::is_closed;
+using control::MapFrame;
+using control::path_closure;
+using control::PathClosure;
+using control::VehicleState;
+using control::Waypoint;
 
 using nlohmann::json;
 using namespace std::chrono_literals;
@@ -143,7 +152,7 @@ void SimulationServer::publish_frame()
 void SimulationServer::apply_settings()
 {
   ++terrain_version_;
-  std::visit([&](auto& simulation) { control::app::apply_settings(simulation, settings_); }, simulation_);
+  std::visit([&](auto& simulation) { app::apply_settings(simulation, settings_); }, simulation_);
   ++course_version_;
 }
 
@@ -391,4 +400,4 @@ void SimulationServer::register_routes()
   });
 }
 
-}// namespace control::app
+}// namespace app

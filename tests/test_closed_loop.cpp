@@ -7,20 +7,20 @@
 #include <vector>
 
 #include "control/angles.hpp"
-#include "control/closed_loop_simulation.hpp"
-#include "control/default_tuning.hpp"
-#include "control/local_grade.hpp"
 #include "control/path.hpp"
 #include "control/surface.hpp"
+#include "sim/closed_loop_simulation.hpp"
+#include "sim/default_tuning.hpp"
+#include "sim/local_grade.hpp"
 
 using Catch::Approx;
 
 namespace {
 using AckermannController = control::MpcController<control::TerrainAwareModel<control::AckermannModel>>;
 using SkidSteerController = control::MpcController<control::TerrainAwareModel<control::SkidSteerModel>>;
-using AckermannSimulation = control::ClosedLoopSimulation<control::AckermannPlant, AckermannController>;
+using AckermannSimulation = sim::ClosedLoopSimulation<sim::AckermannPlant, AckermannController>;
 using SkidSteerSimulation =
-  control::ClosedLoopSimulation<control::SkidSteerPlant, SkidSteerController, control::TrackSpeedDrive>;
+  sim::ClosedLoopSimulation<sim::SkidSteerPlant, SkidSteerController, control::TrackSpeedDrive>;
 
 constexpr double two_degrees = 2.0 * std::numbers::pi / 180.0;
 
@@ -28,28 +28,28 @@ const std::vector<control::Waypoint> s_curve{ { 0, 0 }, { 25, 0 }, { 45, 15 }, {
 const std::vector<control::Waypoint>
   hairpins{ { 0, 0 }, { 30, 0 }, { 38, 6 }, { 30, 12 }, { 0, 12 }, { -8, 18 }, { 0, 24 }, { 30, 24 } };
 
-auto make_ackermann_simulation(control::AckermannPlantParams plant = control::AckermannDefaults::plant())
+auto make_ackermann_simulation(sim::AckermannPlantParams plant = sim::AckermannDefaults::plant())
   -> AckermannSimulation
 {
-  using Defaults = control::AckermannDefaults;
-  control::SimulationConfig config;
+  using Defaults = sim::AckermannDefaults;
+  sim::SimulationConfig config;
   config.speed_profile = Defaults::speed_profile();
   config.imu_mount = plant.chassis.imu;
   return AckermannSimulation{ config,
-    control::AckermannPlant{ plant, {} },
+    sim::AckermannPlant{ plant, {} },
     AckermannController{
       { .kinematics = Defaults::model(), .terrain = {}, .body = Defaults::plant().body }, Defaults::mpc() } };
 }
 
-auto make_skid_steer_simulation(control::SkidSteerPlantParams plant = control::SkidSteerDefaults::plant())
+auto make_skid_steer_simulation(sim::SkidSteerPlantParams plant = sim::SkidSteerDefaults::plant())
   -> SkidSteerSimulation
 {
-  using Defaults = control::SkidSteerDefaults;
-  control::SimulationConfig config;
+  using Defaults = sim::SkidSteerDefaults;
+  sim::SimulationConfig config;
   config.speed_profile = Defaults::speed_profile();
   config.imu_mount = plant.chassis.imu;
   return SkidSteerSimulation{ config,
-    control::SkidSteerPlant{ plant, {} },
+    sim::SkidSteerPlant{ plant, {} },
     SkidSteerController{
       { .kinematics = Defaults::model(), .terrain = {}, .body = Defaults::plant().body }, Defaults::mpc() },
     control::TrackSpeedDrive{ Defaults::drive() } };
@@ -66,7 +66,7 @@ void set_terrain(Simulation& simulation,
   using Controller = std::decay_t<decltype(simulation.controller())>;
   using Plant = std::decay_t<decltype(simulation.plant())>;
   simulation.plant().set_terrain(terrain);
-  simulation.set_control_hook(control::local_grade_hook<Controller, Plant>(terrain_aware, follow_grade_trend));
+  simulation.set_control_hook(sim::local_grade_hook<Controller, Plant>(terrain_aware, follow_grade_trend));
   auto config = simulation.config();
   if (terrain_aware) {
     config.speed_profile.ground = control::GroundCapability{
@@ -293,7 +293,7 @@ TEST_CASE(
   "lag and sensor noise",
   "[closed_loop]")
 {
-  auto plant = control::AckermannDefaults::plant();
+  auto plant = sim::AckermannDefaults::plant();
   plant.axles.front = control::pose_at(3.1, 0.0, 0.0);
   plant.steering_time_constant = 0.3;
   auto simulation = make_ackermann_simulation(plant);
@@ -414,7 +414,7 @@ TEST_CASE(
   "and sensor noise",
   "[closed_loop][skid_steer]")
 {
-  auto plant = control::SkidSteerDefaults::plant();
+  auto plant = sim::SkidSteerDefaults::plant();
   plant.tracks.left = control::pose_at(0.0, 0.675, 0.0);
   plant.tracks.right = control::pose_at(0.0, -0.675, 0.0);
   plant.track_time_constant = 0.3;
@@ -534,7 +534,7 @@ TEST_CASE("Ackermann closed loop: learns the grip of unexpected ice from its whe
 
   run_for(simulation, 3.0);
 
-  const double ice_grip = control::AckermannDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
+  const double ice_grip = sim::AckermannDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
   CHECK(simulation.controller().grip() < 1.3 * ice_grip);
 }
 
@@ -549,14 +549,14 @@ TEST_CASE("Ackermann closed loop: on ice, after it learns the grip, it swings it
 
   int front_slide_steps = 0;
   const auto count_front_slides = [&](const AckermannSimulation& sim) {
-    front_slide_steps += sim.plant().axle_contact_modes().front == control::ContactMode::grips ? 0 : 1;
+    front_slide_steps += sim.plant().axle_contact_modes().front == sim::ContactMode::grips ? 0 : 1;
   };
   simulation.command_heading_speed({ .heading = 0.6, .speed = 4.0 });
   run_for(simulation, 4.0, count_front_slides);
   simulation.command_heading_speed({ .heading = -0.6, .speed = 4.0 });
   run_for(simulation, 8.0, count_front_slides);
 
-  const double ice_grip = control::AckermannDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
+  const double ice_grip = sim::AckermannDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
   CHECK(front_slide_steps == 0);
   CHECK(simulation.controller().grip() > 0.9 * ice_grip);
   CHECK(simulation.plant().state().yaw == Approx(-0.6).margin(0.1));
@@ -579,7 +579,7 @@ TEST_CASE("Ackermann closed loop: with its drive sensed, learns the grip of slic
     spun = spun or simulation.plant().wheel_speed() - speed > 0.2 + 0.05 * speed;
   }
 
-  const double slick_grip = control::AckermannDefaults::plant().body.traction_coefficient * 0.2 * control::standard_gravity;
+  const double slick_grip = sim::AckermannDefaults::plant().body.traction_coefficient * 0.2 * control::standard_gravity;
   CHECK_FALSE(spun);
   CHECK(simulation.controller().grip() == Approx(slick_grip).epsilon(0.02));
 }
@@ -593,7 +593,7 @@ TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its tr
 
   run_for(simulation, 3.0);
 
-  const double ice_grip = control::SkidSteerDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
+  const double ice_grip = sim::SkidSteerDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
   CHECK(simulation.controller().grip() < 1.3 * ice_grip);
 }
 

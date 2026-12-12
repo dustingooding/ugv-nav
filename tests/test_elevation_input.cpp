@@ -25,7 +25,7 @@ auto valid_body() -> json
 
 TEST_CASE("parse_height_grid: accepts a well-formed grid and copies its fields", "[elevation_input]")
 {
-  const auto grid = control::app::parse_height_grid(valid_body());
+  const auto grid = app::parse_height_grid(valid_body());
 
   REQUIRE(grid.has_value());
   CHECK(grid->origin_x == Approx(-10.0));
@@ -43,7 +43,7 @@ TEST_CASE("parse_height_grid: rejects a heights array whose length is not column
   auto body = valid_body();
   body["heights"] = { 0.0, 1.0, 2.0 };// 3 values for a 3x2 grid
 
-  const auto grid = control::app::parse_height_grid(body);
+  const auto grid = app::parse_height_grid(body);
 
   CHECK_FALSE(grid.has_value());
 }
@@ -54,7 +54,7 @@ TEST_CASE("parse_height_grid: rejects dimensions smaller than a single cell", "[
   body["columns"] = 1;
   body["heights"] = { 0.0, 1.0 };
 
-  CHECK_FALSE(control::app::parse_height_grid(body).has_value());
+  CHECK_FALSE(app::parse_height_grid(body).has_value());
 }
 
 TEST_CASE("parse_height_grid: rejects a non-positive spacing", "[elevation_input]")
@@ -62,7 +62,7 @@ TEST_CASE("parse_height_grid: rejects a non-positive spacing", "[elevation_input
   auto body = valid_body();
   body["spacing"] = 0.0;
 
-  CHECK_FALSE(control::app::parse_height_grid(body).has_value());
+  CHECK_FALSE(app::parse_height_grid(body).has_value());
 }
 
 TEST_CASE("parse_height_grid: rejects a non-finite height sample", "[elevation_input]")
@@ -70,7 +70,7 @@ TEST_CASE("parse_height_grid: rejects a non-finite height sample", "[elevation_i
   auto body = valid_body();
   body["heights"] = { 0.0, 1.0, 2.0, 3.0, 4.0, std::numeric_limits<double>::infinity() };
 
-  CHECK_FALSE(control::app::parse_height_grid(body).has_value());
+  CHECK_FALSE(app::parse_height_grid(body).has_value());
 }
 
 TEST_CASE("parse_height_grid: rejects dimensions beyond the sanity cap", "[elevation_input]")
@@ -79,5 +79,5 @@ TEST_CASE("parse_height_grid: rejects dimensions beyond the sanity cap", "[eleva
   body["columns"] = 100000;
   body["rows"] = 100000;
 
-  CHECK_FALSE(control::app::parse_height_grid(body).has_value());
+  CHECK_FALSE(app::parse_height_grid(body).has_value());
 }

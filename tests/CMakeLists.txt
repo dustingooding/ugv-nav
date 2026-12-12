@@ -35,13 +35,20 @@ add_executable(
   test_imu_mount.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp
-  test_guidance_runner.cpp
   test_waypoint_input.cpp
   test_elevation_input.cpp
   test_simulation_timing.cpp
   test_closed_loop.cpp)
-target_link_libraries(controller_tests PRIVATE control::control app::support Catch2::Catch2WithMain)
+target_link_libraries(controller_tests PRIVATE control::control sim::simulation app::support Catch2::Catch2WithMain)
 catch_discover_tests(controller_tests)
+
+# Guidance runs on the vehicle: its tests link only the control library, with no simulation.
+add_executable(guidance_tests test_guidance_runner.cpp)
+target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
+catch_discover_tests(guidance_tests)
+add_test(NAME "build: the control library has no simulation symbols"
+  COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_control>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
 
 # Headless command line: the timing flags set the control rate and the loop delay, and the report states the timing
 # that ran.

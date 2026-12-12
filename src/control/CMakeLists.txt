@@ -1,0 +1,31 @@
+add_library(
+  vehicle_control
+  vehicle_state.cpp
+  geodesy.cpp
+  terrain.cpp
+  surface.cpp
+  vehicle_body.cpp
+  drivetrain.cpp
+  axle_grip.cpp
+  track_grip.cpp
+  track_speed_drive.cpp
+  chassis.cpp
+  imu_mount.cpp
+  ackermann_model.cpp
+  skid_steer_model.cpp
+  path.cpp
+  dubins.cpp
+  speed_profile.cpp
+  qp_solver.cpp
+  reference.cpp
+  disturbance_estimator.cpp
+  turn_response.cpp
+  impasse_monitor.cpp
+  grip_estimator.cpp
+  mpc_controller.cpp
+  waypoint_mission.cpp
+  guidance_runner.cpp)
+add_library(control::control ALIAS vehicle_control)
+target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen PRIVATE osqpstatic)
+target_compile_options(vehicle_control PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)

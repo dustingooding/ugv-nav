@@ -14,7 +14,19 @@
 
 #include "app/scenarios.hpp"
 
-namespace control::app {
+namespace app {
+
+using control::GuidanceMode;
+using control::MapFrame;
+using control::ReferencePoint;
+using control::SurfaceField;
+using control::Terrain;
+using control::track_width;
+using control::TrackingMode;
+using control::WaypointRecord;
+using control::wheelbase;
+using sim::AckermannPlant;
+using sim::SkidSteerPlant;
 
 using nlohmann::json;
 
@@ -305,4 +317,4 @@ auto surface_to_json(const SurfaceField& surface, const std::string& name, int v
     { "drag", drag } };
 }
 
-}// namespace control::app
+}// namespace app

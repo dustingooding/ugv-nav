@@ -1,4 +1,4 @@
-#include "control/wheeled_body.hpp"
+#include "sim/wheeled_body.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -7,9 +7,15 @@
 
 #include <Eigen/Geometry>
 
-#include "control/surface_contact.hpp"
+#include "sim/surface_contact.hpp"
 
-namespace control {
+namespace sim {
+
+using control::air_density;
+using control::standard_gravity;
+using control::Terrain;
+using control::VehicleBody;
+using control::VehicleState;
 
 namespace {
   using Vector2 = Eigen::Vector2d;
@@ -576,4 +582,4 @@ auto step_wheeled_body(WheeledBodyState& state,
   return result;
 }
 
-}// namespace control
+}// namespace sim

@@ -9,10 +9,25 @@
 #include "control/terrain.hpp"
 #include "control/track_drive_command.hpp"
 #include "control/vehicle_body.hpp"
-#include "control/vehicle_plant.hpp"
-#include "control/wheeled_body.hpp"
+#include "sim/vehicle_plant.hpp"
+#include "sim/wheeled_body.hpp"
 
-namespace control {
+namespace sim {
+
+using control::Chassis;
+using control::ControlInput;
+using control::ImuReading;
+using control::LongitudinalLimits;
+using control::MountedImuReading;
+using control::pose_at;
+using control::SurfaceField;
+using control::Terrain;
+using control::TrackDriveCommand;
+using control::TrackDrives;
+using control::TrackLoads;
+using control::Tracks;
+using control::VehicleBody;
+using control::VehicleState;
 
 // The limits of the track drive.
 struct TrackDriveLimits
@@ -94,7 +109,7 @@ public:
   [[nodiscard]] auto terrain() const -> const Terrain& { return terrain_; }
   [[nodiscard]] auto surface() const -> const SurfaceField& { return surface_; }
   [[nodiscard]] auto net_acceleration() const -> double { return net_acceleration_; }
-  [[nodiscard]] auto lateral_slip() const -> double { return control::lateral_slip(body_, terrain_); }
+  [[nodiscard]] auto lateral_slip() const -> double { return sim::lateral_slip(body_, terrain_); }
   // What the IMU at `chassis.imu` reads.
   [[nodiscard]] auto imu() const -> MountedImuReading { return at_mount(imu_, params_.chassis.imu); }
   [[nodiscard]] auto track_loads() const -> const TrackLoads& { return track_loads_; }
@@ -140,4 +155,4 @@ private:
 
 static_assert(VehiclePlant<SkidSteerPlant, TrackDriveCommand>);
 
-}// namespace control
+}// namespace sim

@@ -6,7 +6,9 @@
 #include "control/terrain_aware_model.hpp"
 #include "control/vehicle_state.hpp"
 
-namespace control {
+namespace sim {
+
+using control::GradeTrend;
 
 // A ClosedLoopSimulation control hook. It gives a TerrainAwareModel controller only local measurements. At each control
 // cycle it sets the prediction terrain of the controller:
@@ -53,4 +55,4 @@ template<typename Controller, typename Plant> auto local_grade_hook(bool terrain
   };
 }
 
-}// namespace control
+}// namespace sim

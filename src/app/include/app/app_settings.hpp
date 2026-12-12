@@ -7,14 +7,39 @@
 #include <type_traits>
 #include <variant>
 
-#include "control/closed_loop_simulation.hpp"
-#include "control/default_tuning.hpp"
 #include "control/geodesy.hpp"
-#include "control/local_grade.hpp"
 #include "control/surface.hpp"
 #include "control/terrain_aware_model.hpp"
+#include "sim/closed_loop_simulation.hpp"
+#include "sim/default_tuning.hpp"
+#include "sim/local_grade.hpp"
 
-namespace control::app {
+namespace app {
+
+using control::AckermannModel;
+using control::GeodeticPosition;
+using control::GroundCapability;
+using control::GuidanceParams;
+using control::HeightGrid;
+using control::MpcConfig;
+using control::MpcController;
+using control::SkidSteerModel;
+using control::SpeedProfileParams;
+using control::SurfaceField;
+using control::Terrain;
+using control::TerrainAwareModel;
+using control::TrackSpeedDrive;
+using control::TrackSpeedDriveParams;
+using control::VehicleState;
+using sim::AckermannDefaults;
+using sim::AckermannPlant;
+using sim::AckermannPlantParams;
+using sim::ClosedLoopSimulation;
+using sim::local_grade_hook;
+using sim::SimulationConfig;
+using sim::SkidSteerDefaults;
+using sim::SkidSteerPlant;
+using sim::SkidSteerPlantParams;
 
 enum class VehicleKind { ackermann, skid_steer };
 
@@ -150,4 +175,4 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
 // Builds a simulation of the active vehicle type of the settings, at rest at `pose`.
 auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> AnySimulation;
 
-}// namespace control::app
+}// namespace app

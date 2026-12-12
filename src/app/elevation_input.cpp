@@ -2,7 +2,9 @@
 
 #include <cmath>
 
-namespace control::app {
+namespace app {
+
+using control::HeightGrid;
 
 auto parse_height_grid(const nlohmann::json& body) -> std::expected<HeightGrid, std::string>
 {
@@ -37,4 +39,4 @@ auto parse_height_grid(const nlohmann::json& body) -> std::expected<HeightGrid, 
   return grid;
 }
 
-}// namespace control::app
+}// namespace app

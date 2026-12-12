@@ -15,7 +15,19 @@
 #include "app/scenarios.hpp"
 #include "app/waypoint_input.hpp"
 
-namespace control::app {
+namespace app {
+
+using control::Course;
+using control::find_impasse;
+using control::GeodeticPosition;
+using control::Impasse;
+using control::ImpasseEvidenceKind;
+using control::ImpasseKind;
+using control::ImpasseReport;
+using control::is_closed;
+using control::MapFrame;
+using control::WaypointRecord;
+using sim::ContactMode;
 
 namespace {
   constexpr double radians_to_degrees = 180.0 / std::numbers::pi;
@@ -381,4 +393,4 @@ auto run_headless(const AppSettings& base_settings, const HeadlessOptions& optio
   return std::visit([&](auto& active) { return run_scenario(active, settings, options); }, simulation);
 }
 
-}// namespace control::app
+}// namespace app

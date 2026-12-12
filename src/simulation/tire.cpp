@@ -1,9 +1,9 @@
-#include "control/tire.hpp"
+#include "sim/tire.hpp"
 
 #include <algorithm>
 #include <cmath>
 
-namespace control {
+namespace sim {
 
 namespace {
   // Below this speed, slip is measured against this speed, so slip ratios and angles stay finite at rest.
@@ -145,4 +145,4 @@ void update_wheel_speed(WheelState& wheel, const WheelStep& step, double dt)
   if (not wheel.slipping) { grip_again(); }
 }
 
-}// namespace control
+}// namespace sim

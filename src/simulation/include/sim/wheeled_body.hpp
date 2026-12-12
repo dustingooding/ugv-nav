@@ -7,11 +7,16 @@
 #include <Eigen/Dense>
 
 #include "control/terrain.hpp"
-#include "control/tire.hpp"
 #include "control/vehicle_body.hpp"
 #include "control/vehicle_state.hpp"
+#include "sim/tire.hpp"
 
-namespace control {
+namespace sim {
+
+using control::ImuReading;
+using control::Terrain;
+using control::VehicleBody;
+using control::VehicleState;
 
 // A rigid body on the terrain surface, carried by wheels (torque-driven) or tracks (speed-driven). `base_link` is the reference point of the body.
 // Its velocity lies in the tangent plane of the surface.
@@ -114,4 +119,4 @@ auto step_wheeled_body(WheeledBodyState& state,
   double max_speed,
   double dt) -> WheeledBodyStep;
 
-}// namespace control
+}// namespace sim

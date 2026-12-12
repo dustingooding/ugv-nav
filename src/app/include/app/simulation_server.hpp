@@ -17,7 +17,12 @@
 #include <httplib.h>
 #include <nlohmann/json.hpp>
 
-namespace control::app {
+namespace app {
+
+using control::MapFrame;
+using control::PathClosure;
+using control::VehicleState;
+using control::Waypoint;
 
 // Runs the closed-loop simulation in real time on a background thread and serves the browser UI: static files, a
 // Server-Sent-Events telemetry stream, and JSON endpoints for knobs and commands.
@@ -67,4 +72,4 @@ private:
   std::jthread simulation_thread_;
 };
 
-}// namespace control::app
+}// namespace app

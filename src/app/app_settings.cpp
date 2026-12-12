@@ -3,7 +3,11 @@
 #include "app/surfaces.hpp"
 #include "app/terrains.hpp"
 
-namespace control::app {
+namespace app {
+
+using control::SurfaceField;
+using control::Terrain;
+using control::VehicleState;
 
 auto to_string(VehicleKind kind) -> const char* { return kind == VehicleKind::ackermann ? "ackermann" : "skid_steer"; }
 
@@ -47,4 +51,4 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
   return simulation;
 }
 
-}// namespace control::app
+}// namespace app

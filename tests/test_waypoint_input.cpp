@@ -2,9 +2,9 @@
 
 #include "app/waypoint_input.hpp"
 
-using control::app::parse_geodetic_position;
-using control::app::parse_waypoint_request;
-using control::app::WaypointFrame;
+using app::parse_geodetic_position;
+using app::parse_waypoint_request;
+using app::WaypointFrame;
 
 TEST_CASE("parse_waypoint_request accepts a valid map-frame request")
 {

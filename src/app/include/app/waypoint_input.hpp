@@ -10,7 +10,12 @@
 #include "control/geodesy.hpp"
 #include "control/path.hpp"
 
-namespace control::app {
+namespace app {
+
+using control::GeodeticPosition;
+using control::MapFrame;
+using control::PathClosure;
+using control::Waypoint;
 
 enum class WaypointFrame { map, wgs84 };
 
@@ -50,4 +55,4 @@ auto parse_geodetic_position(const nlohmann::json& pair) -> std::expected<Geodet
 
 auto geodetic_to_json(const GeodeticPosition& position) -> nlohmann::json;
 
-}// namespace control::app
+}// namespace app
