@@ -17,6 +17,8 @@ struct HeadlessOptions
   std::optional<std::string> csv_path;
   // JSON waypoint file in the /api/waypoints format (local or geodetic). It replaces the scenario.
   std::optional<std::string> waypoints_path;
+  // CSV file for one summary row of the run: what ran, its timing, its result and its tracking metrics.
+  std::optional<std::string> summary_path;
 };
 
 // Runs a scenario faster than real time, prints a report and returns a process exit code: 0 when the vehicle reached

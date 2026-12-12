@@ -211,6 +211,46 @@ namespace {
     return all_achieved and finished and not mission.history().empty();
   }
 
+  // The time at which the vehicle first closed a lap of a closed course, when it did.
+  template<typename Simulation> auto first_lap_time(const Simulation& simulation) -> std::optional<double>
+  {
+    if (not simulation.mission()) { return std::nullopt; }
+    for (const auto& record : simulation.mission()->history()) {
+      if (record.lap == 1) { return record.time; }
+    }
+    return std::nullopt;
+  }
+
+  template<typename Simulation>
+  void write_summary(const std::string& path,
+    const Simulation& simulation,
+    const AppSettings& settings,
+    const HeadlessOptions& options,
+    const RunStatistics& statistics,
+    bool success)
+  {
+    std::ofstream file{ path };
+    if (not file) { throw std::invalid_argument("cannot write summary file " + path); }
+    const double samples = std::max(1, statistics.control_samples);
+    const auto lap = first_lap_time(simulation);
+    const auto waypoints_passed = simulation.mission() ? simulation.mission()->history().size() : std::size_t{ 0 };
+    file << "vehicle,scenario,terrain,surface,control_rate_hz,loop_delay_ms,result,max_lateral_m,rms_lateral_m,"
+            "max_speed_error_mps,waypoints_passed,first_lap_s\n";
+    file << std::format("{},{},{},{},{:.1f},{:.1f},{},{:.3f},{:.3f},{:.3f},{},{}\n",
+      to_string(settings.vehicle),
+      options.heading_deg ? "heading" : options.waypoints_path ? *options.waypoints_path : options.scenario,
+      settings.terrain,
+      settings.surface,
+      1.0 / simulation.config().control_period,
+      1000.0 * simulation.config().loop_delay,
+      success ? "PASS" : "FAIL",
+      statistics.max_lateral,
+      std::sqrt(statistics.sum_squared_lateral / samples),
+      statistics.max_speed_error,
+      waypoints_passed,
+      lap ? std::format("{:.2f}", *lap) : std::string{});
+  }
+
   template<typename Simulation> auto report_heading(const Simulation& simulation) -> bool
   {
     const auto& errors = simulation.errors();
@@ -325,6 +365,7 @@ namespace {
       statistics.control_samples,
       budget_ms);
     std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
+    if (options.summary_path) { write_summary(*options.summary_path, simulation, settings, options, statistics, success); }
     return success ? 0 : 1;
   }
 }// namespace

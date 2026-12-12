@@ -48,6 +48,9 @@ catch_discover_tests(controller_tests)
 add_test(NAME "headless: timing flags" COMMAND vehicle_sim --headless --control-rate 200 --loop-delay 0.0125 --duration 1)
 set_tests_properties("headless: timing flags" PROPERTIES
   PASS_REGULAR_EXPRESSION "timing: control 200\\.0 Hz, physics step 2\\.500 ms, loop delay 12\\.5 ms")
+add_test(NAME "headless: writes a summary of the run"
+  COMMAND ${CMAKE_COMMAND} -D VEHICLE_SIM=$<TARGET_FILE:vehicle_sim> -D OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/summary_check.csv
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_summary.cmake)
 add_test(NAME "headless: refuses a control rate that is not positive" COMMAND vehicle_sim --headless --control-rate 0)
 set_tests_properties("headless: refuses a control rate that is not positive" PROPERTIES WILL_FAIL TRUE)
 
@@ -80,3 +83,39 @@ foreach(line IN LISTS sweep_lines)
   endif()
   set_tests_properties("${name}" PROPERTIES LABELS sweep)
 endforeach()
+
+# Timing sweep: runs of the headless sweep at other control rates and with a loop delay (label "timing", run by the
+# timing test preset). A combination expected to pass must complete its mission. Each run writes a summary row to
+# timing/, and the timing_table target collects the rows into timing_table.md.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS timing_expectations.txt)
+set(timing_dir "${CMAKE_CURRENT_BINARY_DIR}/timing")
+file(MAKE_DIRECTORY "${timing_dir}")
+file(STRINGS timing_expectations.txt timing_lines REGEX "^[a-z]")
+foreach(line IN LISTS timing_lines)
+  separate_arguments(fields UNIX_COMMAND "${line}")
+  list(GET fields 0 vehicle)
+  list(GET fields 1 scenario)
+  list(GET fields 2 terrain)
+  list(GET fields 3 surface)
+  list(GET fields 4 rate)
+  list(GET fields 5 delay)
+  list(GET fields 6 expectation)
+  set(name "timing: ${vehicle} ${scenario} ${terrain} ${surface} ${rate} Hz ${delay} s")
+  set(summary "${timing_dir}/${vehicle}_${scenario}_${terrain}_${surface}_${rate}hz_${delay}s.csv")
+  add_test(NAME "${name}"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --scenario ${scenario} --terrain ${terrain} --surface ${surface}
+            --control-rate ${rate} --loop-delay ${delay} --summary ${summary})
+  if(expectation STREQUAL "pass")
+    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION "route: impassable")
+  elseif(expectation STREQUAL "marginal")
+    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> (PASS|FAIL)")
+  else()
+    message(FATAL_ERROR "timing_expectations.txt: unknown expectation '${expectation}' in '${line}'")
+  endif()
+  set_tests_properties("${name}" PROPERTIES LABELS timing TIMEOUT 1800 COST ${rate})
+endforeach()
+add_custom_target(timing_table
+  COMMAND ${CMAKE_COMMAND} -D SUMMARY_DIR=${timing_dir} -D OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/timing_table.md
+          -P ${PROJECT_SOURCE_DIR}/cmake/timing_table.cmake
+  COMMENT "Collecting the timing sweep summaries into timing_table.md"
+  VERBATIM)

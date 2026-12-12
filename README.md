@@ -28,6 +28,8 @@ cmake --preset=gcc-release
 cmake --build --preset=gcc-release
 ctest --preset=gcc-release
 ctest --preset=gcc-release-sweep   # every vehicle × scenario × terrain × surface against tests/sweep_expectations.txt
+ctest --preset=gcc-release-timing  # control rates × loop delays against tests/timing_expectations.txt (about 20 min)
+cmake --build --preset=gcc-release --target timing_table   # the timing results as one table
 
 # Real-time visualizer, then open http://127.0.0.1:8080/
 out/build/gcc-release/src/vehicle_sim

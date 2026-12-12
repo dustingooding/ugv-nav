@@ -48,6 +48,7 @@ void print_usage()
                "  --loop-delay S     delay from the measurement to its command at the plant (default 0)\n"
                "  --csv PATH         headless: write control-rate telemetry to a CSV "
                "file\n"
+               "  --summary PATH     headless: write a one-row CSV summary of the run\n"
                "  --waypoints FILE   headless: JSON waypoints in the map (x/y) or "
                "wgs84 (lat/lon) frame; overrides --scenario\n"
                "  --terrain NAME     terrain: flat, rolling_hills, ridge, incline, "
@@ -120,6 +121,8 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       if (not(*options.loop_delay >= 0.0) or not std::isfinite(*options.loop_delay)) {
         throw std::invalid_argument("--loop-delay must not be negative");
       }
+    } else if (flag == "--summary") {
+      options.headless_options.summary_path = std::string{ next_value() };
     } else if (flag == "--csv") {
       options.headless_options.csv_path = std::string{ next_value() };
     } else if (flag == "--waypoints") {
