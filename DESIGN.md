@@ -119,7 +119,7 @@ flowchart TD
     PHYS["terrain · surface · vehicle_body<br/>chassis · drivetrain · imu_mount<br/>axle_grip · track_grip · terrain_aware_model"]
     QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;<br/>grip_estimator · disturbance_estimator"]
     GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission · impasse_monitor · guidance_runner<br/>geodesy (MapFrame)"]
-    DRIVE["drive_interface · track_speed_drive"]
+    DRIVE["drive_interface · track_speed_drive · guided_drive"]
   end
   subgraph sim["src/simulation — namespace sim"]
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant"]
@@ -209,7 +209,9 @@ plant. The QP code stays the same.
   `reset(state)`, `displace(lateral,yaw)`, `state()` and `actuators()`. The command is what its drive takes.
 - **`DriveInterface`** (`drive_interface.hpp`) turns the `ControllerOutput` into the command of the drive, at the
   control rate, on the controller side. `DirectDrive` passes the command as it is (Ackermann: drive torque and
-  steering). `TrackSpeedDrive` gives the speed loop of a skid-steer (§7).
+  steering). `TrackSpeedDrive` gives the speed loop of a skid-steer (§7). `GuidedDrive` gives the speed and yaw-rate
+  setpoints of an autopilot in guided mode: the speed that the plan reaches at the end of its first step and the mean
+  yaw rate of that step. The autopilot closes its own loops on the throttle and the steering.
 - **`TrackingController`** (`tracking_controller.hpp`) turns a `ControlRequest` into a `ControllerOutput`. It requires
   `compute(request)`, `reset()`, `horizon_steps()` and `step_dt()`. The request carries the time of the control cycle
   (`time`) and the time at which the sensors read its measurements (`measured_at`). The difference is the age of the

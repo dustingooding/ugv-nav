@@ -12,6 +12,7 @@ add_executable(
   test_drivetrain.cpp
   test_chassis.cpp
   test_track_grip.cpp
+  test_guided_drive.cpp
   test_track_speed_drive.cpp
   test_app_settings.cpp
   test_track_grip_calibration.cpp

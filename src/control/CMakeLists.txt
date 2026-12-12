@@ -8,6 +8,7 @@ add_library(
   drivetrain.cpp
   axle_grip.cpp
   track_grip.cpp
+  guided_drive.cpp
   track_speed_drive.cpp
   chassis.cpp
   imu_mount.cpp
