@@ -140,11 +140,11 @@ namespace {
   auto simulation_frame(const Simulation& simulation, const MapFrame& map_frame, bool paused, int course_version)
     -> json
   {
-    const auto& state = simulation.plant().state();
-    const auto& actuators = simulation.plant().actuators();
+    const auto& state = vehicle_of(simulation).state();
+    const auto& actuators = vehicle_of(simulation).actuators();
     const auto& output = simulation.last_output();
     const auto& reference = simulation.reference();
-    const auto& longitudinal = simulation.plant().params().longitudinal;
+    const auto& longitudinal = vehicle_of(simulation).params().longitudinal;
 
     std::vector<json> predicted_points;
     std::ranges::transform(output.predicted_states, std::back_inserter(predicted_points), [](const auto& s) -> json {
@@ -158,15 +158,15 @@ namespace {
     json reference_points = reference_point_list;
     const auto first_reference = reference.points.empty() ? ReferencePoint{} : reference.points.front();
 
-    const auto& terrain = simulation.plant().terrain();
-    const auto condition = simulation.plant().surface().at(state.x, state.y);
-    auto vehicle = vehicle_details(simulation.plant());
+    const auto& terrain = vehicle_of(simulation).terrain();
+    const auto condition = vehicle_of(simulation).surface().at(state.x, state.y);
+    auto vehicle = vehicle_details(vehicle_of(simulation));
     vehicle.update({ { "x", state.x },
       { "elevation", terrain.height(state.x, state.y) },
       { "grade", 100.0 * terrain.slope_along(state.x, state.y, state.yaw) },
-      { "net_acceleration", simulation.plant().net_acceleration() },
+      { "net_acceleration", vehicle_of(simulation).net_acceleration() },
       { "grip", condition.grip },
-      { "slip", simulation.plant().lateral_slip() },
+      { "slip", vehicle_of(simulation).lateral_slip() },
       { "y", state.y },
       { "yaw", state.yaw },
       { "speed", state.speed },

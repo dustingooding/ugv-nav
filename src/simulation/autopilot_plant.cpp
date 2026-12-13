@@ -18,6 +18,31 @@ namespace {
   constexpr double timing_tolerance{ 1e-9 };// [s]
   constexpr double steering_speed_min{ 1.0 };// [m/s] AR_ATTCONTROL_STEER_SPEED_MIN
   constexpr double turn_rate_floor{ std::numbers::pi / 180.0 };// [rad/s] the turn limit never goes below 1 deg/s
+  // The steering loop has its crossover at half the steering bandwidth at this fraction of the cruise speed. Below that
+  // speed the yaw rate answers the steering less, and the loop is slower in proportion.
+  constexpr double steering_design_fraction{ 0.5 };
+
+  // A PI loop on a plant with gain `gain` (output per unit of loop output) behind a first-order lag `lag`: the zero
+  // of the PI cancels the lag, and the crossover is at half the bandwidth of the lag. The steering gives a yaw rate
+  // in proportion to it.
+  auto lag_cancelling_gains(AutopilotLoopGains gains, double gain, double lag) -> AutopilotLoopGains
+  {
+    const double crossover = 1.0 / (2.0 * lag);
+    gains.i = crossover / gain;
+    gains.p = gains.i * lag;
+    return gains;
+  }
+
+  // A PI loop on an integrating plant (output rate per unit of loop output `gain`) behind a first-order lag `lag`:
+  // the P term puts the crossover at half the bandwidth of the lag, and the I term, with its zero at a quarter of the
+  // crossover, removes the error of a steady load. The throttle gives an acceleration, and the speed is its integral.
+  auto integrating_plant_gains(AutopilotLoopGains gains, double gain, double lag) -> AutopilotLoopGains
+  {
+    const double crossover = 1.0 / (2.0 * lag);
+    gains.p = crossover / gain;
+    gains.i = gains.p * crossover / 4.0;
+    return gains;
+  }
 }// namespace
 
 auto tuned_autopilot(const AckermannPlantParams& plant, double cruise_speed) -> AutopilotParams
@@ -28,6 +53,11 @@ auto tuned_autopilot(const AckermannPlantParams& plant, double cruise_speed) -> 
   params.steering.ff = wheelbase(plant.axles) / (cruise_speed * plant.steering.max_steering_angle);
   params.acceleration_max = plant.longitudinal.max_acceleration;
   params.deceleration_max = plant.longitudinal.max_deceleration;
+  params.speed =
+    integrating_plant_gains(params.speed, plant.longitudinal.max_acceleration, plant.acceleration_time_constant);
+  const double design_speed = steering_design_fraction * cruise_speed;
+  const double yaw_rate_per_steering = design_speed * plant.steering.max_steering_angle / wheelbase(plant.axles);
+  params.steering = lag_cancelling_gains(params.steering, yaw_rate_per_steering, plant.steering_time_constant);
   return params;
 }
 
@@ -52,6 +82,13 @@ AutopilotPlant::AutopilotPlant(AckermannPlant vehicle, AutopilotParams params)
   : vehicle_{ std::move(vehicle) }, params_{ params }, speed_loop_{ params.speed }, steering_loop_{ params.steering }
 {
   reset(vehicle_.state());
+}
+
+void AutopilotPlant::set_params(const AutopilotParams& params)
+{
+  params_ = params;
+  speed_loop_.set_gains(params.speed);
+  steering_loop_.set_gains(params.steering);
 }
 
 void AutopilotPlant::step(const GuidedCommand& command, double dt)

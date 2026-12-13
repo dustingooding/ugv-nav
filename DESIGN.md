@@ -394,15 +394,34 @@ takes the speed and yaw-rate setpoints of `GuidedDrive`. Every 20 ms it runs the
 - The autopilot measures the ground speed and the yaw rate itself. The I term does not grow while its output is at
   the limit.
 
-The gains are ArduRover's defaults. `tuned_autopilot` sets what an owner sets for the vehicle: the cruise throttle
-against the road load at cruise speed, the steering feedforward of a kinematic turn at cruise speed, and the
-acceleration limits of the drive. The PID internals follow AC_PID as far as the public source shows; they are start
-values for system identification.
+`AutopilotParams` holds ArduRover's defaults. `tuned_autopilot` sets what an owner tunes for the vehicle:
+
+- the cruise throttle against the road load at cruise speed, and the acceleration limits of the drive;
+- the steering feedforward of a kinematic turn at cruise speed;
+- the speed loop: the throttle gives an acceleration, so the speed integrates it. P puts the crossover at half the
+  bandwidth of the drive lag (P·A = 1/(2τa), 0.8 for the default car), and I has its zero at a quarter of the
+  crossover (0.4);
+- the yaw-rate loop: the steering gives a yaw rate in proportion, K(v) = v·δmax/L. The PI zero cancels the steering
+  lag (P = I·τs), and the crossover is at half its bandwidth at half the cruise speed (I = 4.1, P = 0.61). Below that
+  speed the loop is slower in proportion: a yaw-rate setpoint asks for little at a crawl, and the steering loop of
+  ArduRover has no speed scaling.
+
+The PID internals follow AC_PID as far as the public source shows. All values are start values for system
+identification. With ArduRover's default gains the car cannot turn at a crawl (0.03 to 0.13 rad of the 0.55 rad that
+the plan asks for in the slalom), and its speed loop has a time constant of about 2 s.
+
+`GuidedDrive` leads the plan: the speed setpoint is the planned speed one time constant of the speed loop ahead
+(1/(P·A), 0.5 s), so that the P term gives the planned acceleration; the yaw-rate setpoint is the planned yaw rate one
+steering lag ahead. With the setpoint one plan step ahead, the speed error that the autopilot sees is at most
+a·0.1 s, and it brakes for a bend with about a fifth of the planned deceleration. Both the leads and the tuned gains
+are needed: with either one alone, slalom and hairpins on flat dry ground fail.
 
 The speed loop of the autopilot applies the drive, so a controller behind it is speed-driven (`MpcConfig::speed_driven`)
 and predicts with the drive that the sensor reads. Without it, the disturbance estimator learns the gap between its
 own acceleration command and the drive as a load, and the plan crawls: 1 of 6 waypoints of the S-curve in 60 s. With
-it, the S-curve takes 29.3 s with a largest lateral error of 0.37 m, against 27.0 s and 0.09 m with direct drive.
+it, the S-curve of the closed-loop test completes. On the flat dry scenarios the largest lateral error behind the
+tuned autopilot is 0.07 to 1.8 m, against 0.12 to 1.4 m with direct drive; the largest speed error is about 1.5 m/s,
+against 0.2 to 0.8 m/s.
 
 ## 7. The MPC
 
@@ -813,6 +832,15 @@ delay, an actuation delay of one control period and one of 50 ms. Each run must 
 (`tests/timing_expectations.txt`). Each run writes a summary row (`--summary`), and the `timing_table` target collects
 the rows into `tests/timing_table.md` in the build directory.
 
+The **guided sweep** (`ctest --preset=gcc-release-guided`) runs every Ackermann combination behind the autopilot
+(`--drive guided`, `tests/guided_expectations.txt`). 163 of 180 runs pass outright. The 17 that do not are marginal,
+for two costs of guided mode that the controller cannot reach:
+
+- Wheel spin on ice: the autopilot has no traction control, its I term winds up while the wheels spin, and the
+  spinning wheels go on pushing after the setpoint falls below the ground speed. The vehicle overruns the plan.
+- Grade load on mud: the autopilot does not know the grade, so its slow I term carries the load. The vehicle stalls on
+  a 15% climb and overruns a 16% descent. Direct drive gives the controller the measured grade.
+
 ## 15. Decision log (the non-obvious calls)
 
 This section records why the design is as it is, and which approaches it replaced.
@@ -908,6 +936,11 @@ This section records why the design is as it is, and which approaches it replace
   solution lagged the problem: on the s_curve the vehicle held a heading error of 0.03 rad and drifted 0.26 m. At 1e-4
   the rms lateral error at 1 kHz is 0.046 m (was 0.067), equal to that at 20 Hz. The first interval of the dynamics at
   the length of the control period did not help: the tracking was worse at every rate.
+- **The guided drive leads the plan, and the autopilot loops are tuned, not left at the ArduRover defaults.** With the
+  speed setpoint one plan step ahead, the speed error that the autopilot sees is at most a·0.1 s, and it brakes for a
+  bend with about a fifth of the planned deceleration. With the default gains it cannot turn at a crawl, because a
+  yaw-rate setpoint asks for little there and the steering loop has no speed scaling. Default gains: 59 of 180 guided
+  runs pass. Tuned gains and leads: 163 of 180; with either one alone, slalom and hairpins on flat dry ground fail.
 - **A sensing delay and an actuation delay, not one loop delay.** A real vehicle has both: its sensors and their filters
   give a measurement that is old when the controller reads it, and its command reaches the drive later. Without delay
   compensation the tracking depends only on their sum. Delay compensation must know which part is which: it predicts

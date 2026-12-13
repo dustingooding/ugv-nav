@@ -2,6 +2,7 @@
 
 #include <numbers>
 #include <optional>
+#include <utility>
 
 #include "control/guided_drive.hpp"
 #include "sim/ackermann_plant.hpp"
@@ -51,6 +52,7 @@ class AutopilotLoop
 {
 public:
   explicit AutopilotLoop(AutopilotLoopGains gains) : gains_{ gains } {}
+  void set_gains(const AutopilotLoopGains& gains) { gains_ = gains; }
 
   auto update(double target, double measured, double dt, bool output_limited) -> double;
   void reset();
@@ -74,12 +76,18 @@ public:
   void step(const GuidedCommand& command, double dt);
   void reset(const VehicleState& state);
   void displace(double lateral_offset, double yaw_offset) { vehicle_.displace(lateral_offset, yaw_offset); }
+  // New settings of the autopilot. The loops keep their state.
+  void set_params(const AutopilotParams& params);
+  void set_terrain(Terrain terrain) { vehicle_.set_terrain(std::move(terrain)); }
+  void set_surface(SurfaceField surface) { vehicle_.set_surface(std::move(surface)); }
 
   [[nodiscard]] auto state() const -> const VehicleState& { return vehicle_.state(); }
   [[nodiscard]] auto actuators() const -> const ControlInput& { return vehicle_.actuators(); }
   [[nodiscard]] auto imu() const -> MountedImuReading { return vehicle_.imu(); }
   [[nodiscard]] auto wheel_speed() const -> double { return vehicle_.wheel_speed(); }
   [[nodiscard]] auto applied_drive() const -> double { return vehicle_.applied_drive(); }
+  [[nodiscard]] auto terrain() const -> const Terrain& { return vehicle_.terrain(); }
+  [[nodiscard]] auto surface() const -> const SurfaceField& { return vehicle_.surface(); }
 
   [[nodiscard]] auto vehicle() -> AckermannPlant& { return vehicle_; }
   [[nodiscard]] auto vehicle() const -> const AckermannPlant& { return vehicle_; }

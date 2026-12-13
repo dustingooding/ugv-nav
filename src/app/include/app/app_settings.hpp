@@ -8,8 +8,10 @@
 #include <variant>
 
 #include "control/geodesy.hpp"
+#include "control/guided_drive.hpp"
 #include "control/surface.hpp"
 #include "control/terrain_aware_model.hpp"
+#include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
 #include "sim/default_tuning.hpp"
 #include "sim/local_grade.hpp"
@@ -19,6 +21,7 @@ namespace app {
 using control::AckermannModel;
 using control::GeodeticPosition;
 using control::GroundCapability;
+using control::GuidedDrive;
 using control::GuidanceParams;
 using control::HeightGrid;
 using control::MpcConfig;
@@ -34,6 +37,7 @@ using control::VehicleState;
 using sim::AckermannDefaults;
 using sim::AckermannPlant;
 using sim::AckermannPlantParams;
+using sim::AutopilotPlant;
 using sim::ClosedLoopSimulation;
 using sim::local_grade_hook;
 using sim::SimulationConfig;
@@ -60,7 +64,19 @@ template<typename Model, typename PlantParams, typename DriveParams = std::monos
   DriveParams drive;
 };
 
-using AckermannSetup = VehicleSetup<AckermannModel, AckermannPlantParams>;
+// How the controller drives an Ackermann vehicle: directly (drive and steering), or through an ArduRover autopilot in
+// guided mode (speed and yaw-rate setpoints, see AutopilotPlant).
+enum class AckermannDrive { direct, guided };
+
+auto to_string(AckermannDrive drive) -> const char*;
+auto parse_ackermann_drive(std::string_view text) -> std::optional<AckermannDrive>;
+
+struct AckermannDriveParams
+{
+  AckermannDrive kind{ AckermannDrive::direct };
+};
+
+using AckermannSetup = VehicleSetup<AckermannModel, AckermannPlantParams, AckermannDriveParams>;
 using SkidSteerSetup = VehicleSetup<SkidSteerModel, SkidSteerPlantParams, TrackSpeedDriveParams>;
 
 template<typename Defaults, typename Setup> auto default_setup() -> Setup
@@ -110,12 +126,27 @@ template<typename Settings, typename Function> decltype(auto) with_active_setup(
 using AckermannController = MpcController<TerrainAwareModel<AckermannModel>>;
 using SkidSteerController = MpcController<TerrainAwareModel<SkidSteerModel>>;
 using AckermannSimulation = ClosedLoopSimulation<AckermannPlant, AckermannController>;
+using GuidedAckermannSimulation = ClosedLoopSimulation<AutopilotPlant, AckermannController, GuidedDrive>;
 using SkidSteerSimulation = ClosedLoopSimulation<SkidSteerPlant, SkidSteerController, TrackSpeedDrive>;
-using AnySimulation = std::variant<AckermannSimulation, SkidSteerSimulation>;
+using AnySimulation = std::variant<AckermannSimulation, GuidedAckermannSimulation, SkidSteerSimulation>;
+
+// The simulated vehicle itself: the plant, or the vehicle behind the autopilot of a guided plant.
+template<typename Simulation> auto vehicle_of(Simulation& simulation) -> auto&
+{
+  if constexpr (requires { simulation.plant().vehicle(); }) {
+    return simulation.plant().vehicle();
+  } else {
+    return simulation.plant();
+  }
+}
+
+// The label of the active vehicle and its drive, for reports: ackermann, ackermann_guided or skid_steer.
+auto vehicle_label(const AppSettings& settings) -> std::string;
 
 template<typename Simulation> auto setup_for(const AppSettings& settings) -> const auto&
 {
-  if constexpr (std::is_same_v<Simulation, AckermannSimulation>) {
+  if constexpr (std::is_same_v<Simulation, AckermannSimulation>
+                or std::is_same_v<Simulation, GuidedAckermannSimulation>) {
     return settings.ackermann;
   } else {
     return settings.skid_steer;
@@ -150,6 +181,32 @@ template<typename Setup> auto prediction_model(const Setup& setup)
   return TerrainAwareModel{ .kinematics = setup.controller_model, .terrain = Terrain{}, .body = setup.plant.body };
 }
 
+// The MPC settings of the setup. Behind an autopilot, the speed loop of the autopilot applies the drive, so the
+// controller is speed-driven: it predicts with the drive that the sensor reads.
+template<typename Setup> auto controller_config(const Setup& setup) -> MpcConfig
+{
+  auto config = setup.mpc;
+  if constexpr (std::is_same_v<Setup, AckermannSetup>) {
+    if (setup.drive.kind == AckermannDrive::guided) { config.speed_driven = true; }
+  }
+  return config;
+}
+
+// The autopilot settings of a guided Ackermann setup, tuned to its plant at the cruise speed of its speed profile.
+inline auto autopilot_params(const AckermannSetup& setup) -> sim::AutopilotParams
+{
+  return sim::tuned_autopilot(setup.plant, setup.speed_profile.cruise_speed);
+}
+
+// The leads of the guided drive that match the autopilot: the speed setpoint one time constant of the speed loop
+// ahead, and the yaw-rate setpoint one steering lag ahead.
+inline auto guided_drive_params(const AckermannSetup& setup) -> control::GuidedDriveParams
+{
+  const auto autopilot = autopilot_params(setup);
+  return { .speed_lead = 1.0 / (autopilot.speed.p * setup.plant.longitudinal.max_acceleration),
+    .yaw_rate_lead = setup.plant.steering_time_constant };
+}
+
 // Installs the hook that gives the controller only the current local gradient (grade anticipation with no map).
 template<typename Simulation> void install_control_hook(Simulation& simulation, const AppSettings& settings)
 {
@@ -163,11 +220,15 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
 {
   const auto& setup = setup_for<Simulation>(settings);
   simulation.set_config(simulation_config(settings, setup));
-  simulation.plant().set_params(setup.plant);
+  vehicle_of(simulation).set_params(setup.plant);
+  if constexpr (std::is_same_v<Simulation, GuidedAckermannSimulation>) {
+    simulation.plant().set_params(autopilot_params(setup));
+    simulation.drive().set_params(guided_drive_params(setup));
+  }
   simulation.plant().set_terrain(active_terrain(settings));
   simulation.plant().set_surface(active_surface(settings));
   simulation.controller().set_model(prediction_model(setup));
-  simulation.controller().set_config(setup.mpc);
+  simulation.controller().set_config(controller_config(setup));
   if constexpr (requires { simulation.drive().set_params(setup.drive); }) { simulation.drive().set_params(setup.drive); }
   install_control_hook(simulation, settings);
 }

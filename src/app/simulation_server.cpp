@@ -158,7 +158,7 @@ void SimulationServer::apply_settings()
 
 auto SimulationServer::vehicle_pose() const -> VehicleState
 {
-  return std::visit([](const auto& simulation) { return simulation.plant().state(); }, simulation_);
+  return std::visit([](const auto& simulation) { return vehicle_of(simulation).state(); }, simulation_);
 }
 
 void SimulationServer::load_scenario(const Scenario& scenario)

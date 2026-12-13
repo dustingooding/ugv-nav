@@ -64,38 +64,57 @@ set_tests_properties("headless: refuses a negative sensing delay" PROPERTIES WIL
 add_test(NAME "headless: writes a summary of the run"
   COMMAND ${CMAKE_COMMAND} -D VEHICLE_SIM=$<TARGET_FILE:vehicle_sim> -D OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/summary_check.csv
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_summary.cmake)
+add_test(NAME "headless: drives an Ackermann vehicle behind an autopilot in guided mode"
+  COMMAND vehicle_sim --headless --vehicle ackermann --drive guided --duration 1)
+set_tests_properties("headless: drives an Ackermann vehicle behind an autopilot in guided mode" PROPERTIES
+  PASS_REGULAR_EXPRESSION "vehicle: ackermann_guided")
+add_test(NAME "headless: refuses guided mode for a skid-steer" COMMAND vehicle_sim --headless --vehicle skid_steer
+  --drive guided --duration 1)
+set_tests_properties("headless: refuses guided mode for a skid-steer" PROPERTIES WILL_FAIL TRUE)
 add_test(NAME "headless: refuses a control rate that is not positive" COMMAND vehicle_sim --headless --control-rate 0)
 set_tests_properties("headless: refuses a control rate that is not positive" PROPERTIES WILL_FAIL TRUE)
 
 # Headless sweep over every vehicle, scenario, terrain and surface (label "sweep", run by the sweep test presets). A
 # combination expected to pass must have its route judged traversable and complete its mission; one expected
 # impassable must have its route judged so by the planner, after a short drive. One marginal is run to its end
-# without judging how it ends.
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS sweep_expectations.txt)
-file(STRINGS sweep_expectations.txt sweep_lines REGEX "^[a-z]")
-foreach(line IN LISTS sweep_lines)
-  separate_arguments(fields UNIX_COMMAND "${line}")
-  list(GET fields 0 vehicle)
-  list(GET fields 1 scenario)
-  list(GET fields 2 terrain)
-  list(GET fields 3 surface)
-  list(GET fields 4 expectation)
-  set(name "sweep: ${vehicle} ${scenario} ${terrain} ${surface}")
-  set(arguments --headless --vehicle ${vehicle} --scenario ${scenario} --terrain ${terrain} --surface ${surface})
-  if(expectation STREQUAL "pass")
-    add_test(NAME "${name}" COMMAND vehicle_sim ${arguments})
-    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION "route: impassable")
-  elseif(expectation STREQUAL "impassable")
-    add_test(NAME "${name}" COMMAND vehicle_sim ${arguments} --duration 5)
-    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "route: impassable")
-  elseif(expectation STREQUAL "marginal")
-    add_test(NAME "${name}" COMMAND vehicle_sim ${arguments})
-    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> (PASS|FAIL)")
-  else()
-    message(FATAL_ERROR "sweep_expectations.txt: unknown expectation '${expectation}' in '${line}'")
-  endif()
-  set_tests_properties("${name}" PROPERTIES LABELS sweep)
-endforeach()
+# without judging how it ends. The guided sweep runs the Ackermann combinations behind an ArduRover autopilot (label
+# "guided", run by the guided test preset). A vehicle named ackermann_guided runs with --vehicle ackermann --drive
+# guided.
+function(add_sweep_tests expectations label)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${expectations})
+  file(STRINGS ${expectations} sweep_lines REGEX "^[a-z]")
+  foreach(line IN LISTS sweep_lines)
+    separate_arguments(fields UNIX_COMMAND "${line}")
+    list(GET fields 0 vehicle)
+    list(GET fields 1 scenario)
+    list(GET fields 2 terrain)
+    list(GET fields 3 surface)
+    list(GET fields 4 expectation)
+    set(name "${label}: ${vehicle} ${scenario} ${terrain} ${surface}")
+    if(vehicle STREQUAL "ackermann_guided")
+      set(vehicle_arguments --vehicle ackermann --drive guided)
+    else()
+      set(vehicle_arguments --vehicle ${vehicle})
+    endif()
+    set(arguments --headless ${vehicle_arguments} --scenario ${scenario} --terrain ${terrain} --surface ${surface})
+    if(expectation STREQUAL "pass")
+      add_test(NAME "${name}" COMMAND vehicle_sim ${arguments})
+      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION
+                                                "route: impassable")
+    elseif(expectation STREQUAL "impassable")
+      add_test(NAME "${name}" COMMAND vehicle_sim ${arguments} --duration 5)
+      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "route: impassable")
+    elseif(expectation STREQUAL "marginal")
+      add_test(NAME "${name}" COMMAND vehicle_sim ${arguments})
+      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> (PASS|FAIL)")
+    else()
+      message(FATAL_ERROR "${expectations}: unknown expectation '${expectation}' in '${line}'")
+    endif()
+    set_tests_properties("${name}" PROPERTIES LABELS ${label})
+  endforeach()
+endfunction()
+add_sweep_tests(sweep_expectations.txt sweep)
+add_sweep_tests(guided_expectations.txt guided)
 
 # Timing sweep: runs of the headless sweep at other control rates and with an actuation delay (label "timing", run by
 # the timing test preset). A combination expected to pass must complete its mission. Each run writes a summary row to

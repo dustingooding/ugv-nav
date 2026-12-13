@@ -65,9 +65,9 @@ namespace {
       deadline_misses += diagnostics.compute_time_ms() > budget_ms ? 1 : 0;
       solver_failures += is_usable(diagnostics.status) ? 0 : 1;
       ++control_samples;
-      const auto& state = simulation.plant().state();
+      const auto& state = vehicle_of(simulation).state();
       max_abs_grade =
-        std::max(max_abs_grade, std::abs(simulation.plant().terrain().slope_along(state.x, state.y, state.yaw)));
+        std::max(max_abs_grade, std::abs(vehicle_of(simulation).terrain().slope_along(state.x, state.y, state.yaw)));
       max_speed_error = std::max(max_speed_error, std::abs(simulation.errors().speed));
     }
   };
@@ -118,11 +118,11 @@ namespace {
 
   template<typename Simulation> void write_csv_row(std::ostream& csv, const Simulation& simulation)
   {
-    const auto& state = simulation.plant().state();
-    const auto& actuators = simulation.plant().actuators();
+    const auto& state = vehicle_of(simulation).state();
+    const auto& actuators = vehicle_of(simulation).actuators();
     const auto& target = simulation.reference().points.front();
     const auto& diagnostics = simulation.last_output().diagnostics;
-    const auto& terrain = simulation.plant().terrain();
+    const auto& terrain = vehicle_of(simulation).terrain();
     csv << std::format(
       "{:.3f},{:.4f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:"
       ".4f},{:.4f},{:.5f},{:.4f},{:.3f},{},"
@@ -145,11 +145,11 @@ namespace {
       diagnostics.iterations,
       terrain.height(state.x, state.y),
       terrain.slope_along(state.x, state.y, state.yaw),
-      simulation.plant().net_acceleration(),
+      vehicle_of(simulation).net_acceleration(),
       simulation.controller().disturbance(),
       simulation.controller().grip(),
-      simulation.plant().wheel_speed(),
-      axle_contact_columns(simulation.plant()),
+      vehicle_of(simulation).wheel_speed(),
+      axle_contact_columns(vehicle_of(simulation)),
       speed_setpoint_column(simulation),
       simulation.controller().turn_response());
   }
@@ -249,7 +249,7 @@ namespace {
     file << "vehicle,scenario,terrain,surface,control_rate_hz,sensing_delay_ms,actuation_delay_ms,result,max_lateral_m,rms_lateral_m,"
             "max_speed_error_mps,waypoints_passed,first_lap_s\n";
     file << std::format("{},{},{},{},{:.1f},{:.1f},{:.1f},{},{:.3f},{:.3f},{:.3f},{},{}\n",
-      to_string(settings.vehicle),
+      vehicle_label(settings),
       options.heading_deg ? "heading" : options.waypoints_path ? *options.waypoints_path : options.scenario,
       settings.terrain,
       settings.surface,
@@ -351,7 +351,7 @@ namespace {
         statistics.record(simulation, budget_ms);
         if (csv.is_open()) { write_csv_row(csv, simulation); }
       }
-      if (simulation.mission() and simulation.mission()->completed() and simulation.plant().state().speed < 0.05) {
+      if (simulation.mission() and simulation.mission()->completed() and vehicle_of(simulation).state().speed < 0.05) {
         break;
       }
     }
@@ -389,7 +389,7 @@ auto run_headless(const AppSettings& base_settings, const HeadlessOptions& optio
 {
   auto settings = base_settings;
   settings.vehicle = options.vehicle;
-  std::cout << "vehicle: " << to_string(settings.vehicle) << ", terrain: " << settings.terrain
+  std::cout << "vehicle: " << vehicle_label(settings) << ", terrain: " << settings.terrain
             << ", surface: " << settings.surface
             << (settings.terrain_aware_prediction ? "" : " (controller predicts flat ground)") << '\n';
   auto simulation = make_simulation(settings, {});

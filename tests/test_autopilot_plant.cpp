@@ -125,3 +125,22 @@ TEST_CASE("Autopilot plant: tuning sets the cruise throttle to the road load at 
   CHECK(tuned.steering.ff
         == Approx(control::wheelbase(params.axles) / (8.0 * params.steering.max_steering_angle)));
 }
+
+TEST_CASE("Autopilot plant: tuning puts the crossover of each loop at half the bandwidth of its actuator lag",
+  "[autopilot_plant]")
+{
+  const sim::AckermannPlantParams params{};
+  const double cruise_speed = 8.0;
+
+  const auto tuned = sim::tuned_autopilot(params, cruise_speed);
+
+  const double speed_crossover = 1.0 / (2.0 * params.acceleration_time_constant);
+  CHECK(tuned.speed.p * params.longitudinal.max_acceleration == Approx(speed_crossover));
+  CHECK(tuned.speed.i == Approx(tuned.speed.p * speed_crossover / 4.0));
+  const double design_speed = 0.5 * cruise_speed;
+  const double yaw_rate_per_steering =
+    design_speed * params.steering.max_steering_angle / control::wheelbase(params.axles);
+  const double steering_crossover = 1.0 / (2.0 * params.steering_time_constant);
+  CHECK(tuned.steering.i * yaw_rate_per_steering == Approx(steering_crossover));
+  CHECK(tuned.steering.p / tuned.steering.i == Approx(params.steering_time_constant));
+}

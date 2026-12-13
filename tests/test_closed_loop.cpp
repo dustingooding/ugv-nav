@@ -238,11 +238,16 @@ TEST_CASE("Ackermann closed loop: behind a tuned autopilot in guided mode, reach
   // The speed loop of the autopilot applies the drive, so the controller predicts with the drive that its sensor reads.
   auto mpc = Defaults::mpc();
   mpc.speed_driven = true;
+  const auto autopilot = sim::tuned_autopilot(plant, Defaults::speed_profile().cruise_speed);
+  // The drive asks for the planned speed one time constant of the speed loop ahead, and for the planned yaw rate one
+  // steering lag ahead.
+  const control::GuidedDriveParams leads{ .speed_lead =
+                                            1.0 / (autopilot.speed.p * plant.longitudinal.max_acceleration),
+    .yaw_rate_lead = plant.steering_time_constant };
   GuidedAckermannSimulation simulation{ config,
-    sim::AutopilotPlant{
-      sim::AckermannPlant{ plant, {} }, sim::tuned_autopilot(plant, Defaults::speed_profile().cruise_speed) },
+    sim::AutopilotPlant{ sim::AckermannPlant{ plant, {} }, autopilot },
     AckermannController{ { .kinematics = Defaults::model(), .terrain = {}, .body = plant.body }, mpc },
-    control::GuidedDrive{} };
+    control::GuidedDrive{ leads } };
   simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   double max_lateral_error = 0.0;
