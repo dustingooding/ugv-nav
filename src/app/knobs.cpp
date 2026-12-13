@@ -132,7 +132,7 @@ namespace {
   auto shared_longitudinal_knobs() -> std::vector<Knob>
   {
     return {
-      bind_longitudinal_limit({ "max_acceleration", group::limits, "Max acceleration", "m/s²", 0.2, 6.0 },
+      bind_longitudinal_limit({ "max_acceleration", group::limits, "Max acceleration", "m/s²", 0.2, 12.0 },
         &LongitudinalLimits::max_acceleration),
       bind_longitudinal_limit({ "max_deceleration", group::limits, "Max deceleration", "m/s²", 0.2, 10.0 },
         &LongitudinalLimits::max_deceleration),
@@ -164,7 +164,7 @@ namespace {
   {
     return {
       bind_active(
-        { "mass", group::plant, "Mass", "kg", 100, 5000, 1, true }, [](auto& s) -> auto& { return s.plant.body.mass; }),
+        { "mass", group::plant, "Mass", "kg", 1, 5000, 1, true }, [](auto& s) -> auto& { return s.plant.body.mass; }),
       bind_active({ "rolling_resistance", group::plant, "Rolling resistance C_rr", "", 0.0, 0.2 },
         [](auto& s) -> auto& { return s.plant.body.rolling_resistance; }),
       bind_active({ "drag_area", group::plant, "Drag area C_d·A", "m²", 0.0, 3.0 },
@@ -224,28 +224,32 @@ namespace {
   auto ackermann_specific_knobs() -> std::vector<Knob>
   {
     return {
-      bind({ "model_wheelbase", group::horizon, "Model wheelbase", "m", 1.5, 5.0 },
-        [](auto& s) -> auto& { return s.ackermann.controller_model.wheelbase; }),
+      bind({ "model_wheelbase", group::horizon, "Model wheelbase", "m", 0.2, 5.0 },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).controller_model.wheelbase; }),
       bind_limit(
         { "max_steering_angle", group::limits, "Max steering angle", "deg", 0.1, 0.8, degrees },
-        [](auto& s) -> auto& { return s.ackermann.controller_model.max_steering_angle; },
-        [](auto& s) -> auto& { return s.ackermann.plant.steering.max_steering_angle; }),
+        [](auto& s) -> auto& { return active_ackermann_setup(s).controller_model.max_steering_angle; },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).plant.steering.max_steering_angle; }),
       bind_limit(
-        { "max_steering_rate", group::limits, "Max steering rate", "deg/s", 0.1, 3.0, degrees },
-        [](auto& s) -> auto& { return s.ackermann.controller_model.max_steering_rate; },
-        [](auto& s) -> auto& { return s.ackermann.plant.steering.max_steering_rate; }),
-      bind({ "plant_wheelbase", group::plant, "True wheelbase", "m", 1.5, 5.0 },
-        [](auto& s) -> auto& { return position_coordinate(s.ackermann.plant.axles.front, 0); }),
+        { "max_steering_rate", group::limits, "Max steering rate", "deg/s", 0.1, 8.0, degrees },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).controller_model.max_steering_rate; },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).plant.steering.max_steering_rate; }),
+      bind({ "plant_wheelbase", group::plant, "True wheelbase", "m", 0.2, 5.0 },
+        [](auto& s) -> auto& { return position_coordinate(active_ackermann_setup(s).plant.axles.front, 0); }),
       bind({ "center_of_mass_x", group::plant, "Center of mass ahead of rear axle", "m", 0.0, 5.0 },
-        [](auto& s) -> auto& { return position_coordinate(s.ackermann.plant.chassis.center_of_mass, 0); }),
-      bind({ "center_of_mass_height", group::plant, "Center of mass height", "m", 0.1, 2.0 },
-        [](auto& s) -> auto& { return position_coordinate(s.ackermann.plant.chassis.center_of_mass, 2); }),
+        [](auto& s) -> auto& {
+          return position_coordinate(active_ackermann_setup(s).plant.chassis.center_of_mass, 0);
+        }),
+      bind({ "center_of_mass_height", group::plant, "Center of mass height", "m", 0.05, 2.0 },
+        [](auto& s) -> auto& {
+          return position_coordinate(active_ackermann_setup(s).plant.chassis.center_of_mass, 2);
+        }),
       bind({ "front_brake_share", group::plant, "Front brake share", "", 0.0, 1.0 },
-        [](auto& s) -> auto& { return s.ackermann.plant.front_brake_share; }),
+        [](auto& s) -> auto& { return active_ackermann_setup(s).plant.front_brake_share; }),
       bind({ "steering_lag", group::plant, "Steering lag τ", "s", 0.0, 1.0 },
-        [](auto& s) -> auto& { return s.ackermann.plant.steering_time_constant; }),
+        [](auto& s) -> auto& { return active_ackermann_setup(s).plant.steering_time_constant; }),
       bind({ "acceleration_lag", group::plant, "Drive/brake lag τ", "s", 0.0, 1.0 },
-        [](auto& s) -> auto& { return s.ackermann.plant.acceleration_time_constant; }),
+        [](auto& s) -> auto& { return active_ackermann_setup(s).plant.acceleration_time_constant; }),
     };
   }
 
@@ -334,7 +338,7 @@ KnobRegistry::KnobRegistry()
 
 auto KnobRegistry::knobs(VehicleKind vehicle) const -> const std::vector<Knob>&
 {
-  return vehicle == VehicleKind::ackermann ? ackermann_knobs_ : skid_steer_knobs_;
+  return is_ackermann(vehicle) ? ackermann_knobs_ : skid_steer_knobs_;
 }
 
 auto KnobRegistry::find(VehicleKind vehicle, std::string_view key) const -> const Knob*

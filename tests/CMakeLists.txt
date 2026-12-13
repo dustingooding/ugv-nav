@@ -21,6 +21,7 @@ add_executable(
   test_skid_steer_model.cpp
   test_ackermann_plant.cpp
   test_autopilot_plant.cpp
+  test_x_maxx_defaults.cpp
   test_skid_steer_plant.cpp
   test_path.cpp
   test_dubins.cpp
@@ -71,6 +72,12 @@ set_tests_properties("headless: drives an Ackermann vehicle behind an autopilot 
 add_test(NAME "headless: refuses guided mode for a skid-steer" COMMAND vehicle_sim --headless --vehicle skid_steer
   --drive guided --duration 1)
 set_tests_properties("headless: refuses guided mode for a skid-steer" PROPERTIES WILL_FAIL TRUE)
+add_test(NAME "headless: drives the X-Maxx" COMMAND vehicle_sim --headless --vehicle x_maxx --duration 1)
+set_tests_properties("headless: drives the X-Maxx" PROPERTIES PASS_REGULAR_EXPRESSION "vehicle: x_maxx")
+add_test(NAME "headless: drives the X-Maxx behind an autopilot in guided mode"
+  COMMAND vehicle_sim --headless --vehicle x_maxx --drive guided --duration 1)
+set_tests_properties("headless: drives the X-Maxx behind an autopilot in guided mode" PROPERTIES
+  PASS_REGULAR_EXPRESSION "vehicle: x_maxx_guided")
 add_test(NAME "headless: refuses a control rate that is not positive" COMMAND vehicle_sim --headless --control-rate 0)
 set_tests_properties("headless: refuses a control rate that is not positive" PROPERTIES WILL_FAIL TRUE)
 
@@ -91,8 +98,8 @@ function(add_sweep_tests expectations label)
     list(GET fields 3 surface)
     list(GET fields 4 expectation)
     set(name "${label}: ${vehicle} ${scenario} ${terrain} ${surface}")
-    if(vehicle STREQUAL "ackermann_guided")
-      set(vehicle_arguments --vehicle ackermann --drive guided)
+    if(vehicle MATCHES "^(.+)_guided$")
+      set(vehicle_arguments --vehicle ${CMAKE_MATCH_1} --drive guided)
     else()
       set(vehicle_arguments --vehicle ${vehicle})
     endif()

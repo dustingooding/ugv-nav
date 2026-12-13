@@ -423,6 +423,28 @@ it, the S-curve of the closed-loop test completes. On the flat dry scenarios the
 tuned autopilot is 0.07 to 1.8 m, against 0.12 to 1.4 m with direct drive; the largest speed error is about 1.5 m/s,
 against 0.2 to 0.8 m/s.
 
+The **X-Maxx** (`--vehicle x_maxx`, `XMaxxDefaults`) is the deployment surrogate: a Traxxas X-Maxx 8S, a 1/5-scale RC
+monster truck, stock except for an autonomy payload (compute, cameras, GNSS). It uses the Ackermann plant, model and
+controller with its own setup. The Traxxas specifications (77096-4) give the mass without batteries (8.66 kg), the
+wheelbase (0.480 m), the track (0.540 m), the tires (8.4 in) and the drivetrain (shaft-driven four-wheel drive,
+limited-slip differentials). The rest are start values for system identification on the real truck:
+
+| Quantity | X-Maxx | Basis |
+|---|---|---|
+| Mass | 11.6 kg | 8.66 kg, two 4S packs (1.46 kg), payload (1.5 kg) |
+| Center of mass | 0.24 m ahead of the rear axle, 0.19 m high | the payload on the top deck lifts it |
+| IMU | 0.28 m ahead of the rear axle, 0.30 m high | the autopilot on the top deck |
+| Steering | 0.45 rad lock, 4 rad/s, lag 0.08 s | a 2085X servo (0.17 s for 60° at 6 V) |
+| Drive | 6 m/s² both ways, 18 m/s, 2.5 kW, lag 0.08 s | below the wheelie limit (12 m/s²); 42 mph measured |
+| Tires | stiffness 8 per unit load (car 27), C_rr 0.03 (car 0.015) | soft knobby tires with tall sidewalls |
+| Center differential | limited slip, bias ratio 2 | Traxxas "torque-biasing center drive" |
+| Speed profile | 4 m/s cruise, 3 m/s² lateral | no one aboard; well below the rollover limit (about 14 m/s²) |
+| Guidance | waypoint tolerance 0.5 m, deadband 0.3 m, recovery 1.5 m | sized for the truck |
+
+The plants have no roll, so they cannot show a rollover of the tall truck. The speed profile keeps the lateral
+acceleration well below the limit. On flat dry ground the truck runs all five courses with a largest lateral error of
+0.01 to 0.10 m (0.03 to 0.28 m behind the autopilot). Its solve time is that of the car.
+
 ## 7. The MPC
 
 The sparse **LTV-MPC** (`mpc_controller.cpp`) solves one QP per SQP iteration. The default is one iteration, which is
@@ -832,9 +854,9 @@ delay, an actuation delay of one control period and one of 50 ms. Each run must 
 (`tests/timing_expectations.txt`). Each run writes a summary row (`--summary`), and the `timing_table` target collects
 the rows into `tests/timing_table.md` in the build directory.
 
-The **guided sweep** (`ctest --preset=gcc-release-guided`) runs every Ackermann combination behind the autopilot
-(`--drive guided`, `tests/guided_expectations.txt`). 163 of 180 runs pass outright. The 17 that do not are marginal,
-for two costs of guided mode that the controller cannot reach:
+The **guided sweep** (`ctest --preset=gcc-release-guided`) runs every combination of the two Ackermann vehicles behind
+the autopilot (`--drive guided`, `tests/guided_expectations.txt`). For the car, 163 of 180 runs pass outright. The 17
+that do not are marginal, for two costs of guided mode that the controller cannot reach:
 
 - Wheel spin on ice: the autopilot has no traction control, its I term winds up while the wheels spin, and the
   spinning wheels go on pushing after the setpoint falls below the ground speed. The vehicle overruns the plan.
@@ -857,6 +879,10 @@ guided; the lap ratio is guided over direct, for the runs where both close a lap
 Where the autopilot has grip and no grade load to carry, guided mode tracks the path as well as direct drive and
 costs about 2% of lap time. The speed error is about four times larger, because the autopilot closes the speed loop
 with no knowledge of the plan's acceleration beyond the lead. On ice no guided run passes.
+
+The X-Maxx shows the same costs. Direct: 128 of 180 pass, 47 impassable, 5 marginal. Guided: 112 pass, 21 marginal,
+of which 12 on ice and 4 on flat or hilly mud: behind the autopilot, only its slow I term carries the rolling
+resistance of mud (about 1.2 m/s²), so the truck lags the plan, then overruns it and slides off.
 
 ## 15. Decision log (the non-obvious calls)
 
@@ -972,6 +998,10 @@ This section records why the design is as it is, and which approaches it replace
   what guided mode costs: the rate and acceleration limits, a steering loop that has no speed scaling, an I term that
   carries the grade load and winds up in wheel spin, and a speed setpoint that is the only way to brake. The default
   gains are the start values for system identification on the real vehicle.
+- **The RC-scale vehicle is the user's truck, on the full-size courses.** The X-Maxx takes the published Traxxas
+  specifications, not the RoboRacer (F1TENTH) parameters: the RoboRacer car is a 1/10 on-road car, a third of the mass
+  of the truck. The courses keep their size, so every result compares directly with the car; the truck has a lower
+  cruise speed and a tighter guidance. A course scaled to the test area of the truck can come with deployment.
 - **Separate dependency directories for each preset.** A shared directory let the presets overwrite the OSQP build of
   each other. A release build could then link a `-O0` solver.
 - **Instrument before optimizing, and measure the tail in CPU time.** The first two guesses about the slow millisecond

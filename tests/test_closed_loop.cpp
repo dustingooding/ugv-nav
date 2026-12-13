@@ -32,12 +32,12 @@ const std::vector<control::Waypoint> s_curve{ { 0, 0 }, { 25, 0 }, { 45, 15 }, {
 const std::vector<control::Waypoint>
   hairpins{ { 0, 0 }, { 30, 0 }, { 38, 6 }, { 30, 12 }, { 0, 12 }, { -8, 18 }, { 0, 24 }, { 30, 24 } };
 
-auto make_ackermann_simulation(sim::AckermannPlantParams plant = sim::AckermannDefaults::plant())
-  -> AckermannSimulation
+template<typename Defaults = sim::AckermannDefaults>
+auto make_ackermann_simulation(sim::AckermannPlantParams plant = Defaults::plant()) -> AckermannSimulation
 {
-  using Defaults = sim::AckermannDefaults;
   sim::SimulationConfig config;
   config.speed_profile = Defaults::speed_profile();
+  config.guidance = Defaults::guidance();
   config.imu_mount = plant.chassis.imu;
   return AckermannSimulation{ config,
     sim::AckermannPlant{ plant, {} },
@@ -225,6 +225,31 @@ TEST_CASE(
   CHECK(simulation.mission()->completed());
   CHECK(simulation.plant().state().speed < 0.2);
   CHECK(max_lateral_error < 0.5);
+}
+
+TEST_CASE("X-Maxx closed loop: reaches every waypoint of an open S-curve within its tolerance, inside its limits, and "
+          "stops at the last",
+  "[closed_loop][x_maxx]")
+{
+  auto simulation = make_ackermann_simulation<sim::XMaxxDefaults>();
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
+  const auto& limits = simulation.plant().params();
+
+  double max_lateral_error = 0.0;
+  double peak_steering = 0.0;
+  double peak_acceleration = 0.0;
+  run_for(simulation, 60.0, [&](const AckermannSimulation& sim) {
+    max_lateral_error = std::max(max_lateral_error, std::abs(sim.mission()->lateral_error()));
+    peak_steering = std::max(peak_steering, std::abs(sim.plant().actuators().turn));
+    peak_acceleration = std::max(peak_acceleration, sim.plant().actuators().acceleration);
+  });
+
+  require_all_waypoints_achieved(simulation, s_curve.size());
+  CHECK(simulation.mission()->completed());
+  CHECK(simulation.plant().state().speed < 0.2);
+  CHECK(max_lateral_error < 0.25);
+  CHECK(peak_steering <= Approx(limits.steering.max_steering_angle));
+  CHECK(peak_acceleration <= Approx(limits.longitudinal.max_acceleration));
 }
 
 TEST_CASE("Ackermann closed loop: behind a tuned autopilot in guided mode, reaches every waypoint of an open S-curve",

@@ -28,7 +28,7 @@ cmake --preset=gcc-release
 cmake --build --preset=gcc-release
 ctest --preset=gcc-release
 ctest --preset=gcc-release-sweep   # every vehicle × scenario × terrain × surface against tests/sweep_expectations.txt
-ctest --preset=gcc-release-guided  # every Ackermann combination behind an autopilot, against tests/guided_expectations.txt
+ctest --preset=gcc-release-guided  # every Ackermann-vehicle combination behind an autopilot (guided_expectations)
 ctest --preset=gcc-release-timing  # control rates × actuation delays against tests/timing_expectations.txt (about 20 min)
 cmake --build --preset=gcc-release --target timing_table   # the timing results as one table
 
@@ -45,13 +45,15 @@ out/build/gcc-release/src/vehicle_sim --headless --terrain ridge --heading 0 --s
 out/build/gcc-release/src/vehicle_sim --headless --surface ice --scenario s_curve        # learns the low grip
 out/build/gcc-release/src/vehicle_sim --headless --control-rate 100 --sensing-delay 0.01 --actuation-delay 0.02
 out/build/gcc-release/src/vehicle_sim --headless --drive guided --scenario s_curve  # behind an ArduRover autopilot
+out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --scenario slalom  # the 1/5-scale RC truck
 ```
 
 **Scenarios:** `s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops on one shared
 footprint (core band x 0..100 m, y 0..40 m). The vehicle drives lap after lap, and each terrain or surface preset lies
 over the course.
 
-**Vehicles:** `ackermann` (default), `skid_steer`.
+**Vehicles:** `ackermann` (default, a car), `skid_steer`, `x_maxx` (a Traxxas X-Maxx 8S, a 1/5-scale RC monster truck
+with an autonomy payload; an Ackermann vehicle, so `--drive guided` works with it too).
 
 **Terrains:** `flat` (default), `rolling_hills`, `ridge`, `incline`, `crater`, `steep_hill`. Each terrain lies over
 the shared footprint, so a course runs through the terrain. `steep_hill` is steeper than the drive can climb on most

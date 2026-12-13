@@ -42,13 +42,17 @@ using sim::ClosedLoopSimulation;
 using sim::local_grade_hook;
 using sim::SimulationConfig;
 using sim::SkidSteerDefaults;
+using sim::XMaxxDefaults;
 using sim::SkidSteerPlant;
 using sim::SkidSteerPlantParams;
 
-enum class VehicleKind { ackermann, skid_steer };
+// The vehicles: a car, a skid-steer, and a Traxxas X-Maxx (a 1/5-scale RC monster truck, an Ackermann vehicle).
+enum class VehicleKind { ackermann, skid_steer, x_maxx };
 
 auto to_string(VehicleKind kind) -> const char*;
 auto parse_vehicle_kind(std::string_view text) -> std::optional<VehicleKind>;
+// True for the vehicles that steer their front wheels: the car and the X-Maxx.
+auto is_ackermann(VehicleKind kind) -> bool;
 
 // All settings for one vehicle type: the kinematic model of the controller (its model of the geometry), the true
 // plant, the MPC tuning, the speed profile, the guidance settings and the drive interface for it. The controller knows
@@ -96,6 +100,7 @@ struct AppSettings
   VehicleKind vehicle{ VehicleKind::ackermann };
   AckermannSetup ackermann{ default_setup<AckermannDefaults, AckermannSetup>() };
   SkidSteerSetup skid_steer{ default_setup<SkidSteerDefaults, SkidSteerSetup>() };
+  AckermannSetup x_maxx{ default_setup<XMaxxDefaults, AckermannSetup>() };
   // Shared timing and noise. The speed_profile and the guidance come from the active setup.
   SimulationConfig simulation{};
   double time_scale{ 1.0 };
@@ -116,10 +121,16 @@ auto active_terrain(const AppSettings& settings) -> Terrain;
 // The active surface friction field: the named preset with its grip scaled.
 auto active_surface(const AppSettings& settings) -> SurfaceField;
 
-// Calls `function` with the setup of the active vehicle. Both setups have the same member names, so generic code works.
+// The Ackermann setup of the active vehicle: the X-Maxx setup for the X-Maxx, else the car setup.
+template<typename Settings> auto active_ackermann_setup(Settings& settings) -> auto&
+{
+  return settings.vehicle == VehicleKind::x_maxx ? settings.x_maxx : settings.ackermann;
+}
+
+// Calls `function` with the setup of the active vehicle. All setups have the same member names, so generic code works.
 template<typename Settings, typename Function> decltype(auto) with_active_setup(Settings& settings, Function&& function)
 {
-  if (settings.vehicle == VehicleKind::ackermann) { return function(settings.ackermann); }
+  if (is_ackermann(settings.vehicle)) { return function(active_ackermann_setup(settings)); }
   return function(settings.skid_steer);
 }
 
@@ -140,14 +151,14 @@ template<typename Simulation> auto vehicle_of(Simulation& simulation) -> auto&
   }
 }
 
-// The label of the active vehicle and its drive, for reports: ackermann, ackermann_guided or skid_steer.
+// The label of the active vehicle and its drive, for reports: the vehicle kind, with _guided behind an autopilot.
 auto vehicle_label(const AppSettings& settings) -> std::string;
 
 template<typename Simulation> auto setup_for(const AppSettings& settings) -> const auto&
 {
   if constexpr (std::is_same_v<Simulation, AckermannSimulation>
                 or std::is_same_v<Simulation, GuidedAckermannSimulation>) {
-    return settings.ackermann;
+    return active_ackermann_setup(settings);
   } else {
     return settings.skid_steer;
   }

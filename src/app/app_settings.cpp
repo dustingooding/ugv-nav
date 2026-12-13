@@ -9,14 +9,28 @@ using control::SurfaceField;
 using control::Terrain;
 using control::VehicleState;
 
-auto to_string(VehicleKind kind) -> const char* { return kind == VehicleKind::ackermann ? "ackermann" : "skid_steer"; }
+auto to_string(VehicleKind kind) -> const char*
+{
+  switch (kind) {
+  case VehicleKind::ackermann:
+    return "ackermann";
+  case VehicleKind::skid_steer:
+    return "skid_steer";
+  case VehicleKind::x_maxx:
+    return "x_maxx";
+  }
+  return "unknown";
+}
 
 auto parse_vehicle_kind(std::string_view text) -> std::optional<VehicleKind>
 {
   if (text == "ackermann") { return VehicleKind::ackermann; }
   if (text == "skid_steer") { return VehicleKind::skid_steer; }
+  if (text == "x_maxx") { return VehicleKind::x_maxx; }
   return std::nullopt;
 }
+
+auto is_ackermann(VehicleKind kind) -> bool { return kind == VehicleKind::ackermann or kind == VehicleKind::x_maxx; }
 
 auto active_terrain(const AppSettings& settings) -> Terrain
 {
@@ -43,16 +57,16 @@ auto parse_ackermann_drive(std::string_view text) -> std::optional<AckermannDriv
 
 auto vehicle_label(const AppSettings& settings) -> std::string
 {
-  if (settings.vehicle == VehicleKind::ackermann and settings.ackermann.drive.kind == AckermannDrive::guided) {
-    return "ackermann_guided";
+  if (is_ackermann(settings.vehicle) and active_ackermann_setup(settings).drive.kind == AckermannDrive::guided) {
+    return std::string{ to_string(settings.vehicle) } + "_guided";
   }
   return to_string(settings.vehicle);
 }
 
 auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> AnySimulation
 {
-  if (settings.vehicle == VehicleKind::ackermann) {
-    const auto& setup = settings.ackermann;
+  if (is_ackermann(settings.vehicle)) {
+    const auto& setup = active_ackermann_setup(settings);
     AckermannPlant plant{ setup.plant, pose, active_terrain(settings), active_surface(settings) };
     AckermannController controller{ prediction_model(setup), controller_config(setup) };
     if (setup.drive.kind == AckermannDrive::guided) {

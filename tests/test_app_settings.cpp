@@ -72,3 +72,47 @@ TEST_CASE("The waypoint_tolerance knob sets the tolerance of the active vehicle 
   CHECK(settings.skid_steer.guidance.waypoint_tolerance == Approx(0.25));
   CHECK(settings.ackermann.guidance.waypoint_tolerance == Approx(1.0));
 }
+
+TEST_CASE("The X-Maxx is a vehicle kind of its own")
+{
+  CHECK(app::parse_vehicle_kind("x_maxx") == VehicleKind::x_maxx);
+  CHECK(std::string{ app::to_string(VehicleKind::x_maxx) } == "x_maxx");
+}
+
+TEST_CASE("A new X-Maxx simulation is an Ackermann simulation with the X-Maxx setup")
+{
+  AppSettings settings;
+  settings.vehicle = VehicleKind::x_maxx;
+  settings.x_maxx.guidance.cross_track_deadband = 0.3;
+  settings.ackermann.guidance.cross_track_deadband = 2.0;
+
+  auto simulation = make_simulation(settings, VehicleState{});
+
+  REQUIRE(std::holds_alternative<app::AckermannSimulation>(simulation));
+  CHECK(std::get<app::AckermannSimulation>(simulation).guidance().params().cross_track_deadband == Approx(0.3));
+}
+
+TEST_CASE("A guided X-Maxx drives behind the autopilot and has its own label")
+{
+  AppSettings settings;
+  settings.vehicle = VehicleKind::x_maxx;
+  settings.x_maxx.drive.kind = app::AckermannDrive::guided;
+
+  auto simulation = make_simulation(settings, VehicleState{});
+
+  CHECK(std::holds_alternative<app::GuidedAckermannSimulation>(simulation));
+  CHECK(app::vehicle_label(settings) == "x_maxx_guided");
+}
+
+TEST_CASE("The Ackermann knobs of the X-Maxx set the X-Maxx setup only")
+{
+  AppSettings settings;
+  settings.vehicle = VehicleKind::x_maxx;
+  const auto car_wheelbase = settings.ackermann.controller_model.wheelbase;
+  const KnobRegistry registry;
+
+  REQUIRE(registry.apply(settings, "model_wheelbase", 0.5));
+
+  CHECK(settings.x_maxx.controller_model.wheelbase == Approx(0.5));
+  CHECK(settings.ackermann.controller_model.wheelbase == Approx(car_wheelbase));
+}

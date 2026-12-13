@@ -38,9 +38,9 @@ void print_usage()
                "  --port N           port for the visualizer (default 8080)\n"
                "  --web DIR          directory containing the web UI\n"
                "  --headless         run without the UI and print a report\n"
-               "  --vehicle KIND     headless vehicle: ackermann (default) or "
-               "skid_steer\n"
-               "  --drive KIND       ackermann drive: direct (default) or guided (behind an ArduRover autopilot)\n"
+               "  --vehicle KIND     headless vehicle: ackermann (default), skid_steer or x_maxx (Traxxas "
+               "X-Maxx)\n"
+               "  --drive KIND       Ackermann drive: direct (default) or guided (behind an ArduRover autopilot)\n"
                "  --scenario NAME    headless waypoint scenario, all closed loops (s_curve, circuit, "
                "slalom, figure_eight, hairpins)\n"
                "  --heading DEG      headless heading/speed command instead of a "
@@ -117,7 +117,7 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       options.headless_options.scenario = next_value();
     } else if (flag == "--vehicle") {
       const auto vehicle = app::parse_vehicle_kind(next_value());
-      if (not vehicle) { throw std::invalid_argument("--vehicle must be ackermann or skid_steer"); }
+      if (not vehicle) { throw std::invalid_argument("--vehicle must be ackermann, skid_steer or x_maxx"); }
       options.headless_options.vehicle = *vehicle;
     } else if (flag == "--drive") {
       const auto drive = app::parse_ackermann_drive(next_value());
@@ -181,10 +181,11 @@ auto main(int argc, char* argv[]) -> int
     if (options.control_rate) { settings.simulation.control_period = 1.0 / *options.control_rate; }
     if (options.drive) {
       const bool guided = *options.drive == app::AckermannDrive::guided;
-      if (guided and options.headless_options.vehicle != app::VehicleKind::ackermann) {
-        throw std::invalid_argument("--drive guided needs --vehicle ackermann");
+      if (guided and not app::is_ackermann(options.headless_options.vehicle)) {
+        throw std::invalid_argument("--drive guided needs an Ackermann vehicle (ackermann or x_maxx)");
       }
       settings.ackermann.drive.kind = *options.drive;
+      settings.x_maxx.drive.kind = *options.drive;
     }
     if (options.sensing_delay) { settings.simulation.sensing_delay = *options.sensing_delay; }
     if (options.actuation_delay) { settings.simulation.actuation_delay = *options.actuation_delay; }
