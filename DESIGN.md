@@ -841,6 +841,23 @@ for two costs of guided mode that the controller cannot reach:
 - Grade load on mud: the autopilot does not know the grade, so its slow I term carries the load. The vehicle stalls on
   a 15% climb and overruns a 16% descent. Direct drive gives the controller the measured grade.
 
+The cost of guided mode, from the 145 Ackermann runs on drivable routes at 20 Hz with no delay (medians, direct /
+guided; the lap ratio is guided over direct, for the runs where both close a lap):
+
+| Surface | Pass | Max lateral (m) | Rms lateral (m) | Max speed error (m/s) | Lap ratio |
+|---|---|---|---|---|---|
+| dry | 26 / 26 of 27 | 0.26 / 0.24 | 0.08 / 0.06 | 0.43 / 1.65 | 1.02 |
+| wet | 26 / 26 of 26 | 0.23 / 0.22 | 0.07 / 0.06 | 0.42 / 1.69 | 1.02 |
+| mud_patches | 26 / 26 of 27 | 0.25 / 0.24 | 0.07 / 0.06 | 0.44 / 1.52 | 1.02 |
+| ice_patches | 25 / 24 of 26 | 0.23 / 0.25 | 0.08 / 0.06 | 0.48 / 1.71 | 1.01 |
+| mud | 25 / 19 of 26 | 0.19 / 0.24 | 0.07 / 0.07 | 0.41 / 1.43 | 1.04 |
+| ice | 11 / 0 of 13 | 0.83 / 58.5 | 0.22 / 25.7 | 0.22 / 7.36 | 2.17 |
+| all | 139 / 121 of 145 | 0.25 / 0.28 | 0.07 / 0.08 | 0.43 / 1.68 | 1.02 |
+
+Where the autopilot has grip and no grade load to carry, guided mode tracks the path as well as direct drive and
+costs about 2% of lap time. The speed error is about four times larger, because the autopilot closes the speed loop
+with no knowledge of the plan's acceleration beyond the lead. On ice no guided run passes.
+
 ## 15. Decision log (the non-obvious calls)
 
 This section records why the design is as it is, and which approaches it replaced.
@@ -946,6 +963,15 @@ This section records why the design is as it is, and which approaches it replace
   compensation the tracking depends only on their sum. Delay compensation must know which part is which: it predicts
   the measured state forward over the age of the measurement and the actuation delay, with the commands that are
   already in flight.
+- **Each observation carries the time of its measurement, and nothing checks its age.** `ControlRequest::measured_at`
+  and `GuidanceObservation::measured_at` give the time at which the sensors read the state. The guidance times the
+  waypoints, the arrival dwell and the impasse evidence from it: with the time of the cycle and a sensing delay of
+  0.2 s, it timed a waypoint at 3.5 s against a true 3.26 s. A stale check needs a policy for an old observation
+  (hold, stop, or predict forward), and that policy depends on the vehicle, so it waits for the vehicle.
+- **The autopilot plant follows the loops of ArduRover, not an ideal first-order response.** An ideal response hides
+  what guided mode costs: the rate and acceleration limits, a steering loop that has no speed scaling, an I term that
+  carries the grade load and winds up in wheel spin, and a speed setpoint that is the only way to brake. The default
+  gains are the start values for system identification on the real vehicle.
 - **Separate dependency directories for each preset.** A shared directory let the presets overwrite the OSQP build of
   each other. A release build could then link a `-O0` solver.
 - **Instrument before optimizing, and measure the tail in CPU time.** The first two guesses about the slow millisecond
@@ -987,6 +1013,16 @@ This section records why the design is as it is, and which approaches it replace
 - **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 
+- **Grade load through the guided setpoint:** behind the autopilot, only the slow I term of its speed loop carries the
+  grade load. On mud the vehicle stalls on a 15% climb and overruns a 16% descent, and the guided sweep marks 5 runs
+  `marginal`. The controller knows the load, so the drive could add it to the speed setpoint (load / (P·A)). The
+  drive request does not carry the load yet.
+- **Wheel spin behind the autopilot:** the autopilot has no traction control, and its I term winds up while the wheels
+  spin. The vehicle then overruns the plan, and a speed setpoint cannot brake harder than the autopilot does. The
+  guided sweep marks 11 runs on ice `marginal`. A guided drive that lowers the setpoint when the learned grip is
+  small, or an autopilot with traction control, is to come.
+- **Delay compensation:** the controller does not predict over the age of its measurement and the actuation delay. The
+  timestamps and the commands in flight make the prediction possible. A stale check goes with it.
 - **Receding-horizon replanner:** the control loop already replans from the pose each cycle where it must: the
   rejoining path (§8) starts at the vehicle, and the speeds ahead are replanned within the learned grip. The value
   left in a separate planner is the split of planning from control, which makes the control step shorter and its
