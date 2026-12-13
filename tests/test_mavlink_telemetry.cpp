@@ -144,8 +144,8 @@ TEST_CASE("The autopilot streams each telemetry message at its rate, stamped wit
   std::map<std::uint32_t, int> counts;
   for (const auto& message : messages) { ++counts[message.msgid]; }
   CHECK(counts[MAVLINK_MSG_ID_HEARTBEAT] == 1);
-  CHECK(counts[MAVLINK_MSG_ID_ATTITUDE] == 50);
-  CHECK(counts[MAVLINK_MSG_ID_SCALED_IMU] == 50);
+  CHECK(counts[MAVLINK_MSG_ID_ATTITUDE] == 40);
+  CHECK(counts[MAVLINK_MSG_ID_SCALED_IMU] == 40);
   CHECK(counts[MAVLINK_MSG_ID_LOCAL_POSITION_NED] == 25);
   CHECK(counts[MAVLINK_MSG_ID_WHEEL_DISTANCE] == 10);
   CHECK(counts[MAVLINK_MSG_ID_SERVO_OUTPUT_RAW] == 10);

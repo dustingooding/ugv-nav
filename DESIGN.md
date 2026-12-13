@@ -437,13 +437,15 @@ its cruise speed, and stops when no setpoint has come for `GUID_TIMEOUT` (3 s, a
 | Message | Rate | What the controller takes from it |
 |---|---|---|
 | `HEARTBEAT` | 1 Hz | nothing (guided mode, armed) |
-| `ATTITUDE` | 50 Hz | the heading, and the gravity components from the roll and the pitch |
-| `SCALED_IMU` | 50 Hz | the specific force (mG) and the rates (mrad/s), at the IMU mount, FRD; gravity removed |
+| `ATTITUDE` | 40 Hz | the heading, and the gravity components from the roll and the pitch |
+| `SCALED_IMU` | 40 Hz | the specific force (mG) and the rates (mrad/s), at the IMU mount, FRD; gravity removed |
 | `LOCAL_POSITION_NED` | 25 Hz | the position and the speed along the heading; its time is `measured_at` |
 | `WHEEL_DISTANCE` | 10 Hz | the wheel speed, from the change of the distance |
 | `SERVO_OUTPUT_RAW` | 10 Hz | the drive: the throttle output times the drive limits |
 
-The receiver keeps the latest of each message. The controller does not run until it has a position and a heading.
+ArduPilot sends a message at most at 0.8 times its main loop rate (`SCHED_LOOP_RATE`, 50 Hz on Rover; a higher loop
+rate is for developers), so the attitude and the IMU stream at 40 Hz, their limit on a stock ArduRover. The receiver
+keeps the latest of each message. The controller does not run until it has a position and a heading.
 The frames turn at the boundary: NED to ENU (yaw = π/2 − ψ), FRD to FLU. The yaw acceleration is the filtered
 derivative of the gyro at the rate of `SCALED_IMU`. Two measurements of direct drive have no MAVLink source:
 
@@ -893,16 +895,17 @@ delay, an actuation delay of one control period and one of 50 ms. Each run must 
 the rows into `tests/timing_table.md` in the build directory.
 
 The **guided sweep** (`ctest --preset=gcc-release-guided`) runs every combination of the two Ackermann vehicles behind
-the autopilot (`--drive guided`, `tests/guided_expectations.txt`), over MAVLink. For the car, 160 of 180 runs pass
-outright. The 20 that do not are marginal, for three costs of guided mode that the controller cannot reach:
+the autopilot (`--drive guided`, `tests/guided_expectations.txt`), over MAVLink. For the car, 119 of 180 runs pass and
+35 are impassable, as with direct drive. 26 are marginal: 7 of them are marginal with direct drive too, and 19 come
+from three costs of guided mode that the controller cannot reach:
 
 - Wheel spin on ice: the autopilot has no traction control, its I term winds up while the wheels spin, and the
   spinning wheels go on pushing after the setpoint falls below the ground speed. The vehicle overruns the plan.
 - Grade load on mud: the autopilot does not know the grade, so its slow I term carries the load. The vehicle stalls on
   a 15% climb and overruns a 16% descent. Direct drive gives the controller the measured grade.
-- The MAVLink IMU: 50 Hz samples, up to 20 ms old, in mG. On the figure-eight over rolling hills (dry, ice patches,
-  mud patches) the car overruns a descent and misses a waypoint by 1.1 to 1.3 m. An acceleration off by 0.01 m/s²
-  decides these runs.
+- The MAVLink IMU: 40 Hz samples, up to 25 ms old, in mG. On the figure-eight over rolling hills (wet, mud patches)
+  the car overruns a descent and misses a waypoint by 1.1 to 1.3 m. An acceleration off by 0.01 m/s² decides these
+  runs, and the stream rate decides which of them fail.
 
 The cost of guided mode, from the 145 Ackermann runs on drivable routes at 20 Hz with no delay (medians: direct /
 guided with the plant's sensors / guided over MAVLink; the lap ratios are over direct, for the runs where both close a
@@ -910,26 +913,26 @@ lap):
 
 | Surface | Pass | Max lateral (m) | Rms lateral (m) | Max speed error (m/s) | Lap ratio |
 |---|---|---|---|---|---|
-| dry | 26 / 26 / 25 of 27 | 0.26 / 0.24 / 0.37 | 0.08 / 0.06 / 0.08 | 0.43 / 1.65 / 1.48 | 1.02 / 1.03 |
-| wet | 26 / 26 / 26 of 26 | 0.23 / 0.22 / 0.40 | 0.07 / 0.06 / 0.08 | 0.42 / 1.69 / 1.52 | 1.02 / 1.03 |
-| mud_patches | 26 / 26 / 25 of 27 | 0.25 / 0.24 / 0.37 | 0.07 / 0.06 / 0.08 | 0.44 / 1.52 / 1.48 | 1.02 / 1.03 |
-| ice_patches | 25 / 24 / 24 of 26 | 0.23 / 0.25 / 0.33 | 0.08 / 0.06 / 0.08 | 0.48 / 1.71 / 1.53 | 1.01 / 1.03 |
-| mud | 25 / 19 / 20 of 26 | 0.19 / 0.24 / 0.27 | 0.07 / 0.07 / 0.08 | 0.41 / 1.43 / 1.44 | 1.04 / 1.05 |
-| ice | 11 / 0 / 0 of 13 | 0.83 / 58.5 / 28.0 | 0.22 / 25.7 / 14.8 | 0.22 / 7.36 / 6.43 | 2.17 / 1.41 |
-| all | 139 / 121 / 120 of 145 | 0.25 / 0.28 / 0.42 | 0.07 / 0.08 / 0.09 | 0.43 / 1.68 / 1.57 | 1.02 / 1.04 |
+| dry | 26 / 26 / 26 of 27 | 0.26 / 0.24 / 0.37 | 0.08 / 0.06 / 0.09 | 0.43 / 1.65 / 1.48 | 1.02 / 1.03 |
+| wet | 26 / 26 / 25 of 26 | 0.23 / 0.22 / 0.34 | 0.07 / 0.06 / 0.08 | 0.42 / 1.69 / 1.53 | 1.02 / 1.03 |
+| mud_patches | 26 / 26 / 25 of 27 | 0.25 / 0.24 / 0.37 | 0.07 / 0.06 / 0.09 | 0.44 / 1.52 / 1.48 | 1.02 / 1.03 |
+| ice_patches | 25 / 24 / 25 of 26 | 0.23 / 0.25 / 0.42 | 0.08 / 0.06 / 0.09 | 0.48 / 1.71 / 1.53 | 1.01 / 1.03 |
+| mud | 25 / 19 / 20 of 26 | 0.19 / 0.24 / 0.27 | 0.07 / 0.07 / 0.08 | 0.41 / 1.43 / 1.43 | 1.04 / 1.05 |
+| ice | 11 / 0 / 0 of 13 | 0.83 / 58.5 / 28.3 | 0.22 / 25.7 / 15.4 | 0.22 / 7.36 / 6.15 | 2.17 / 1.71 |
+| all | 139 / 121 / 121 of 145 | 0.25 / 0.28 / 0.47 | 0.07 / 0.08 / 0.10 | 0.43 / 1.68 / 1.57 | 1.02 / 1.04 |
 
 Where the autopilot has grip and no grade load to carry, guided mode with the plant's sensors tracks the path as well
 as direct drive and costs about 2% of lap time. The speed error is about four times larger, because the autopilot
 closes the speed loop with no knowledge of the plan's acceleration beyond the lead. On ice no guided run passes.
-MAVLink takes the median largest lateral error from 0.28 to 0.42 m and the lap cost to 4%: the controller measures
-the IMU at 50 Hz in whole mG, the position at 25 Hz, and no steering angle. Its compute is small: the companion
-parses and encodes in 0.018 ms per cycle on average, 0.08 ms at most (12 runs in parallel), against a QP solve of
+MAVLink takes the median largest lateral error from 0.28 to 0.47 m and the lap cost to 4%: the controller measures
+the IMU at 40 Hz in whole mG, the position at 25 Hz, and no steering angle. Its compute is small: the companion
+parses and encodes in 0.016 ms per cycle on average, 0.07 ms at most (12 runs in parallel), against a QP solve of
 2 to 6 ms.
 
-The X-Maxx shows the same costs. Direct: 128 of 180 pass, 47 impassable, 5 marginal. Guided over MAVLink: 111 pass,
-22 marginal, of which 12 on ice, 4 on flat or hilly mud and 1 from the MAVLink IMU (figure-eight over rolling hills
-on ice patches, a waypoint missed by 0.74 m): behind the autopilot, only its slow I term carries the rolling
-resistance of mud (about 1.2 m/s²), so the truck lags the plan, then overruns it and slides off.
+The X-Maxx shows the same costs. Direct: 128 of 180 pass, 47 impassable, 5 marginal. Guided over MAVLink: 110 pass,
+47 impassable, 23 marginal, of which 12 on ice, 5 on mud and 1 from the MAVLink IMU (figure-eight over rolling hills on
+ice patches, a waypoint missed by 0.74 m). Behind the autopilot, only its slow I term carries the rolling resistance
+of mud (about 1.2 m/s²), so the truck lags the plan, then overruns it and slides off, or stalls on a climb.
 
 ## 15. Decision log (the non-obvious calls)
 
@@ -1046,11 +1049,13 @@ This section records why the design is as it is, and which approaches it replace
   carries the grade load and winds up in wheel spin, and a speed setpoint that is the only way to brake. The default
   gains are the start values for system identification on the real vehicle.
 - **Guided mode goes over MAVLink, with the real messages and rates and no transport.** The messages are those that
-  ArduRover's guided mode takes and that a companion computer reads at typical stream rates (IMU and attitude at
-  50 Hz). The cost of guided mode then includes what the link takes away: a 50 Hz IMU in whole mG, no steering angle
-  and no drive sensor. A UDP or serial transport adds only a delay, which the harness already models. Direct drive
-  keeps its own sensors: MAVLink is a cost of the autopilot, not of the controller. With the IMU and the attitude at
-  100 Hz, 2 of the 4 runs that MAVLink makes marginal pass again; 50 Hz stays, as the typical rate.
+  ArduRover's guided mode takes and that a companion computer reads, at the rates that a stock ArduRover can send (IMU
+  and attitude at 40 Hz: 0.8 of its 50 Hz loop). The cost of guided mode then includes what the link takes away: a 40 Hz
+  IMU in whole mG, no steering angle and no drive sensor. A UDP or serial transport adds only a delay, which the harness
+  already models. Direct drive keeps its own sensors: MAVLink is a cost of the autopilot, not of the controller. The
+  stream rate decides some guided runs: at 50 Hz (a rate that the loop of a stock ArduRover cannot give) and at 40 Hz,
+  different runs on the figure-eight over rolling hills miss a waypoint. A faster stream needs a faster loop, which
+  ArduPilot reserves for developers.
 - **The RC-scale vehicle is the user's truck, on the full-size courses.** The X-Maxx takes the published Traxxas
   specifications, not the RoboRacer (F1TENTH) parameters: the RoboRacer car is a 1/10 on-road car, a third of the mass
   of the truck. The courses keep their size, so every result compares directly with the car; the truck has a lower
@@ -1096,14 +1101,18 @@ This section records why the design is as it is, and which approaches it replace
 - **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 
-- **Grade load through the guided setpoint:** behind the autopilot, only the slow I term of its speed loop carries the
-  grade load. On mud the vehicle stalls on a 15% climb and overruns a 16% descent, and the guided sweep marks 5 runs
-  `marginal`. The controller knows the load, so the drive could add it to the speed setpoint (load / (P·A)). The
-  drive request does not carry the load yet.
-- **Wheel spin behind the autopilot:** the autopilot has no traction control, and its I term winds up while the wheels
-  spin. The vehicle then overruns the plan, and a speed setpoint cannot brake harder than the autopilot does. The
-  guided sweep marks 11 runs on ice `marginal`. A guided drive that lowers the setpoint when the learned grip is
-  small, or an autopilot with traction control, is to come.
+- **Report: ArduRover guided mode against direct drive.** The report argues for direct control of the vehicle by this
+  controller. The guided path stays as stock ArduRover: the guided drive does not work around the autopilot, so the
+  sweep shows what guided mode costs. The findings for the report, from the guided sweep (car):
+  - Grade load: the autopilot does not know the grade, and only the slow I term of its speed loop carries the load.
+    On mud the vehicle stalls on a 15% climb and overruns a 16% descent (6 runs `marginal`). Direct drive gives the
+    measured grade to the controller as a load.
+  - Wheel spin: the autopilot has no traction control, and its I term winds up while the wheels spin. The vehicle
+    overruns the plan, and a speed setpoint cannot brake harder than the autopilot does (10 runs on ice `marginal`;
+    no guided run on ice passes).
+  - The MAVLink link: the controller measures a 40 Hz IMU in whole mG and no steering angle or drive (2 runs
+    `marginal`; the median largest lateral error 0.47 m against 0.25 m with direct drive).
+  - The speed error is about four times that of direct drive, and the lap time 4% longer (§14).
 - **Delay compensation:** the controller does not predict over the age of its measurement and the actuation delay. The
   timestamps and the commands in flight make the prediction possible. A stale check goes with it.
 - **Receding-horizon replanner:** the control loop already replans from the pose each cycle where it must: the

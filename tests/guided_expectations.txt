@@ -17,20 +17,19 @@
 #   against a 4 to 6 m/s setpoint, then locks its wheels and passes waypoint 4 by 2.4 m (slalom ridge mud). Direct
 #   drive gives the measured grade to the controller as a load.
 # Marginal runs from the MAVLink link. The controller measures what the autopilot streams: SCALED_IMU and ATTITUDE at
-# 50 Hz, in mG and mrad/s. The acceleration it reads is up to 20 ms old and off by up to 0.01 m/s², and this decides
-# these runs:
-# - figure_eight rolling_hills dry, ice_patches, mud_patches (car): on the lap-2 descent the speed loop overruns the
-#   plan, and the car misses waypoint 2 by 1.1 to 1.3 m (tolerance 1 m). With the IMU and the attitude at 100 Hz, the
-#   samples line up with the 20 Hz control cycle, and the dry and ice_patches runs pass. The mud_patches run fails at
-#   all rates.
-# - figure_eight rolling_hills ice_patches (X-Maxx): waypoint 4 is missed by 0.74 m (tolerance 0.5 m), at all rates.
+# 40 Hz (the limit of a stock ArduRover, 0.8 of its 50 Hz loop), in mG and mrad/s. The acceleration it reads is up to
+# 25 ms old and off by up to 0.01 m/s², and this decides these runs. Which of them fail depends on the stream rate (at
+# 50 Hz the car's dry and ice_patches runs failed and its wet run passed):
+# - figure_eight rolling_hills wet, mud_patches (car): on the lap-2 descent the speed loop overruns the plan, and the
+#   car misses waypoint 2 by 1.1 to 1.3 m (tolerance 1 m).
+# - figure_eight rolling_hills ice_patches (X-Maxx): waypoint 4 is missed by 0.74 m (tolerance 0.5 m).
 # X-Maxx behind the autopilot (x_maxx_guided). The marginal direct-drive runs are marginal here too. Other marginal
 # runs, for the costs of guided mode that the car shows too:
 # - ice (circuit flat/incline/steep_hill, figure_eight flat/incline, hairpins flat/incline, s_curve flat/incline,
 #   slalom flat/incline): no traction control; the I term winds up in wheel spin and the truck overruns the plan.
-# - mud (figure_eight flat, s_curve flat, hairpins incline, slalom rolling_hills): the autopilot does not know the
-#   rolling resistance of mud (about 1.2 m/s² felt), so its slow I term carries it. The truck lags the plan, then
-#   overruns it and slides off, or stalls on a 10% climb.
+# - mud (figure_eight flat, s_curve flat, hairpins incline, slalom incline, slalom rolling_hills): the autopilot does
+#   not know the rolling resistance of mud (about 1.2 m/s² felt), so its slow I term carries it. The truck lags the
+#   plan, then overruns it and slides off, or stalls on a 7 to 10% climb.
 # - figure_eight rolling_hills wet: on an 11% descent the speed loop overruns the plan and the truck slides off
 #   (learned grip 1.1 m/s²).
 ackermann_guided circuit crater dry pass
@@ -93,12 +92,12 @@ ackermann_guided figure_eight ridge ice_patches pass
 ackermann_guided figure_eight ridge mud pass
 ackermann_guided figure_eight ridge mud_patches pass
 ackermann_guided figure_eight ridge wet pass
-ackermann_guided figure_eight rolling_hills dry marginal
+ackermann_guided figure_eight rolling_hills dry pass
 ackermann_guided figure_eight rolling_hills ice impassable
-ackermann_guided figure_eight rolling_hills ice_patches marginal
+ackermann_guided figure_eight rolling_hills ice_patches pass
 ackermann_guided figure_eight rolling_hills mud marginal
 ackermann_guided figure_eight rolling_hills mud_patches marginal
-ackermann_guided figure_eight rolling_hills wet pass
+ackermann_guided figure_eight rolling_hills wet marginal
 ackermann_guided figure_eight steep_hill dry impassable
 ackermann_guided figure_eight steep_hill ice impassable
 ackermann_guided figure_eight steep_hill ice_patches impassable
@@ -372,7 +371,7 @@ x_maxx_guided slalom flat wet pass
 x_maxx_guided slalom incline dry pass
 x_maxx_guided slalom incline ice marginal
 x_maxx_guided slalom incline ice_patches pass
-x_maxx_guided slalom incline mud pass
+x_maxx_guided slalom incline mud marginal
 x_maxx_guided slalom incline mud_patches pass
 x_maxx_guided slalom incline wet pass
 x_maxx_guided slalom ridge dry pass

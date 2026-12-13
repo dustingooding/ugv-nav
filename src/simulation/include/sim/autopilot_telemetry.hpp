@@ -10,12 +10,14 @@
 
 namespace sim {
 
-// [Hz] The rates of the telemetry streams of the autopilot (ArduPilot SRx_ stream rates).
+// [Hz] The rates of the telemetry streams of the autopilot (ArduPilot SRx_ stream rates). ArduPilot sends a message
+// at most at 0.8 times its main loop rate (SCHED_LOOP_RATE), which is 50 Hz on Rover: the attitude and the IMU are at
+// that limit, 40 Hz.
 struct TelemetryRates
 {
   double heartbeat{ 1.0 };
-  double attitude{ 50.0 };
-  double imu{ 50.0 };
+  double attitude{ 40.0 };
+  double imu{ 40.0 };
   double position{ 25.0 };
   double wheel_distance{ 10.0 };
   double servo_output{ 10.0 };
