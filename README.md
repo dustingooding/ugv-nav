@@ -12,8 +12,8 @@ the grade that it measures and the grip that it learns. A browser dashboard show
 live tuning knobs, and it changes the vehicle type, terrain and surface at runtime.
 
 The project uses C++23 (GCC 13), CMake and Ninja. CMake fetches the dependencies (Eigen 3.4, OSQP 1.0, nlohmann/json,
-cpp-httplib, Catch2). The toolchain comes from the `ugv-nav` Spack environment (see `spack.yaml`, activated by
-`.envrc`).
+cpp-httplib, Catch2, the MAVLink C library). The toolchain comes from the `ugv-nav` Spack environment (see
+`spack.yaml`, activated by `.envrc`).
 
 > **[DESIGN.md](DESIGN.md)** is the architecture specification and reconstruction guide. It has the system diagrams,
 > the concept-based design, and the physics and MPC formulation. It also has the real-time (WCET) work and the path to
@@ -232,6 +232,10 @@ src/control/              library control::control (namespace control): guidance
   mpc_controller          MpcController<MotionModel>: QP assembly, SQP iterations, warm start, safe fallback
   waypoint_mission        progress along the course, laps, closest approach to each waypoint
   tracking_controller     ControlRequest/ControllerOutput and the TrackingController concept
+src/mavlink/              library mavlink_link::link (namespace mavlink_link): the MAVLink messages of guided mode
+  codec                   encoder, parser and decoders: guided setpoint, HEARTBEAT, ATTITUDE, SCALED_IMU,
+                          LOCAL_POSITION_NED, WHEEL_DISTANCE, SERVO_OUTPUT_RAW; NED/FRD to ENU/FLU
+  telemetry_receiver      the companion side: the latest of each message as the controller's measurement
 src/simulation/           library sim::simulation (namespace sim): the simulated vehicles and the closed-loop harness
   tire                    brush-model tire and track force: slip curve, sliding force, wheel spin and lockup
   surface_contact         3D point-mass contact (skid-steer): tire and track force on the surface
@@ -240,7 +244,10 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
   skid_steer_plant        track mixer: per-track lag, saturation, turn efficiency, surface contact
   autopilot_plant         Ackermann plant behind an ArduRover autopilot in guided mode: speed and yaw-rate loops
-  closed_loop_simulation  ClosedLoopSimulation<VehiclePlant, TrackingController>: ZOH control, plant at physics rate
+  autopilot_telemetry     the autopilot side: streams the telemetry messages at their rates
+  mavlink_guided_link     the MAVLink link between the controller and the autopilot, with its CPU time
+  closed_loop_simulation  ClosedLoopSimulation<VehiclePlant, TrackingController, Drive, Link>: ZOH control, plant at
+                          physics rate; a direct link or MAVLink
   local_grade             local_grade_hook: gives the controller only the current gradient and its trend (IMU)
   default_tuning          tuned starting configuration for each vehicle type
 src/app/                  app::support and the vehicle_sim executable (namespace app): per-vehicle settings and

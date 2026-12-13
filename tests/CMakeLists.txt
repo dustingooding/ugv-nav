@@ -22,6 +22,8 @@ add_executable(
   test_ackermann_plant.cpp
   test_autopilot_plant.cpp
   test_x_maxx_defaults.cpp
+  test_mavlink_codec.cpp
+  test_mavlink_telemetry.cpp
   test_skid_steer_plant.cpp
   test_path.cpp
   test_dubins.cpp
@@ -42,7 +44,8 @@ add_executable(
   test_elevation_input.cpp
   test_simulation_timing.cpp
   test_closed_loop.cpp)
-target_link_libraries(controller_tests PRIVATE control::control sim::simulation app::support Catch2::Catch2WithMain)
+target_link_libraries(controller_tests PRIVATE control::control sim::simulation mavlink_link::link app::support
+  Catch2::Catch2WithMain)
 catch_discover_tests(controller_tests)
 
 # Guidance runs on the vehicle: its tests link only the control library, with no simulation.

@@ -38,6 +38,17 @@ FetchContent_Declare(
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(httplib)
 
+# MAVLink v2, the generated C headers (header-only). The ardupilotmega dialect includes the common messages.
+FetchContent_Declare(
+  mavlink
+  URL https://github.com/mavlink/c_library_v2/archive/02611a3425372d1e52b6de2b51036048ea3d6ec1.tar.gz
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR do-not-configure)
+FetchContent_MakeAvailable(mavlink)
+add_library(mavlink_headers INTERFACE)
+target_include_directories(mavlink_headers SYSTEM INTERFACE ${mavlink_SOURCE_DIR})
+add_library(mavlink::headers ALIAS mavlink_headers)
+
 if(UGV_NAV_BUILD_TESTS)
   FetchContent_Declare(
     Catch2

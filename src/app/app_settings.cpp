@@ -73,7 +73,11 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
       GuidedAckermannSimulation simulation{ simulation_config(settings, setup),
         AutopilotPlant{ std::move(plant), autopilot_params(setup) },
         std::move(controller),
-        GuidedDrive{ guided_drive_params(setup) } };
+        GuidedDrive{ guided_drive_params(setup) },
+        sim::MavlinkGuidedLink{ { .imu_mount = setup.plant.chassis.imu,
+          .max_acceleration = setup.plant.longitudinal.max_acceleration,
+          .max_deceleration = setup.plant.longitudinal.max_deceleration,
+          .yaw_acceleration_time_constant = settings.simulation.yaw_acceleration_time_constant } } };
       install_control_hook(simulation, settings);
       return simulation;
     }

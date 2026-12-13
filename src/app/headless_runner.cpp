@@ -43,6 +43,9 @@ namespace {
     double max_solve_ms{ 0.0 };
     double sum_solve_ms{ 0.0 };
     double max_compute_ms{ 0.0 };// worst-case total controller time: the real-time WCET
+    // Over MAVLink: the companion's time to parse the telemetry and encode the setpoint, each control cycle.
+    std::optional<double> max_link_ms;
+    double sum_link_ms{ 0.0 };
     int deadline_misses{ 0 };
     int solver_failures{ 0 };
     int control_samples{ 0 };
@@ -61,8 +64,15 @@ namespace {
       sum_setup_ms += diagnostics.setup_time_ms;
       max_solve_ms = std::max(max_solve_ms, diagnostics.solve_time_ms);
       sum_solve_ms += diagnostics.solve_time_ms;
-      max_compute_ms = std::max(max_compute_ms, diagnostics.compute_time_ms());
-      deadline_misses += diagnostics.compute_time_ms() > budget_ms ? 1 : 0;
+      double cycle_ms = diagnostics.compute_time_ms();
+      if constexpr (requires { simulation.link().companion_cpu_ms(); }) {
+        const double link_ms = simulation.link().companion_cpu_ms();
+        max_link_ms = std::max(max_link_ms.value_or(0.0), link_ms);
+        sum_link_ms += link_ms;
+        cycle_ms += link_ms;
+      }
+      max_compute_ms = std::max(max_compute_ms, cycle_ms);
+      deadline_misses += cycle_ms > budget_ms ? 1 : 0;
       solver_failures += is_usable(diagnostics.status) ? 0 : 1;
       ++control_samples;
       const auto& state = vehicle_of(simulation).state();
@@ -379,6 +389,11 @@ namespace {
       statistics.deadline_misses,
       statistics.control_samples,
       budget_ms);
+    if (statistics.max_link_ms) {
+      std::cout << std::format("MAVLink CPU time (mean/max ms): parse and encode {:.4f}/{:.4f}, in the compute WCET\n",
+        statistics.sum_link_ms / samples,
+        *statistics.max_link_ms);
+    }
     std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
     if (options.summary_path) { write_summary(*options.summary_path, simulation, settings, options, statistics, success); }
     return success ? 0 : 1;

@@ -14,6 +14,7 @@
 #include "sim/closed_loop_simulation.hpp"
 #include "sim/default_tuning.hpp"
 #include "sim/local_grade.hpp"
+#include "sim/mavlink_guided_link.hpp"
 
 using Catch::Approx;
 
@@ -25,6 +26,8 @@ using GuidedAckermannSimulation =
   sim::ClosedLoopSimulation<sim::AutopilotPlant, AckermannController, control::GuidedDrive>;
 using SkidSteerSimulation =
   sim::ClosedLoopSimulation<sim::SkidSteerPlant, SkidSteerController, control::TrackSpeedDrive>;
+using MavlinkGuidedSimulation =
+  sim::ClosedLoopSimulation<sim::AutopilotPlant, AckermannController, control::GuidedDrive, sim::MavlinkGuidedLink>;
 
 constexpr double two_degrees = 2.0 * std::numbers::pi / 180.0;
 
@@ -283,6 +286,69 @@ TEST_CASE("Ackermann closed loop: behind a tuned autopilot in guided mode, reach
   require_all_waypoints_achieved(simulation, s_curve.size());
   CHECK(simulation.mission()->completed());
   CHECK(max_lateral_error < 0.5);
+}
+
+namespace {
+// The X-Maxx behind its tuned autopilot, with the setpoint and the telemetry as MAVLink frames.
+auto make_mavlink_guided_simulation(sim::TelemetryRates rates = {}) -> MavlinkGuidedSimulation
+{
+  using Defaults = sim::XMaxxDefaults;
+  const auto plant = Defaults::plant();
+  sim::SimulationConfig config;
+  config.speed_profile = Defaults::speed_profile();
+  config.guidance = Defaults::guidance();
+  config.imu_mount = plant.chassis.imu;
+  auto mpc = Defaults::mpc();
+  mpc.speed_driven = true;
+  const auto autopilot = sim::tuned_autopilot(plant, Defaults::speed_profile().cruise_speed);
+  const control::GuidedDriveParams leads{ .speed_lead =
+                                            1.0 / (autopilot.speed.p * plant.longitudinal.max_acceleration),
+    .yaw_rate_lead = plant.steering_time_constant };
+  return MavlinkGuidedSimulation{ config,
+    sim::AutopilotPlant{ sim::AckermannPlant{ plant, {} }, autopilot },
+    AckermannController{ { .kinematics = Defaults::model(), .terrain = {}, .body = plant.body }, mpc },
+    control::GuidedDrive{ leads },
+    sim::MavlinkGuidedLink{ { .rates = rates,
+      .imu_mount = plant.chassis.imu,
+      .max_acceleration = plant.longitudinal.max_acceleration,
+      .max_deceleration = plant.longitudinal.max_deceleration } } };
+}
+}// namespace
+
+TEST_CASE("X-Maxx closed loop: behind its autopilot over MAVLink, reaches every waypoint of an open S-curve",
+  "[closed_loop][x_maxx][mavlink]")
+{
+  auto simulation = make_mavlink_guided_simulation();
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
+
+  double max_lateral_error = 0.0;
+  double companion_cpu_ms = 0.0;
+  bool timed_out = false;
+  run_for(simulation, 60.0, [&](const MavlinkGuidedSimulation& sim) {
+    max_lateral_error = std::max(max_lateral_error, std::abs(sim.mission()->lateral_error()));
+    companion_cpu_ms = std::max(companion_cpu_ms, sim.link().companion_cpu_ms());
+    timed_out = timed_out or sim.plant().target_timed_out();
+  });
+
+  require_all_waypoints_achieved(simulation, s_curve.size());
+  CHECK(simulation.mission()->completed());
+  CHECK(max_lateral_error < 0.5);
+  CHECK(companion_cpu_ms > 0.0);
+  CHECK_FALSE(timed_out);
+  CHECK(simulation.link().dropped_frames() == 0);
+}
+
+TEST_CASE("X-Maxx closed loop: over MAVLink, the controller measures only what the autopilot streams",
+  "[closed_loop][x_maxx][mavlink]")
+{
+  // No position stream: the companion never learns where the truck is, so it sends no setpoint and the truck stands.
+  auto simulation = make_mavlink_guided_simulation({ .position = 0.0 });
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
+
+  run_for(simulation, 5.0);
+
+  CHECK(std::abs(simulation.plant().state().speed) < 0.01);
+  CHECK(std::abs(simulation.plant().state().x) < 0.01);
 }
 
 TEST_CASE("Ackermann closed loop: slows but keeps moving to rejoin a path it is well beside", "[closed_loop]")

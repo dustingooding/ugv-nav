@@ -91,8 +91,9 @@ void AutopilotPlant::set_params(const AutopilotParams& params)
   steering_loop_.set_gains(params.steering);
 }
 
-void AutopilotPlant::step(const GuidedCommand& command, double dt)
+void AutopilotPlant::step(const GuidedCommand& received, double dt)
 {
+  const auto command = target_timed_out() ? GuidedCommand{} : received;
   if (not time_since_loops_) {
     run_loops(command, params_.loop_period);
     time_since_loops_ = 0.0;
@@ -105,6 +106,7 @@ void AutopilotPlant::step(const GuidedCommand& command, double dt)
                                                : throttle_ * limits.longitudinal.max_deceleration;
   vehicle_.step({ .acceleration = acceleration, .turn = steering_ * limits.steering.max_steering_angle }, dt);
   *time_since_loops_ += dt;
+  if (time_since_target_) { *time_since_target_ += dt; }
 }
 
 void AutopilotPlant::reset(const VehicleState& state)
@@ -115,6 +117,7 @@ void AutopilotPlant::reset(const VehicleState& state)
   desired_speed_.reset();
   desired_turn_rate_.reset();
   time_since_loops_.reset();
+  time_since_target_.reset();
   yaw_at_loops_ = state.yaw;
   measured_turn_rate_ = 0.0;
   throttle_ = 0.0;
@@ -133,6 +136,9 @@ void AutopilotPlant::update_throttle(double commanded_speed, double dt)
 {
   const double speed = state().speed;
   const double previous = desired_speed_.value_or(speed);
+  if (params_.cruise_speed > 0.0) {
+    commanded_speed = std::clamp(commanded_speed, -params_.cruise_speed, params_.cruise_speed);
+  }
   double desired = commanded_speed;
   if (params_.acceleration_max > 0.0) {
     const bool slowing = std::abs(commanded_speed) < std::abs(previous) and params_.deceleration_max > 0.0;

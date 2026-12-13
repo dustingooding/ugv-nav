@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -20,6 +21,7 @@
 #include "control/reference.hpp"
 #include "control/tracking_controller.hpp"
 #include "control/waypoint_mission.hpp"
+#include "sim/mavlink_guided_link.hpp"
 #include "sim/vehicle_plant.hpp"
 
 namespace sim {
@@ -124,24 +126,34 @@ struct TrackingErrors
 // Plant, controller, drive interface and guidance. The guidance, the controller and the drive interface run every
 // control period, with zero-order hold, on the measured state. The plant integrates every physics step. The waypoint
 // score (mission()) uses the true state of the plant at every physics step. Any VehiclePlant, TrackingController and
-// DriveInterface can be injected.
-template<typename Plant, TrackingController Controller, DriveInterface Drive = DirectDrive>
+// DriveInterface can be injected. The link between the controller and the plant is direct, or a MAVLink link to an
+// autopilot (MavlinkGuidedLink): the autopilot then streams what the controller measures, and the setpoint goes to it
+// as a frame.
+template<typename Plant,
+  TrackingController Controller,
+  DriveInterface Drive = DirectDrive,
+  typename Link = DirectLink>
   requires VehiclePlant<Plant, typename Drive::Command>
 class ClosedLoopSimulation
 {
+  static constexpr bool over_mavlink = std::same_as<Link, MavlinkGuidedLink>;
+
 public:
-  ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller, Drive drive = {})
+  ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller, Drive drive = {}, Link link = {})
     : config_{ config }, physics_dt_{ physics_step_for(config) },
       plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
+      link_{ std::move(link) },
       random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant }, guidance_{ config.guidance }
   {}
 
   void step()
   {
     record_sensors();
+    if constexpr (over_mavlink) { publish_telemetry(); }
     if (step_count_ % control_interval_steps() == 0) { run_controller(); }
     apply_commands_that_arrive();
     plant_.step(drive_command_, physics_dt_);
+    if constexpr (requires { plant_.wheel_speed(); }) { wheel_distance_ += plant_.wheel_speed() * physics_dt_; }
     sample_imu();
     ++step_count_;
     if (mission_) { mission_->update(plant_.state(), time()); }
@@ -156,6 +168,8 @@ public:
     drive_command_ = {};
     commands_in_flight_.clear();
     sensor_history_.clear();
+    if constexpr (over_mavlink) { link_.reset(); }
+    wheel_distance_ = 0.0;
     step_count_ = 0;
     step_at_step_change_ = 0;
     time_at_step_change_ = 0.0;
@@ -230,6 +244,7 @@ public:
   [[nodiscard]] auto plant() const -> const Plant& { return plant_; }
   [[nodiscard]] auto drive() -> Drive& { return drive_; }
   [[nodiscard]] auto drive() const -> const Drive& { return drive_; }
+  [[nodiscard]] auto link() const -> const Link& { return link_; }
   // The drive command that the plant applies now. With an actuation delay, it is the command that the controller issued
   // one delay ago.
   [[nodiscard]] auto drive_command() const -> const typename Drive::Command& { return drive_command_; }
@@ -254,16 +269,91 @@ public:
   void set_control_hook(ControlHook hook) { control_hook_ = std::move(hook); }
 
 private:
-  void run_controller()
+  // What the controller measures at one control cycle.
+  struct Measurement
+  {
+    double measured_at{};
+    VehicleState state;
+    std::optional<ImuReading> imu;
+    std::optional<double> turn;
+    std::optional<double> wheel_speed;
+    std::optional<DriveMeasurement> drive;
+  };
+
+  // The sensors of the simulation, one sensing delay old, with their noise.
+  auto measure_directly() -> Measurement
   {
     auto& record = delayed_record();
-    const auto measured = measure(record);
-    if (control_hook_) { control_hook_(controller_, plant_, measured); }
+    const auto state = measure(record);
     const auto imu = measure_imu(record);
-    reference_ = guidance_.update(
+    return Measurement{ .measured_at = record.time,
+      .state = state,
+      .imu = imu,
+      .turn = record.turn,
+      .wheel_speed = measure_wheel_speed(record),
+      .drive = measure_drive(record) };
+  }
+
+  // What the companion parsed from the telemetry of the autopilot. Nothing until it has a position and a heading.
+  // - No turn: the vehicle has no steering-angle sensor. The steering output of the autopilot leads the wheels by the
+  //   steering lag and rate limit, and as a turn it teaches the controller a wrong turn response.
+  // - The drive is the throttle output of the autopilot: what it commands, before the drive lag and any wheel spin. Its
+  //   value carries the drive into the prediction of a speed-driven controller. It does not show what the tires pass,
+  //   so its tolerance is unbounded, and the slip reading does not judge the grip from it.
+  auto measure_over_link() -> std::optional<Measurement>
+  {
+    const auto companion = link_.receive();
+    if (not companion.state) { return std::nullopt; }
+    std::optional<ImuReading> imu;
+    if (companion.imu) { imu = to_base_link(*companion.imu, config_.imu_mount, companion.yaw_acceleration); }
+    std::optional<DriveMeasurement> drive;
+    if (companion.throttle) {
+      drive = DriveMeasurement{ .value = link_.drive(*companion.throttle),
+        .tolerance = std::numeric_limits<double>::infinity() };
+    }
+    return Measurement{ .measured_at = companion.measured_at,
+      .state = *companion.state,
+      .imu = imu,
+      .turn = std::nullopt,
+      .wheel_speed = companion.wheel_speed,
+      .drive = drive };
+  }
+
+  // The autopilot streams what it measures: the sensors of the simulation, one sensing delay old, with their noise.
+  void publish_telemetry()
+  {
+    if (not link_.telemetry_due(time())) { return; }
+    auto& record = delayed_record();
+    if (not record.imu_sample) {
+      sample_imu();
+      record.imu_sample = imu_sample_;
+      record.yaw_acceleration = yaw_acceleration_estimate_;
+    }
+    link_.publish(time(),
       { .measured_at = record.time,
+        .state = measure(record),
+        .lateral_velocity = record.lateral_velocity,
+        .imu = *record.imu_sample,
+        .wheel_distance = record.wheel_distance,
+        .steering = record.steering_output,
+        .throttle = record.throttle_output });
+  }
+
+  void run_controller()
+  {
+    std::optional<Measurement> measurement;
+    if constexpr (over_mavlink) {
+      measurement = measure_over_link();
+      if (not measurement) { return; }
+    } else {
+      measurement = measure_directly();
+    }
+    const auto& measured = measurement->state;
+    if (control_hook_) { control_hook_(controller_, plant_, measured); }
+    reference_ = guidance_.update(
+      { .measured_at = measurement->measured_at,
         .measured = measured,
-        .imu = imu,
+        .imu = measurement->imu,
         .learned = { .grip = learned_grip(), .resistance = learned_resistance() } },
       controller_.horizon_steps(),
       controller_.step_dt());
@@ -277,15 +367,17 @@ private:
       .previous_command = command_,
       .elapsed = elapsed,
       .time = time(),
-      .measured_at = record.time,
-      .imu = imu,
-      .measured_turn = record.turn,
-      .wheel_speed = measure_wheel_speed(record),
-      .drive = measure_drive(record) });
+      .measured_at = measurement->measured_at,
+      .imu = measurement->imu,
+      .measured_turn = measurement->turn,
+      .wheel_speed = measurement->wheel_speed,
+      .drive = measurement->drive });
     command_ = last_output_.command;
-    commands_in_flight_.push_back({ .arrival_step = step_count_ + actuation_delay_steps(),
+    CommandInFlight in_flight{ .arrival_step = step_count_ + actuation_delay_steps(),
       .command = drive_.command(
-        { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed }) });
+        { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed }) };
+    if constexpr (over_mavlink) { in_flight.frame = link_.transmit(in_flight.command, time()); }
+    commands_in_flight_.push_back(std::move(in_flight));
     update_errors();
   }
 
@@ -307,6 +399,10 @@ private:
     std::optional<double> wheel_speed{};
     std::optional<double> drive{};
     std::optional<TrackDrives> track_drives{};
+    double lateral_velocity{};// [m/s] for the telemetry of an autopilot
+    double wheel_distance{};// [m] rolled since the start, for the telemetry of an autopilot
+    double steering_output{};// the steering output of an autopilot, −1 to 1
+    double throttle_output{};// the throttle output of an autopilot, −1 to 1
   };
 
   void record_sensors()
@@ -321,6 +417,10 @@ private:
       }
     }
     if constexpr (requires { plant_.wheel_speed(); }) { record.wheel_speed = plant_.wheel_speed(); }
+    if constexpr (requires { plant_.lateral_slip(); }) { record.lateral_velocity = plant_.lateral_slip(); }
+    if constexpr (requires { plant_.steering(); }) { record.steering_output = plant_.steering(); }
+    if constexpr (requires { plant_.throttle(); }) { record.throttle_output = plant_.throttle(); }
+    record.wheel_distance = wheel_distance_;
     if constexpr (requires { plant_.applied_drive(); }) {
       record.drive = plant_.applied_drive();
       if constexpr (requires { plant_.applied_track_drives(); }) {
@@ -341,11 +441,22 @@ private:
   }
 
   // The plant applies the latest command that has arrived. The commands arrive in the order that the controller issued
-  // them.
+  // them. Over MAVLink, the autopilot parses each frame when it arrives.
   void apply_commands_that_arrive()
   {
     while (not commands_in_flight_.empty() and commands_in_flight_.front().arrival_step <= step_count_) {
-      drive_command_ = commands_in_flight_.front().command;
+      auto& arrived = commands_in_flight_.front();
+      bool accepted = true;
+      if constexpr (over_mavlink) {
+        const auto setpoint = link_.deliver(arrived.frame);
+        accepted = setpoint.has_value();
+        if (setpoint) { drive_command_ = *setpoint; }
+      } else {
+        drive_command_ = arrived.command;
+      }
+      if constexpr (requires { plant_.command_arrived(); }) {
+        if (accepted) { plant_.command_arrived(); }
+      }
       commands_in_flight_.pop_front();
     }
   }
@@ -480,6 +591,8 @@ private:
   Plant plant_;
   Controller controller_;
   Drive drive_;
+  Link link_;
+  double wheel_distance_{};
   std::mt19937 random_;
   YawAccelerationFilter yaw_acceleration_;
   double yaw_acceleration_estimate_{};
@@ -495,6 +608,7 @@ private:
   {
     std::int64_t arrival_step{};
     typename Drive::Command command{};
+    mavlink_link::Bytes frame{};// over MAVLink, the frame that carries the command
   };
   std::deque<CommandInFlight> commands_in_flight_;
   std::deque<SensorRecord> sensor_history_;

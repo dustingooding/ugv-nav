@@ -16,6 +16,14 @@
 #   climb the vehicle loses its speed and stalls at full drive (s_curve crater mud). On a 16% descent it runs to 7 m/s
 #   against a 4 to 6 m/s setpoint, then locks its wheels and passes waypoint 4 by 2.4 m (slalom ridge mud). Direct
 #   drive gives the measured grade to the controller as a load.
+# Marginal runs from the MAVLink link. The controller measures what the autopilot streams: SCALED_IMU and ATTITUDE at
+# 50 Hz, in mG and mrad/s. The acceleration it reads is up to 20 ms old and off by up to 0.01 m/s², and this decides
+# these runs:
+# - figure_eight rolling_hills dry, ice_patches, mud_patches (car): on the lap-2 descent the speed loop overruns the
+#   plan, and the car misses waypoint 2 by 1.1 to 1.3 m (tolerance 1 m). With the IMU and the attitude at 100 Hz, the
+#   samples line up with the 20 Hz control cycle, and the dry and ice_patches runs pass. The mud_patches run fails at
+#   all rates.
+# - figure_eight rolling_hills ice_patches (X-Maxx): waypoint 4 is missed by 0.74 m (tolerance 0.5 m), at all rates.
 # X-Maxx behind the autopilot (x_maxx_guided). The marginal direct-drive runs are marginal here too. Other marginal
 # runs, for the costs of guided mode that the car shows too:
 # - ice (circuit flat/incline/steep_hill, figure_eight flat/incline, hairpins flat/incline, s_curve flat/incline,
@@ -85,11 +93,11 @@ ackermann_guided figure_eight ridge ice_patches pass
 ackermann_guided figure_eight ridge mud pass
 ackermann_guided figure_eight ridge mud_patches pass
 ackermann_guided figure_eight ridge wet pass
-ackermann_guided figure_eight rolling_hills dry pass
+ackermann_guided figure_eight rolling_hills dry marginal
 ackermann_guided figure_eight rolling_hills ice impassable
-ackermann_guided figure_eight rolling_hills ice_patches pass
+ackermann_guided figure_eight rolling_hills ice_patches marginal
 ackermann_guided figure_eight rolling_hills mud marginal
-ackermann_guided figure_eight rolling_hills mud_patches pass
+ackermann_guided figure_eight rolling_hills mud_patches marginal
 ackermann_guided figure_eight rolling_hills wet pass
 ackermann_guided figure_eight steep_hill dry impassable
 ackermann_guided figure_eight steep_hill ice impassable
@@ -267,7 +275,7 @@ x_maxx_guided figure_eight ridge mud_patches pass
 x_maxx_guided figure_eight ridge wet pass
 x_maxx_guided figure_eight rolling_hills dry pass
 x_maxx_guided figure_eight rolling_hills ice impassable
-x_maxx_guided figure_eight rolling_hills ice_patches pass
+x_maxx_guided figure_eight rolling_hills ice_patches marginal
 x_maxx_guided figure_eight rolling_hills mud impassable
 x_maxx_guided figure_eight rolling_hills mud_patches pass
 x_maxx_guided figure_eight rolling_hills wet marginal

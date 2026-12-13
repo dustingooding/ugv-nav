@@ -137,7 +137,8 @@ template<typename Settings, typename Function> decltype(auto) with_active_setup(
 using AckermannController = MpcController<TerrainAwareModel<AckermannModel>>;
 using SkidSteerController = MpcController<TerrainAwareModel<SkidSteerModel>>;
 using AckermannSimulation = ClosedLoopSimulation<AckermannPlant, AckermannController>;
-using GuidedAckermannSimulation = ClosedLoopSimulation<AutopilotPlant, AckermannController, GuidedDrive>;
+using GuidedAckermannSimulation =
+  ClosedLoopSimulation<AutopilotPlant, AckermannController, GuidedDrive, sim::MavlinkGuidedLink>;
 using SkidSteerSimulation = ClosedLoopSimulation<SkidSteerPlant, SkidSteerController, TrackSpeedDrive>;
 using AnySimulation = std::variant<AckermannSimulation, GuidedAckermannSimulation, SkidSteerSimulation>;
 

@@ -144,3 +144,50 @@ TEST_CASE("Autopilot plant: tuning puts the crossover of each loop at half the b
   CHECK(tuned.steering.i * yaw_rate_per_steering == Approx(steering_crossover));
   CHECK(tuned.steering.p / tuned.steering.i == Approx(params.steering_time_constant));
 }
+
+TEST_CASE("Autopilot plant: the autopilot holds the speed target within its cruise speed, as ArduRover clamps a guided "
+          "speed to its default speed",
+  "[autopilot_plant]")
+{
+  auto plant = tuned_plant(4.0);
+
+  (void)drive(plant, { .speed = 9.0, .yaw_rate = 0.0 }, 15.0);
+
+  CHECK(plant.desired_speed() == Approx(4.0));
+  CHECK(plant.state().speed < 4.3);
+}
+
+TEST_CASE("Autopilot plant: after a target arrives, the autopilot stops the vehicle when no target arrives for the "
+          "guided timeout",
+  "[autopilot_plant]")
+{
+  auto plant = tuned_plant(8.0);
+  plant.reset({ .speed = 5.0 });
+  const control::GuidedCommand cruise{ .speed = 5.0, .yaw_rate = 0.0 };
+  const double timeout = plant.params().guided_timeout;
+
+  plant.command_arrived();
+  (void)drive(plant, cruise, timeout - 0.1);
+  CHECK(plant.desired_speed() == Approx(5.0).margin(0.1));
+
+  (void)drive(plant, cruise, 0.2);
+  CHECK(plant.target_timed_out());
+  (void)drive(plant, cruise, 8.0);
+  CHECK(plant.state().speed < 0.1);
+}
+
+TEST_CASE("Autopilot plant: targets that keep arriving keep the vehicle moving past the guided timeout",
+  "[autopilot_plant]")
+{
+  auto plant = tuned_plant(8.0);
+  plant.reset({ .speed = 5.0 });
+  const control::GuidedCommand cruise{ .speed = 5.0, .yaw_rate = 0.0 };
+
+  for (int cycle = 0; cycle < 200; ++cycle) {
+    plant.command_arrived();
+    (void)drive(plant, cruise, 0.05, 0.05);
+  }
+
+  CHECK_FALSE(plant.target_timed_out());
+  CHECK(plant.state().speed == Approx(5.0).margin(0.3));
+}

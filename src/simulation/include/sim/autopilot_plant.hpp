@@ -40,6 +40,8 @@ struct AutopilotParams
   double turn_rate_max{ 120.0 * std::numbers::pi / 180.0 };// [rad/s] ATC_STR_RAT_MAX
   double turn_acceleration_max{ 120.0 * std::numbers::pi / 180.0 };// [rad/s²] ATC_STR_ACC_MAX
   double turn_max_g{ 0.6 };// ATC_TURN_MAX_G: the yaw-rate target stays within this lateral acceleration
+  // [s] GUID_TIMEOUT: after a target arrived, a guided rover stops when no target arrives for this time.
+  double guided_timeout{ 3.0 };
 };
 
 // The autopilot settings that the owner of the vehicle sets for it. The cruise throttle holds the cruise speed against
@@ -63,7 +65,9 @@ private:
   double integral_{};
 };
 
-// An Ackermann vehicle behind an ArduRover autopilot in guided mode. It takes a speed and a yaw rate. At each loop
+// An Ackermann vehicle behind an ArduRover autopilot in guided mode. It takes a speed and a yaw rate. The speed stays
+// within the cruise speed (ArduRover's default speed), when one is set. After the first target arrives
+// (command_arrived), the autopilot stops the vehicle when no target arrives for the guided timeout. At each loop
 // period the autopilot moves its speed target toward the command within its acceleration limits, and its yaw-rate
 // target within its turn limits. Its loops give the throttle and the steering from the ground speed and the yaw rate,
 // which the vehicle measures itself. The throttle and the steering hold between loop periods. The plant has no driver
@@ -74,6 +78,8 @@ public:
   AutopilotPlant(AckermannPlant vehicle, AutopilotParams params);
 
   void step(const GuidedCommand& command, double dt);
+  // A new target arrived from the companion computer.
+  void command_arrived() { time_since_target_ = 0.0; }
   void reset(const VehicleState& state);
   void displace(double lateral_offset, double yaw_offset) { vehicle_.displace(lateral_offset, yaw_offset); }
   // New settings of the autopilot. The loops keep their state.
@@ -86,6 +92,7 @@ public:
   [[nodiscard]] auto imu() const -> MountedImuReading { return vehicle_.imu(); }
   [[nodiscard]] auto wheel_speed() const -> double { return vehicle_.wheel_speed(); }
   [[nodiscard]] auto applied_drive() const -> double { return vehicle_.applied_drive(); }
+  [[nodiscard]] auto lateral_slip() const -> double { return vehicle_.lateral_slip(); }
   [[nodiscard]] auto terrain() const -> const Terrain& { return vehicle_.terrain(); }
   [[nodiscard]] auto surface() const -> const SurfaceField& { return vehicle_.surface(); }
 
@@ -99,6 +106,11 @@ public:
   // The throttle and the steering command that the vehicle applies now, from -1 to 1.
   [[nodiscard]] auto throttle() const -> double { return throttle_; }
   [[nodiscard]] auto steering() const -> double { return steering_; }
+  // True when no target arrived for the guided timeout, so the autopilot stops the vehicle.
+  [[nodiscard]] auto target_timed_out() const -> bool
+  {
+    return time_since_target_ and *time_since_target_ > params_.guided_timeout;
+  }
 
 private:
   void run_loops(const GuidedCommand& command, double dt);
@@ -112,6 +124,7 @@ private:
   std::optional<double> desired_speed_;
   std::optional<double> desired_turn_rate_;
   std::optional<double> time_since_loops_;
+  std::optional<double> time_since_target_;
   double yaw_at_loops_{};
   double measured_turn_rate_{};
   double throttle_{};
