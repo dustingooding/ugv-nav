@@ -29,7 +29,7 @@ cmake --build --preset=gcc-release
 ctest --preset=gcc-release
 ctest --preset=gcc-release-quick   # a sample of the two sweeps below (75 runs), for checks between slices
 ctest --preset=gcc-release-sweep   # every vehicle × scenario × terrain × surface against tests/sweep_expectations.txt
-ctest --preset=gcc-release-guided  # every Ackermann-vehicle combination behind an autopilot (guided_expectations)
+ctest --preset=gcc-release-guided  # every X-Maxx combination behind an autopilot (guided_expectations)
 ctest --preset=gcc-release-timing  # control rates × actuation delays against tests/timing_expectations.txt (about 20 min)
 cmake --build --preset=gcc-release --target timing_table   # the timing results as one table
 
@@ -45,7 +45,7 @@ out/build/gcc-release/src/vehicle_sim --headless --terrain rolling_hills --scena
 out/build/gcc-release/src/vehicle_sim --headless --terrain ridge --heading 0 --speed 8 --terrain-unaware
 out/build/gcc-release/src/vehicle_sim --headless --surface ice --scenario s_curve        # learns the low grip
 out/build/gcc-release/src/vehicle_sim --headless --control-rate 100 --sensing-delay 0.01 --actuation-delay 0.02
-out/build/gcc-release/src/vehicle_sim --headless --drive guided --scenario s_curve  # behind an ArduRover autopilot
+out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --drive guided --scenario s_curve  # behind an ArduRover autopilot
 out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --scenario slalom  # the 1/5-scale RC truck
 ```
 

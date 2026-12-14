@@ -1,52 +1,40 @@
 # Expected outcome of every headless combination: vehicle scenario terrain surface expectation.
 #   pass        the planner judges the route traversable, and the vehicle completes the mission.
-#   impassable  the planner judges the route impassable: a climb the vehicle cannot carry itself up from rest,
-#               or a descent it cannot hold, on that ground. How the drive itself ends does not count.
+#   impassable  the planner judges the route impassable: a climb the vehicle cannot carry itself up from rest, a
+#               descent it cannot hold, a side slope that takes the grip, or a turn it cannot make within the waypoint
+#               tolerance, on that ground. How the drive itself ends does not count.
 #   marginal    the planner judges the route traversable, but the drive needs about all of the grip the controller
-#               lets it use (its grip margin): it may crawl too slowly to finish. Run, but how it ends does not count.
-#               To revisit as the planner learns to judge such routes.
+#               lets it use (its grip margin, 0.9 of the learned grip). Run, but how it ends does not count. To
+#               revisit as the planner judges cornering and side slopes against the grip.
 # Regenerate a line only when the physics changes: a pass that fails is a controller bug, not an expectation.
-# The vehicles: f150 (Ford F-150), warthog (Clearpath Warthog) and x_maxx (Traxxas X-Maxx). The notes on the Ackermann
-# and skid-steer runs below come from the earlier car and tracked vehicle; the f150 and warthog keep those marginal
-# rows. To reassess as the planner judges routes with more of the vehicle (side-slope cornering).
-# F-150 runs, from its geometry and weight:
+# The vehicles: f150 (Ford F-150), warthog (Clearpath Warthog) and x_maxx (Traxxas X-Maxx).
+# F-150:
 # - hairpins (every terrain and surface): impassable. The planner's turn check drives a kinematic vehicle at most at
 #   full lock along the path (minimum radius 5.25 m from the 47.8 ft turning circle and the 145.4 in wheelbase). It
 #   passes the hairpin exit waypoint by 1.6 m (tolerance 1 m); the F-150 itself, at full lock through the hairpin,
 #   passes it by 1.16 to 1.6 m.
-# - figure_eight rolling_hills mud, slalom flat ice: marginal, at the friction circle. On the 14.5% mud climb the drive
-#   takes most of the grip that the controller allows (0.9 of the learned grip, which is right), and the MPC keeps its
-#   speed rather than free grip to steer: the truck drifts 1.75 m off waypoint 1 (it passes with grip_margin 1.0).
-#   On ice the slalom gates need about all of the learned grip at 2 to 2.5 m/s: waypoint 1 is missed by 1.67 m on
-#   each lap.
-# Warthog runs:
+# - figure_eight rolling_hills mud: marginal. On the 14.5% mud climb the drive takes most of the grip that the
+#   controller allows, and the MPC keeps its speed rather than free grip to steer: the truck drifts 1.75 m off
+#   waypoint 1. It passes with grip_margin 1.0.
+# - slalom flat ice: marginal. The gates need about all of the learned grip at 2 to 2.5 m/s: waypoint 1 is missed by
+#   1.67 m on each lap.
+# - slalom incline ice: marginal. With a learned grip of 0.9 to 1.1 m/s² the truck stalls at 126 m, slides 5.5 m off
+#   the path, and misses waypoint 6 by 2.3 m.
+# Warthog:
 # - hairpins steep_hill dry: impassable. The planner judges the 35% flanks beyond the 4 kW drive.
-# - slalom steep_hill dry/ice_patches: marginal. Gate 3 on the 44% hill is missed by 1.4 m, as for the X-Maxx. These
-#   passed while the half-patch grip reading falsely lowered the learned grip; with the grip read correctly they miss.
-#   Both vehicles pass it with grip_margin 1.0: a friction-circle limit, as for the F-150 runs above.
-# Marginal Ackermann runs on ice:
-# - hairpins crater ice: on the crater climb, the drive spins the wheels of both axles, and the vehicle crawls.
-# - hairpins incline ice: the first slide comes under drive down the grade. The learned grip falls to the sliding grip,
-#   and the front axle's share of the braking then cannot slow the vehicle for the hairpin.
-# - slalom incline ice: a slide in the correction after gate 6 drops the learned grip to about 0.9 m/s². The descent is
-#   then braked within that grip at 2 to 3 m/s, and the lap does not close in time.
-# Marginal Ackermann run on mud:
-# - hairpins rolling_hills mud: slides on the 19% descent into the hairpin drop the learned grip to about 3.2 m/s². At
-#   the hairpin exit, the pull of the side slope uses nearly all the grip that the controller allows, so the friction
-#   limit does not let it turn uphill onto the path, and it misses the hairpin by 4.5 m. The planner's verdict does not
-#   check cornering plus the pull of a side slope against the learned grip.
-# Marginal skid-steer run on mud:
-# - slalom flat mud: the start from rest on mud is a crawl of about 35 s to the first gate, and the lap closes within
-#   about 1 s of the time limit.
-# Marginal skid-steer run on flat ice:
-# - slalom flat ice: in each yaw reversal the body lags the commanded turn by about a second and slides sideways by up
-#   to 0.25 rad. The prediction does not model this lag or this slide. The vehicle misses gates by 1.1 to 1.3 m.
-# The Warthog passes hairpins flat ice, hairpins ridge ice_patches and slalom incline ice since the half-patch grip
-# reading stopped reading false slides (they were marginal for the tracked vehicle).
-# X-Maxx (x_maxx): the 1/5-scale truck rolls on soft tires (C_rr 0.03, against 0.015 for the car). On mud (drag 5)
-# that is 0.15, and with the pull of a side slope or a climb the planner calls 12 more mud routes impassable than for
-# the car, and hairpins crater ice. Marginal X-Maxx runs:
-# - slalom steep_hill dry/ice_patches/mud_patches: as for the car, gate 3 on the 44% hill is missed by 0.8 to 1.0 m.
+# - slalom steep_hill dry/ice_patches: marginal. Gate 3 on the 44% hill is missed by 1.4 m. It passes with
+#   grip_margin 1.0.
+# - circuit crater ice: marginal. On the 8.3% descent into the crater the robot slides 5.6 m off the path.
+# - circuit incline mud, hairpins incline mud, s_curve incline mud: marginal. The 6% grade and the rolling resistance
+#   of mud need about 3.5 m/s² of the 3.6 m/s² that the grip margin allows: the robot crawls at 0.15 to 0.45 m/s and
+#   does not close a lap in 120 s.
+# - slalom flat ice: marginal. The gates need about all of the learned grip (0.9 to 1.3 m/s²): gates are missed by
+#   1.05 to 1.21 m.
+# - slalom flat mud: marginal. The robot crawls, stalls at 35 m, and misses gates by 1.08 to 1.32 m.
+# X-Maxx: the 1/5-scale truck rolls on soft tires (C_rr 0.03, against 0.015 for the F-150). On mud (drag 5) that is
+# 0.15, so with the pull of a side slope or a climb the planner calls more mud routes impassable. Marginal X-Maxx runs:
+# - slalom steep_hill dry/ice_patches/mud_patches: gate 3 on the 44% hill is missed by 0.5 to 1.0 m (tolerance 0.5 m).
+#   It passes with grip_margin 1.0.
 # - circuit crater ice, hairpins ridge ice_patches: the first slide teaches the sliding grip (1.4 m/s² on ice, 2.0 m/s²
 #   on the ridge), and the estimate does not rise again while the plan holds the truck. On that grip the route ahead is
 #   impassable (a 10% side slope, a 12% climb), so the plan holds the truck and reports it. See the learned grip after
@@ -225,11 +213,11 @@ f150 slalom rolling_hills ice_patches pass
 f150 slalom rolling_hills mud pass
 f150 slalom rolling_hills mud_patches pass
 f150 slalom rolling_hills wet pass
-f150 slalom steep_hill dry marginal
+f150 slalom steep_hill dry pass
 f150 slalom steep_hill ice impassable
-f150 slalom steep_hill ice_patches marginal
+f150 slalom steep_hill ice_patches pass
 f150 slalom steep_hill mud impassable
-f150 slalom steep_hill mud_patches marginal
+f150 slalom steep_hill mud_patches pass
 f150 slalom steep_hill wet impassable
 warthog circuit crater dry pass
 warthog circuit crater ice marginal

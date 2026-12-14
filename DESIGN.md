@@ -12,6 +12,14 @@ tracked) vehicles. It drives a simulated plant to a commanded heading and speed,
 **terrain** (grade) and **variable surface friction** (wet, icy, muddy). A **browser visualizer** and a **headless**
 mode show the results. The controller is linear time-varying MPC, solved as a sparse QP.
 
+The simulated vehicles are real ones, each from its published specifications, with estimates marked as start values
+for system identification. They live in `config/vehicles/` (§13):
+- `f150`: a Ford F-150 SuperCrew 4x4 full-size pickup with an autonomy kit (Ackermann, 2.3 t, 3.69 m wheelbase).
+- `warthog`: a Clearpath Warthog wheeled skid-steer UGV (320 kg with payload, 5 m/s); the plant reads the two wheels
+  of each side as one contact patch.
+- `x_maxx`: a Traxxas X-Maxx 8S, a 1/5-scale RC truck (§6), the deployment surrogate and the only vehicle that also
+  drives behind an ArduRover autopilot.
+
 The tire and track contact model is quasi-static (a brush-model slip curve, §6). The controller uses it to learn the
 grip from the slip of the wheels. These items are out of scope for now:
 
@@ -407,16 +415,16 @@ takes the speed and yaw-rate setpoints of `GuidedDrive`. Every 20 ms it runs the
 - the cruise throttle against the road load at cruise speed, and the acceleration limits of the drive;
 - the steering feedforward of a kinematic turn at cruise speed;
 - the speed loop: the throttle gives an acceleration, so the speed integrates it. P puts the crossover at half the
-  bandwidth of the drive lag (P·A = 1/(2τa), 0.8 for the default car), and I has its zero at a quarter of the
-  crossover (0.4);
+  bandwidth of the drive lag (P·A = 1/(2τa): 1.04 for the X-Maxx), and I has its zero at a quarter of the crossover
+  (1.56 rad/s for the X-Maxx);
 - the yaw-rate loop: the steering gives a yaw rate in proportion, K(v) = v·δmax/L. The PI zero cancels the steering
-  lag (P = I·τs), and the crossover is at half its bandwidth at half the cruise speed (I = 4.1, P = 0.61). Below that
+  lag (P = I·τs), and the crossover is at half its bandwidth at half the cruise speed (I = 3.33, P = 0.27 for the
+  X-Maxx). Below that
   speed the loop is slower in proportion: a yaw-rate setpoint asks for little at a crawl, and the steering loop of
   ArduRover has no speed scaling.
 
 The PID internals follow AC_PID as far as the public source shows. All values are start values for system
-identification. With ArduRover's default gains the car cannot turn at a crawl (0.03 to 0.13 rad of the 0.55 rad that
-the plan asks for in the slalom), and its speed loop has a time constant of about 2 s.
+identification. The X-Maxx is the only vehicle behind an autopilot; the F-150 and the Warthog drive directly.
 
 `GuidedDrive` leads the plan: the speed setpoint is the planned speed one time constant of the speed loop ahead
 (1/(P·A), 0.5 s), so that the P term gives the planned acceleration; the yaw-rate setpoint is the planned yaw rate one
@@ -454,7 +462,7 @@ The frames turn at the boundary: NED to ENU (yaw = π/2 − ψ), FRD to FLU. The
 derivative of the gyro at the rate of `SCALED_IMU`. Two measurements of direct drive have no MAVLink source:
 
 - No measured turn. The steering servo output leads the wheels by the steering lag and rate limit, and as a turn it
-  teaches the turn-response estimate a wrong value: the car's slalom then fails (32 m off the path).
+  teaches the turn-response estimate a wrong value.
 - No drive sensor. The throttle output is what the autopilot commands, before the drive lag and any wheel spin. Its
   value carries the drive into the speed-driven prediction, with an unbounded tolerance, so the slip reading does not
   judge the grip from it. Without it, the disturbance estimator learns the command gap as a load and the plan stops;
@@ -477,14 +485,14 @@ limited-slip differentials). The rest are start values for system identification
 | IMU | 0.28 m ahead of the rear axle, 0.30 m high | the autopilot on the top deck |
 | Steering | 0.45 rad lock, 4 rad/s, lag 0.08 s | a 2085X servo (0.17 s for 60° at 6 V) |
 | Drive | 6 m/s² both ways, 18 m/s, 2.5 kW, lag 0.08 s | below the wheelie limit (12 m/s²); 42 mph measured |
-| Tires | stiffness 8 per unit load (car 27), C_rr 0.03 (car 0.015) | soft knobby tires with tall sidewalls |
+| Tires | stiffness 8 per unit load (F-150 27), C_rr 0.03 (F-150 0.015) | soft knobby tires with tall sidewalls |
 | Center differential | limited slip, bias ratio 2 | Traxxas "torque-biasing center drive" |
 | Speed profile | 4 m/s cruise, 3 m/s² lateral | no one aboard; well below the rollover limit (about 14 m/s²) |
 | Guidance | waypoint tolerance 0.5 m, deadband 0.3 m, recovery 1.5 m | sized for the truck |
 
 The plants have no roll, so they cannot show a rollover of the tall truck. The speed profile keeps the lateral
 acceleration well below the limit. On flat dry ground the truck runs all five courses with a largest lateral error of
-0.01 to 0.10 m (0.03 to 0.28 m behind the autopilot). Its solve time is that of the car.
+0.01 to 0.10 m (0.03 to 0.28 m behind the autopilot). Its solve time is that of the F-150: the same model and horizon.
 
 ## 7. The MPC
 
@@ -611,11 +619,10 @@ within 0.05 below the grip, and between the sliding fraction and 1.1 of the grip
 ground.
 The estimator compares the demanded and the delivered force component by component, so both must be of the same half
 under the same split (`hardest_half_forces`): the half and the split that the delivered reading needs least grip with.
-Read on its own, the least split often has two halves within a few percent of each other, so a small change of motion
-moves the hardest half to the other one, with its force pointing another way. For the Warthog (0.9 m patches 1.1 m
-apart) at 3.5 m/s, a commanded yaw rate 0.005 rad/s below the delivered one then read as a 0.6 m/s² shortfall, a
-false slide each time, and the learned grip fell to 0.45 m/s² on dry ground; the controller then would not corner on
-the side slope of the crater.
+The least split often has two halves within a few percent of each other. If each reading took its own hardest half,
+a small change of motion would move it to the other half, with its force pointing another way. For the Warthog (0.9 m
+patches 1.1 m apart) at 3.5 m/s, a commanded yaw rate 0.005 rad/s below the delivered one would read as a 0.6 m/s²
+shortfall: a false slide, which lowers the learned grip.
 
 **Turn response** (`MpcConfig::turn_response`, `TurnResponseEstimator`): tracks that slip turn the body less than the
 difference of their speeds. The controller learns the fraction of the commanded yaw rate that the body turns: the
@@ -770,8 +777,7 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
   - The actuation delay (`actuation_delay`) is the time from the command to the plant that applies it: the compute
     after the read and the transport to the drive. The commands wait in a queue, in their order.
   Each delay can be shorter or longer than the control period. Without delay compensation, the tracking depends on the
-  sum of the two delays: f150 s_curve flat dry at 20 Hz has a rms lateral error of 0.069 m with 50 ms on either
-  side or 25 ms on each. The controller's `previous_command` is the command that it issued, and `drive_command()` is
+  sum of the two delays. The controller's `previous_command` is the command that it issued, and `drive_command()` is
   the command that the plant applies now.
 - Measurement noise is optional for position, yaw, speed, IMU, wheel speed and drive. The drive sensor is optional too
   (leave `drive_sensor_tolerance` unset).
@@ -926,51 +932,32 @@ and before a push. Each combination has one of these expectations:
   a long climb on mud, a side slope steeper than the grip, and a climb beyond the drive from a crawl. The sweep runs
   these but does not judge them. The impasse check must first learn to judge such routes (§16).
 
-The **timing sweep** (`ctest --preset=gcc-release-timing`) runs six routes (both vehicles on s_curve flat dry,
-hairpins flat wet and slalom rolling_hills wet) at control rates of 20, 50, 100, 250 and 1000 Hz, with no actuation
+The **timing sweep** (`ctest --preset=gcc-release-timing`) runs six routes (the F-150 and the Warthog on s_curve flat
+dry and slalom rolling_hills wet; the F-150 on figure_eight flat wet, as it cannot make the hairpins; the Warthog on
+hairpins flat wet) at control rates of 20, 50, 100, 250 and 1000 Hz, with no actuation
 delay, an actuation delay of one control period and one of 50 ms. Each run must finish its course
 (`tests/timing_expectations.txt`). Each run writes a summary row (`--summary`), and the `timing_table` target collects
 the rows into `tests/timing_table.md` in the build directory.
 
-The **guided sweep** (`ctest --preset=gcc-release-guided`) runs every combination of the two Ackermann vehicles behind
-the autopilot (`--drive guided`, `tests/guided_expectations.txt`), over MAVLink. For the car, 119 of 180 runs pass and
-35 are impassable, as with direct drive. 26 are marginal: 7 of them are marginal with direct drive too, and 19 come
-from three costs of guided mode that the controller cannot reach:
+The **guided sweep** (`ctest --preset=gcc-release-guided`) runs every combination of the X-Maxx behind the autopilot
+(`--drive guided`, `tests/guided_expectations.txt`), over MAVLink. Direct drive: 128 of 180 pass, 47 impassable, 5
+marginal. Guided over MAVLink: 110 pass, 47 impassable, 23 marginal. The marginal direct-drive runs are marginal
+behind the autopilot too. The others come from three costs of guided mode that the controller cannot reach:
 
-- Wheel spin on ice: the autopilot has no traction control, its I term winds up while the wheels spin, and the
-  spinning wheels go on pushing after the setpoint falls below the ground speed. The vehicle overruns the plan.
-- Grade load on mud: the autopilot does not know the grade, so its slow I term carries the load. The vehicle stalls on
-  a 15% climb and overruns a 16% descent. Direct drive gives the controller the measured grade.
-- The MAVLink IMU: 40 Hz samples, up to 25 ms old, in mG. On the figure-eight over rolling hills (wet, mud patches)
-  the car overruns a descent and misses a waypoint by 1.1 to 1.3 m. An acceleration off by 0.01 m/s² decides these
+- Wheel spin on ice (12 runs): the autopilot has no traction control, its I term winds up while the wheels spin, and
+  the spinning wheels go on pushing after the setpoint falls below the ground speed. The truck overruns the plan.
+- Load on mud (5 runs): the autopilot does not know the grade or the rolling resistance of mud (about 1.2 m/s²), so
+  its slow I term carries the load. The truck lags the plan, then overruns it and slides off, or stalls on a 7 to 10%
+  climb. Direct drive gives the controller the measured grade and the learned load.
+- The MAVLink IMU (1 run): 40 Hz samples, up to 25 ms old, in mG. On the figure-eight over rolling hills on ice
+  patches the truck misses a waypoint by 0.74 m (tolerance 0.5 m). An acceleration off by 0.01 m/s² decides such
   runs, and the stream rate decides which of them fail.
 
-The cost of guided mode, from the 145 Ackermann runs on drivable routes at 20 Hz with no delay (medians: direct /
-guided with the plant's sensors / guided over MAVLink; the lap ratios are over direct, for the runs where both close a
-lap):
-
-| Surface | Pass | Max lateral (m) | Rms lateral (m) | Max speed error (m/s) | Lap ratio |
-|---|---|---|---|---|---|
-| dry | 26 / 26 / 26 of 27 | 0.26 / 0.24 / 0.37 | 0.08 / 0.06 / 0.09 | 0.43 / 1.65 / 1.48 | 1.02 / 1.03 |
-| wet | 26 / 26 / 25 of 26 | 0.23 / 0.22 / 0.34 | 0.07 / 0.06 / 0.08 | 0.42 / 1.69 / 1.53 | 1.02 / 1.03 |
-| mud_patches | 26 / 26 / 25 of 27 | 0.25 / 0.24 / 0.37 | 0.07 / 0.06 / 0.09 | 0.44 / 1.52 / 1.48 | 1.02 / 1.03 |
-| ice_patches | 25 / 24 / 25 of 26 | 0.23 / 0.25 / 0.42 | 0.08 / 0.06 / 0.09 | 0.48 / 1.71 / 1.53 | 1.01 / 1.03 |
-| mud | 25 / 19 / 20 of 26 | 0.19 / 0.24 / 0.27 | 0.07 / 0.07 / 0.08 | 0.41 / 1.43 / 1.43 | 1.04 / 1.05 |
-| ice | 11 / 0 / 0 of 13 | 0.83 / 58.5 / 28.3 | 0.22 / 25.7 / 15.4 | 0.22 / 7.36 / 6.15 | 2.17 / 1.71 |
-| all | 139 / 121 / 121 of 145 | 0.25 / 0.28 / 0.47 | 0.07 / 0.08 / 0.10 | 0.43 / 1.68 / 1.57 | 1.02 / 1.04 |
-
-Where the autopilot has grip and no grade load to carry, guided mode with the plant's sensors tracks the path as well
-as direct drive and costs about 2% of lap time. The speed error is about four times larger, because the autopilot
-closes the speed loop with no knowledge of the plan's acceleration beyond the lead. On ice no guided run passes.
-MAVLink takes the median largest lateral error from 0.28 to 0.47 m and the lap cost to 4%: the controller measures
-the IMU at 40 Hz in whole mG, the position at 25 Hz, and no steering angle. Its compute is small: the companion
-parses and encodes in 0.016 ms per cycle on average, 0.07 ms at most (12 runs in parallel), against a QP solve of
-2 to 6 ms.
-
-The X-Maxx shows the same costs. Direct: 128 of 180 pass, 47 impassable, 5 marginal. Guided over MAVLink: 110 pass,
-47 impassable, 23 marginal, of which 12 on ice, 5 on mud and 1 from the MAVLink IMU (figure-eight over rolling hills on
-ice patches, a waypoint missed by 0.74 m). Behind the autopilot, only its slow I term carries the rolling resistance
-of mud (about 1.2 m/s²), so the truck lags the plan, then overruns it and slides off, or stalls on a climb.
+Where the autopilot has grip and no load to carry, guided mode tracks the path almost as well as direct drive: on flat
+dry ground the truck runs all five courses with a largest lateral error of 0.03 to 0.28 m behind the autopilot,
+against 0.01 to 0.10 m direct. The speed error is larger, because the autopilot closes the speed loop with no
+knowledge of the plan's acceleration beyond the lead. The companion's compute for the link is small: it parses and
+encodes in about 0.02 ms per cycle, against a QP solve of 2 to 6 ms.
 
 ## 15. Decision log (the non-obvious calls)
 
@@ -1096,7 +1083,7 @@ This section records why the design is as it is, and which approaches it replace
   ArduPilot reserves for developers.
 - **The RC-scale vehicle is the user's truck, on the full-size courses.** The X-Maxx takes the published Traxxas
   specifications, not the RoboRacer (F1TENTH) parameters: the RoboRacer car is a 1/10 on-road car, a third of the mass
-  of the truck. The courses keep their size, so every result compares directly with the car; the truck has a lower
+  of the truck. The courses keep their size, so every result compares directly with the full-size vehicles; the truck has a lower
   cruise speed and a tighter guidance. A course scaled to the test area of the truck can come with deployment.
 - **Separate dependency directories for each preset.** A shared directory let the presets overwrite the OSQP build of
   each other. A release build could then link a `-O0` solver.
@@ -1141,16 +1128,15 @@ This section records why the design is as it is, and which approaches it replace
 
 - **Report: ArduRover guided mode against direct drive.** The report argues for direct control of the vehicle by this
   controller. The guided path stays as stock ArduRover: the guided drive does not work around the autopilot, so the
-  sweep shows what guided mode costs. The findings for the report, from the guided sweep (car):
-  - Grade load: the autopilot does not know the grade, and only the slow I term of its speed loop carries the load.
-    On mud the vehicle stalls on a 15% climb and overruns a 16% descent (6 runs `marginal`). Direct drive gives the
-    measured grade to the controller as a load.
-  - Wheel spin: the autopilot has no traction control, and its I term winds up while the wheels spin. The vehicle
-    overruns the plan, and a speed setpoint cannot brake harder than the autopilot does (10 runs on ice `marginal`;
-    no guided run on ice passes).
-  - The MAVLink link: the controller measures a 40 Hz IMU in whole mG and no steering angle or drive (2 runs
-    `marginal`; the median largest lateral error 0.47 m against 0.25 m with direct drive).
-  - The speed error is about four times that of direct drive, and the lap time 4% longer (§14).
+  sweep shows what guided mode costs. The findings for the report, from the guided sweep of the X-Maxx (§14):
+  - Load: the autopilot does not know the grade or the rolling resistance of mud, and only the slow I term of its
+    speed loop carries the load. On mud the truck lags the plan, then overruns it, or stalls on a 7 to 10% climb (5
+    runs `marginal`). Direct drive gives the measured grade and the learned load to the controller.
+  - Wheel spin: the autopilot has no traction control, and its I term winds up while the wheels spin. The truck
+    overruns the plan, and a speed setpoint cannot brake harder than the autopilot does (12 runs on ice `marginal`).
+  - The MAVLink link: the controller measures a 40 Hz IMU in whole mG and no steering angle or drive (1 run
+    `marginal`). On flat dry ground the largest lateral error is 0.03 to 0.28 m behind the autopilot, against 0.01 to
+    0.10 m direct.
 - **Delay compensation:** the controller does not predict over the age of its measurement and the actuation delay. The
   timestamps and the commands in flight make the prediction possible. A stale check goes with it.
 - **Receding-horizon replanner:** the control loop already replans from the pose each cycle where it must: the
