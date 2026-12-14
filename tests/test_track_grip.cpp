@@ -3,6 +3,7 @@
 
 #include <cmath>
 
+#include "control/grip_estimator.hpp"
 #include "control/track_grip.hpp"
 #include "control/vehicle_state.hpp"
 
@@ -220,4 +221,51 @@ TEST_CASE("Track halves: a track drive difference that yaws the body up leaves n
 
   CHECK(std::abs(felt.x()) == Approx(1.0));
   CHECK(felt.y() == Approx(0.0).margin(1e-9));
+}
+
+namespace {
+// A wheeled skid-steer: two wheels on each side read as one patch, 0.9 m long and 1.1 m from the other.
+auto short_patch_layout() -> control::TrackGripLayout
+{
+  return { .chassis = { .center_of_mass = control::pose_at(0.0, 0.0, 0.45),
+             .inertia = Eigen::Vector3d{ 69.2, 80.0, 112.4 }.asDiagonal(),
+             .imu = control::pose_at(0.2, 0.0, 0.85) },
+    .tracks = { .left = control::pose_at(0.0, 0.55, 0.0), .right = control::pose_at(0.0, -0.55, 0.0), .contact_length = 0.9 },
+    .mass = 320.0,
+    .cornering_stiffness = 10.0 };
+}
+
+// A gentle cruise at 3.5 m/s with unequal track drives, turning at `yaw_rate`.
+auto cruise(double yaw_rate) -> control::TrackForceReading
+{
+  return { .drives = { .left = 0.37, .right = 0.73 }, .lateral = 3.5 * yaw_rate, .yaw_rate = yaw_rate };
+}
+
+auto component_shortfall(const control::HardestHalfForces& forces) -> double
+{
+  return std::max(std::abs(forces.demanded.x()) - std::abs(forces.delivered.x()),
+    std::abs(forces.demanded.y()) - std::abs(forces.delivered.y()));
+}
+}// namespace
+
+TEST_CASE("Track halves: a demanded motion close to the delivered one feels close to the same force on the same half",
+  "[track_grip]")
+{
+  // The hardest half of each reading on its own can be a different half, split another way, with about the same
+  // magnitude. The pair reads both on the half and split of the delivered reading, so a small difference of motion
+  // stays below the shortfall that the grip estimator takes for a slide.
+  const double slide_shortfall = control::GripEstimatorParams{}.shortfall_threshold;
+  for (const double demanded_yaw_rate : { 0.08, 0.091, 0.1 }) {
+    const auto forces = control::hardest_half_forces(short_patch_layout(), cruise(demanded_yaw_rate), cruise(0.085));
+    CHECK(component_shortfall(forces) < slide_shortfall);
+    CHECK(forces.delivered.isApprox(control::hardest_half_force(short_patch_layout(), cruise(0.085))));
+  }
+}
+
+TEST_CASE("Track halves: a demanded turn that the body does not make shows as a shortfall on the same half",
+  "[track_grip]")
+{
+  const auto forces = control::hardest_half_forces(short_patch_layout(), cruise(0.4), cruise(0.085));
+
+  CHECK(component_shortfall(forces) > 0.5);
 }

@@ -18,9 +18,8 @@
 #   waypoints by up to 1.75 m.
 # Warthog runs:
 # - hairpins steep_hill dry: impassable. The planner judges the 35% flanks beyond the 4 kW drive.
-# - slalom crater dry/wet/mud_patches: marginal. Waypoint 8, at the north end of the loop on the side slope of the
-#   crater, is missed by 1.4 to 2.0 m. The Warthog has guidance sized for a full-size vehicle (1 m deadband, 4 m
-#   recovery distance); to reassess with guidance sized for the robot.
+# - slalom steep_hill dry/ice_patches: marginal. Gate 3 on the 44% hill is missed by 1.4 m, as for the X-Maxx. These
+#   passed while the half-patch grip reading falsely lowered the learned grip; with the grip read correctly they miss.
 # Marginal Ackermann runs on ice:
 # - hairpins crater ice: on the crater climb, the drive spins the wheels of both axles, and the vehicle crawls.
 # - hairpins incline ice: the first slide comes under drive down the grade. The learned grip falls to the sliding grip,
@@ -375,12 +374,12 @@ warthog s_curve steep_hill ice_patches impassable
 warthog s_curve steep_hill mud impassable
 warthog s_curve steep_hill mud_patches impassable
 warthog s_curve steep_hill wet impassable
-warthog slalom crater dry marginal
+warthog slalom crater dry pass
 warthog slalom crater ice impassable
 warthog slalom crater ice_patches pass
 warthog slalom crater mud impassable
-warthog slalom crater mud_patches marginal
-warthog slalom crater wet marginal
+warthog slalom crater mud_patches pass
+warthog slalom crater wet pass
 warthog slalom flat dry pass
 warthog slalom flat ice marginal
 warthog slalom flat ice_patches pass
@@ -405,9 +404,9 @@ warthog slalom rolling_hills ice_patches pass
 warthog slalom rolling_hills mud impassable
 warthog slalom rolling_hills mud_patches pass
 warthog slalom rolling_hills wet pass
-warthog slalom steep_hill dry pass
+warthog slalom steep_hill dry marginal
 warthog slalom steep_hill ice impassable
-warthog slalom steep_hill ice_patches pass
+warthog slalom steep_hill ice_patches marginal
 warthog slalom steep_hill mud impassable
 warthog slalom steep_hill mud_patches pass
 warthog slalom steep_hill wet impassable

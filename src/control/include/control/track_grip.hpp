@@ -126,6 +126,19 @@ auto half_patch_forces(const TrackGripLayout& vehicle, const TrackForceReading& 
 // is the least grip that can carry the measured forces.
 auto hardest_half_force(const TrackGripLayout& vehicle, const TrackForceReading& reading) -> Eigen::Vector2d;
 
+// The demanded and the delivered force of one half, for the grip estimator to compare. The hardest half of each reading
+// on its own can be a different half, or the same forces split another way, with about the same magnitude: their
+// components then differ with no shortfall. So both readings use the half and the split of the delivered reading.
+struct HardestHalfForces
+{
+  Eigen::Vector2d demanded{ Eigen::Vector2d::Zero() };// [m/s²] as hardest_half_force gives it
+  Eigen::Vector2d delivered{ Eigen::Vector2d::Zero() };
+};
+
+auto hardest_half_forces(const TrackGripLayout& vehicle,
+  const TrackForceReading& demanded,
+  const TrackForceReading& delivered) -> HardestHalfForces;
+
 // [m²/s²] The yaw inertia per unit mass about the center of mass, k².
 auto yaw_radius_squared(const TrackGripLayout& vehicle) -> double;
 

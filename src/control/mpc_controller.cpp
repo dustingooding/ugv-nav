@@ -732,8 +732,9 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
 
 // The demanded and delivered force, as the grip estimator compares them. A vehicle on tracks also uses grip for the
 // scrub of a turn and for the yaw acceleration of the body, and one track reaches its grip first.
-// - With the drive of each track sensed, both forces are as the half of a track patch that works hardest feels them
-//   (see hardest_half_force). The drives and the gyro show the scrub, so the reading assumes no grip.
+// - With the drive of each track sensed, both forces are as the half of a track patch that works hardest feels them,
+//   both on the half and the split of the delivered reading (see hardest_half_forces). The drives and the gyro show the
+//   scrub, so the reading assumes no grip.
 // - Otherwise both forces are as the track that works hardest feels them (see hardest_track_force), at the grip at
 //   which the delivered force puts that track at its grip.
 // Both use the measured yaw acceleration: the tracks carry it, whatever the command asks.
@@ -748,17 +749,20 @@ auto MpcController<Model>::grip_forces(const VehicleState& measured,
   if (not config_.track_grip) { return { demanded, delivered }; }
   const auto& vehicle = *config_.track_grip;
   if (track_drives) {
-    const auto hardest_half = [&](double lateral, double yaw_rate) {
-      const Eigen::Vector2d felt = hardest_half_force(vehicle,
-        { .drives = *track_drives,
-          .longitudinal = imu.longitudinal_acceleration - imu.longitudinal_gravity,
-          .lateral = lateral,
-          .yaw_rate = yaw_rate,
-          .yaw_acceleration = imu.yaw_acceleration,
-          .normal_gravity = imu.normal_gravity });
+    const auto reading = [&](double lateral, double yaw_rate) {
+      return TrackForceReading{ .drives = *track_drives,
+        .longitudinal = imu.longitudinal_acceleration - imu.longitudinal_gravity,
+        .lateral = lateral,
+        .yaw_rate = yaw_rate,
+        .yaw_acceleration = imu.yaw_acceleration,
+        .normal_gravity = imu.normal_gravity };
+    };
+    const auto forces =
+      hardest_half_forces(vehicle, reading(demanded.lateral, demanded_yaw_rate), reading(delivered.lateral, imu.yaw_rate));
+    const auto planar = [](const Eigen::Vector2d& felt) {
       return PlanarAcceleration{ .longitudinal = felt.x(), .lateral = felt.y() };
     };
-    return { hardest_half(demanded.lateral, demanded_yaw_rate), hardest_half(delivered.lateral, imu.yaw_rate) };
+    return { planar(forces.demanded), planar(forces.delivered) };
   }
   const auto motion = [&](double yaw_rate) {
     return TurnMotion{ .speed = measured.speed, .yaw_rate = yaw_rate, .yaw_acceleration = imu.yaw_acceleration };

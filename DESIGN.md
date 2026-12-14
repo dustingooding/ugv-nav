@@ -607,7 +607,15 @@ the middle of its patch, with the load that `track_loads` gives it from the long
 The measured forces fix only the sums. The tracks share the lateral force and the scrub in the way that needs the
 least grip (golden-section searches). Thus the scrub comes from the measured forces and not from an assumed grip.
 `track_grip_calibration` checks the reading against the grip use of the plant (`SkidSteerPlant::track_grip_used`):
-within 0.05 below the grip, and between 0.9 and 1.1 of the grip at the grip on ice, mud and dry ground.
+within 0.05 below the grip, and between the sliding fraction and 1.1 of the grip at the grip on ice, mud and dry
+ground.
+The estimator compares the demanded and the delivered force component by component, so both must be of the same half
+under the same split (`hardest_half_forces`): the half and the split that the delivered reading needs least grip with.
+Read on its own, the least split often has two halves within a few percent of each other, so a small change of motion
+moves the hardest half to the other one, with its force pointing another way. For the Warthog (0.9 m patches 1.1 m
+apart) at 3.5 m/s, a commanded yaw rate 0.005 rad/s below the delivered one then read as a 0.6 m/s² shortfall, a
+false slide each time, and the learned grip fell to 0.45 m/s² on dry ground; the controller then would not corner on
+the side slope of the crater.
 
 **Turn response** (`MpcConfig::turn_response`, `TurnResponseEstimator`): tracks that slip turn the body less than the
 difference of their speeds. The controller learns the fraction of the commanded yaw rate that the body turns: the

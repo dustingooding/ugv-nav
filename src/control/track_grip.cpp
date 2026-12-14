@@ -202,21 +202,58 @@ namespace {
   }
 }// namespace
 
-// The force of the hardest half is a convex function of the two shares, so nested searches find the least.
-// A track can carry lateral force against the other track, and scrub that the other track works against.
+namespace {
+  // How the tracks share the lateral force and the scrub moment: the left track's parts (see forces_at).
+  struct Split
+  {
+    double left_lateral{};
+    double left_scrub{};
+  };
+
+  // The force of the hardest half is a convex function of the two shares, so nested searches find the least.
+  // A track can carry lateral force against the other track, and scrub that the other track works against.
+  auto least_split(const HalfPatchLayout& layout) -> Split
+  {
+    constexpr double low = -1.0;
+    constexpr double high = 2.0;
+    const auto best_scrub = [&](double left_lateral) {
+      return least(low, high, [&](double left_scrub) { return hardest_of(forces_at(layout, left_lateral, left_scrub)).norm(); });
+    };
+    const double lateral_part = least(low, high, [&](double left_lateral) {
+      return hardest_of(forces_at(layout, left_lateral, best_scrub(left_lateral))).norm();
+    });
+    return { .left_lateral = lateral_part, .left_scrub = best_scrub(lateral_part) };
+  }
+
+  auto felt_by(const HalfPatchForce& half) -> Eigen::Vector2d
+  {
+    return half.load_share <= 1e-9 ? Eigen::Vector2d::Zero() : Eigen::Vector2d{ half.force / half.load_share };
+  }
+}// namespace
+
 auto half_patch_forces(const TrackGripLayout& vehicle, const TrackForceReading& reading) -> std::array<HalfPatchForce, 4>
 {
   const auto layout = layout_halves(vehicle, reading);
   if (not layout) { return {}; }
-  constexpr double low = -1.0;
-  constexpr double high = 2.0;
-  const auto best_scrub = [&](double left_lateral) {
-    return least(low, high, [&](double left_scrub) { return hardest_of(forces_at(*layout, left_lateral, left_scrub)).norm(); });
-  };
-  const double left_lateral = least(low, high, [&](double left_lateral) {
-    return hardest_of(forces_at(*layout, left_lateral, best_scrub(left_lateral))).norm();
-  });
-  return forces_at(*layout, left_lateral, best_scrub(left_lateral));
+  const auto split = least_split(*layout);
+  return forces_at(*layout, split.left_lateral, split.left_scrub);
+}
+
+auto hardest_half_forces(const TrackGripLayout& vehicle,
+  const TrackForceReading& demanded,
+  const TrackForceReading& delivered) -> HardestHalfForces
+{
+  const auto delivered_layout = layout_halves(vehicle, delivered);
+  const auto demanded_layout = layout_halves(vehicle, demanded);
+  if (not delivered_layout or not demanded_layout) { return {}; }
+  const auto split = least_split(*delivered_layout);
+  const auto delivered_forces = forces_at(*delivered_layout, split.left_lateral, split.left_scrub);
+  const auto demanded_forces = forces_at(*demanded_layout, split.left_lateral, split.left_scrub);
+  std::size_t hardest = 0;
+  for (std::size_t i = 1; i < delivered_forces.size(); ++i) {
+    if (felt_by(delivered_forces[i]).norm() > felt_by(delivered_forces[hardest]).norm()) { hardest = i; }
+  }
+  return { .demanded = felt_by(demanded_forces[hardest]), .delivered = felt_by(delivered_forces[hardest]) };
 }
 
 auto hardest_half_force(const TrackGripLayout& vehicle, const TrackForceReading& reading) -> Eigen::Vector2d
