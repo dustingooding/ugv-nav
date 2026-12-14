@@ -14,12 +14,16 @@
 #   full lock along the path (minimum radius 5.25 m from the 47.8 ft turning circle and the 145.4 in wheelbase). It
 #   passes the hairpin exit waypoint by 1.6 m (tolerance 1 m); the F-150 itself, at full lock through the hairpin,
 #   passes it by 1.16 to 1.6 m.
-# - figure_eight rolling_hills mud, slalom flat ice: marginal. A heavier truck on low grip misses one to three
-#   waypoints by up to 1.75 m.
+# - figure_eight rolling_hills mud, slalom flat ice: marginal, at the friction circle. On the 14.5% mud climb the drive
+#   takes most of the grip that the controller allows (0.9 of the learned grip, which is right), and the MPC keeps its
+#   speed rather than free grip to steer: the truck drifts 1.75 m off waypoint 1 (it passes with grip_margin 1.0).
+#   On ice the slalom gates need about all of the learned grip at 2 to 2.5 m/s: waypoint 1 is missed by 1.67 m on
+#   each lap.
 # Warthog runs:
 # - hairpins steep_hill dry: impassable. The planner judges the 35% flanks beyond the 4 kW drive.
 # - slalom steep_hill dry/ice_patches: marginal. Gate 3 on the 44% hill is missed by 1.4 m, as for the X-Maxx. These
 #   passed while the half-patch grip reading falsely lowered the learned grip; with the grip read correctly they miss.
+#   Both vehicles pass it with grip_margin 1.0: a friction-circle limit, as for the F-150 runs above.
 # Marginal Ackermann runs on ice:
 # - hairpins crater ice: on the crater climb, the drive spins the wheels of both axles, and the vehicle crawls.
 # - hairpins incline ice: the first slide comes under drive down the grade. The learned grip falls to the sliding grip,
