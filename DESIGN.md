@@ -684,6 +684,12 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
   - a **descent**: the brakes cannot hold it within the grip margin,
   - a **side slope**: the load along the path fits the grip, but the grip across the path, for the side slope and any
     turn, takes what the drive needs. The report gives the slope across the path.
+  - a **turn**: where the path curves tighter than `min_turning_radius` (full lock of an Ackermann vehicle; zero for a
+    skid-steer, which can pivot), a kinematic vehicle follows the path with pure pursuit at most at full lock
+    (lookahead 0.4 × the radius). The first waypoint that it passes farther than `turn_tolerance` (the waypoint
+    tolerance) from is the impasse. A short tight kink that the vehicle cuts within the tolerance stays traversable.
+    The pursuit turns later than the MPC, so it overpredicts the miss: 1.6 m against the 1.2 m that the F-150 drives
+    at the hairpin exit. This check needs no ground map, and it runs before the drive check reaches that waypoint.
 
   The headless runner prints the result for the course from its start.
 - **Reference** (`reference.hpp`, `Course::reference_from`): the points start at the projection of the measured

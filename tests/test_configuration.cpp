@@ -71,6 +71,32 @@ TEST_CASE("The rejoining turn radius of an Ackermann vehicle follows its model u
   CHECK(car_setup(document).speed_profile.turning_radius == Approx(9.0));
 }
 
+TEST_CASE("The minimum turning radius of an Ackermann vehicle is its full lock unless stated")
+{
+  auto document = minimal_car();
+  document["model"] = Json::parse(R"({ "wheelbase": 2.0, "max_steering_angle": 0.5 })");
+  CHECK(car_setup(document).speed_profile.min_turning_radius == Approx(2.0 / std::tan(0.5)));
+
+  document["speed_profile"] = Json::parse(R"({ "min_turning_radius": 6.0 })");
+  CHECK(car_setup(document).speed_profile.min_turning_radius == Approx(6.0));
+}
+
+TEST_CASE("The planner's turn tolerance is the waypoint tolerance unless stated")
+{
+  auto document = minimal_car();
+  document["guidance"] = Json::parse(R"({ "waypoint_tolerance": 0.7 })");
+  CHECK(car_setup(document).speed_profile.turn_tolerance == Approx(0.7));
+
+  document["speed_profile"] = Json::parse(R"({ "turn_tolerance": 1.5 })");
+  CHECK(car_setup(document).speed_profile.turn_tolerance == Approx(1.5));
+}
+
+TEST_CASE("A skid-steer can pivot: it has no minimum turning radius")
+{
+  const auto vehicle = app::resolve_vehicle(Json::parse(R"({ "type": "skid_steer" })"), "tracked");
+  CHECK(std::get<app::SkidSteerSetup>(vehicle.setup).speed_profile.min_turning_radius == 0.0);
+}
+
 TEST_CASE("The skid-steer model follows the tracks of the plant")
 {
   const auto vehicle = app::resolve_vehicle(

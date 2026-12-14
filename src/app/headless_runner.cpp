@@ -168,6 +168,12 @@ namespace {
   auto describe_route(const std::optional<Impasse>& impasse) -> std::string
   {
     if (not impasse) { return "traversable"; }
+    if (impasse->kind == ImpasseKind::turn) {
+      return std::format("impassable, a turn of {:.2f} m radius: passes the waypoint at {:.1f} m by {:.2f} m",
+        1.0 / std::abs(impasse->curvature),
+        impasse->distance,
+        impasse->miss);
+    }
     const char* kind = impasse->kind == ImpasseKind::climb     ? "climb"
                        : impasse->kind == ImpasseKind::descent ? "descent"
                                                                : "side slope";

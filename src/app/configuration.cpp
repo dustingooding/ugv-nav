@@ -162,7 +162,10 @@ namespace {
 
   auto derived_speed_profile(const AckermannModel& model) -> SpeedProfileParams
   {
-    return SpeedProfileParams{ .turning_radius = model.wheelbase / std::tan(rejoin_lock_fraction * model.max_steering_angle) };
+    SpeedProfileParams profile;
+    profile.turning_radius = model.wheelbase / std::tan(rejoin_lock_fraction * model.max_steering_angle);
+    profile.min_turning_radius = model.wheelbase / std::tan(model.max_steering_angle);
+    return profile;
   }
 
   auto derived_speed_profile(const SkidSteerModel&) -> SpeedProfileParams { return SpeedProfileParams{}; }
@@ -175,9 +178,10 @@ namespace {
     read_member(document, "model", setup.controller_model, path);
     setup.mpc = derived_mpc(setup.plant);
     read_member(document, "mpc", setup.mpc, path);
-    setup.speed_profile = derived_speed_profile(setup.controller_model);
-    read_member(document, "speed_profile", setup.speed_profile, path);
     read_member(document, "guidance", setup.guidance, path);
+    setup.speed_profile = derived_speed_profile(setup.controller_model);
+    setup.speed_profile.turn_tolerance = setup.guidance.waypoint_tolerance;
+    read_member(document, "speed_profile", setup.speed_profile, path);
     read_member(document, "drive", setup.drive, path);
     if constexpr (std::is_same_v<Setup, AckermannSetup>) {
       // Refuses a bad override now, not when the vehicle first drives guided.

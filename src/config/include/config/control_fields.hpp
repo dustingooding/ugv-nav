@@ -200,6 +200,8 @@ template<typename Visitor> void describe(Visitor& visitor, control::SpeedProfile
   visitor.field("max_deceleration", profile.max_deceleration);
   visitor.field("drive_swing_rate", profile.drive_swing_rate);
   visitor.field("turning_radius", profile.turning_radius);
+  visitor.field("min_turning_radius", profile.min_turning_radius);
+  visitor.field("turn_tolerance", profile.turn_tolerance);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::ImpasseMonitorParams& impasse)

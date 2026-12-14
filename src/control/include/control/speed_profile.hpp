@@ -62,6 +62,12 @@ struct SpeedProfileParams
   // [m] The radius of the tightest turn in the path that brings a vehicle back onto its path when it is off the path
   // and faces away from it. Zero disables this path: the vehicle then drives toward the nearest point of the path.
   double turning_radius{ 0.0 };
+  // [m] The radius of the tightest turn that the vehicle can make: for an Ackermann vehicle, its wheelbase over the
+  // tangent of full lock. Zero: the vehicle can pivot, and no turn is too tight.
+  double min_turning_radius{ 0.0 };
+  // [m] Where the route turns tighter than min_turning_radius, the vehicle must still pass each waypoint within this
+  // distance (see find_impasse).
+  double turn_tolerance{ 1.0 };
   std::optional<GroundCapability> ground;// when empty: flat ground with unlimited drive
 
   auto operator==(const SpeedProfileParams&) const -> bool = default;
@@ -92,20 +98,25 @@ void allow_for_drive_swing(const SpeedProfileParams& params,
 auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, double next_speed, double distance)
   -> double;
 
-enum class ImpasseKind { climb, descent, side_slope };
+enum class ImpasseKind { climb, descent, side_slope, turn };
 
 struct Impasse
 {
   double distance{};// along the path [m]
   double grade{};// rise over run: along the path for a climb or a descent, across it (to the left) for a side slope
   ImpasseKind kind{};
+  double curvature{};// [1/m] the tightest curvature of the path before the waypoint, for a turn
+  double miss{};// [m] how far from the waypoint the vehicle passes, for a turn
 };
 
 // Returns the first place on `path` where a vehicle stops before the end. The vehicle starts from rest at
 // `start_distance` and drives the speed profile on known ground. It stops at:
 // - a climb that the drive cannot carry it up within the drive grip margin, with the momentum that it has,
 // - a descent that the brakes cannot hold within the grip margin, at any entry speed, or
-// - a side slope that, with any turn, takes the grip that the drive needs.
+// - a side slope that, with any turn, takes the grip that the drive needs, or
+// - a waypoint that the vehicle passes farther than params.turn_tolerance from, because the path turns tighter than
+//   params.min_turning_radius. A kinematic vehicle follows the path with pure pursuit at most at full lock, and the
+//   impasse is at that waypoint. This check needs no ground map.
 // The check drives a closed path for two laps from its start.
 auto find_impasse(const Path& path, const SpeedProfileParams& params, double start_distance = 0.0)
   -> std::optional<Impasse>;

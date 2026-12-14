@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <numbers>
 #include <ranges>
 #include <vector>
 
@@ -679,4 +680,90 @@ TEST_CASE("A route is impassable across a side slope that takes the grip that th
   REQUIRE(impasse.has_value());
   CHECK(impasse->kind == control::ImpasseKind::side_slope);
   CHECK(std::abs(impasse->grade) == Approx(0.15));
+}
+
+namespace {
+// An open route that runs east, turns back on a curve of about `radius` [m], and runs west.
+auto u_turn(double radius) -> control::Path
+{
+  std::vector<control::Waypoint> points{ { 0, 0 }, { 30, 0 } };
+  for (int step = 1; step < 8; ++step) {
+    const double angle = -std::numbers::pi / 2 + std::numbers::pi * step / 8;
+    points.push_back({ 30 + radius * std::cos(angle), radius + radius * std::sin(angle) });
+  }
+  points.push_back({ 30, 2 * radius });
+  points.push_back({ 0, 2 * radius });
+  return control::Path::through_waypoints(points, control::PathClosure::open);
+}
+
+auto with_turning_radius(control::SpeedProfileParams profile, double radius) -> control::SpeedProfileParams
+{
+  profile.min_turning_radius = radius;
+  profile.turn_tolerance = 0.5;
+  return profile;
+}
+
+// An open route that runs east with a short sideways jog of `offset` [m]: a kink that is tight but turns little.
+auto jog(double offset) -> control::Path
+{
+  return control::Path::through_waypoints(
+    std::vector<control::Waypoint>{ { 0, 0 }, { 20, 0 }, { 21, offset }, { 40, offset } }, control::PathClosure::open);
+}
+}// namespace
+
+TEST_CASE("A route is impassable where it turns tighter than the vehicle can", "[speed_profile][impasse]")
+{
+  const auto path = u_turn(4.0);
+  const auto impasse = control::find_impasse(path, with_turning_radius(ground_on({}, 0.9), 5.0));
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::turn);
+  CHECK(impasse->curvature > 1.0 / 5.0);
+  CHECK(impasse->miss > 0.5);
+  CHECK(impasse->distance > 30.0);
+  CHECK(impasse->distance < path.length() - 30.0);
+}
+
+TEST_CASE("A short kink tighter than the vehicle can turn is traversable when the vehicle passes its waypoints within "
+          "the tolerance",
+  "[speed_profile][impasse]")
+{
+  const auto path = jog(0.3);
+  REQUIRE(std::ranges::any_of(path.points(), [](const auto& point) { return std::abs(point.curvature) > 1.0 / 5.0; }));
+
+  CHECK_FALSE(control::find_impasse(path, with_turning_radius(ground_on({}, 0.9), 5.0)).has_value());
+}
+
+TEST_CASE("A turn impasse comes before a climb impasse farther along the route", "[speed_profile][impasse]")
+{
+  // A U-turn tighter than the vehicle can make at about 30 m, then, on the way back west, a hill on ice too steep to
+  // climb.
+  const auto icy_hill = ground_on({ .hills = { { .x = 10.0, .y = 8.0, .height = 3.0, .radius = 3.0 } } }, 0.1);
+  const auto path = u_turn(4.0);
+  const auto without_turn_check = control::find_impasse(path, icy_hill);
+  REQUIRE(without_turn_check.has_value());
+  REQUIRE(without_turn_check->kind == control::ImpasseKind::climb);
+
+  const auto impasse = control::find_impasse(path, with_turning_radius(icy_hill, 5.0));
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::turn);
+}
+
+TEST_CASE("A route is traversable where every turn is wider than the vehicle's tightest", "[speed_profile][impasse]")
+{
+  CHECK_FALSE(control::find_impasse(u_turn(8.0), with_turning_radius(ground_on({}, 0.9), 5.0)).has_value());
+}
+
+TEST_CASE("A vehicle that can pivot has no turn too tight", "[speed_profile][impasse]")
+{
+  CHECK_FALSE(control::find_impasse(u_turn(2.0), with_turning_radius(ground_on({}, 0.9), 0.0)).has_value());
+}
+
+TEST_CASE("The turn check needs no ground map", "[speed_profile][impasse]")
+{
+  const auto impasse = control::find_impasse(u_turn(4.0), with_turning_radius(params, 5.0));
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::turn);
 }

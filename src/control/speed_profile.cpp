@@ -360,23 +360,136 @@ namespace {
   }
 }// namespace
 
+namespace {
+  // The pursuit lookahead, as a fraction of the minimum turning radius. Calibrated against the headless sweep: it
+  // predicts the F-150 hairpin miss (1.6 m against 1.2 m driven) and passes the corners that the vehicles cut within
+  // their tolerance.
+  constexpr double pursuit_lookahead_fraction = 0.4;
+  constexpr double pursuit_step = 0.05;// [m]
+
+  struct TurnMiss
+  {
+    double progress{};// [m] from the start of the check, along the path, not wrapped
+    Impasse impasse;
+  };
+
+  // A waypoint ahead of the start of the check, with its progress from the start.
+  struct KnotAhead
+  {
+    double progress{};
+    const PathKnot* knot{};
+    double closest{ std::numeric_limits<double>::infinity() };
+  };
+
+  auto knots_ahead(const Path& path, double start, double span) -> std::vector<KnotAhead>
+  {
+    std::vector<KnotAhead> ahead;
+    const int laps = path.is_closed() ? 3 : 1;
+    for (int lap = 0; lap < laps; ++lap) {
+      for (const auto& knot : path.knots()) {
+        const double progress = knot.distance + lap * path.length() - start;
+        if (progress >= 0.0 and progress <= span) { ahead.push_back({ .progress = progress, .knot = &knot }); }
+      }
+    }
+    std::ranges::sort(ahead, {}, &KnotAhead::progress);
+    return ahead;
+  }
+
+  // The tightest curvature of the path in the `window` [m] before `distance`.
+  auto tightest_before(const Path& path, double distance, double window) -> double
+  {
+    double tightest = 0.0;
+    for (double back = 0.0; back <= window; back += path.spacing()) {
+      const auto point = path.sample(path.is_closed() ? distance - back : std::max(0.0, distance - back));
+      if (std::abs(point.curvature) > std::abs(tightest)) { tightest = point.curvature; }
+    }
+    return tightest;
+  }
+
+  // Drives a kinematic vehicle along `path` from `start` with pure pursuit, its curvature at most that of full lock,
+  // and returns the first waypoint that it passes farther than the turn tolerance from. A closed path is driven for
+  // two laps.
+  auto first_turn_miss(const Path& path, const SpeedProfileParams& params, double start) -> std::optional<TurnMiss>
+  {
+    const double radius = params.min_turning_radius;
+    const double max_curvature = 1.0 / radius;
+    const bool too_tight =
+      std::ranges::any_of(path.points(), [&](const PathPoint& point) { return std::abs(point.curvature) > max_curvature; });
+    if (not too_tight) { return std::nullopt; }
+
+    const double lookahead = pursuit_lookahead_fraction * radius;
+    // A waypoint's closest approach counts within half a full-lock turn of it, so that a path that crosses itself does
+    // not lend the other branch.
+    const double knot_window = std::numbers::pi * radius + lookahead;
+    const double span = path.is_closed() ? 2.0 * path.length() : path.length() - start;
+    auto ahead = knots_ahead(path, start, span);
+
+    auto pose = path.sample(start);
+    double x = pose.x;
+    double y = pose.y;
+    double yaw = pose.yaw;
+    double projected = path.normalize_distance(start);
+    double progress = 0.0;
+    for (double driven = 0.0; driven < span + knot_window and progress < span; driven += pursuit_step) {
+      const double next = path.project(x, y, projected, 2.0 * lookahead + 1.0);
+      const double delta = next - projected;
+      progress += path.is_closed() ? std::remainder(delta, path.length()) : delta;
+      projected = next;
+
+      for (auto& item : ahead) {
+        if (std::abs(progress - item.progress) <= knot_window) {
+          item.closest = std::min(item.closest, std::hypot(x - item.knot->x, y - item.knot->y));
+        }
+      }
+
+      const double target_distance = path.is_closed() ? projected + lookahead : std::min(projected + lookahead, path.length());
+      const auto target = path.sample(target_distance);
+      const double dx = target.x - x;
+      const double dy = target.y - y;
+      const double lateral = -std::sin(yaw) * dx + std::cos(yaw) * dy;
+      const double reach_squared = dx * dx + dy * dy;
+      const double curvature = reach_squared > 1e-9 ? 2.0 * lateral / reach_squared : 0.0;
+      yaw += std::clamp(curvature, -max_curvature, max_curvature) * pursuit_step;
+      x += std::cos(yaw) * pursuit_step;
+      y += std::sin(yaw) * pursuit_step;
+    }
+
+    for (const auto& item : ahead) {
+      if (item.closest <= params.turn_tolerance) { continue; }
+      return TurnMiss{ .progress = item.progress,
+        .impasse = { .distance = item.knot->distance,
+          .grade = 0.0,
+          .kind = ImpasseKind::turn,
+          .curvature = tightest_before(path, item.knot->distance, knot_window),
+          .miss = item.closest } };
+    }
+    return std::nullopt;
+  }
+}// namespace
+
 auto find_impasse(const Path& path, const SpeedProfileParams& params, double start_distance) -> std::optional<Impasse>
 {
-  if (not params.ground) { return std::nullopt; }
-  const auto planned = compute_speed_profile(path, params);
   const auto points = path.points();
-  constexpr double at_rest = 1e-6;
-  constexpr double crawl_speed = 0.5;
   // A closed path repeats its first sample as its last. Drive the unique samples cyclically.
   const auto unique = path.is_closed() ? points.size() - 1 : points.size();
   const auto start = std::min(
     static_cast<std::size_t>(std::lround(path.normalize_distance(start_distance) / path.spacing())), unique - 1);
   const auto steps = path.is_closed() ? 2 * unique : unique - 1 - start;
+  const auto turn = params.min_turning_radius > 0.0
+                      ? first_turn_miss(path, params, static_cast<double>(start) * path.spacing())
+                      : std::nullopt;
+  if (not params.ground) {
+    return turn ? std::optional{ turn->impasse } : std::nullopt;
+  }
+  const auto planned = compute_speed_profile(path, params);
+  const double ds = path.length() / static_cast<double>(points.size() - 1);
+  constexpr double at_rest = 1e-6;
+  constexpr double crawl_speed = 0.5;
   double speed = 0.0;
   for (std::size_t step = start + 1; step <= start + steps; ++step) {
+    if (turn and static_cast<double>(step - start) * ds >= turn->progress) { return turn->impasse; }
     const auto i = step % unique;
     const auto& previous = points[(step - 1) % unique];
-    const double ds = path.length() / static_cast<double>(points.size() - 1);
     // Judge the load at rolling speed. At rest the load excludes rolling resistance, but a moving vehicle always has
     // it.
     const double rolling_speed = std::max(speed, crawl_speed);
@@ -386,7 +499,7 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params, double sta
     if (speed > at_rest or at_end) { continue; }
     return impasse_at(params, points[i], crawl_speed);
   }
-  return std::nullopt;
+  return turn ? std::optional{ turn->impasse } : std::nullopt;
 }
 
 }// namespace control

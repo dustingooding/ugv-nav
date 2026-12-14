@@ -8,15 +8,14 @@
 # Regenerate a line only when the physics changes: a pass that fails is a controller bug, not an expectation.
 # The vehicles: f150 (Ford F-150), warthog (Clearpath Warthog) and x_maxx (Traxxas X-Maxx). The notes on the Ackermann
 # and skid-steer runs below come from the earlier car and tracked vehicle; the f150 and warthog keep those marginal
-# rows. To reassess when the planner judges routes with more of the vehicle (turning radius, side-slope cornering).
-# Marginal F-150 runs, from its geometry and weight:
-# - hairpins (every terrain and surface that the planner judges traversable): the hairpin apex lies on a circle of
-#   4.17 m radius, and the tightest turn of the F-150 is 5.25 m (47.8 ft turning circle, 145.4 in wheelbase). It
-#   misses both apexes by 1.16 to 1.6 m (tolerance 1 m). The planner does not check path curvature against the
-#   turning radius, so it judges these routes traversable. That includes steep_hill dry, which the F-150's drive can
-#   climb (it was impassable for the earlier car).
-# - figure_eight rolling_hills mud, slalom flat ice: a heavier truck on low grip misses one to three waypoints by up to
-#   1.75 m.
+# rows. To reassess as the planner judges routes with more of the vehicle (side-slope cornering).
+# F-150 runs, from its geometry and weight:
+# - hairpins (every terrain and surface): impassable. The planner's turn check drives a kinematic vehicle at most at
+#   full lock along the path (minimum radius 5.25 m from the 47.8 ft turning circle and the 145.4 in wheelbase). It
+#   passes the hairpin exit waypoint by 1.6 m (tolerance 1 m); the F-150 itself, at full lock through the hairpin,
+#   passes it by 1.16 to 1.6 m.
+# - figure_eight rolling_hills mud, slalom flat ice: marginal. A heavier truck on low grip misses one to three
+#   waypoints by up to 1.75 m.
 # Warthog runs:
 # - hairpins steep_hill dry: impassable. The planner judges the 35% flanks beyond the 4 kW drive.
 # - slalom crater dry/wet/mud_patches: marginal. Waypoint 8, at the north end of the loop on the side slope of the
@@ -124,37 +123,37 @@ f150 figure_eight steep_hill ice_patches impassable
 f150 figure_eight steep_hill mud impassable
 f150 figure_eight steep_hill mud_patches impassable
 f150 figure_eight steep_hill wet impassable
-f150 hairpins crater dry marginal
-f150 hairpins crater ice marginal
-f150 hairpins crater ice_patches marginal
-f150 hairpins crater mud marginal
-f150 hairpins crater mud_patches marginal
-f150 hairpins crater wet marginal
-f150 hairpins flat dry marginal
-f150 hairpins flat ice marginal
-f150 hairpins flat ice_patches marginal
-f150 hairpins flat mud marginal
-f150 hairpins flat mud_patches marginal
-f150 hairpins flat wet marginal
-f150 hairpins incline dry marginal
-f150 hairpins incline ice marginal
-f150 hairpins incline ice_patches marginal
-f150 hairpins incline mud marginal
-f150 hairpins incline mud_patches marginal
-f150 hairpins incline wet marginal
-f150 hairpins ridge dry marginal
+f150 hairpins crater dry impassable
+f150 hairpins crater ice impassable
+f150 hairpins crater ice_patches impassable
+f150 hairpins crater mud impassable
+f150 hairpins crater mud_patches impassable
+f150 hairpins crater wet impassable
+f150 hairpins flat dry impassable
+f150 hairpins flat ice impassable
+f150 hairpins flat ice_patches impassable
+f150 hairpins flat mud impassable
+f150 hairpins flat mud_patches impassable
+f150 hairpins flat wet impassable
+f150 hairpins incline dry impassable
+f150 hairpins incline ice impassable
+f150 hairpins incline ice_patches impassable
+f150 hairpins incline mud impassable
+f150 hairpins incline mud_patches impassable
+f150 hairpins incline wet impassable
+f150 hairpins ridge dry impassable
 f150 hairpins ridge ice impassable
-f150 hairpins ridge ice_patches marginal
-f150 hairpins ridge mud marginal
-f150 hairpins ridge mud_patches marginal
-f150 hairpins ridge wet marginal
-f150 hairpins rolling_hills dry marginal
+f150 hairpins ridge ice_patches impassable
+f150 hairpins ridge mud impassable
+f150 hairpins ridge mud_patches impassable
+f150 hairpins ridge wet impassable
+f150 hairpins rolling_hills dry impassable
 f150 hairpins rolling_hills ice impassable
 f150 hairpins rolling_hills ice_patches impassable
-f150 hairpins rolling_hills mud marginal
-f150 hairpins rolling_hills mud_patches marginal
-f150 hairpins rolling_hills wet marginal
-f150 hairpins steep_hill dry marginal
+f150 hairpins rolling_hills mud impassable
+f150 hairpins rolling_hills mud_patches impassable
+f150 hairpins rolling_hills wet impassable
+f150 hairpins steep_hill dry impassable
 f150 hairpins steep_hill ice impassable
 f150 hairpins steep_hill ice_patches impassable
 f150 hairpins steep_hill mud impassable
