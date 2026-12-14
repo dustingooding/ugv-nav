@@ -171,7 +171,7 @@ namespace {
         [](auto& s) -> auto& { return s.plant.body.drag_area; }),
       bind_active({ "traction", group::plant, "Traction μ", "", 0.1, 1.2 },
         [](auto& s) -> auto& { return s.plant.body.traction_coefficient; }),
-      bind_active({ "max_drive_power", group::plant, "Max drive power", "kW", 1'000, 200'000, 0.001, true },
+      bind_active({ "max_drive_power", group::plant, "Max drive power", "kW", 1'000, 400'000, 0.001, true },
         [](auto& s) -> auto& { return s.plant.body.max_drive_power; }),
     };
   }
@@ -257,10 +257,10 @@ namespace {
   auto plant_track_width_knob() -> Knob
   {
     auto knob = bind({ "plant_track_width", group::plant, "True track width", "m", 0.4, 3.0 },
-      [](auto& s) -> auto& { return position_coordinate(s.skid_steer.plant.tracks.left, 1); });
-    knob.get = [](const AppSettings& settings) { return track_width(settings.skid_steer.plant.tracks); };
+      [](auto& s) -> auto& { return position_coordinate(active_skid_steer_setup(s).plant.tracks.left, 1); });
+    knob.get = [](const AppSettings& settings) { return track_width(active_skid_steer_setup(settings).plant.tracks); };
     knob.set = [](AppSettings& settings, double value) {
-      auto& tracks = settings.skid_steer.plant.tracks;
+      auto& tracks = active_skid_steer_setup(settings).plant.tracks;
       position_coordinate(tracks.left, 1) = 0.5 * value;
       position_coordinate(tracks.right, 1) = -0.5 * value;
     };
@@ -271,28 +271,28 @@ namespace {
   {
     return {
       bind({ "model_track_width", group::horizon, "Model track width", "m", 0.4, 3.0 },
-        [](auto& s) -> auto& { return s.skid_steer.controller_model.track_width; }),
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).controller_model.track_width; }),
       bind_limit(
         { "max_track_speed", group::limits, "Max track speed", "m/s", 0.5, 20.0 },
-        [](auto& s) -> auto& { return s.skid_steer.controller_model.max_track_speed; },
-        [](auto& s) -> auto& { return s.skid_steer.plant.limits.max_track_speed; }),
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).controller_model.max_track_speed; },
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.limits.max_track_speed; }),
       bind_limit(
         { "max_yaw_rate", group::limits, "Max yaw rate", "deg/s", 0.1, 4.0, degrees },
-        [](auto& s) -> auto& { return s.skid_steer.controller_model.max_yaw_rate; },
-        [](auto& s) -> auto& { return s.skid_steer.plant.limits.max_yaw_rate; }),
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).controller_model.max_yaw_rate; },
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.limits.max_yaw_rate; }),
       bind({ "slip_lead", group::horizon, "Track slip lead (speed drive)", "m/s", 0.1, 3.0 },
-        [](auto& s) -> auto& { return s.skid_steer.drive.slip_lead; }),
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).drive.slip_lead; }),
       bind({ "max_yaw_acceleration", group::limits, "Max yaw accel (MPC)", "deg/s²", 0.2, 10.0, degrees },
-        [](auto& s) -> auto& { return s.skid_steer.controller_model.max_yaw_acceleration; }),
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).controller_model.max_yaw_acceleration; }),
       plant_track_width_knob(),
       bind({ "track_contact_length", group::plant, "Track patch length", "m", 0.3, 3.0 },
-        [](auto& s) -> auto& { return s.skid_steer.plant.tracks.contact_length; }),
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.tracks.contact_length; }),
       bind({ "skid_steer_center_of_mass_height", group::plant, "Center of mass height", "m", 0.1, 2.0 },
-        [](auto& s) -> auto& { return position_coordinate(s.skid_steer.plant.chassis.center_of_mass, 2); }),
+        [](auto& s) -> auto& { return position_coordinate(active_skid_steer_setup(s).plant.chassis.center_of_mass, 2); }),
       bind({ "track_lag", group::plant, "Track drive lag τ", "s", 0.0, 1.0 },
-        [](auto& s) -> auto& { return s.skid_steer.plant.track_time_constant; }),
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.track_time_constant; }),
       bind({ "max_track_acceleration", group::plant, "Track acceleration limit", "m/s²", 0.2, 20.0 },
-        [](auto& s) -> auto& { return s.skid_steer.plant.max_track_acceleration; }),
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.max_track_acceleration; }),
     };
   }
 
@@ -350,7 +350,7 @@ auto KnobRegistry::find(VehicleKind vehicle, std::string_view key) const -> cons
 
 auto KnobRegistry::apply(AppSettings& settings, std::string_view key, double value) const -> bool
 {
-  const auto* knob = find(settings.vehicle, key);
+  const auto* knob = find(active_kind(settings), key);
   if (knob == nullptr or not std::isfinite(value)) { return false; }
   double clamped = std::clamp(value, knob->min, knob->max);
   if (knob->integer) { clamped = std::round(clamped); }

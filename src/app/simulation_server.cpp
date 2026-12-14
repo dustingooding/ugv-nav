@@ -11,6 +11,7 @@
 #include <utility>
 #include <variant>
 
+#include "app/configuration.hpp"
 #include "app/elevation_input.hpp"
 #include "app/surfaces.hpp"
 #include "app/telemetry.hpp"
@@ -73,7 +74,7 @@ SimulationServer::SimulationServer(AppSettings settings, std::filesystem::path w
   : settings_{ std::move(settings) }, web_root_{ std::move(web_root) }, simulation_{ make_simulation(settings_, {}) },
     map_frame_{ settings_.datum }
 {
-  if (const auto initial = find_scenario("circuit")) { load_scenario(*initial); }
+  if (const auto initial = find_scenario(settings_.scenarios, "circuit")) { load_scenario(*initial); }
   register_routes();
 }
 
@@ -174,7 +175,7 @@ void SimulationServer::load_scenario(const Scenario& scenario)
 }
 
 // Builds the simulation again for another vehicle type at the current pose, and keeps the active guidance.
-void SimulationServer::switch_vehicle(VehicleKind vehicle)
+void SimulationServer::switch_vehicle(const std::string& vehicle)
 {
   if (vehicle == settings_.vehicle) { return; }
   auto pose = vehicle_pose();
@@ -269,6 +270,12 @@ void SimulationServer::register_routes()
     respond_json(response, knobs_response());
   });
 
+  // The configuration of the session with the knob edits, every value stated: save it as a vehicle file or an overlay.
+  http_.Get("/api/config", [this](const httplib::Request&, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    respond_json(response, settings_to_document(settings_));
+  });
+
   http_.Post("/api/knobs", json_endpoint([this](const json& body, httplib::Response& response) {
     const std::scoped_lock lock{ simulation_mutex_ };
     for (const auto& [key, value] : body.items()) {
@@ -310,16 +317,16 @@ void SimulationServer::register_routes()
   }));
 
   http_.Post("/api/vehicle", json_endpoint([this](const json& body, httplib::Response& response) {
-    const auto vehicle = parse_vehicle_kind(body.at("kind").get<std::string>());
-    if (not vehicle) { throw std::invalid_argument("unknown vehicle kind"); }
+    const auto vehicle = body.at("kind").get<std::string>();
+    if (not settings_.vehicles.contains(vehicle)) { throw std::invalid_argument("unknown vehicle: " + vehicle); }
     const std::scoped_lock lock{ simulation_mutex_ };
-    switch_vehicle(*vehicle);
+    switch_vehicle(vehicle);
     respond_json(response, knobs_response());
   }));
 
   http_.Post("/api/terrain", json_endpoint([this](const json& body, httplib::Response& response) {
     const auto name = body.at("name").get<std::string>();
-    if (not find_terrain(name)) { throw std::invalid_argument("unknown terrain: " + name); }
+    if (not find_terrain(settings_.terrains, name)) { throw std::invalid_argument("unknown terrain: " + name); }
     const std::scoped_lock lock{ simulation_mutex_ };
     settings_.terrain = name;
     apply_settings();
@@ -348,7 +355,7 @@ void SimulationServer::register_routes()
 
   http_.Post("/api/surface", json_endpoint([this](const json& body, httplib::Response& response) {
     const auto name = body.at("name").get<std::string>();
-    if (not find_surface(name)) { throw std::invalid_argument("unknown surface: " + name); }
+    if (not find_surface(settings_.surfaces, name)) { throw std::invalid_argument("unknown surface: " + name); }
     const std::scoped_lock lock{ simulation_mutex_ };
     settings_.surface = name;
     apply_settings();
@@ -361,7 +368,7 @@ void SimulationServer::register_routes()
   });
 
   http_.Post("/api/preset", json_endpoint([this](const json& body, httplib::Response& response) {
-    const auto scenario = find_scenario(body.at("name").get<std::string>());
+    const auto scenario = find_scenario(settings_.scenarios, body.at("name").get<std::string>());
     if (not scenario) { throw std::invalid_argument("unknown preset"); }
     const std::scoped_lock lock{ simulation_mutex_ };
     load_scenario(*scenario);

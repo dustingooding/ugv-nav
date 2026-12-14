@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include "app/configuration.hpp"
 #include "app/headless_runner.hpp"
 #include "app/simulation_server.hpp"
 #include "app/surfaces.hpp"
@@ -16,13 +17,16 @@ namespace {
 struct CommandLine
 {
   bool headless{ false };
+  bool dump_config{ false };
   std::string host{ "127.0.0.1" };
   int port{ 8080 };
   std::string web_root{ CONTROLLER_WEB_ROOT };
+  app::ConfigSources config_sources{ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} };
   app::HeadlessOptions headless_options{};
+  std::optional<std::string> vehicle;
   std::optional<control::GeodeticPosition> datum;
   std::optional<std::string> terrain;
-  bool terrain_aware{ true };
+  bool terrain_unaware{ false };
   std::optional<std::string> surface;
   std::optional<double> control_rate;
   std::optional<app::AckermannDrive> drive;
@@ -33,36 +37,37 @@ struct CommandLine
 void print_usage()
 {
   std::cout << "usage: vehicle_sim [options]\n"
-               "  --host ADDR        bind address for the visualizer (default "
-               "127.0.0.1)\n"
+               "configuration (applied in this order; the options below then win over it):\n"
+               "  --config-dir DIR   directory of settings.json, vehicles/, terrains/, surfaces/ and scenarios/\n"
+               "                     (default: config/ of the source tree)\n"
+               "  --config FILE      overlay: a document of the same shape, merged over it (repeatable, in order)\n"
+               "  --set PATH=VALUE   one value at a dotted path, e.g. vehicles.x_maxx.plant.body.mass=13 (repeatable)\n"
+               "  --dump-config      print the resolved configuration, every value stated, and exit\n"
+               "visualizer:\n"
+               "  --host ADDR        bind address for the visualizer (default 127.0.0.1)\n"
                "  --port N           port for the visualizer (default 8080)\n"
                "  --web DIR          directory containing the web UI\n"
+               "session:\n"
+               "  --vehicle NAME     vehicle: the name of a file in vehicles/ (ackermann, skid_steer, x_maxx, ...)\n"
+               "  --drive KIND       Ackermann drive: direct or guided (behind an ArduRover autopilot)\n"
+               "  --terrain NAME     terrain: the name of a file in terrains/\n"
+               "  --terrain-unaware  the controller predicts on flat ground (plant still drives the terrain)\n"
+               "  --surface NAME     surface: the name of a file in surfaces/\n"
+               "  --datum LAT,LON    wgs84 origin of the map (east/north) frame\n"
+               "  --control-rate HZ  control rate\n"
+               "  --sensing-delay S  age of the measurement when the controller reads it\n"
+               "  --actuation-delay S  delay from the command to the plant that applies it\n"
+               "headless:\n"
                "  --headless         run without the UI and print a report\n"
-               "  --vehicle KIND     headless vehicle: ackermann (default), skid_steer or x_maxx (Traxxas "
-               "X-Maxx)\n"
-               "  --drive KIND       Ackermann drive: direct (default) or guided (behind an ArduRover autopilot)\n"
-               "  --scenario NAME    headless waypoint scenario, all closed loops (s_curve, circuit, "
-               "slalom, figure_eight, hairpins)\n"
-               "  --heading DEG      headless heading/speed command instead of a "
-               "scenario\n"
-               "  --speed MPS        commanded speed for --heading (default 8)\n"
-               "  --duration S       headless simulated duration (default 120)\n"
-               "  --control-rate HZ  control rate (default 20)\n"
-               "  --sensing-delay S  age of the measurement when the controller reads it (default 0)\n"
-               "  --actuation-delay S  delay from the command to the plant that applies it (default 0)\n"
-               "  --csv PATH         headless: write control-rate telemetry to a CSV "
-               "file\n"
-               "  --summary PATH     headless: write a one-row CSV summary of the run\n"
-               "  --waypoints FILE   headless: JSON waypoints in the map (x/y) or "
-               "wgs84 (lat/lon) frame; overrides --scenario\n"
-               "  --terrain NAME     terrain: flat, rolling_hills, ridge, incline, "
-               "crater, steep_hill (default flat)\n"
-               "  --terrain-unaware  the controller predicts on flat ground (plant "
-               "still drives the terrain)\n"
-               "  --surface NAME     surface: dry, wet, ice, mud, ice_patches, "
-               "mud_patches (default dry)\n"
-               "  --datum LAT,LON    wgs84 origin of the map (east/north) frame "
-               "(default Greenwich)\n";
+               "  --scenario NAME    waypoint scenario: the name of a file in scenarios/ (default s_curve)\n"
+               "  --heading DEG      heading/speed command instead of a scenario\n"
+               "  --speed MPS        commanded speed for --heading (default: the cruise speed of the vehicle)\n"
+               "  --laps N           closed course: end after N laps and the start of the next (default 1; 0 = whole\n"
+               "                     duration)\n"
+               "  --duration S       simulated duration, the upper bound (default 120)\n"
+               "  --csv PATH         write control-rate telemetry to a CSV file\n"
+               "  --summary PATH     write a one-row CSV summary of the run\n"
+               "  --waypoints FILE   JSON waypoints in the map (x/y) or wgs84 (lat/lon) frame; overrides --scenario\n";
 }
 
 auto parse_number(std::string_view text) -> double
@@ -107,6 +112,14 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
 
     if (flag == "--headless") {
       options.headless = true;
+    } else if (flag == "--config-dir") {
+      options.config_sources.root = next_value();
+    } else if (flag == "--config") {
+      options.config_sources.overlays.emplace_back(next_value());
+    } else if (flag == "--set") {
+      options.config_sources.assignments.emplace_back(next_value());
+    } else if (flag == "--dump-config") {
+      options.dump_config = true;
     } else if (flag == "--host") {
       options.host = next_value();
     } else if (flag == "--port") {
@@ -116,9 +129,7 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
     } else if (flag == "--scenario") {
       options.headless_options.scenario = next_value();
     } else if (flag == "--vehicle") {
-      const auto vehicle = app::parse_vehicle_kind(next_value());
-      if (not vehicle) { throw std::invalid_argument("--vehicle must be ackermann, skid_steer or x_maxx"); }
-      options.headless_options.vehicle = *vehicle;
+      options.vehicle = std::string{ next_value() };
     } else if (flag == "--drive") {
       const auto drive = app::parse_ackermann_drive(next_value());
       if (not drive) { throw std::invalid_argument("--drive must be direct or guided"); }
@@ -127,6 +138,10 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       options.headless_options.heading_deg = parse_number(next_value());
     } else if (flag == "--speed") {
       options.headless_options.speed = parse_number(next_value());
+    } else if (flag == "--laps") {
+      const double laps = parse_number(next_value());
+      if (not(laps >= 0.0) or laps != std::floor(laps)) { throw std::invalid_argument("--laps must be a whole number >= 0"); }
+      options.headless_options.laps = static_cast<int>(laps);
     } else if (flag == "--duration") {
       options.headless_options.duration = parse_number(next_value());
     } else if (flag == "--control-rate") {
@@ -148,16 +163,10 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       options.datum = parse_datum(next_value());
     } else if (flag == "--terrain") {
       options.terrain = std::string{ next_value() };
-      if (not app::find_terrain(*options.terrain)) {
-        throw std::invalid_argument("unknown terrain " + *options.terrain);
-      }
     } else if (flag == "--terrain-unaware") {
-      options.terrain_aware = false;
+      options.terrain_unaware = true;
     } else if (flag == "--surface") {
       options.surface = std::string{ next_value() };
-      if (not app::find_surface(*options.surface)) {
-        throw std::invalid_argument("unknown surface " + *options.surface);
-      }
     } else if (flag == "--help" or flag == "-h") {
       print_usage();
       std::exit(0);
@@ -168,29 +177,62 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
   return options;
 }
 
+// Applies the session options of the command line over the settings from the configuration files.
+void apply_command_line(const CommandLine& options, app::AppSettings& settings)
+{
+  if (options.vehicle) {
+    if (not settings.vehicles.contains(*options.vehicle)) {
+      throw std::invalid_argument("unknown vehicle " + *options.vehicle);
+    }
+    settings.vehicle = *options.vehicle;
+  }
+  if (options.terrain) {
+    if (app::find_terrain(settings.terrains, *options.terrain) == nullptr) {
+      throw std::invalid_argument("unknown terrain " + *options.terrain);
+    }
+    settings.terrain = *options.terrain;
+  }
+  if (options.surface) {
+    if (app::find_surface(settings.surfaces, *options.surface) == nullptr) {
+      throw std::invalid_argument("unknown surface " + *options.surface);
+    }
+    settings.surface = *options.surface;
+  }
+  if (options.datum) { settings.datum = *options.datum; }
+  if (options.control_rate) { settings.simulation.control_period = 1.0 / *options.control_rate; }
+  if (options.drive) {
+    if (*options.drive == app::AckermannDrive::guided and not app::is_ackermann(app::active_kind(settings))) {
+      throw std::invalid_argument("--drive guided needs an Ackermann vehicle");
+    }
+    // Every Ackermann vehicle, so that the visualizer keeps the drive when it changes the vehicle.
+    for (auto& [name, vehicle] : settings.vehicles) {
+      if (auto* setup = std::get_if<app::AckermannSetup>(&vehicle.setup)) { setup->drive.kind = *options.drive; }
+    }
+  }
+  if (options.sensing_delay) { settings.simulation.sensing_delay = *options.sensing_delay; }
+  if (options.actuation_delay) { settings.simulation.actuation_delay = *options.actuation_delay; }
+  if (options.terrain_unaware) { settings.terrain_aware_prediction = false; }
+}
+
 }// namespace
 
 auto main(int argc, char* argv[]) -> int
 {
   try {
     const auto options = parse_command_line(std::span{ argv, static_cast<std::size_t>(argc) });
-    app::AppSettings settings;
-    if (options.datum) { settings.datum = *options.datum; }
-    if (options.terrain) { settings.terrain = *options.terrain; }
-    if (options.surface) { settings.surface = *options.surface; }
-    if (options.control_rate) { settings.simulation.control_period = 1.0 / *options.control_rate; }
-    if (options.drive) {
-      const bool guided = *options.drive == app::AckermannDrive::guided;
-      if (guided and not app::is_ackermann(options.headless_options.vehicle)) {
-        throw std::invalid_argument("--drive guided needs an Ackermann vehicle (ackermann or x_maxx)");
-      }
-      settings.ackermann.drive.kind = *options.drive;
-      settings.x_maxx.drive.kind = *options.drive;
+    auto settings = app::load_settings(options.config_sources);
+    auto headless_options = options.headless_options;
+    if (options.config_sources.root != app::shipped_config_root()) {
+      headless_options.config_layers.push_back("dir=" + options.config_sources.root.string());
     }
-    if (options.sensing_delay) { settings.simulation.sensing_delay = *options.sensing_delay; }
-    if (options.actuation_delay) { settings.simulation.actuation_delay = *options.actuation_delay; }
-    settings.terrain_aware_prediction = options.terrain_aware;
-    if (options.headless) { return app::run_headless(settings, options.headless_options); }
+    for (const auto& overlay : options.config_sources.overlays) { headless_options.config_layers.push_back(overlay.string()); }
+    for (const auto& assignment : options.config_sources.assignments) { headless_options.config_layers.push_back(assignment); }
+    apply_command_line(options, settings);
+    if (options.dump_config) {
+      std::cout << app::settings_to_document(settings).dump(2) << '\n';
+      return 0;
+    }
+    if (options.headless) { return app::run_headless(settings, headless_options); }
 
     app::SimulationServer server{ settings, options.web_root };
     return server.run(options.host, options.port) ? 0 : 1;

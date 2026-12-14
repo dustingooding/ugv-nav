@@ -5,16 +5,18 @@ add_library(
   app_settings.cpp
   knobs.cpp
   terrains.cpp
-  surfaces.cpp)
+  surfaces.cpp
+  scenarios.cpp
+  configuration.cpp)
 add_library(app::support ALIAS app_support)
 target_include_directories(app_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(app_support PUBLIC control::control sim::simulation nlohmann_json::nlohmann_json)
+target_link_libraries(app_support PUBLIC control::control config::config sim::simulation nlohmann_json::nlohmann_json)
+target_compile_definitions(app_support PRIVATE CONTROLLER_CONFIG_ROOT="${PROJECT_SOURCE_DIR}/config")
 target_compile_options(app_support PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
 
 add_executable(
   vehicle_sim
   main.cpp
-  scenarios.cpp
   telemetry.cpp
   headless_runner.cpp
   simulation_server.cpp)

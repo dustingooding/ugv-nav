@@ -1,0 +1,8 @@
+// Surface: friction over the course. grip scales the traction μ (< 1 slick), drag scales the rolling resistance
+// (> 1 sticky). Patches are disks [m] with their own grip and drag.
+{
+  "description": "Mud: grip ~45%, high rolling resistance (sticky)",
+  "grip": 0.45,
+  "drag": 5,
+  "patches": []
+}

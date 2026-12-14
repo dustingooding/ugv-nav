@@ -1,6 +1,5 @@
 #pragma once
 
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,8 +21,8 @@ struct Scenario
   PathClosure closure{ PathClosure::open };
 };
 
-auto scenarios() -> const std::vector<Scenario>&;
-auto find_scenario(std::string_view name) -> std::optional<Scenario>;
+// The scenario of that name, or null.
+auto find_scenario(const std::vector<Scenario>& scenarios, std::string_view name) -> const Scenario*;
 
 // Rest pose on the first waypoint, aligned with the path tangent there.
 auto start_pose(const Scenario& scenario) -> VehicleState;

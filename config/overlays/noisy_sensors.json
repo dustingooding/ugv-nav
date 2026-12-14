@@ -1,0 +1,21 @@
+// Sensor noise of a low-cost GNSS and IMU, for every vehicle.
+//   vehicle_sim --headless --config config/overlays/noisy_sensors.json
+{
+  "simulation": {
+    "noise": {
+      "position": 0.02,// [m]
+      "yaw": 0.005,// [rad]
+      "speed": 0.05,// [m/s]
+      "acceleration": 0.05,// [m/s²]
+      "yaw_rate": 0.002,// [rad/s]
+      "wheel_speed": 0.02// [m/s]
+    },
+    "seed": 11
+  },
+  // The controller states the tolerance of its speed sensors.
+  "vehicles": {
+    "f150": { "mpc": { "speed_sensing_tolerance": 0.05 } },
+    "x_maxx": { "mpc": { "speed_sensing_tolerance": 0.05 } },
+    "warthog": { "mpc": { "speed_sensing_tolerance": 0.05 } }
+  }
+}

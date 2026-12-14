@@ -1,0 +1,77 @@
+// A Traxxas X-Maxx 8S (a 1/5-scale RC monster truck) with an autonomy payload. Published specifications (Traxxas
+// 77096-4): 8.66 kg without batteries, wheelbase 0.480 m, track 0.540 m, 8.4 in tires, shaft-driven four-wheel drive,
+// 42 mph on stock gearing. The batteries (two 4S packs), the payload (compute, cameras, GNSS), the center of mass, the
+// steering lock, the lags, the tires and the power are estimates: start values for system identification.
+// See vehicles/ackermann.json for the sections of a vehicle file.
+{
+  "type": "ackermann",
+  "label": "Traxxas X-Maxx (1/5-scale truck)",
+
+  "plant": {
+    "steering": { "max_steering_angle": 0.45, "max_steering_rate": 4.0 },
+    "axles": { "front": { "xyz": [0.48, 0.0, 0.0] }, "rear": { "xyz": [0.0, 0.0, 0.0] } },
+    "chassis": {
+      // The payload on the top deck lifts the center of mass.
+      "center_of_mass": { "xyz": [0.24, 0.0, 0.19] },
+      // A box of the length, width and height of the truck (0.779 m, 0.540 m, 0.355 m) and its mass:
+      // m·(w² + h²)/12, m·(l² + h²)/12, m·(l² + w²)/12.
+      "inertia": { "diagonal": [0.4044002083333334, 0.7096585766666667, 0.8699903683333335] },
+      // The IMU of the autopilot sits on the top deck.
+      "imu": { "xyz": [0.28, 0.0, 0.30] }
+    },
+    "steering_time_constant": 0.08,
+    "acceleration_time_constant": 0.08,
+    // Below the wheelie limit (g · 0.24 / 0.19 = 12 m/s²) and below the grip of dry ground.
+    "longitudinal": { "max_acceleration": 6.0, "max_deceleration": 6.0, "max_speed": 18.0 },
+    "body": {
+      // 8.66 kg truck + 2 × 0.73 kg 4S packs + 1.5 kg compute, cameras, GNSS and mounts on the top deck.
+      "mass": 11.62,
+      "rolling_resistance": 0.03,
+      "drag_area": 0.19,
+      "traction_coefficient": 0.9,
+      "max_drive_power": 2500.0
+    },
+    // Soft tires with tall sidewalls: they slip more for the same force than the tires of the F-150.
+    "tires": {
+      "longitudinal_stiffness": 8.0,
+      "cornering_stiffness": 8.0,
+      "sliding_fraction": 0.75,
+      "wheel_inertia_ratio": 0.2
+    },
+    "drivetrain": { "driven_axles": "all", "center_differential": "limited_slip", "torque_bias_ratio": 2.0 },
+    // The motor brakes through the drivetrain, so the center differential splits the braking too.
+    "front_brake_share": 0.5
+  },
+
+  // Derived from the plant: the wheelbase and the steering limits.
+  "model": {},
+
+  "mpc": {
+    "weights": { "turn_rate": 6.0, "acceleration_rate": 1.0, "speed": 6.0 },
+    "grip": { "initial": 1.5, "probe_rate": 1.0, "caution_rate": 0.5, "slip_min_drive": 0.2 },
+    "slip_ratio_tolerance": 0.0005,
+    "speed_sensing_tolerance": 0.0
+  },
+
+  // No one aboard: the truck corners harder than the F-150, but the speed profile keeps its lateral acceleration well
+  // below the rollover limit of the tall truck (track / (2 · COM height) · g, about 14 m/s²), because the plant does
+  // not model roll.
+  "speed_profile": {
+    "cruise_speed": 4.0,
+    "max_lateral_acceleration": 3.0,
+    "max_acceleration": 2.0,
+    "max_deceleration": 2.5,
+    "drive_swing_rate": 2.5
+  },
+
+  // Sized for the truck: a 0.3 m deadband about the path, a 0.5 m waypoint tolerance and a 1.5 m recovery distance.
+  "guidance": {
+    "waypoint_tolerance": 0.5,
+    "cross_track_deadband": 0.3,
+    "recovery_distance": 1.5,
+    "stopped_speed": 0.1,
+    "impasse": { "stall_distance": 0.25, "slide_growth": 0.25 }
+  },
+
+  "drive": { "kind": "direct" }
+}

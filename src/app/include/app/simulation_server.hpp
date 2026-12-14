@@ -46,7 +46,7 @@ private:
   void follow_custom_waypoints(std::vector<Waypoint> waypoints, PathClosure closure);
   void follow_requested_waypoints(const WaypointRequest& request);
   void perform_action(const std::string& action);
-  void switch_vehicle(VehicleKind vehicle);
+  void switch_vehicle(const std::string& vehicle);
   [[nodiscard]] auto vehicle_pose() const -> VehicleState;
   [[nodiscard]] auto knobs_response() const -> nlohmann::json;
 

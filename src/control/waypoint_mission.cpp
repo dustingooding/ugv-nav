@@ -6,13 +6,8 @@
 
 namespace control {
 
-namespace {
-  constexpr double stopped_speed = 0.2;
-  constexpr double pass_margin = 0.5;
-}// namespace
-
-WaypointMission::WaypointMission(Course course, double tolerance, double projection_window)
-  : course_{ std::move(course) }, tolerance_{ tolerance }, projection_window_{ projection_window }
+WaypointMission::WaypointMission(Course course, WaypointMissionParams params)
+  : course_{ std::move(course) }, params_{ params }
 {}
 
 auto WaypointMission::laps() const -> int
@@ -38,14 +33,14 @@ void WaypointMission::initialize(const VehicleState& state)
 {
   progress_ = course_.path().project(state.x, state.y);
   traveled_ = progress_;
-  while (target_distance(next_target_) < traveled_ - pass_margin and not is_final_target(next_target_)) { ++next_target_; }
+  while (target_distance(next_target_) < traveled_ - params_.pass_margin and not is_final_target(next_target_)) { ++next_target_; }
   initialized_ = true;
 }
 
 void WaypointMission::advance_progress(const VehicleState& state)
 {
   const auto& path = course_.path();
-  const double projected = path.project(state.x, state.y, progress_, projection_window_);
+  const double projected = path.project(state.x, state.y, progress_, params_.projection_window);
   double delta = projected - progress_;
   if (path.is_closed()) { delta = std::remainder(delta, path.length()); }
   traveled_ += delta;
@@ -63,7 +58,7 @@ void WaypointMission::record_passed_waypoints(const VehicleState& state, double 
     closest_to_target_ = std::min(closest_to_target_, distance);
 
     const bool passed = is_final_target(next_target_)
-                          ? (distance <= tolerance_ and state.speed < stopped_speed)
+                          ? (distance <= params_.tolerance and state.speed < params_.stopped_speed)
                               or traveled_ >= course_.path().length() - 1e-3
                           : traveled_ >= target_distance(next_target_);
     if (not passed) { return; }
@@ -73,7 +68,7 @@ void WaypointMission::record_passed_waypoints(const VehicleState& state, double 
       .lap = static_cast<int>(next_target_ / count),
       .closest_approach = closest_to_target_,
       .time = time,
-      .within_tolerance = closest_to_target_ <= tolerance_ });
+      .within_tolerance = closest_to_target_ <= params_.tolerance });
     completed_ = is_final_target(next_target_);
     ++next_target_;
     closest_to_target_ = std::numeric_limits<double>::infinity();

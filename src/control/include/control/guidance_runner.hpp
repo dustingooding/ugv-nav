@@ -30,6 +30,8 @@ struct GuidanceParams
   // stopped_speed, for arrival_dwell.
   double stopped_speed{ 0.2 };// [m/s]
   double arrival_dwell{ 1.0 };// [s]
+  // [m] At the start of a course, the waypoints more than this distance behind the vehicle count as passed.
+  double pass_margin{ 0.5 };
   // What makes evidence that the vehicle cannot make its route (see ImpasseMonitor). The guidance only reports it.
   ImpasseMonitorParams impasse{};
 
@@ -37,6 +39,9 @@ struct GuidanceParams
 };
 
 // What the runtime or the simulation measured at one control cycle.
+// The waypoint mission settings of the guidance settings.
+auto mission_params(const GuidanceParams& params) -> WaypointMissionParams;
+
 struct GuidanceObservation
 {
   double measured_at{};// [s] time at which the sensors read the measurements

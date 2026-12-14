@@ -1,0 +1,15 @@
+// Scenario: waypoints in the map frame, [x east, y north] in m, in the format of the waypoint files.
+{
+  "description": "Closed rounded circuit",
+  "closed": true,
+  "points": [
+    [0, 0],
+    [45, -10],
+    [90, 0],
+    [100, 20],
+    [90, 40],
+    [45, 50],
+    [0, 40],
+    [-10, 20]
+  ]
+}

@@ -15,6 +15,7 @@ add_executable(
   test_guided_drive.cpp
   test_track_speed_drive.cpp
   test_app_settings.cpp
+  test_configuration.cpp
   test_track_grip_calibration.cpp
   test_terrain_aware_model.cpp
   test_ackermann_model.cpp
@@ -52,6 +53,14 @@ catch_discover_tests(controller_tests)
 add_executable(guidance_tests test_guidance_runner.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
+# Configuration documents for the controller: their tests link only the control and configuration libraries.
+add_executable(config_tests test_config_fields.cpp)
+target_link_libraries(config_tests PRIVATE control::control config::config Catch2::Catch2WithMain)
+catch_discover_tests(config_tests)
+
+add_test(NAME "build: the configuration library has no simulation symbols"
+  COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_config>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
 add_test(NAME "build: the control library has no simulation symbols"
   COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_control>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
@@ -68,11 +77,7 @@ set_tests_properties("headless: refuses a negative sensing delay" PROPERTIES WIL
 add_test(NAME "headless: writes a summary of the run"
   COMMAND ${CMAKE_COMMAND} -D VEHICLE_SIM=$<TARGET_FILE:vehicle_sim> -D OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/summary_check.csv
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_summary.cmake)
-add_test(NAME "headless: drives an Ackermann vehicle behind an autopilot in guided mode"
-  COMMAND vehicle_sim --headless --vehicle ackermann --drive guided --duration 1)
-set_tests_properties("headless: drives an Ackermann vehicle behind an autopilot in guided mode" PROPERTIES
-  PASS_REGULAR_EXPRESSION "vehicle: ackermann_guided")
-add_test(NAME "headless: refuses guided mode for a skid-steer" COMMAND vehicle_sim --headless --vehicle skid_steer
+add_test(NAME "headless: refuses guided mode for a skid-steer" COMMAND vehicle_sim --headless --vehicle warthog
   --drive guided --duration 1)
 set_tests_properties("headless: refuses guided mode for a skid-steer" PROPERTIES WILL_FAIL TRUE)
 add_test(NAME "headless: drives the X-Maxx" COMMAND vehicle_sim --headless --vehicle x_maxx --duration 1)
@@ -84,12 +89,24 @@ set_tests_properties("headless: drives the X-Maxx behind an autopilot in guided 
 add_test(NAME "headless: refuses a control rate that is not positive" COMMAND vehicle_sim --headless --control-rate 0)
 set_tests_properties("headless: refuses a control rate that is not positive" PROPERTIES WILL_FAIL TRUE)
 
+# A closed course ends after its laps (--laps, default 1) and the first waypoints of the next lap; --laps 0 drives the
+# whole duration.
+add_test(NAME "headless: a closed course ends after one lap and the start of the next"
+  COMMAND vehicle_sim --headless --scenario s_curve)
+set_tests_properties("headless: a closed course ends after one lap and the start of the next" PROPERTIES
+  PASS_REGULAR_EXPRESSION "laps: 1, completed")
+add_test(NAME "headless: with no lap count, a closed course runs the whole duration"
+  COMMAND vehicle_sim --headless --scenario s_curve --laps 0)
+set_tests_properties("headless: with no lap count, a closed course runs the whole duration" PROPERTIES
+  PASS_REGULAR_EXPRESSION "simulated 120\\.0 s")
+
 # Headless sweep over every vehicle, scenario, terrain and surface (label "sweep", run by the sweep test presets). A
 # combination expected to pass must have its route judged traversable and complete its mission; one expected
 # impassable must have its route judged so by the planner, after a short drive. One marginal is run to its end
-# without judging how it ends. The guided sweep runs the Ackermann combinations behind an ArduRover autopilot (label
-# "guided", run by the guided test preset). A vehicle named ackermann_guided runs with --vehicle ackermann --drive
-# guided.
+# without judging how it ends. The guided sweep runs the X-Maxx combinations behind an ArduRover autopilot (label
+# "guided", run by the guided test preset). A vehicle named x_maxx_guided runs with --vehicle x_maxx --drive guided.
+# The quick test preset runs a sample of both for checks between slices; run the full sweeps before a slice ends and
+# before a push.
 function(add_sweep_tests expectations label)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${expectations})
   file(STRINGS ${expectations} sweep_lines REGEX "^[a-z]")
@@ -120,7 +137,14 @@ function(add_sweep_tests expectations label)
     else()
       message(FATAL_ERROR "${expectations}: unknown expectation '${expectation}' in '${line}'")
     endif()
-    set_tests_properties("${name}" PROPERTIES LABELS ${label})
+    # The quick sample (label "quick"): each vehicle on every scenario (flat, dry), and on s_curve over every terrain
+    # (dry) and every surface (flat).
+    if((terrain STREQUAL "flat" AND surface STREQUAL "dry")
+       OR (scenario STREQUAL "s_curve" AND (terrain STREQUAL "flat" OR surface STREQUAL "dry")))
+      set_tests_properties("${name}" PROPERTIES LABELS "${label};quick")
+    else()
+      set_tests_properties("${name}" PROPERTIES LABELS ${label})
+    endif()
   endforeach()
 endfunction()
 add_sweep_tests(sweep_expectations.txt sweep)

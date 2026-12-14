@@ -23,10 +23,11 @@ cpp-httplib, Catch2, the MAVLink C library). The toolchain comes from the `ugv-n
 ## Build, test, run
 
 ```sh
-direnv allow                       # or: source .envrc
+direnv allow                       # or: source .envrc (it also sets CTEST_PARALLEL_LEVEL to the core count)
 cmake --preset=gcc-release
 cmake --build --preset=gcc-release
 ctest --preset=gcc-release
+ctest --preset=gcc-release-quick   # a sample of the two sweeps below (75 runs), for checks between slices
 ctest --preset=gcc-release-sweep   # every vehicle × scenario × terrain × surface against tests/sweep_expectations.txt
 ctest --preset=gcc-release-guided  # every Ackermann-vehicle combination behind an autopilot (guided_expectations)
 ctest --preset=gcc-release-timing  # control rates × actuation delays against tests/timing_expectations.txt (about 20 min)
@@ -38,8 +39,8 @@ out/build/gcc-release/src/vehicle_sim
 # Headless runs: print per-waypoint results and error/solve-time statistics; exit code 0 = objectives met
 out/build/gcc-release/src/vehicle_sim --headless --scenario slalom
 out/build/gcc-release/src/vehicle_sim --headless --heading 135 --speed 7 --duration 15
-out/build/gcc-release/src/vehicle_sim --headless --vehicle skid_steer --scenario hairpins --csv run.csv
-out/build/gcc-release/src/vehicle_sim --headless --vehicle skid_steer --heading 120 --speed 0   # pivot in place
+out/build/gcc-release/src/vehicle_sim --headless --vehicle warthog --scenario hairpins --csv run.csv
+out/build/gcc-release/src/vehicle_sim --headless --vehicle warthog --heading 120 --speed 0   # pivot in place
 out/build/gcc-release/src/vehicle_sim --headless --terrain rolling_hills --scenario s_curve
 out/build/gcc-release/src/vehicle_sim --headless --terrain ridge --heading 0 --speed 8 --terrain-unaware
 out/build/gcc-release/src/vehicle_sim --headless --surface ice --scenario s_curve        # learns the low grip
@@ -48,12 +49,52 @@ out/build/gcc-release/src/vehicle_sim --headless --drive guided --scenario s_cur
 out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --scenario slalom  # the 1/5-scale RC truck
 ```
 
-**Scenarios:** `s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops on one shared
-footprint (core band x 0..100 m, y 0..40 m). The vehicle drives lap after lap, and each terrain or surface preset lies
-over the course.
+## Configuration files
 
-**Vehicles:** `ackermann` (default, a car), `skid_steer`, `x_maxx` (a Traxxas X-Maxx 8S, a 1/5-scale RC monster truck
-with an autonomy payload; an Ackermann vehicle, so `--drive guided` works with it too).
+Every vehicle, terrain, surface and scenario, and the simulation settings, are files in `config/`. Change them, or add
+a file, and run again: no rebuild. The files are JSON with `//` and `/* */` comments, in SI units (m, s, rad).
+
+```
+config/settings.json      the session (vehicle, terrain, surface, datum, ...) and the simulation (timing, noise, seed)
+config/vehicles/NAME.json one vehicle: plant, model, mpc, speed_profile, guidance, drive (see ackermann.json)
+config/terrains/NAME.json one height field          config/surfaces/NAME.json  one friction field
+config/scenarios/NAME.json one course, in the waypoint file format
+config/overlays/          example overlays (not loaded unless named with --config)
+```
+
+The name of a file is the name of its preset: a new file `config/vehicles/heavy_truck.json` gives
+`--vehicle heavy_truck` and a new entry in the UI. A vehicle file states the true vehicle (`plant`). The controller's own
+copies of plant values (its model geometry, limits, nominal grip, tire stiffness and axle or track layout) follow the
+plant unless the file states them, so a plant/model mismatch is one stated value.
+
+Layers apply in this order, each over the one before:
+
+1. `config/` (or `--config-dir DIR`)
+2. `--config FILE`, repeatable: an overlay of the same shape that holds only what it changes
+3. `--set PATH=VALUE`, repeatable: one value at a dotted path
+4. the session flags (`--vehicle`, `--terrain`, `--control-rate`, `--drive`, ...)
+5. the UI knobs, at run time
+
+```sh
+vehicle_sim --headless --vehicle x_maxx --config config/overlays/x_maxx_heavy_payload.json
+vehicle_sim --headless --set vehicles.ackermann.mpc.weights.turn_rate=8 --set simulation.noise.position=0.05
+vehicle_sim --vehicle x_maxx --set vehicles.x_maxx.plant.body.mass=13 --dump-config   # every resolved value
+curl -s http://127.0.0.1:8080/api/config > tuned.json   # the session with the knob edits, as an overlay
+```
+
+A key that names no setting, or a value of the wrong type, is an error that names its full path, for example
+`vehicles.x_maxx.plant.body.mas: unknown key`. The `--summary` CSV records the layers of each run in its `config`
+column.
+
+**Scenarios:** `s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops on one shared
+footprint (core band x 0..100 m, y 0..40 m), and each terrain or surface preset lies over the course. A headless run
+ends after one lap and the first two waypoints of the next (`--laps N` for more, `--laps 0` to drive the whole
+`--duration`).
+
+**Vehicles:** each modeled on a real vehicle, with its published specifications and marked estimates for the rest:
+`f150` (default; a Ford F-150 SuperCrew 4x4 full-size pickup with an autonomy kit), `warthog` (a Clearpath Warthog,
+a wheeled skid-steer UGV) and `x_maxx` (a Traxxas X-Maxx 8S, a 1/5-scale RC monster truck with an autonomy payload,
+also driven behind an ArduRover autopilot with `--drive guided`).
 
 **Terrains:** `flat` (default), `rolling_hills`, `ridge`, `incline`, `crater`, `steep_hill`. Each terrain lies over
 the shared footprint, so a course runs through the terrain. `steep_hill` is steeper than the drive can climb on most
@@ -249,10 +290,11 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   closed_loop_simulation  ClosedLoopSimulation<VehiclePlant, TrackingController, Drive, Link>: ZOH control, plant at
                           physics rate; a direct link or MAVLink
   local_grade             local_grade_hook: gives the controller only the current gradient and its trend (IMU)
-  default_tuning          tuned starting configuration for each vehicle type
-src/app/                  app::support and the vehicle_sim executable (namespace app): per-vehicle settings and
+src/config/                vehicle_config (namespace config): strict JSON documents for the control-side parameters
+src/app/                  app::support and the vehicle_sim executable (namespace app): settings loaded from config/,
                           knobs, scenarios, terrain + surface presets, waypoint input (map/wgs84), telemetry JSON,
                           HTTP/SSE server (std::variant over both simulation types), headless runner
+config/                   the configuration files (see Configuration files)
 examples/                 waypoint files in the map and wgs84 frames
 web/                      dashboard (plain HTML/CSS/JS, no build step), served by the executable
 tests/                    Catch2 unit tests and closed-loop acceptance tests for both vehicles

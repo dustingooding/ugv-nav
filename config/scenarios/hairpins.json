@@ -1,0 +1,17 @@
+// Scenario: waypoints in the map frame, [x east, y north] in m, in the format of the waypoint files.
+{
+  "description": "Closed loop with a tight hairpin at each end",
+  "closed": true,
+  "points": [
+    [5, 13],
+    [78, 13],
+    [91, 16],
+    [94, 20],
+    [91, 24],
+    [78, 27],
+    [5, 27],
+    [-8, 24],
+    [-11, 20],
+    [-8, 16]
+  ]
+}

@@ -6,6 +6,14 @@
 
 namespace control {
 
+auto mission_params(const GuidanceParams& params) -> WaypointMissionParams
+{
+  return WaypointMissionParams{ .tolerance = params.waypoint_tolerance,
+    .projection_window = params.projection_window,
+    .stopped_speed = params.stopped_speed,
+    .pass_margin = params.pass_margin };
+}
+
 void GuidanceRunner::command_heading_speed(const HeadingSpeedCommand& command)
 {
   heading_command_ = command;
@@ -17,7 +25,7 @@ void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
   PathClosure closure,
   const SpeedProfileParams& profile)
 {
-  mission_.emplace(Course{ waypoints, closure, profile }, params_.waypoint_tolerance, params_.projection_window);
+  mission_.emplace(Course{ waypoints, closure, profile }, mission_params(params_));
   status_.mode = GuidanceMode::waypoints;
   restart_reports();
 }
@@ -27,7 +35,7 @@ void GuidanceRunner::reset()
   if (mission_) {
     // Copy the course first: emplace destroys the current mission and its course before it constructs the new one.
     auto course = mission_->course();
-    mission_.emplace(std::move(course), params_.waypoint_tolerance, params_.projection_window);
+    mission_.emplace(std::move(course), mission_params(params_));
   }
   restart_reports();
 }
@@ -36,7 +44,7 @@ void GuidanceRunner::set_params(const GuidanceParams& params)
 {
   if (params.impasse != params_.impasse) { impasse_ = ImpasseMonitor{ params.impasse }; }
   if (recovery_params(params) != recovery_params(params_)) { recovery_ = RecoveryGovernor{ recovery_params(params) }; }
-  if (mission_) { mission_->set_tolerance(params.waypoint_tolerance); }
+  if (mission_) { mission_->set_params(mission_params(params)); }
   params_ = params;
 }
 

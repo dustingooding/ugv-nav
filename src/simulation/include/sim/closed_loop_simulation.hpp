@@ -183,7 +183,7 @@ public:
     if (mission_) {
       // Copy the course first: emplace destroys the current mission and its course before it constructs the new one.
       auto course = mission_->course();
-      mission_.emplace(std::move(course), config_.guidance.waypoint_tolerance, config_.guidance.projection_window);
+      mission_.emplace(std::move(course), control::mission_params(config_.guidance));
       mission_->update(plant_.state(), time());
     }
   }
@@ -199,7 +199,7 @@ public:
   {
     guidance_.follow_waypoints(waypoints, closure, config_.speed_profile);
     mission_.emplace(
-      guidance_.mission()->course(), config_.guidance.waypoint_tolerance, config_.guidance.projection_window);
+      guidance_.mission()->course(), control::mission_params(config_.guidance));
     mission_->update(plant_.state(), time());
     controller_.reset();
   }
@@ -222,7 +222,7 @@ public:
       physics_dt_ = physics_dt;
     }
     if (mission_) {
-      mission_->set_tolerance(config.guidance.waypoint_tolerance);
+      mission_->set_params(control::mission_params(config.guidance));
       if (profile_changed) { mission_->set_speed_profile(config.speed_profile); }
     }
   }

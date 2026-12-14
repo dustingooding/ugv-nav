@@ -1,0 +1,17 @@
+// Scenario: waypoints in the map frame, [x east, y north] in m, in the format of the waypoint files.
+{
+  "description": "Closed slalom through alternating gates",
+  "closed": true,
+  "points": [
+    [-5, 0],
+    [15, 6],
+    [35, -6],
+    [55, 6],
+    [75, -6],
+    [95, 6],
+    [105, 0],
+    [110, 25],
+    [55, 42],
+    [0, 25]
+  ]
+}

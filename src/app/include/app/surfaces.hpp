@@ -1,6 +1,5 @@
 #pragma once
 
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,9 +17,8 @@ struct SurfacePreset
   SurfaceField surface;
 };
 
-// Friction fields over the scenario area. They do not depend on the height field.
-auto surface_presets() -> const std::vector<SurfacePreset>&;
-auto find_surface(std::string_view name) -> std::optional<SurfacePreset>;
+// The preset of that name, or null.
+auto find_surface(const std::vector<SurfacePreset>& presets, std::string_view name) -> const SurfacePreset*;
 
 // Scales the grip of the base field and of the patches: < 1 is more slick, > 1 gives more grip.
 auto grip_scaled(SurfaceField surface, double scale) -> SurfaceField;

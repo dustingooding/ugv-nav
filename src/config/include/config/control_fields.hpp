@@ -1,0 +1,277 @@
+#pragma once
+
+#include <array>
+#include <string_view>
+#include <utility>
+
+#include "config/fields.hpp"
+#include "control/ackermann_model.hpp"
+#include "control/axle_grip.hpp"
+#include "control/chassis.hpp"
+#include "control/drivetrain.hpp"
+#include "control/guidance_runner.hpp"
+#include "control/mpc_controller.hpp"
+#include "control/path.hpp"
+#include "control/skid_steer_model.hpp"
+#include "control/speed_profile.hpp"
+#include "control/surface.hpp"
+#include "control/terrain.hpp"
+#include "control/track_grip.hpp"
+#include "control/track_speed_drive.hpp"
+#include "control/vehicle_body.hpp"
+
+// The fields of the control-side parameter structures, in SI units.
+namespace config {
+
+template<> struct EnumNames<control::DrivenAxles>
+{
+  static constexpr std::array names{ std::pair{ control::DrivenAxles::front, std::string_view{ "front" } },
+    std::pair{ control::DrivenAxles::rear, std::string_view{ "rear" } },
+    std::pair{ control::DrivenAxles::all, std::string_view{ "all" } } };
+};
+
+template<> struct EnumNames<control::Differential>
+{
+  static constexpr std::array names{ std::pair{ control::Differential::open, std::string_view{ "open" } },
+    std::pair{ control::Differential::limited_slip, std::string_view{ "limited_slip" } },
+    std::pair{ control::Differential::locked, std::string_view{ "locked" } } };
+};
+
+template<> struct EnumNames<control::PathClosure>
+{
+  static constexpr std::array names{ std::pair{ control::PathClosure::open, std::string_view{ "open" } },
+    std::pair{ control::PathClosure::closed, std::string_view{ "closed" } } };
+};
+
+template<typename Visitor> void describe(Visitor& visitor, control::LongitudinalLimits& limits)
+{
+  visitor.field("max_acceleration", limits.max_acceleration);
+  visitor.field("max_deceleration", limits.max_deceleration);
+  visitor.field("max_speed", limits.max_speed);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::VehicleBody& body)
+{
+  visitor.field("mass", body.mass);
+  visitor.field("rolling_resistance", body.rolling_resistance);
+  visitor.field("drag_area", body.drag_area);
+  visitor.field("traction_coefficient", body.traction_coefficient);
+  visitor.field("max_drive_power", body.max_drive_power);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::Chassis& chassis)
+{
+  visitor.field("center_of_mass", chassis.center_of_mass);
+  visitor.field("inertia", chassis.inertia);
+  visitor.field("imu", chassis.imu);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::Axles& axles)
+{
+  visitor.field("front", axles.front);
+  visitor.field("rear", axles.rear);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::Tracks& tracks)
+{
+  visitor.field("left", tracks.left);
+  visitor.field("right", tracks.right);
+  visitor.field("contact_length", tracks.contact_length);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::Drivetrain& drivetrain)
+{
+  visitor.field("driven_axles", drivetrain.driven_axles);
+  visitor.field("center_differential", drivetrain.center_differential);
+  visitor.field("torque_bias_ratio", drivetrain.torque_bias_ratio);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::AxleGripLayout& layout)
+{
+  visitor.field("chassis", layout.chassis);
+  visitor.field("axles", layout.axles);
+  visitor.field("mass", layout.mass);
+  visitor.field("drivetrain", layout.drivetrain);
+  visitor.field("front_brake_share", layout.front_brake_share);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::TrackGripLayout& layout)
+{
+  visitor.field("chassis", layout.chassis);
+  visitor.field("tracks", layout.tracks);
+  visitor.field("mass", layout.mass);
+  visitor.field("cornering_stiffness", layout.cornering_stiffness);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::AckermannModel& model)
+{
+  visitor.field("wheelbase", model.wheelbase);
+  visitor.field("max_steering_angle", model.max_steering_angle);
+  visitor.field("max_steering_rate", model.max_steering_rate);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::SkidSteerModel& model)
+{
+  visitor.field("track_width", model.track_width);
+  visitor.field("max_track_speed", model.max_track_speed);
+  visitor.field("max_yaw_rate", model.max_yaw_rate);
+  visitor.field("max_yaw_acceleration", model.max_yaw_acceleration);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::MpcWeights& weights)
+{
+  visitor.field("lateral", weights.lateral);
+  visitor.field("longitudinal", weights.longitudinal);
+  visitor.field("heading", weights.heading);
+  visitor.field("speed", weights.speed);
+  visitor.field("acceleration", weights.acceleration);
+  visitor.field("turn", weights.turn);
+  visitor.field("acceleration_rate", weights.acceleration_rate);
+  visitor.field("turn_rate", weights.turn_rate);
+  visitor.field("terminal_factor", weights.terminal_factor);
+  visitor.field("constraint_violation", weights.constraint_violation);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::QpSettings& solver)
+{
+  visitor.field("max_iterations", solver.max_iterations);
+  visitor.field("absolute_tolerance", solver.absolute_tolerance);
+  visitor.field("relative_tolerance", solver.relative_tolerance);
+  visitor.field("polish", solver.polish);
+  visitor.field("adaptive_rho", solver.adaptive_rho);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::GripEstimatorParams& grip)
+{
+  visitor.field("nominal", grip.nominal);
+  visitor.field("drop_time_constant", grip.drop_time_constant);
+  visitor.field("recovery_rate", grip.recovery_rate);
+  visitor.field("shortfall_threshold", grip.shortfall_threshold);
+  visitor.field("initial", grip.initial);
+  visitor.field("probe_rate", grip.probe_rate);
+  visitor.field("probe_fraction", grip.probe_fraction);
+  visitor.field("caution_rate", grip.caution_rate);
+  visitor.field("tire_stiffness", grip.tire_stiffness);
+  visitor.field("slip_min_drive", grip.slip_min_drive);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::TurnResponseParams& response)
+{
+  visitor.field("time_constant", response.time_constant);
+  visitor.field("min_yaw_rate", response.min_yaw_rate);
+  visitor.field("least_response", response.least_response);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::MpcConfig& mpc)
+{
+  visitor.field("horizon_steps", mpc.horizon_steps);
+  visitor.field("step_dt", mpc.step_dt);
+  visitor.field("sqp_iterations", mpc.sqp_iterations);
+  visitor.field("weights", mpc.weights);
+  visitor.field("longitudinal", mpc.longitudinal);
+  visitor.field("solver", mpc.solver);
+  visitor.field("real_time_budget_ms", mpc.real_time_budget_ms);
+  visitor.field("disturbance_time_constant", mpc.disturbance_time_constant);
+  visitor.field("grip", mpc.grip);
+  visitor.field("grip_margin", mpc.grip_margin);
+  visitor.field("axle_grip", mpc.axle_grip);
+  visitor.field("track_grip", mpc.track_grip);
+  visitor.field("speed_driven", mpc.speed_driven);
+  visitor.field("turn_response", mpc.turn_response);
+  visitor.field("inferred_drive_tolerance", mpc.inferred_drive_tolerance);
+  visitor.field("slip_ratio_tolerance", mpc.slip_ratio_tolerance);
+  visitor.field("speed_sensing_tolerance", mpc.speed_sensing_tolerance);
+  visitor.field("slip_reference_floor", mpc.slip_reference_floor);
+  visitor.field("slip_min_speed", mpc.slip_min_speed);
+  visitor.field("slip_max_yaw_rate", mpc.slip_max_yaw_rate);
+  visitor.field("steering_model_tolerance", mpc.steering_model_tolerance);
+  visitor.field("wheel_slip_threshold", mpc.wheel_slip_threshold);
+  visitor.field("wheel_slip_ratio_threshold", mpc.wheel_slip_ratio_threshold);
+  visitor.field("understeer_min_speed", mpc.understeer_min_speed);
+  visitor.field("understeer_min_yaw_rate", mpc.understeer_min_yaw_rate);
+}
+
+// The ground capability is not configuration: the planner builds it from the map and the vehicle.
+template<typename Visitor> void describe(Visitor& visitor, control::SpeedProfileParams& profile)
+{
+  visitor.field("cruise_speed", profile.cruise_speed);
+  visitor.field("max_lateral_acceleration", profile.max_lateral_acceleration);
+  visitor.field("max_acceleration", profile.max_acceleration);
+  visitor.field("max_deceleration", profile.max_deceleration);
+  visitor.field("drive_swing_rate", profile.drive_swing_rate);
+  visitor.field("turning_radius", profile.turning_radius);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::ImpasseMonitorParams& impasse)
+{
+  visitor.field("stall_time", impasse.stall_time);
+  visitor.field("stall_distance", impasse.stall_distance);
+  visitor.field("least_asked_speed", impasse.least_asked_speed);
+  visitor.field("slide_growth", impasse.slide_growth);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::GuidanceParams& guidance)
+{
+  visitor.field("waypoint_tolerance", guidance.waypoint_tolerance);
+  visitor.field("cross_track_deadband", guidance.cross_track_deadband);
+  visitor.field("projection_window", guidance.projection_window);
+  visitor.field("recovery_distance", guidance.recovery_distance);
+  visitor.field("recovery_speed_floor", guidance.recovery_speed_floor);
+  visitor.field("stopped_speed", guidance.stopped_speed);
+  visitor.field("arrival_dwell", guidance.arrival_dwell);
+  visitor.field("pass_margin", guidance.pass_margin);
+  visitor.field("impasse", guidance.impasse);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::TrackSpeedDriveParams& drive)
+{
+  visitor.field("slip_lead", drive.slip_lead);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::Hill& hill)
+{
+  visitor.field("x", hill.x);
+  visitor.field("y", hill.y);
+  visitor.field("height", hill.height);
+  visitor.field("radius", hill.radius);
+}
+
+// Sampled elevation (a DEM) comes from its own input, not from configuration.
+template<typename Visitor> void describe(Visitor& visitor, control::Terrain& terrain)
+{
+  visitor.field("grade_east", terrain.grade_east);
+  visitor.field("grade_north", terrain.grade_north);
+  visitor.field("hills", terrain.hills);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::SurfacePatch& patch)
+{
+  visitor.field("x", patch.x);
+  visitor.field("y", patch.y);
+  visitor.field("radius", patch.radius);
+  visitor.field("grip", patch.grip);
+  visitor.field("drag", patch.drag);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::SurfaceField& surface)
+{
+  visitor.field("grip", surface.grip);
+  visitor.field("drag", surface.drag);
+  visitor.field("patches", surface.patches);
+}
+
+// A waypoint in the map frame, as in the waypoint files: [x_east, y_north] [m].
+template<> struct Codec<control::Waypoint>
+{
+  static void read(const Json& document, control::Waypoint& value, const std::string& path)
+  {
+    if (not document.is_array() or document.size() != 2) {
+      throw ConfigError(display_path(path) + ": expected [x, y], found " + document.dump());
+    }
+    Codec<double>::read(document[0], value.x, element_path(path, 0));
+    Codec<double>::read(document[1], value.y, element_path(path, 1));
+  }
+  static auto write(const control::Waypoint& value) -> Json { return Json::array({ value.x, value.y }); }
+};
+
+}// namespace config

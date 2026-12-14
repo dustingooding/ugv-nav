@@ -1,0 +1,17 @@
+// Terrain: a height field over the shared course footprint. Heights and positions in m, grades rise over run.
+{
+  "description": "North-south ridge across the middle at x = 50 m, ~18% flanks",
+  "grade_east": 0,
+  "grade_north": 0,
+  // Each hill is a smooth bump (or a hollow, with a negative height) of the given radius.
+  "hills": [
+    {"x": 50, "y": -15, "height": 1.2, "radius": 10},
+    {"x": 50, "y": -5, "height": 1.2, "radius": 10},
+    {"x": 50, "y": 5, "height": 1.2, "radius": 10},
+    {"x": 50, "y": 15, "height": 1.2, "radius": 10},
+    {"x": 50, "y": 25, "height": 1.2, "radius": 10},
+    {"x": 50, "y": 35, "height": 1.2, "radius": 10},
+    {"x": 50, "y": 45, "height": 1.2, "radius": 10},
+    {"x": 50, "y": 55, "height": 1.2, "radius": 10}
+  ]
+}

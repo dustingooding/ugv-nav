@@ -3,16 +3,14 @@
 
 #include <cmath>
 
-#include "sim/default_tuning.hpp"
+#include "shipped_vehicles.hpp"
 
 using Catch::Approx;
-using sim::AckermannDefaults;
-using sim::XMaxxDefaults;
 
 TEST_CASE("The X-Maxx controller model has the geometry and steering limits of the X-Maxx plant")
 {
-  const auto model = XMaxxDefaults::model();
-  const auto plant = XMaxxDefaults::plant();
+  const auto model = shipped::x_maxx().controller_model;
+  const auto plant = shipped::x_maxx().plant;
 
   CHECK(model.wheelbase == Approx(control::wheelbase(plant.axles)));
   CHECK(model.max_steering_angle == Approx(plant.steering.max_steering_angle));
@@ -21,8 +19,8 @@ TEST_CASE("The X-Maxx controller model has the geometry and steering limits of t
 
 TEST_CASE("The X-Maxx controller plans within the limits, the grip and the axle layout of the X-Maxx plant")
 {
-  const auto plant = XMaxxDefaults::plant();
-  const auto mpc = XMaxxDefaults::mpc();
+  const auto plant = shipped::x_maxx().plant;
+  const auto mpc = shipped::x_maxx().mpc;
 
   CHECK(mpc.longitudinal == plant.longitudinal);
   CHECK(mpc.grip.nominal == Approx(plant.body.traction_coefficient * control::standard_gravity));
@@ -34,19 +32,19 @@ TEST_CASE("The X-Maxx controller plans within the limits, the grip and the axle 
 
 TEST_CASE("The X-Maxx rejoins its path on a turn that its own steering can make, tighter than the car's")
 {
-  const auto model = XMaxxDefaults::model();
+  const auto model = shipped::x_maxx().controller_model;
   const double full_lock_radius = model.wheelbase / std::tan(model.max_steering_angle);
 
-  const double radius = XMaxxDefaults::speed_profile().turning_radius;
+  const double radius = shipped::x_maxx().speed_profile.turning_radius;
 
   CHECK(radius > full_lock_radius);
-  CHECK(radius < AckermannDefaults::speed_profile().turning_radius);
+  CHECK(radius < shipped::f150().speed_profile.turning_radius);
 }
 
 TEST_CASE("The X-Maxx guidance holds the truck closer to its path than the car's guidance holds the car")
 {
-  const auto x_maxx = XMaxxDefaults::guidance();
-  const auto car = AckermannDefaults::guidance();
+  const auto x_maxx = shipped::x_maxx().guidance;
+  const auto car = shipped::f150().guidance;
 
   CHECK(x_maxx.cross_track_deadband < car.cross_track_deadband);
   CHECK(x_maxx.waypoint_tolerance < car.waypoint_tolerance);

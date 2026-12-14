@@ -1,0 +1,7 @@
+// The X-Maxx drives behind an ArduRover autopilot in guided mode (as --drive guided).
+//   vehicle_sim --headless --vehicle x_maxx --config config/overlays/guided.json
+{
+  "vehicles": {
+    "x_maxx": { "drive": { "kind": "guided" } }
+  }
+}

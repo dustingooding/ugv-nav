@@ -1,0 +1,7 @@
+// Terrain: a height field over the shared course footprint. Heights and positions in m, grades rise over run.
+{
+  "description": "Flat ground",
+  "grade_east": 0,
+  "grade_north": 0,
+  "hills": []
+}

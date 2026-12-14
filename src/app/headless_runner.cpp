@@ -243,6 +243,28 @@ namespace {
     return std::nullopt;
   }
 
+  // The waypoints of the next lap that a closed-course run passes after its laps: the start, which closes the lap, and
+  // one more, which shows that the vehicle holds the path past the seam.
+  constexpr std::ptrdiff_t closing_waypoints = 2;
+
+  // True when a closed course has run its laps and the first waypoints of the next lap.
+  template<typename Simulation> auto laps_done(const Simulation& simulation, int laps) -> bool
+  {
+    const auto& mission = simulation.mission();
+    if (laps <= 0 or not mission or not mission->course().path().is_closed()) { return false; }
+    return std::ranges::count_if(mission->history(), [&](const WaypointRecord& record) { return record.lap >= laps; })
+           >= closing_waypoints;
+  }
+
+  // The configuration layers as one CSV cell: separated by spaces, with no commas.
+  auto config_cell(const std::vector<std::string>& layers) -> std::string
+  {
+    std::string cell;
+    for (const auto& layer : layers) { cell += (cell.empty() ? "" : " ") + layer; }
+    std::ranges::replace(cell, ',', ';');
+    return cell;
+  }
+
   template<typename Simulation>
   void write_summary(const std::string& path,
     const Simulation& simulation,
@@ -257,8 +279,8 @@ namespace {
     const auto lap = first_lap_time(simulation);
     const auto waypoints_passed = simulation.mission() ? simulation.mission()->history().size() : std::size_t{ 0 };
     file << "vehicle,scenario,terrain,surface,control_rate_hz,sensing_delay_ms,actuation_delay_ms,result,max_lateral_m,rms_lateral_m,"
-            "max_speed_error_mps,waypoints_passed,first_lap_s\n";
-    file << std::format("{},{},{},{},{:.1f},{:.1f},{:.1f},{},{:.3f},{:.3f},{:.3f},{},{}\n",
+            "max_speed_error_mps,waypoints_passed,first_lap_s,config\n";
+    file << std::format("{},{},{},{},{:.1f},{:.1f},{:.1f},{},{:.3f},{:.3f},{:.3f},{},{},{}\n",
       vehicle_label(settings),
       options.heading_deg ? "heading" : options.waypoints_path ? *options.waypoints_path : options.scenario,
       settings.terrain,
@@ -271,16 +293,17 @@ namespace {
       std::sqrt(statistics.sum_squared_lateral / samples),
       statistics.max_speed_error,
       waypoints_passed,
-      lap ? std::format("{:.2f}", *lap) : std::string{});
+      lap ? std::format("{:.2f}", *lap) : std::string{},
+      config_cell(options.config_layers));
   }
 
-  template<typename Simulation> auto report_heading(const Simulation& simulation) -> bool
+  template<typename Simulation> auto report_heading(const Simulation& simulation, const HeadlessCriteria& criteria) -> bool
   {
     const auto& errors = simulation.errors();
     std::cout << std::format("\nfinal heading error: {:.2f} deg, final speed error: {:.3f} m/s\n",
       errors.heading * radians_to_degrees,
       errors.speed);
-    return std::abs(errors.heading) < 2.0 / radians_to_degrees and std::abs(errors.speed) < 0.2;
+    return std::abs(errors.heading) < criteria.heading_tolerance and std::abs(errors.speed) < criteria.speed_tolerance;
   }
 
   // Reads a waypoint file in the /api/waypoints JSON format and prints the points in both frames.
@@ -326,16 +349,19 @@ namespace {
   {
     report_timing(simulation);
     if (options.heading_deg) {
-      simulation.command_heading_speed(
-        { .heading = *options.heading_deg / radians_to_degrees, .speed = options.speed });
-      std::cout << std::format(
-        "heading/speed command: {:.1f} deg at {:.1f} m/s\n", *options.heading_deg, options.speed);
+      const double speed = options.speed.value_or(setup_for<Simulation>(settings).speed_profile.cruise_speed);
+      simulation.command_heading_speed({ .heading = *options.heading_deg / radians_to_degrees, .speed = speed });
+      std::cout << std::format("heading/speed command: {:.1f} deg at {:.1f} m/s\n", *options.heading_deg, speed);
     } else {
-      const auto scenario = options.waypoints_path ? load_waypoint_file(*options.waypoints_path, settings.datum)
-                                                   : find_scenario(options.scenario);
+      std::optional<Scenario> scenario;
+      if (options.waypoints_path) {
+        scenario = load_waypoint_file(*options.waypoints_path, settings.datum);
+      } else if (const auto* named = find_scenario(settings.scenarios, options.scenario)) {
+        scenario = *named;
+      }
       if (not scenario) {
         std::cerr << "unknown scenario '" << options.scenario << "'. available:";
-        for (const auto& known : scenarios()) { std::cerr << ' ' << known.name; }
+        for (const auto& known : settings.scenarios) { std::cerr << ' ' << known.name; }
         std::cerr << '\n';
         return 2;
       }
@@ -364,9 +390,10 @@ namespace {
       if (simulation.mission() and simulation.mission()->completed() and vehicle_of(simulation).state().speed < 0.05) {
         break;
       }
+      if (laps_done(simulation, options.laps)) { break; }
     }
 
-    const bool success = simulation.mission() ? report_mission(simulation) : report_heading(simulation);
+    const bool success = simulation.mission() ? report_mission(simulation) : report_heading(simulation, settings.headless);
     const double samples = std::max(1, statistics.control_samples);
     std::cout << std::format("lateral error: max {:.3f} m, rms {:.3f} m\n",
       statistics.max_lateral,
@@ -400,10 +427,8 @@ namespace {
   }
 }// namespace
 
-auto run_headless(const AppSettings& base_settings, const HeadlessOptions& options) -> int
+auto run_headless(const AppSettings& settings, const HeadlessOptions& options) -> int
 {
-  auto settings = base_settings;
-  settings.vehicle = options.vehicle;
   std::cout << "vehicle: " << vehicle_label(settings) << ", terrain: " << settings.terrain
             << ", surface: " << settings.surface
             << (settings.terrain_aware_prediction ? "" : " (controller predicts flat ground)") << '\n';

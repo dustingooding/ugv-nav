@@ -1,19 +1,25 @@
 #pragma once
 
+#include <map>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <variant>
+#include <vector>
 
+#include "app/scenarios.hpp"
+#include "app/simulation_fields.hpp"
+#include "app/surfaces.hpp"
+#include "app/terrains.hpp"
 #include "control/geodesy.hpp"
 #include "control/guided_drive.hpp"
 #include "control/surface.hpp"
 #include "control/terrain_aware_model.hpp"
 #include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
-#include "sim/default_tuning.hpp"
 #include "sim/local_grade.hpp"
 
 namespace app {
@@ -34,31 +40,26 @@ using control::TerrainAwareModel;
 using control::TrackSpeedDrive;
 using control::TrackSpeedDriveParams;
 using control::VehicleState;
-using sim::AckermannDefaults;
 using sim::AckermannPlant;
 using sim::AckermannPlantParams;
 using sim::AutopilotPlant;
 using sim::ClosedLoopSimulation;
 using sim::local_grade_hook;
 using sim::SimulationConfig;
-using sim::SkidSteerDefaults;
-using sim::XMaxxDefaults;
 using sim::SkidSteerPlant;
 using sim::SkidSteerPlantParams;
 
-// The vehicles: a car, a skid-steer, and a Traxxas X-Maxx (a 1/5-scale RC monster truck, an Ackermann vehicle).
-enum class VehicleKind { ackermann, skid_steer, x_maxx };
+// The dynamics type of a vehicle: it selects the plant, the controller model and the knobs. A vehicle file names it.
+enum class VehicleKind { ackermann, skid_steer };
 
 auto to_string(VehicleKind kind) -> const char*;
-auto parse_vehicle_kind(std::string_view text) -> std::optional<VehicleKind>;
-// True for the vehicles that steer their front wheels: the car and the X-Maxx.
+// True for the vehicles that steer their front wheels.
 auto is_ackermann(VehicleKind kind) -> bool;
 
-// All settings for one vehicle type: the kinematic model of the controller (its model of the geometry), the true
-// plant, the MPC tuning, the speed profile, the guidance settings and the drive interface for it. The controller knows
-// the body of the plant (mass, rolling resistance, drag). A vehicle whose drive interface has no parameters has
-// std::monostate as DriveParams.
-template<typename Model, typename PlantParams, typename DriveParams = std::monostate> struct VehicleSetup
+// All settings for one vehicle: the kinematic model of the controller (its model of the geometry), the true plant,
+// the MPC tuning, the speed profile, the guidance settings and the drive interface for it. The controller knows the
+// body of the plant (mass, rolling resistance, drag).
+template<typename Model, typename PlantParams, typename DriveParams> struct VehicleSetup
 {
   Model controller_model;
   PlantParams plant;
@@ -78,39 +79,48 @@ auto parse_ackermann_drive(std::string_view text) -> std::optional<AckermannDriv
 struct AckermannDriveParams
 {
   AckermannDrive kind{ AckermannDrive::direct };
+  // Overrides of the autopilot tuning that autopilot_params derives (an AutopilotParams document). Empty: no override.
+  config::Json autopilot = config::Json::object();
 };
 
 using AckermannSetup = VehicleSetup<AckermannModel, AckermannPlantParams, AckermannDriveParams>;
 using SkidSteerSetup = VehicleSetup<SkidSteerModel, SkidSteerPlantParams, TrackSpeedDriveParams>;
 
-template<typename Defaults, typename Setup> auto default_setup() -> Setup
+// A named vehicle: its label for the UI and the setup of its dynamics type.
+struct Vehicle
 {
-  Setup setup{ .controller_model = Defaults::model(),
-    .plant = Defaults::plant(),
-    .mpc = Defaults::mpc(),
-    .speed_profile = Defaults::speed_profile(),
-    .guidance = Defaults::guidance(),
-    .drive = {} };
-  if constexpr (requires { Defaults::drive(); }) { setup.drive = Defaults::drive(); }
-  return setup;
-}
+  std::string label;
+  std::variant<AckermannSetup, SkidSteerSetup> setup;
+};
 
+auto kind_of(const Vehicle& vehicle) -> VehicleKind;
+
+// When a headless heading and speed command passes: its final errors are within these values.
+struct HeadlessCriteria
+{
+  double heading_tolerance{ 2.0 * std::numbers::pi / 180.0 };// [rad]
+  double speed_tolerance{ 0.2 };// [m/s]
+};
+
+// The settings of a session. load_settings (configuration.hpp) fills them from the configuration files.
 struct AppSettings
 {
-  VehicleKind vehicle{ VehicleKind::ackermann };
-  AckermannSetup ackermann{ default_setup<AckermannDefaults, AckermannSetup>() };
-  SkidSteerSetup skid_steer{ default_setup<SkidSteerDefaults, SkidSteerSetup>() };
-  AckermannSetup x_maxx{ default_setup<XMaxxDefaults, AckermannSetup>() };
+  std::string vehicle;// name of the active vehicle in `vehicles`
+  std::map<std::string, Vehicle> vehicles;
+  std::vector<TerrainPreset> terrains;
+  std::vector<SurfacePreset> surfaces;
+  std::vector<Scenario> scenarios;
+  HeadlessCriteria headless{};
   // Shared timing and noise. The speed_profile and the guidance come from the active setup.
   SimulationConfig simulation{};
   double time_scale{ 1.0 };
-  // Geodetic origin of the local east/north frame (default: the Royal Observatory, Greenwich).
-  GeodeticPosition datum{ .latitude_deg = 51.4778, .longitude_deg = -0.0015 };
-  std::string terrain{ "flat" };// name of a terrain preset
+  // Geodetic origin of the local east/north frame.
+  GeodeticPosition datum{};
+  std::string terrain;// name of a terrain preset
   double terrain_scale{ 1.0 };
   // When false, the controller predicts flat ground while the plant drives the real terrain.
   bool terrain_aware_prediction{ true };
-  std::string surface{ "dry" };// name of a surface (friction) preset
+  std::string surface;// name of a surface (friction) preset
   double surface_grip_scale{ 1.0 };// scales the grip of the full field (1 = as designed, lower = slicker)
   // Optional sampled elevation (a DEM) added to the named terrain preset. Null when not set.
   std::shared_ptr<const HeightGrid> elevation_samples;
@@ -121,17 +131,30 @@ auto active_terrain(const AppSettings& settings) -> Terrain;
 // The active surface friction field: the named preset with its grip scaled.
 auto active_surface(const AppSettings& settings) -> SurfaceField;
 
-// The Ackermann setup of the active vehicle: the X-Maxx setup for the X-Maxx, else the car setup.
+// The active vehicle. Throws std::out_of_range when the settings name no loaded vehicle.
+template<typename Settings> auto active_vehicle(Settings& settings) -> auto&
+{
+  return settings.vehicles.at(settings.vehicle);
+}
+
+auto active_kind(const AppSettings& settings) -> VehicleKind;
+
+// The setup of the active vehicle, which must be an Ackermann vehicle.
 template<typename Settings> auto active_ackermann_setup(Settings& settings) -> auto&
 {
-  return settings.vehicle == VehicleKind::x_maxx ? settings.x_maxx : settings.ackermann;
+  return std::get<AckermannSetup>(active_vehicle(settings).setup);
+}
+
+// The setup of the active vehicle, which must be a skid-steer.
+template<typename Settings> auto active_skid_steer_setup(Settings& settings) -> auto&
+{
+  return std::get<SkidSteerSetup>(active_vehicle(settings).setup);
 }
 
 // Calls `function` with the setup of the active vehicle. All setups have the same member names, so generic code works.
 template<typename Settings, typename Function> decltype(auto) with_active_setup(Settings& settings, Function&& function)
 {
-  if (is_ackermann(settings.vehicle)) { return function(active_ackermann_setup(settings)); }
-  return function(settings.skid_steer);
+  return std::visit(std::forward<Function>(function), active_vehicle(settings).setup);
 }
 
 using AckermannController = MpcController<TerrainAwareModel<AckermannModel>>;
@@ -161,7 +184,7 @@ template<typename Simulation> auto setup_for(const AppSettings& settings) -> con
                 or std::is_same_v<Simulation, GuidedAckermannSimulation>) {
     return active_ackermann_setup(settings);
   } else {
-    return settings.skid_steer;
+    return active_skid_steer_setup(settings);
   }
 }
 
@@ -207,7 +230,9 @@ template<typename Setup> auto controller_config(const Setup& setup) -> MpcConfig
 // The autopilot settings of a guided Ackermann setup, tuned to its plant at the cruise speed of its speed profile.
 inline auto autopilot_params(const AckermannSetup& setup) -> sim::AutopilotParams
 {
-  return sim::tuned_autopilot(setup.plant, setup.speed_profile.cruise_speed);
+  auto params = sim::tuned_autopilot(setup.plant, setup.speed_profile.cruise_speed);
+  config::read_onto(setup.drive.autopilot, params, "drive.autopilot");
+  return params;
 }
 
 // The leads of the guided drive that match the autopilot: the speed setpoint one time constant of the speed loop

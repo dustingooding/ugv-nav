@@ -5,6 +5,7 @@
 
 #include "app/app_settings.hpp"
 #include "app/knobs.hpp"
+#include "shipped_vehicles.hpp"
 
 using Catch::Approx;
 using control::VehicleState;
@@ -15,11 +16,29 @@ using app::make_simulation;
 using app::SkidSteerSimulation;
 using app::VehicleKind;
 
+namespace {
+auto settings_with(const std::string& vehicle) -> AppSettings
+{
+  auto settings = shipped::settings();
+  settings.vehicle = vehicle;
+  return settings;
+}
+
+auto skid_steer_of(AppSettings& settings) -> app::SkidSteerSetup&
+{
+  return std::get<app::SkidSteerSetup>(settings.vehicles.at("warthog").setup);
+}
+
+auto ackermann_of(AppSettings& settings, const std::string& name) -> app::AckermannSetup&
+{
+  return std::get<app::AckermannSetup>(settings.vehicles.at(name).setup);
+}
+}// namespace
+
 TEST_CASE("A new skid-steer simulation takes the slip lead of the settings")
 {
-  AppSettings settings;
-  settings.vehicle = VehicleKind::skid_steer;
-  settings.skid_steer.drive.slip_lead = 0.4;
+  auto settings = settings_with("warthog");
+  skid_steer_of(settings).drive.slip_lead = 0.4;
 
   auto simulation = make_simulation(settings, VehicleState{});
 
@@ -29,8 +48,7 @@ TEST_CASE("A new skid-steer simulation takes the slip lead of the settings")
 
 TEST_CASE("The slip_lead knob sets the slip lead of a running skid-steer drive")
 {
-  AppSettings settings;
-  settings.vehicle = VehicleKind::skid_steer;
+  auto settings = settings_with("warthog");
   auto simulation = make_simulation(settings, VehicleState{});
   const KnobRegistry registry;
 
@@ -50,10 +68,9 @@ TEST_CASE("The Ackermann knobs have no slip_lead knob")
 
 TEST_CASE("A new simulation takes the guidance settings of the active vehicle")
 {
-  AppSettings settings;
-  settings.vehicle = VehicleKind::skid_steer;
-  settings.skid_steer.guidance.cross_track_deadband = 0.3;
-  settings.ackermann.guidance.cross_track_deadband = 2.0;
+  auto settings = settings_with("warthog");
+  skid_steer_of(settings).guidance.cross_track_deadband = 0.3;
+  ackermann_of(settings, "f150").guidance.cross_track_deadband = 2.0;
 
   auto simulation = make_simulation(settings, VehicleState{});
 
@@ -63,28 +80,27 @@ TEST_CASE("A new simulation takes the guidance settings of the active vehicle")
 
 TEST_CASE("The waypoint_tolerance knob sets the tolerance of the active vehicle only")
 {
-  AppSettings settings;
-  settings.vehicle = VehicleKind::skid_steer;
+  auto settings = settings_with("warthog");
   const KnobRegistry registry;
 
   REQUIRE(registry.apply(settings, "waypoint_tolerance", 0.25));
 
-  CHECK(settings.skid_steer.guidance.waypoint_tolerance == Approx(0.25));
-  CHECK(settings.ackermann.guidance.waypoint_tolerance == Approx(1.0));
+  CHECK(skid_steer_of(settings).guidance.waypoint_tolerance == Approx(0.25));
+  CHECK(ackermann_of(settings, "f150").guidance.waypoint_tolerance == Approx(1.0));
 }
 
-TEST_CASE("The X-Maxx is a vehicle kind of its own")
+TEST_CASE("The X-Maxx is a named Ackermann vehicle of its own")
 {
-  CHECK(app::parse_vehicle_kind("x_maxx") == VehicleKind::x_maxx);
-  CHECK(std::string{ app::to_string(VehicleKind::x_maxx) } == "x_maxx");
+  const auto settings = settings_with("x_maxx");
+  CHECK(app::active_kind(settings) == VehicleKind::ackermann);
+  CHECK(app::vehicle_label(settings) == "x_maxx");
 }
 
 TEST_CASE("A new X-Maxx simulation is an Ackermann simulation with the X-Maxx setup")
 {
-  AppSettings settings;
-  settings.vehicle = VehicleKind::x_maxx;
-  settings.x_maxx.guidance.cross_track_deadband = 0.3;
-  settings.ackermann.guidance.cross_track_deadband = 2.0;
+  auto settings = settings_with("x_maxx");
+  ackermann_of(settings, "x_maxx").guidance.cross_track_deadband = 0.3;
+  ackermann_of(settings, "f150").guidance.cross_track_deadband = 2.0;
 
   auto simulation = make_simulation(settings, VehicleState{});
 
@@ -94,9 +110,8 @@ TEST_CASE("A new X-Maxx simulation is an Ackermann simulation with the X-Maxx se
 
 TEST_CASE("A guided X-Maxx drives behind the autopilot and has its own label")
 {
-  AppSettings settings;
-  settings.vehicle = VehicleKind::x_maxx;
-  settings.x_maxx.drive.kind = app::AckermannDrive::guided;
+  auto settings = settings_with("x_maxx");
+  ackermann_of(settings, "x_maxx").drive.kind = app::AckermannDrive::guided;
 
   auto simulation = make_simulation(settings, VehicleState{});
 
@@ -106,13 +121,12 @@ TEST_CASE("A guided X-Maxx drives behind the autopilot and has its own label")
 
 TEST_CASE("The Ackermann knobs of the X-Maxx set the X-Maxx setup only")
 {
-  AppSettings settings;
-  settings.vehicle = VehicleKind::x_maxx;
-  const auto car_wheelbase = settings.ackermann.controller_model.wheelbase;
+  auto settings = settings_with("x_maxx");
+  const auto car_wheelbase = ackermann_of(settings, "f150").controller_model.wheelbase;
   const KnobRegistry registry;
 
   REQUIRE(registry.apply(settings, "model_wheelbase", 0.5));
 
-  CHECK(settings.x_maxx.controller_model.wheelbase == Approx(0.5));
-  CHECK(settings.ackermann.controller_model.wheelbase == Approx(car_wheelbase));
+  CHECK(ackermann_of(settings, "x_maxx").controller_model.wheelbase == Approx(0.5));
+  CHECK(ackermann_of(settings, "f150").controller_model.wheelbase == Approx(car_wheelbase));
 }

@@ -13,7 +13,7 @@ const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { 20, 0 }, { 40, 10 },
 
 auto make_mission(control::PathClosure closure) -> control::WaypointMission
 {
-  return control::WaypointMission{ control::Course{ waypoints, closure, control::SpeedProfileParams{} }, 1.0 };
+  return control::WaypointMission{ control::Course{ waypoints, closure, control::SpeedProfileParams{} }, control::WaypointMissionParams{} };
 }
 
 // Gives the mission poses along the path, offset to the left. The last pose has `final_speed`.
@@ -77,4 +77,30 @@ TEST_CASE("Driving a full lap of a closed course counts a lap and keeps the miss
 
   CHECK(mission.laps() == 1);
   CHECK_FALSE(mission.completed());
+}
+
+namespace {
+// Drives an open course to `short_of` [m] before its end, then holds there at `final_speed`.
+auto stop_short_of_the_end(control::WaypointMissionParams params, double short_of, double final_speed) -> bool
+{
+  control::WaypointMission mission{ control::Course{ waypoints, control::PathClosure::open, control::SpeedProfileParams{} },
+    params };
+  const auto& path = mission.course().path();
+  double time = 0.0;
+  for (double s = 0.0; s <= path.length() - short_of; s += 0.05) {
+    const auto point = path.sample(s);
+    mission.update({ .x = point.x, .y = point.y, .yaw = point.yaw, .speed = 5.0 }, time);
+    time += 0.01;
+  }
+  const auto stop = path.sample(path.length() - short_of);
+  mission.update({ .x = stop.x, .y = stop.y, .yaw = stop.yaw, .speed = final_speed }, time);
+  return mission.completed();
+}
+}// namespace
+
+TEST_CASE("An open course completes near its last waypoint only below the stopped speed of the mission", "[mission]")
+{
+  CHECK(stop_short_of_the_end({ .tolerance = 1.0, .stopped_speed = 0.2 }, 0.6, 0.15));
+  CHECK_FALSE(stop_short_of_the_end({ .tolerance = 1.0, .stopped_speed = 0.1 }, 0.6, 0.15));
+  CHECK_FALSE(stop_short_of_the_end({ .tolerance = 0.5, .stopped_speed = 0.2 }, 0.6, 0.0));
 }

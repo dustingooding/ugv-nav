@@ -98,6 +98,18 @@
       }
     },
     {
+      "name": "gcc-release-quick",
+      "configurePreset": "gcc-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "quick"
+        }
+      }
+    },
+    {
       "name": "gcc-release-sweep",
       "configurePreset": "gcc-release",
       "output": {
@@ -107,9 +119,6 @@
         "include": {
           "label": "sweep"
         }
-      },
-      "execution": {
-        "jobs": 0
       }
     },
     {
@@ -122,9 +131,6 @@
         "include": {
           "label": "guided"
         }
-      },
-      "execution": {
-        "jobs": 0
       }
     },
     {
@@ -137,9 +143,6 @@
         "include": {
           "label": "timing"
         }
-      },
-      "execution": {
-        "jobs": 0
       }
     }
   ]

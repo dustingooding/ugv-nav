@@ -1,0 +1,15 @@
+// The X-Maxx with 1.5 kg more payload on the top deck, a higher center of mass, and a controller that does not know
+// of the extra mass: its copy of the axle layout keeps the shipped mass. Remove the "mpc" section to let the
+// controller follow the plant.
+//   vehicle_sim --headless --vehicle x_maxx --config config/overlays/x_maxx_heavy_payload.json
+{
+  "vehicles": {
+    "x_maxx": {
+      "plant": {
+        "body": { "mass": 13.12 },
+        "chassis": { "center_of_mass": { "xyz": [0.24, 0.0, 0.22] } }
+      },
+      "mpc": { "axle_grip": { "mass": 11.62 } }
+    }
+  }
+}

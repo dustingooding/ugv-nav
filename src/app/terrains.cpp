@@ -6,48 +6,10 @@ namespace app {
 
 using control::Terrain;
 
-namespace {
-  // A row of overlapping hills along y makes a continuous ridge from north to south at x = 50 m, across the middle of
-  // every track.
-  auto ridge() -> Terrain
-  {
-    Terrain terrain;
-    for (double y = -15.0; y <= 55.0; y += 10.0) { terrain.hills.push_back({ .x = 50.0, .y = y, .height = 1.2, .radius = 10.0 }); }
-    return terrain;
-  }
-}// namespace
-
-auto terrain_presets() -> const std::vector<TerrainPreset>&
+auto find_terrain(const std::vector<TerrainPreset>& presets, std::string_view name) -> const TerrainPreset*
 {
-  // Hills and hollows are on the shared track footprint (core band x 0..100 m, y 0..40 m). Thus each closed course goes
-  // through the terrain.
-  static const std::vector<TerrainPreset> all{
-    { "flat", "Flat ground", {} },
-    { "rolling_hills",
-      "Rolling hills, grades up to ~15%",
-      { .grade_east = 0.01,
-        .hills = { { .x = 15, .y = 20, .height = 3.0, .radius = 12 },
-          { .x = 50, .y = 5, .height = -2.5, .radius = 12 },
-          { .x = 50, .y = 35, .height = 3.0, .radius = 13 },
-          { .x = 80, .y = 18, .height = 2.5, .radius = 11 },
-          { .x = 100, .y = 30, .height = -2.5, .radius = 12 },
-          { .x = 30, .y = 42, .height = 2.5, .radius = 10 } } } },
-    { "ridge", "North-south ridge across the middle at x = 50 m, ~18% flanks", ridge() },
-    { "incline", "Constant 6% grade rising to the east, 3% to the north", { .grade_east = 0.06, .grade_north = 0.03, .hills = {} } },
-    { "crater", "Bowl 6 m deep centered on the course at (50, 20)", { .hills = { { .x = 50, .y = 20, .height = -6.0, .radius = 18 } } } },
-    { "steep_hill",
-      "12 m hill on the course at (50, 20) with ~35% flanks: beyond the drive limits",
-      { .hills = { { .x = 50, .y = 20, .height = 12.0, .radius = 12 } } } },
-  };
-  return all;
-}
-
-auto find_terrain(std::string_view name) -> std::optional<TerrainPreset>
-{
-  const auto& all = terrain_presets();
-  const auto found = std::ranges::find(all, name, &TerrainPreset::name);
-  if (found == all.end()) { return std::nullopt; }
-  return *found;
+  const auto found = std::ranges::find(presets, name, &TerrainPreset::name);
+  return found == presets.end() ? nullptr : &*found;
 }
 
 auto scaled(Terrain terrain, double scale) -> Terrain

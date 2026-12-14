@@ -1,0 +1,98 @@
+// A Ford F-150 (2024, SuperCrew cab, 5.5 ft box, 4x4, 3.5 L EcoBoost V6) with an autonomy kit, tuned for a comfortable
+// ride with a human aboard. Published specifications (Ford 2024 F-150 tech specs; Autoblog, XLT 4x4 SuperCrew 5.5 ft):
+// wheelbase 145.4 in, track 67.9 in front and 68.3 in rear, turning circle 47.8 ft curb to curb, curb weight 4,941 lb,
+// overall length 231.7 in, 400 hp, two-speed transfer case (2H, 4H, 4L). The autonomy kit, the center of mass, the
+// inertia, the IMU mount, the steering rate, the lags, the tires, the drag and the brake balance are estimates: start
+// values for system identification.
+//
+// A vehicle file has these sections, each optional except "type":
+//   plant          the true vehicle that the simulation drives
+//   model          the controller's kinematic model
+//   mpc            the controller tuning and the controller's own copies of plant values
+//   speed_profile  the planner's speed limits
+//   guidance       path following, arrival and impasse evidence
+//   drive          the drive interface
+// A value that a section does not state keeps its library default, or is derived from the plant (see "model" and
+// "mpc"). `vehicle_sim --dump-config` prints every value.
+{
+  "type": "ackermann",
+  "label": "Ford F-150 (full-size pickup)",
+
+  "plant": {
+    // [rad] The mean front-wheel angle of a bicycle model that turns the 47.8 ft curb-to-curb circle on a 145.4 in
+    // wheelbase and a 68.1 in track: 35°. [rad/s] The steering rate is an estimate.
+    "steering": { "max_steering_angle": 0.6129, "max_steering_rate": 0.7 },
+    // Poses in base_link: on the ground below the middle of the rear axle, x forward, y left, z up.
+    "axles": { "front": { "xyz": [3.6932, 0.0, 0.0] }, "rear": { "xyz": [0.0, 0.0, 0.0] } },
+    "chassis": {
+      // 57% of the weight on the front axle, 0.8 m above the ground: estimates for a 4x4 pickup with an empty box.
+      "center_of_mass": { "xyz": [2.105, 0.0, 0.8] },
+      // A box of the length (231.7 in), width (about 2.03 m) and height (about 77.1 in) of the truck and its mass:
+      // m·(w² + h²)/12, m·(l² + h²)/12, m·(l² + w²)/12 [kg·m²].
+      "inertia": { "diagonal": [1552.2, 7505.6, 7561.3] },
+      // On the center console of the cab.
+      "imu": { "xyz": [1.9, 0.0, 0.9] }
+    },
+    "steering_time_constant": 0.15,// [s]
+    "acceleration_time_constant": 0.3,// [s]
+    // The speed limit is the autonomy limit of the controller, not the top speed of the truck.
+    "longitudinal": { "max_acceleration": 3.5, "max_deceleration": 7.0, "max_speed": 30.0 },
+    "body": {
+      // 4,941 lb curb weight + 100 kg of compute, sensors and mounts.
+      "mass": 2341.2,// [kg]
+      "rolling_resistance": 0.015,// all-terrain light-truck tires on firm ground
+      "drag_area": 1.6,// C_d·A [m²]: about 0.47 × 3.4 m²
+      "traction_coefficient": 0.9,// μ
+      // [W] 400 hp at the crank, less about 15% in the driveline.
+      "max_drive_power": 253538.0
+    },
+    "tires": {
+      "longitudinal_stiffness": 27.0,// force per unit normal load, per unit slip ratio
+      "cornering_stiffness": 27.0,// force per unit normal load, per radian of slip angle
+      "sliding_fraction": 0.75,// fraction of the peak grip in a full slide
+      "wheel_inertia_ratio": 0.1// rotating mass, as a fraction of the vehicle mass
+    },
+    // 4H: the transfer case locks the front and rear driveshafts together.
+    "drivetrain": { "driven_axles": "all", "center_differential": "locked", "torque_bias_ratio": 3.0 },
+    "front_brake_share": 0.65
+  },
+
+  // Derived from the plant when not stated: the wheelbase and the steering limits.
+  "model": {},
+
+  // Derived from the plant when not stated: longitudinal (the limits), grip.nominal (μ·g), grip.tire_stiffness and
+  // axle_grip (the controller's copy of the axle layout). State one of them here to give the controller a belief that
+  // differs from the plant.
+  "mpc": {
+    // Damp input oscillation for a smoother ride:
+    // - The turn-rate weight is the main control on steering weave.
+    // - The jerk (acceleration-rate) weight softens the longitudinal push and pull.
+    // - The speed weight increases with it, so the vehicle reaches a commanded speed quickly
+    //   (tests/test_closed_loop.cpp).
+    "weights": { "turn_rate": 6.0, "acceleration_rate": 1.0, "speed": 6.0 },
+    // The grip that the controller assumes on ground that it did not feel yet, and the rates at which it increases it
+    // while the ground holds.
+    "grip": { "initial": 1.5, "probe_rate": 1.0, "caution_rate": 0.5, "slip_min_drive": 0.2 },
+    "slip_ratio_tolerance": 0.0005,// from the tire rolling radius
+    // [m/s] Tolerance of ground and wheel speed. The simulated sensors are exact unless the noise is set.
+    "speed_sensing_tolerance": 0.0
+  },
+
+  // Gentle cornering and limited net acceleration and deceleration keep the speed steady as the curvature changes.
+  // turning_radius (of the rejoining turns) is derived when not stated: 80% of full lock of the model.
+  "speed_profile": {
+    "cruise_speed": 8.0,
+    "max_lateral_acceleration": 1.6,
+    "max_acceleration": 1.1,
+    "max_deceleration": 1.4,
+    // [m/s³] The rate at which the MPC, with its jerk weight, changes from drive up a climb to braking.
+    "drive_swing_rate": 2.5
+  },
+
+  // Sized for a full-size vehicle: a 1 m deadband about the path and a 4 m recovery distance.
+  "guidance": { "waypoint_tolerance": 1.0, "cross_track_deadband": 1.0, "recovery_distance": 4.0 },
+
+  // direct: drive and steering. guided: speed and yaw-rate setpoints through an ArduRover autopilot, tuned to the
+  // plant at the cruise speed; "autopilot" holds overrides of that tuning.
+  "drive": { "kind": "direct" }
+}

@@ -12,9 +12,9 @@
 #include "control/surface.hpp"
 #include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
-#include "sim/default_tuning.hpp"
 #include "sim/local_grade.hpp"
 #include "sim/mavlink_guided_link.hpp"
+#include "shipped_vehicles.hpp"
 
 using Catch::Approx;
 
@@ -22,8 +22,6 @@ namespace {
 using AckermannController = control::MpcController<control::TerrainAwareModel<control::AckermannModel>>;
 using SkidSteerController = control::MpcController<control::TerrainAwareModel<control::SkidSteerModel>>;
 using AckermannSimulation = sim::ClosedLoopSimulation<sim::AckermannPlant, AckermannController>;
-using GuidedAckermannSimulation =
-  sim::ClosedLoopSimulation<sim::AutopilotPlant, AckermannController, control::GuidedDrive>;
 using SkidSteerSimulation =
   sim::ClosedLoopSimulation<sim::SkidSteerPlant, SkidSteerController, control::TrackSpeedDrive>;
 using MavlinkGuidedSimulation =
@@ -35,31 +33,33 @@ const std::vector<control::Waypoint> s_curve{ { 0, 0 }, { 25, 0 }, { 45, 15 }, {
 const std::vector<control::Waypoint>
   hairpins{ { 0, 0 }, { 30, 0 }, { 38, 6 }, { 30, 12 }, { 0, 12 }, { -8, 18 }, { 0, 24 }, { 30, 24 } };
 
-template<typename Defaults = sim::AckermannDefaults>
-auto make_ackermann_simulation(sim::AckermannPlantParams plant = Defaults::plant()) -> AckermannSimulation
+// The controller of the setup, with the body of the setup's plant. `plant` is the true vehicle, which can differ.
+auto make_ackermann_simulation(const app::AckermannSetup& setup, sim::AckermannPlantParams plant) -> AckermannSimulation
 {
   sim::SimulationConfig config;
-  config.speed_profile = Defaults::speed_profile();
-  config.guidance = Defaults::guidance();
+  config.speed_profile = setup.speed_profile;
+  config.guidance = setup.guidance;
   config.imu_mount = plant.chassis.imu;
   return AckermannSimulation{ config,
     sim::AckermannPlant{ plant, {} },
-    AckermannController{
-      { .kinematics = Defaults::model(), .terrain = {}, .body = Defaults::plant().body }, Defaults::mpc() } };
+    AckermannController{ { .kinematics = setup.controller_model, .terrain = {}, .body = setup.plant.body }, setup.mpc } };
 }
 
-auto make_skid_steer_simulation(sim::SkidSteerPlantParams plant = sim::SkidSteerDefaults::plant())
-  -> SkidSteerSimulation
+auto make_ackermann_simulation(const app::AckermannSetup& setup = shipped::f150()) -> AckermannSimulation
 {
-  using Defaults = sim::SkidSteerDefaults;
+  return make_ackermann_simulation(setup, setup.plant);
+}
+
+auto make_skid_steer_simulation(sim::SkidSteerPlantParams plant = shipped::warthog().plant) -> SkidSteerSimulation
+{
+  const auto& setup = shipped::warthog();
   sim::SimulationConfig config;
-  config.speed_profile = Defaults::speed_profile();
+  config.speed_profile = setup.speed_profile;
   config.imu_mount = plant.chassis.imu;
   return SkidSteerSimulation{ config,
     sim::SkidSteerPlant{ plant, {} },
-    SkidSteerController{
-      { .kinematics = Defaults::model(), .terrain = {}, .body = Defaults::plant().body }, Defaults::mpc() },
-    control::TrackSpeedDrive{ Defaults::drive() } };
+    SkidSteerController{ { .kinematics = setup.controller_model, .terrain = {}, .body = setup.plant.body }, setup.mpc },
+    control::TrackSpeedDrive{ setup.drive } };
 }
 
 // Puts the terrain under the plant. The controller learns only the current local grade, through the local-grade hook
@@ -234,7 +234,7 @@ TEST_CASE("X-Maxx closed loop: reaches every waypoint of an open S-curve within 
           "stops at the last",
   "[closed_loop][x_maxx]")
 {
-  auto simulation = make_ackermann_simulation<sim::XMaxxDefaults>();
+  auto simulation = make_ackermann_simulation(shipped::x_maxx());
   simulation.follow_waypoints(s_curve, control::PathClosure::open);
   const auto& limits = simulation.plant().params();
 
@@ -255,58 +255,25 @@ TEST_CASE("X-Maxx closed loop: reaches every waypoint of an open S-curve within 
   CHECK(peak_acceleration <= Approx(limits.longitudinal.max_acceleration));
 }
 
-TEST_CASE("Ackermann closed loop: behind a tuned autopilot in guided mode, reaches every waypoint of an open S-curve",
-  "[closed_loop]")
-{
-  using Defaults = sim::AckermannDefaults;
-  const auto plant = Defaults::plant();
-  sim::SimulationConfig config;
-  config.speed_profile = Defaults::speed_profile();
-  config.imu_mount = plant.chassis.imu;
-  // The speed loop of the autopilot applies the drive, so the controller predicts with the drive that its sensor reads.
-  auto mpc = Defaults::mpc();
-  mpc.speed_driven = true;
-  const auto autopilot = sim::tuned_autopilot(plant, Defaults::speed_profile().cruise_speed);
-  // The drive asks for the planned speed one time constant of the speed loop ahead, and for the planned yaw rate one
-  // steering lag ahead.
-  const control::GuidedDriveParams leads{ .speed_lead =
-                                            1.0 / (autopilot.speed.p * plant.longitudinal.max_acceleration),
-    .yaw_rate_lead = plant.steering_time_constant };
-  GuidedAckermannSimulation simulation{ config,
-    sim::AutopilotPlant{ sim::AckermannPlant{ plant, {} }, autopilot },
-    AckermannController{ { .kinematics = Defaults::model(), .terrain = {}, .body = plant.body }, mpc },
-    control::GuidedDrive{ leads } };
-  simulation.follow_waypoints(s_curve, control::PathClosure::open);
-
-  double max_lateral_error = 0.0;
-  run_for(simulation, 60.0, [&](const GuidedAckermannSimulation& sim) {
-    max_lateral_error = std::max(max_lateral_error, std::abs(sim.mission()->lateral_error()));
-  });
-
-  require_all_waypoints_achieved(simulation, s_curve.size());
-  CHECK(simulation.mission()->completed());
-  CHECK(max_lateral_error < 0.5);
-}
-
 namespace {
 // The X-Maxx behind its tuned autopilot, with the setpoint and the telemetry as MAVLink frames.
 auto make_mavlink_guided_simulation(sim::TelemetryRates rates = {}) -> MavlinkGuidedSimulation
 {
-  using Defaults = sim::XMaxxDefaults;
-  const auto plant = Defaults::plant();
+  const auto& setup = shipped::x_maxx();
+  const auto plant = setup.plant;
   sim::SimulationConfig config;
-  config.speed_profile = Defaults::speed_profile();
-  config.guidance = Defaults::guidance();
+  config.speed_profile = setup.speed_profile;
+  config.guidance = setup.guidance;
   config.imu_mount = plant.chassis.imu;
-  auto mpc = Defaults::mpc();
+  auto mpc = setup.mpc;
   mpc.speed_driven = true;
-  const auto autopilot = sim::tuned_autopilot(plant, Defaults::speed_profile().cruise_speed);
+  const auto autopilot = sim::tuned_autopilot(plant, setup.speed_profile.cruise_speed);
   const control::GuidedDriveParams leads{ .speed_lead =
                                             1.0 / (autopilot.speed.p * plant.longitudinal.max_acceleration),
     .yaw_rate_lead = plant.steering_time_constant };
   return MavlinkGuidedSimulation{ config,
     sim::AutopilotPlant{ sim::AckermannPlant{ plant, {} }, autopilot },
-    AckermannController{ { .kinematics = Defaults::model(), .terrain = {}, .body = plant.body }, mpc },
+    AckermannController{ { .kinematics = setup.controller_model, .terrain = {}, .body = plant.body }, mpc },
     control::GuidedDrive{ leads },
     sim::MavlinkGuidedLink{ { .rates = rates,
       .imu_mount = plant.chassis.imu,
@@ -421,10 +388,10 @@ TEST_CASE(
   "lag and sensor noise",
   "[closed_loop]")
 {
-  auto plant = sim::AckermannDefaults::plant();
+  auto plant = shipped::f150().plant;
   plant.axles.front = control::pose_at(3.1, 0.0, 0.0);
   plant.steering_time_constant = 0.3;
-  auto simulation = make_ackermann_simulation(plant);
+  auto simulation = make_ackermann_simulation(shipped::f150(), plant);
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
   simulation.set_config(config);
@@ -542,7 +509,7 @@ TEST_CASE(
   "and sensor noise",
   "[closed_loop][skid_steer]")
 {
-  auto plant = sim::SkidSteerDefaults::plant();
+  auto plant = shipped::warthog().plant;
   plant.tracks.left = control::pose_at(0.0, 0.675, 0.0);
   plant.tracks.right = control::pose_at(0.0, -0.675, 0.0);
   plant.track_time_constant = 0.3;
@@ -662,7 +629,7 @@ TEST_CASE("Ackermann closed loop: learns the grip of unexpected ice from its whe
 
   run_for(simulation, 3.0);
 
-  const double ice_grip = sim::AckermannDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
+  const double ice_grip = shipped::f150().plant.body.traction_coefficient * 0.12 * control::standard_gravity;
   CHECK(simulation.controller().grip() < 1.3 * ice_grip);
 }
 
@@ -684,7 +651,7 @@ TEST_CASE("Ackermann closed loop: on ice, after it learns the grip, it swings it
   simulation.command_heading_speed({ .heading = -0.6, .speed = 4.0 });
   run_for(simulation, 8.0, count_front_slides);
 
-  const double ice_grip = sim::AckermannDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
+  const double ice_grip = shipped::f150().plant.body.traction_coefficient * 0.12 * control::standard_gravity;
   CHECK(front_slide_steps == 0);
   CHECK(simulation.controller().grip() > 0.9 * ice_grip);
   CHECK(simulation.plant().state().yaw == Approx(-0.6).margin(0.1));
@@ -707,7 +674,7 @@ TEST_CASE("Ackermann closed loop: with its drive sensed, learns the grip of slic
     spun = spun or simulation.plant().wheel_speed() - speed > 0.2 + 0.05 * speed;
   }
 
-  const double slick_grip = sim::AckermannDefaults::plant().body.traction_coefficient * 0.2 * control::standard_gravity;
+  const double slick_grip = shipped::f150().plant.body.traction_coefficient * 0.2 * control::standard_gravity;
   CHECK_FALSE(spun);
   CHECK(simulation.controller().grip() == Approx(slick_grip).epsilon(0.02));
 }
@@ -721,7 +688,7 @@ TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its tr
 
   run_for(simulation, 3.0);
 
-  const double ice_grip = sim::SkidSteerDefaults::plant().body.traction_coefficient * 0.12 * control::standard_gravity;
+  const double ice_grip = shipped::warthog().plant.body.traction_coefficient * 0.12 * control::standard_gravity;
   CHECK(simulation.controller().grip() < 1.3 * ice_grip);
 }
 

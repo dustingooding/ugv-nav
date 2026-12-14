@@ -1,0 +1,400 @@
+#include "app/configuration.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+#include <string_view>
+
+#include "app/simulation_fields.hpp"
+#include "config/document.hpp"
+
+namespace app {
+
+// The document of a scenario file: the waypoint file format in the map frame, with a description.
+struct ScenarioDocument
+{
+  std::string description;
+  bool closed{ false };
+  std::vector<Waypoint> points;
+};
+
+}// namespace app
+
+namespace config {
+
+template<> struct EnumNames<app::AckermannDrive>
+{
+  static constexpr std::array names{ std::pair{ app::AckermannDrive::direct, std::string_view{ "direct" } },
+    std::pair{ app::AckermannDrive::guided, std::string_view{ "guided" } } };
+};
+
+template<typename Visitor> void describe(Visitor& visitor, app::AckermannDriveParams& drive)
+{
+  visitor.field("kind", drive.kind);
+  visitor.field("autopilot", drive.autopilot);
+}
+
+// A geodetic position as [latitude, longitude] [deg].
+template<> struct Codec<control::GeodeticPosition>
+{
+  static void read(const Json& document, control::GeodeticPosition& value, const std::string& path)
+  {
+    if (not document.is_array() or document.size() != 2) {
+      throw ConfigError(display_path(path) + ": expected [latitude, longitude], found " + document.dump());
+    }
+    control::GeodeticPosition position;
+    Codec<double>::read(document[0], position.latitude_deg, element_path(path, 0));
+    Codec<double>::read(document[1], position.longitude_deg, element_path(path, 1));
+    if (not(std::abs(position.latitude_deg) <= 90.0) or not(std::abs(position.longitude_deg) <= 180.0)) {
+      throw ConfigError(display_path(path) + ": out of range, found " + document.dump());
+    }
+    value = position;
+  }
+  static auto write(const control::GeodeticPosition& value) -> Json
+  {
+    return Json::array({ value.latitude_deg, value.longitude_deg });
+  }
+};
+
+template<typename Visitor> void describe(Visitor& visitor, app::HeadlessCriteria& criteria)
+{
+  visitor.field("heading_tolerance", criteria.heading_tolerance);
+  visitor.field("speed_tolerance", criteria.speed_tolerance);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, app::ScenarioDocument& scenario)
+{
+  visitor.field("description", scenario.description);
+  visitor.field("closed", scenario.closed);
+  visitor.field("points", scenario.points);
+}
+
+}// namespace config
+
+namespace app {
+
+using config::ConfigError;
+using config::Json;
+using config::member_path;
+
+namespace {
+  constexpr std::string_view settings_file = "settings.json";
+  constexpr std::array preset_directories{ std::string_view{ "vehicles" },
+    std::string_view{ "terrains" },
+    std::string_view{ "surfaces" },
+    std::string_view{ "scenarios" } };
+  // The rejoining turns of an Ackermann vehicle use this fraction of full lock, which leaves the controller room to
+  // correct.
+  constexpr double rejoin_lock_fraction = 0.8;
+
+  void require_object(const Json& document, const std::string& path)
+  {
+    if (not document.is_object()) {
+      throw ConfigError(config::display_path(path) + ": expected an object, found " + config::type_name(document));
+    }
+  }
+
+  void refuse_other_keys(const Json& document, std::initializer_list<std::string_view> allowed, const std::string& path)
+  {
+    for (const auto& [key, value] : document.items()) {
+      if (std::ranges::find(allowed, key) == allowed.end()) {
+        throw ConfigError(config::display_path(member_path(path, key)) + ": unknown key");
+      }
+    }
+  }
+
+  // Reads the member `key` of `document` onto `value` when the document has it.
+  template<typename T> void read_member(const Json& document, std::string_view key, T& value, const std::string& path)
+  {
+    const auto found = document.find(key);
+    if (found != document.end()) { config::read_onto(*found, value, member_path(path, key)); }
+  }
+
+  // The document without its description.
+  auto without_description(Json document) -> Json
+  {
+    if (document.is_object()) { document.erase("description"); }
+    return document;
+  }
+
+  auto derived_model(const AckermannPlantParams& plant) -> AckermannModel
+  {
+    return AckermannModel{ .wheelbase = control::wheelbase(plant.axles),
+      .max_steering_angle = plant.steering.max_steering_angle,
+      .max_steering_rate = plant.steering.max_steering_rate };
+  }
+
+  auto derived_model(const SkidSteerPlantParams& plant) -> SkidSteerModel
+  {
+    SkidSteerModel model;
+    model.track_width = control::track_width(plant.tracks);
+    model.max_track_speed = plant.limits.max_track_speed;
+    model.max_yaw_rate = plant.limits.max_yaw_rate;
+    return model;
+  }
+
+  auto derived_mpc(const AckermannPlantParams& plant) -> MpcConfig
+  {
+    MpcConfig mpc;
+    mpc.longitudinal = plant.longitudinal;
+    mpc.grip.nominal = plant.body.traction_coefficient * control::standard_gravity;
+    mpc.grip.tire_stiffness = plant.tires.longitudinal_stiffness;
+    mpc.axle_grip = control::AxleGripLayout{ .chassis = plant.chassis,
+      .axles = plant.axles,
+      .mass = plant.body.mass,
+      .drivetrain = plant.drivetrain,
+      .front_brake_share = plant.front_brake_share };
+    return mpc;
+  }
+
+  auto derived_mpc(const SkidSteerPlantParams& plant) -> MpcConfig
+  {
+    MpcConfig mpc;
+    mpc.longitudinal = plant.longitudinal;
+    mpc.grip.nominal = plant.body.traction_coefficient * control::standard_gravity;
+    mpc.grip.tire_stiffness = plant.traction.longitudinal_stiffness;
+    mpc.track_grip = control::TrackGripLayout{ .chassis = plant.chassis,
+      .tracks = plant.tracks,
+      .mass = plant.body.mass,
+      .cornering_stiffness = plant.traction.cornering_stiffness };
+    return mpc;
+  }
+
+  auto derived_speed_profile(const AckermannModel& model) -> SpeedProfileParams
+  {
+    return SpeedProfileParams{ .turning_radius = model.wheelbase / std::tan(rejoin_lock_fraction * model.max_steering_angle) };
+  }
+
+  auto derived_speed_profile(const SkidSteerModel&) -> SpeedProfileParams { return SpeedProfileParams{}; }
+
+  template<typename Setup> auto resolve_setup(const Json& document, const std::string& path) -> Setup
+  {
+    Setup setup{};
+    read_member(document, "plant", setup.plant, path);
+    setup.controller_model = derived_model(setup.plant);
+    read_member(document, "model", setup.controller_model, path);
+    setup.mpc = derived_mpc(setup.plant);
+    read_member(document, "mpc", setup.mpc, path);
+    setup.speed_profile = derived_speed_profile(setup.controller_model);
+    read_member(document, "speed_profile", setup.speed_profile, path);
+    read_member(document, "guidance", setup.guidance, path);
+    read_member(document, "drive", setup.drive, path);
+    if constexpr (std::is_same_v<Setup, AckermannSetup>) {
+      // Refuses a bad override now, not when the vehicle first drives guided.
+      sim::AutopilotParams autopilot;
+      config::read_onto(setup.drive.autopilot, autopilot, member_path(member_path(path, "drive"), "autopilot"));
+    }
+    return setup;
+  }
+
+  void add_directory(Json& document, const std::filesystem::path& root, std::string_view directory)
+  {
+    const auto folder = root / directory;
+    if (not std::filesystem::is_directory(folder)) { return; }
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::directory_iterator{ folder }) {
+      if (entry.is_regular_file() and entry.path().extension() == ".json") { files.push_back(entry.path()); }
+    }
+    std::ranges::sort(files);
+    Json presets = Json::object();
+    for (const auto& file : files) { presets[file.stem().string()] = config::load_document(file); }
+    config::merge(document[std::string{ directory }], presets);
+  }
+}// namespace
+
+auto shipped_config_root() -> std::filesystem::path { return CONTROLLER_CONFIG_ROOT; }
+
+auto load_configuration_document(const ConfigSources& sources) -> Json
+{
+  const auto settings_path = sources.root / settings_file;
+  Json document = std::filesystem::exists(settings_path) ? config::load_document(settings_path) : Json::object();
+  require_object(document, settings_path.string());
+  for (const auto directory : preset_directories) {
+    if (not document.contains(directory)) { document[std::string{ directory }] = Json::object(); }
+    add_directory(document, sources.root, directory);
+  }
+  for (const auto& overlay : sources.overlays) { config::merge(document, config::load_document(overlay)); }
+  for (const auto& assignment : sources.assignments) { config::merge(document, config::assignment_patch(assignment)); }
+  return document;
+}
+
+auto resolve_vehicle(const Json& document, const std::string& path) -> Vehicle
+{
+  require_object(document, path);
+  refuse_other_keys(
+    document, { "type", "label", "description", "plant", "model", "mpc", "speed_profile", "guidance", "drive" }, path);
+  if (not document.contains("type")) { throw ConfigError(member_path(path, "type") + ": missing (ackermann or skid_steer)"); }
+  std::string type;
+  config::read_onto(document.at("type"), type, member_path(path, "type"));
+
+  Vehicle vehicle;
+  read_member(document, "label", vehicle.label, path);
+  if (type == "ackermann") {
+    vehicle.setup = resolve_setup<AckermannSetup>(document, path);
+  } else if (type == "skid_steer") {
+    vehicle.setup = resolve_setup<SkidSteerSetup>(document, path);
+  } else {
+    throw ConfigError(member_path(path, "type") + ": expected ackermann or skid_steer, found " + type);
+  }
+  return vehicle;
+}
+
+namespace {
+  // The presets in the member `key` of the document, each resolved under its name.
+  template<typename Preset, typename Resolve>
+  auto resolve_presets(const Json& document, std::string_view key, Resolve resolve) -> std::vector<Preset>
+  {
+    std::vector<Preset> presets;
+    const auto found = document.find(key);
+    if (found == document.end()) { return presets; }
+    require_object(*found, std::string{ key });
+    for (const auto& [name, preset] : found->items()) {
+      presets.push_back(resolve(name, preset, member_path(key, name)));
+    }
+    return presets;
+  }
+
+  template<typename Presets> void require_preset(const Presets& presets, const std::string& name, std::string_view key)
+  {
+    if (std::ranges::find(presets, name, &std::ranges::range_value_t<Presets>::name) == presets.end()) {
+      std::string known;
+      for (const auto& preset : presets) { known += " " + preset.name; }
+      throw ConfigError(std::string{ key } + ": no preset named " + name + "; known:" + known);
+    }
+  }
+
+  template<typename Setup> auto setup_to_document(const Setup& setup) -> Json
+  {
+    return Json{ { "plant", config::to_json(setup.plant) },
+      { "model", config::to_json(setup.controller_model) },
+      { "mpc", config::to_json(setup.mpc) },
+      { "speed_profile", config::to_json(setup.speed_profile) },
+      { "guidance", config::to_json(setup.guidance) },
+      { "drive", config::to_json(setup.drive) } };
+  }
+}// namespace
+
+auto settings_from_document(const Json& document) -> AppSettings
+{
+  require_object(document, "");
+  refuse_other_keys(document,
+    { "vehicle",
+      "time_scale",
+      "datum",
+      "terrain",
+      "terrain_scale",
+      "terrain_aware_prediction",
+      "surface",
+      "surface_grip_scale",
+      "headless",
+      "simulation",
+      "vehicles",
+      "terrains",
+      "surfaces",
+      "scenarios" },
+    "");
+  AppSettings settings;
+  read_member(document, "vehicle", settings.vehicle, "");
+  read_member(document, "time_scale", settings.time_scale, "");
+  read_member(document, "datum", settings.datum, "");
+  read_member(document, "terrain", settings.terrain, "");
+  read_member(document, "terrain_scale", settings.terrain_scale, "");
+  read_member(document, "terrain_aware_prediction", settings.terrain_aware_prediction, "");
+  read_member(document, "surface", settings.surface, "");
+  read_member(document, "surface_grip_scale", settings.surface_grip_scale, "");
+  read_member(document, "headless", settings.headless, "");
+  read_member(document, "simulation", settings.simulation, "");
+
+  if (const auto vehicles = document.find("vehicles"); vehicles != document.end()) {
+    require_object(*vehicles, "vehicles");
+    for (const auto& [name, vehicle] : vehicles->items()) {
+      settings.vehicles.emplace(name, resolve_vehicle(vehicle, member_path("vehicles", name)));
+    }
+  }
+  settings.terrains = resolve_presets<TerrainPreset>(document, "terrains", resolve_terrain);
+  settings.surfaces = resolve_presets<SurfacePreset>(document, "surfaces", resolve_surface);
+  settings.scenarios = resolve_presets<Scenario>(document, "scenarios", resolve_scenario);
+
+  if (not settings.vehicles.contains(settings.vehicle)) {
+    std::string known;
+    for (const auto& [name, vehicle] : settings.vehicles) { known += " " + name; }
+    throw ConfigError("vehicle: no vehicle named " + settings.vehicle + "; known:" + known);
+  }
+  require_preset(settings.terrains, settings.terrain, "terrain");
+  require_preset(settings.surfaces, settings.surface, "surface");
+  return settings;
+}
+
+auto load_settings(const ConfigSources& sources) -> AppSettings
+{
+  return settings_from_document(load_configuration_document(sources));
+}
+
+auto settings_to_document(const AppSettings& settings) -> Json
+{
+  Json document{ { "vehicle", settings.vehicle },
+    { "time_scale", settings.time_scale },
+    { "datum", config::to_json(settings.datum) },
+    { "terrain", settings.terrain },
+    { "terrain_scale", settings.terrain_scale },
+    { "terrain_aware_prediction", settings.terrain_aware_prediction },
+    { "surface", settings.surface },
+    { "surface_grip_scale", settings.surface_grip_scale },
+    { "headless", config::to_json(settings.headless) },
+    { "simulation", config::to_json(settings.simulation) } };
+  Json& vehicles = document["vehicles"] = Json::object();
+  for (const auto& [name, vehicle] : settings.vehicles) {
+    Json entry = std::visit([](const auto& setup) { return setup_to_document(setup); }, vehicle.setup);
+    entry["type"] = to_string(kind_of(vehicle));
+    entry["label"] = vehicle.label;
+    vehicles[name] = std::move(entry);
+  }
+  Json& terrains = document["terrains"] = Json::object();
+  for (const auto& preset : settings.terrains) {
+    terrains[preset.name] = config::to_json(preset.terrain);
+    terrains[preset.name]["description"] = preset.description;
+  }
+  Json& surfaces = document["surfaces"] = Json::object();
+  for (const auto& preset : settings.surfaces) {
+    surfaces[preset.name] = config::to_json(preset.surface);
+    surfaces[preset.name]["description"] = preset.description;
+  }
+  Json& scenarios = document["scenarios"] = Json::object();
+  for (const auto& scenario : settings.scenarios) {
+    scenarios[scenario.name] = config::to_json(ScenarioDocument{ .description = scenario.description,
+      .closed = scenario.closure == PathClosure::closed,
+      .points = scenario.waypoints });
+  }
+  return document;
+}
+
+auto resolve_terrain(const std::string& name, const Json& document, const std::string& path) -> TerrainPreset
+{
+  require_object(document, path);
+  TerrainPreset preset{ .name = name, .description = {}, .terrain = {} };
+  read_member(document, "description", preset.description, path);
+  config::read_onto(without_description(document), preset.terrain, path);
+  return preset;
+}
+
+auto resolve_surface(const std::string& name, const Json& document, const std::string& path) -> SurfacePreset
+{
+  require_object(document, path);
+  SurfacePreset preset{ .name = name, .description = {}, .surface = {} };
+  read_member(document, "description", preset.description, path);
+  config::read_onto(without_description(document), preset.surface, path);
+  return preset;
+}
+
+auto resolve_scenario(const std::string& name, const Json& document, const std::string& path) -> Scenario
+{
+  ScenarioDocument scenario;
+  config::read_onto(document, scenario, path);
+  if (scenario.points.size() < 2) { throw ConfigError(member_path(path, "points") + ": expected at least 2 waypoints"); }
+  return Scenario{ .name = name,
+    .description = scenario.description,
+    .waypoints = scenario.points,
+    .closure = scenario.closed ? PathClosure::closed : PathClosure::open };
+}
+
+}// namespace app

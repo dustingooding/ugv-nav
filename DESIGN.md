@@ -124,8 +124,9 @@ flowchart TD
   end
   subgraph sim["src/simulation — namespace sim"]
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
-    SIM["closed_loop_simulation · local_grade · default_tuning"]
+    SIM["closed_loop_simulation · local_grade"]
   end
+  CFG["src/config — namespace config<br/>fields (strict JSON) · control_fields · document"]
   MAV["src/mavlink — namespace mavlink_link<br/>codec · telemetry_receiver"]
   APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
   WEB["web/ — dashboard (HTML/CSS/JS)"]
@@ -144,6 +145,9 @@ flowchart TD
   SIM --> MAV
   MAV --> VS
   APP --> SIM
+  APP --> CFG
+  CFG --> QP
+  CFG --> GUID
   WEB --> APP
 ```
 
@@ -460,7 +464,7 @@ The harness takes the link as a template parameter (`DirectLink` by default, and
 autopilot publishes from the same delayed, noisy sensor record as the direct path. The companion's CPU time to parse
 and encode each cycle (`CLOCK_THREAD_CPUTIME_ID`) is in the headless report and in the compute WCET.
 
-The **X-Maxx** (`--vehicle x_maxx`, `XMaxxDefaults`) is the deployment surrogate: a Traxxas X-Maxx 8S, a 1/5-scale RC
+The **X-Maxx** (`--vehicle x_maxx`, `config/vehicles/x_maxx.json`) is the deployment surrogate: a Traxxas X-Maxx 8S, a 1/5-scale RC
 monster truck, stock except for an autonomy payload (compute, cameras, GNSS). It uses the Ackermann plant, model and
 controller with its own setup. The Traxxas specifications (77096-4) give the mass without batteries (8.66 kg), the
 wheelbase (0.480 m), the track (0.540 m), the tires (8.4 in) and the drivetrain (shaft-driven four-wheel drive,
@@ -625,8 +629,8 @@ reports its best source (torque sensor, motor current, or a CAN torque estimate)
 has no source, the estimator infers the drive from the IMU and the learned load, with an unbounded tolerance. It then
 does not read the slip against that drive.
 
-**Tuning:** `MpcWeights` and `MpcConfig` hold the main tuning. `default_tuning.hpp` holds the starting point for each
-vehicle. The skid-steer uses a lower cruise speed, and lower turn weights because its turn input is a yaw rate.
+**Tuning:** `MpcWeights` and `MpcConfig` hold the main tuning. The vehicle files in `config/vehicles/` hold the starting
+point for each vehicle (section 13). The skid-steer uses a lower cruise speed, and lower turn weights because its turn input is a yaw rate.
 
 ## 8. Guidance
 
@@ -638,7 +642,7 @@ vehicle. The skid-steer uses a lower cruise speed, and lower turn weights becaus
   and no simulation clock, so a vehicle runtime uses it as the simulation does.
   - `GuidanceParams` holds its settings: the waypoint tolerance, the cross-track deadband (1 m), the projection window
     (5 m), the recovery distance (4 m) and floor (0.15), the arrival settings and the impasse settings. Each vehicle
-    setup has its own (`Defaults::guidance()`).
+    setup has its own (the `guidance` section of its vehicle file).
   - Its `WaypointMission` follows the progress along the path from the measured position, at the control rate. Each
     update searches only `projection_window` from the last progress.
   - `GuidanceStatus` reports to a supervisor: the mode, the progress, the distance traveled, the lateral error, the
@@ -752,7 +756,7 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
   - The actuation delay (`actuation_delay`) is the time from the command to the plant that applies it: the compute
     after the read and the transport to the drive. The commands wait in a queue, in their order.
   Each delay can be shorter or longer than the control period. Without delay compensation, the tracking depends on the
-  sum of the two delays: ackermann s_curve flat dry at 20 Hz has a rms lateral error of 0.069 m with 50 ms on either
+  sum of the two delays: f150 s_curve flat dry at 20 Hz has a rms lateral error of 0.069 m with 50 ms on either
   side or 25 ms on each. The controller's `previous_command` is the command that it issued, and `drive_command()` is
   the command that the plant applies now.
 - Measurement noise is optional for position, yaw, speed, IMU, wheel speed and drive. The drive sensor is optional too
@@ -838,10 +842,27 @@ These open items lower the mean or improve determinism:
 
 ## 13. Application layer
 
+- **Configuration** (`src/config/`, `configuration.*`, `simulation_fields.hpp`): every setting comes from the files
+  in `config/` at start-up.
+  - A `describe(visitor, value)` overload lists the fields of each parameter structure once. `config::Reader` reads a
+    document onto a value and changes only the stated fields; a key that names no field, or a value of the wrong type,
+    is a `ConfigError` with its full path. `config::Writer` writes every field. `EnumNames<T>` maps enum values to
+    names and refuses unknown names. Poses are `{ "xyz", "rpy" }` (URDF `<origin>`), inertia `{ "diagonal" }` or
+    `{ "matrix" }`, infinity `"inf"`.
+  - `load_configuration_document` merges `settings.json`, each file of `vehicles/`, `terrains/`, `surfaces/` and
+    `scenarios/` under its stem, the `--config` overlays and the `--set` assignments, in that order (`config::merge`:
+    objects merge, other values replace).
+  - `resolve_vehicle` derives the controller's copies of plant values after the merge (model geometry and limits,
+    MPC longitudinal limits, nominal grip, tire stiffness, axle or track layout, the Ackermann rejoin radius); a stated
+    value wins. An overlay that changes the plant thus reaches the controller unless it states otherwise.
+  - `settings_to_document` writes the settings back, every value stated (`--dump-config`, `GET /api/config`).
+  - `vehicle_config` links only the control library: a deployed vehicle reads its controller description with it.
 - **`app_settings.*`:**
-  - `VehicleKind`, the per-vehicle `VehicleSetup{controller_model, plant, mpc, speed_profile, drive}`, and
-    `AppSettings`. `drive` holds the parameters of the drive interface (`TrackSpeedDriveParams` for the skid-steer,
-    `std::monostate` for the Ackermann).
+  - `VehicleKind` (the dynamics type: ackermann or skid_steer), the per-vehicle
+    `VehicleSetup{controller_model, plant, mpc, speed_profile, guidance, drive}`, a named `Vehicle` (a label and the
+    setup variant), and `AppSettings` (the vehicles by name, the terrain, surface and scenario presets, the session).
+    `drive` holds the parameters of the drive interface (`TrackSpeedDriveParams` for the skid-steer,
+    `AckermannDriveParams` with the autopilot overrides for the Ackermann).
   - `make_simulation` returns `std::variant<AckermannSimulation, SkidSteerSimulation>` (`AnySimulation`).
   - `apply_settings` pushes settings into a running simulation. `install_control_hook` connects the local-grade hook.
   - This module fills the `GroundCapability` of the planner. The planner gets the map, and the hook gives the
@@ -849,15 +870,15 @@ These open items lower the mean or improve determinism:
 - **`knobs.*`:** `KnobRegistry` builds the set of live-tunable knobs for each vehicle. Shared knobs act on the active
   setup. Vehicle-specific knobs set geometry, limits, body, terrain and surface. Physical limits set both the plant and
   the MPC.
-- **`scenarios.*`, `terrains.*`, `surfaces.*`:** named presets.
+- **`scenarios.*`, `terrains.*`, `surfaces.*`:** the preset types, loaded from `config/`, and lookup by name.
 - **`telemetry.*`:** JSON for frame, course, knobs, terrain and surface. It includes grade, grip, slip, lat/lon,
   solver timing and, for a speed drive, the speed setpoint.
 - **`simulation_server.*`:** a jthread simulation loop and cpp-httplib.
-  - Endpoints: `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (and `/api/datum`), `/api/vehicle`,
+  - Endpoints: `GET /api/config`, `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (and `/api/datum`), `/api/vehicle`,
     `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`, `GET /api/course`, `GET /api/stream` (SSE).
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
-- **`headless_runner.*`, `main.cpp`:** `--headless --vehicle --scenario --heading/--speed --duration --csv --waypoints
+- **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints
   --terrain[-unaware] --surface --datum`. It prints the result for each waypoint, the error and solve-time statistics,
   and the controller CPU-time breakdown with the deadline misses.
 - **`web/`:** plain HTML, CSS and JS, with no build step.
@@ -879,7 +900,10 @@ under `gcc-release` and `gcc-asan` (ASan and UBSan). The suite has these levels:
 - a timing-rate double that verifies the control schedule.
 
 The **headless sweep** (`ctest --preset=gcc-release-sweep`) runs every combination of vehicle, scenario, terrain and
-surface against `tests/sweep_expectations.txt`. Each combination has one of these expectations:
+surface against `tests/sweep_expectations.txt`. A run of a closed course ends after one lap and the first two waypoints
+of the next. The **quick sample** (`ctest --preset=gcc-release-quick`, label `quick`) runs each vehicle on every
+scenario, terrain and surface once, from both sweeps: use it between slices, and the full sweeps before a slice ends
+and before a push. Each combination has one of these expectations:
 
 - `pass`: the planner judges the route traversable, and the vehicle completes the mission. A `pass` that fails is a
   controller bug. Do not rewrite the expectation.

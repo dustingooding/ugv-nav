@@ -1,0 +1,258 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <filesystem>
+#include <fstream>
+
+#include "app/configuration.hpp"
+
+using Catch::Approx;
+using Catch::Matchers::ContainsSubstring;
+using config::ConfigError;
+using config::Json;
+
+namespace {
+auto minimal_car() -> Json { return Json::parse(R"({ "type": "ackermann", "plant": { "body": { "mass": 1000.0 } } })"); }
+
+auto car_setup(const Json& document) -> app::AckermannSetup
+{
+  return std::get<app::AckermannSetup>(app::resolve_vehicle(document, "car").setup);
+}
+
+// A file in a fresh scratch directory under the build tree's temporary directory.
+auto write_file(const std::filesystem::path& path, const std::string& text) -> std::filesystem::path
+{
+  std::filesystem::create_directories(path.parent_path());
+  std::ofstream{ path } << text;
+  return path;
+}
+
+auto scratch_directory(const std::string& name) -> std::filesystem::path
+{
+  const auto directory = std::filesystem::temp_directory_path() / ("ugv_nav_config_" + name);
+  std::filesystem::remove_all(directory);
+  std::filesystem::create_directories(directory);
+  return directory;
+}
+}// namespace
+
+TEST_CASE("The controller's copies of plant values follow the plant")
+{
+  const auto setup = car_setup(minimal_car());
+
+  REQUIRE(setup.mpc.axle_grip.has_value());
+  CHECK(setup.mpc.axle_grip->mass == Approx(1000.0));
+  CHECK(setup.mpc.grip.nominal == Approx(setup.plant.body.traction_coefficient * control::standard_gravity));
+  CHECK(setup.mpc.longitudinal.max_speed == Approx(setup.plant.longitudinal.max_speed));
+  CHECK(setup.controller_model.wheelbase == Approx(control::wheelbase(setup.plant.axles)));
+}
+
+TEST_CASE("A stated controller value wins over the one derived from the plant")
+{
+  auto document = minimal_car();
+  document["mpc"] = Json::parse(R"({ "axle_grip": { "mass": 800.0 } })");
+  document["model"] = Json::parse(R"({ "wheelbase": 2.5 })");
+
+  const auto setup = car_setup(document);
+
+  CHECK(setup.mpc.axle_grip->mass == Approx(800.0));
+  CHECK(setup.mpc.axle_grip->front_brake_share == Approx(setup.plant.front_brake_share));
+  CHECK(setup.controller_model.wheelbase == Approx(2.5));
+}
+
+TEST_CASE("The rejoining turn radius of an Ackermann vehicle follows its model unless stated")
+{
+  auto document = minimal_car();
+  document["model"] = Json::parse(R"({ "wheelbase": 2.0, "max_steering_angle": 0.5 })");
+  CHECK(car_setup(document).speed_profile.turning_radius == Approx(2.0 / std::tan(0.4)));
+
+  document["speed_profile"] = Json::parse(R"({ "turning_radius": 9.0 })");
+  CHECK(car_setup(document).speed_profile.turning_radius == Approx(9.0));
+}
+
+TEST_CASE("The skid-steer model follows the tracks of the plant")
+{
+  const auto vehicle = app::resolve_vehicle(
+    Json::parse(R"({ "type": "skid_steer", "plant": { "tracks": { "left": { "xyz": [0, 0.8, 0] }, "right": { "xyz": [0, -0.8, 0] } } } })"),
+    "tracked");
+  const auto& setup = std::get<app::SkidSteerSetup>(vehicle.setup);
+
+  CHECK(setup.controller_model.track_width == Approx(1.6));
+  REQUIRE(setup.mpc.track_grip.has_value());
+  CHECK(control::track_width(setup.mpc.track_grip->tracks) == Approx(1.6));
+}
+
+TEST_CASE("A vehicle needs a known type")
+{
+  CHECK_THROWS_WITH(app::resolve_vehicle(Json::parse(R"({ "plant": {} })"), "vehicles.car"),
+    ContainsSubstring("vehicles.car.type"));
+  CHECK_THROWS_WITH(app::resolve_vehicle(Json::parse(R"({ "type": "hovercraft" })"), "vehicles.car"),
+    ContainsSubstring("hovercraft"));
+}
+
+TEST_CASE("An unknown key in a vehicle is refused with its full path")
+{
+  auto document = minimal_car();
+  document["plant"]["body"]["mas"] = 3.0;
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "vehicles.car"), ContainsSubstring("vehicles.car.plant.body.mas"));
+
+  document = minimal_car();
+  document["controller"] = Json::object();
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "vehicles.car"), ContainsSubstring("vehicles.car.controller"));
+}
+
+TEST_CASE("A bad autopilot override is refused when the vehicle loads")
+{
+  auto document = minimal_car();
+  document["drive"] = Json::parse(R"({ "kind": "guided", "autopilot": { "speed": { "q": 1.0 } } })");
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "car"), ContainsSubstring("car.drive.autopilot.speed.q"));
+}
+
+TEST_CASE("An autopilot override applies over the derived autopilot tuning")
+{
+  auto document = minimal_car();
+  document["drive"] = Json::parse(R"({ "kind": "guided", "autopilot": { "turn_max_g": 0.3, "speed": { "imax": 0.5 } } })");
+  const auto setup = car_setup(document);
+
+  const auto autopilot = app::autopilot_params(setup);
+  const auto tuned = sim::tuned_autopilot(setup.plant, setup.speed_profile.cruise_speed);
+
+  CHECK(autopilot.turn_max_g == Approx(0.3));
+  CHECK(autopilot.speed.imax == Approx(0.5));
+  CHECK(autopilot.speed.p == Approx(tuned.speed.p));
+}
+
+TEST_CASE("A scenario file is a closed or open list of waypoints")
+{
+  const auto scenario = app::resolve_scenario("loop", Json::parse(R"({ "closed": true, "points": [[0, 0], [10, 0], [10, 10]] })"), "loop");
+  CHECK(scenario.closure == control::PathClosure::closed);
+  CHECK(scenario.waypoints.size() == 3);
+  CHECK_THROWS_AS(app::resolve_scenario("short", Json::parse(R"({ "points": [[0, 0]] })"), "short"), ConfigError);
+}
+
+TEST_CASE("The configuration document holds each preset file under the stem of its name")
+{
+  const auto root = scratch_directory("stems");
+  write_file(root / "settings.json", R"({ "vehicle": "truck" })");
+  write_file(root / "vehicles" / "truck.json", R"({ "type": "ackermann" // with a comment
+  })");
+  write_file(root / "terrains" / "bump.json", R"({ "hills": [] })");
+
+  const auto document = app::load_configuration_document({ .root = root });
+
+  CHECK(document.at("vehicle") == "truck");
+  CHECK(document.at("vehicles").at("truck").at("type") == "ackermann");
+  CHECK(document.at("terrains").contains("bump"));
+  CHECK(document.at("surfaces").empty());
+}
+
+TEST_CASE("Overlays apply in order, and assignments apply after them")
+{
+  const auto root = scratch_directory("layers");
+  write_file(root / "vehicles" / "truck.json", R"({ "type": "ackermann", "plant": { "body": { "mass": 10.0 } } })");
+  const auto heavy = write_file(root / "overlays" / "heavy.json", R"({ "vehicles": { "truck": { "plant": { "body": { "mass": 13.0 } } } } })");
+  const auto heavier = write_file(root / "overlays" / "heavier.json", R"({ "vehicles": { "truck": { "plant": { "body": { "mass": 15.0 } } } } })");
+
+  const auto mass = [&](const app::ConfigSources& sources) {
+    return app::load_configuration_document(sources).at("vehicles").at("truck").at("plant").at("body").at("mass").get<double>();
+  };
+
+  CHECK(mass({ .root = root, .overlays = { heavy, heavier }, .assignments = {} }) == 15.0);
+  CHECK(mass({ .root = root, .overlays = { heavier, heavy }, .assignments = {} }) == 13.0);
+  CHECK(mass({ .root = root, .overlays = { heavy }, .assignments = { "vehicles.truck.plant.body.mass=20" } }) == 20.0);
+}
+
+TEST_CASE("A plant value from an overlay reaches the controller's copy")
+{
+  const auto root = scratch_directory("derive_after_merge");
+  write_file(root / "vehicles" / "truck.json", R"({ "type": "ackermann", "plant": { "body": { "mass": 10.0 } } })");
+
+  const auto document =
+    app::load_configuration_document({ .root = root, .overlays = {}, .assignments = { "vehicles.truck.plant.body.mass=13" } });
+  const auto setup = car_setup(document.at("vehicles").at("truck"));
+
+  CHECK(setup.mpc.axle_grip->mass == Approx(13.0));
+}
+
+TEST_CASE("A missing overlay is refused with its name")
+{
+  CHECK_THROWS_WITH(app::load_configuration_document({ .root = scratch_directory("missing"), .overlays = { "no/such/overlay.json" }, .assignments = {} }),
+    ContainsSubstring("no/such/overlay.json"));
+}
+
+TEST_CASE("The shipped configuration loads every vehicle and preset")
+{
+  const auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+
+  CHECK(settings.vehicle == "f150");
+  CHECK(settings.vehicles.contains("x_maxx"));
+  CHECK(app::kind_of(settings.vehicles.at("warthog")) == app::VehicleKind::skid_steer);
+  CHECK(app::find_terrain(settings.terrains, "steep_hill") != nullptr);
+  CHECK(app::find_surface(settings.surfaces, "ice_patches") != nullptr);
+  CHECK(app::find_scenario(settings.scenarios, "hairpins") != nullptr);
+}
+
+TEST_CASE("The exported configuration loads to the same settings")
+{
+  auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  settings.vehicle = "x_maxx";
+  std::get<app::AckermannSetup>(settings.vehicles.at("x_maxx").setup).mpc.weights.turn_rate = 7.5;
+
+  const auto exported = app::settings_to_document(settings);
+  const auto reloaded = app::settings_from_document(exported);
+
+  CHECK(app::settings_to_document(reloaded) == exported);
+  CHECK(std::get<app::AckermannSetup>(reloaded.vehicles.at("x_maxx").setup).mpc.weights.turn_rate == 7.5);
+}
+
+TEST_CASE("The settings refuse an unknown key, and names that no vehicle or preset has")
+{
+  auto document = app::load_configuration_document({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+
+  auto unknown_key = document;
+  unknown_key["vehicel"] = "x_maxx";
+  CHECK_THROWS_WITH(app::settings_from_document(unknown_key), ContainsSubstring("vehicel"));
+
+  auto unknown_vehicle = document;
+  unknown_vehicle["vehicle"] = "tank";
+  CHECK_THROWS_WITH(app::settings_from_document(unknown_vehicle), ContainsSubstring("tank"));
+
+  auto unknown_terrain = document;
+  unknown_terrain["terrain"] = "volcano";
+  CHECK_THROWS_WITH(app::settings_from_document(unknown_terrain), ContainsSubstring("volcano"));
+}
+
+TEST_CASE("A new vehicle is one more file")
+{
+  const auto root = scratch_directory("new_vehicle");
+  std::filesystem::copy(app::shipped_config_root(), root, std::filesystem::copy_options::recursive);
+  write_file(root / "vehicles" / "heavy_truck.json",
+    R"({ "type": "ackermann", "label": "Heavy truck", "plant": { "body": { "mass": 9000.0 } } })");
+
+  const auto settings = app::load_settings({ .root = root, .overlays = {}, .assignments = { "vehicle=heavy_truck" } });
+
+  CHECK(settings.vehicle == "heavy_truck");
+  CHECK(app::active_ackermann_setup(settings).mpc.axle_grip->mass == Approx(9000.0));
+}
+
+TEST_CASE("Every shipped overlay applies to the shipped configuration")
+{
+  const auto overlays = app::shipped_config_root() / "overlays";
+  REQUIRE(std::filesystem::is_directory(overlays));
+  for (const auto& entry : std::filesystem::directory_iterator{ overlays }) {
+    INFO(entry.path().string());
+    CHECK_NOTHROW(app::load_settings({ .root = app::shipped_config_root(), .overlays = { entry.path() }, .assignments = {} }));
+  }
+}
+
+TEST_CASE("The heavy-payload overlay gives the X-Maxx controller a mass that differs from the plant")
+{
+  const auto settings = app::load_settings({ .root = app::shipped_config_root(),
+    .overlays = { app::shipped_config_root() / "overlays" / "x_maxx_heavy_payload.json" },
+    .assignments = {} });
+  const auto& x_maxx = std::get<app::AckermannSetup>(settings.vehicles.at("x_maxx").setup);
+
+  CHECK(x_maxx.plant.body.mass == Approx(13.12));
+  CHECK(x_maxx.mpc.axle_grip->mass == Approx(11.62));
+}

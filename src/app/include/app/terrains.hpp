@@ -1,6 +1,5 @@
 #pragma once
 
-#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -18,9 +17,8 @@ struct TerrainPreset
   Terrain terrain;
 };
 
-// Height fields on the shared track footprint (about x -15..110 m, y -10..50 m).
-auto terrain_presets() -> const std::vector<TerrainPreset>&;
-auto find_terrain(std::string_view name) -> std::optional<TerrainPreset>;
+// The preset of that name, or null.
+auto find_terrain(const std::vector<TerrainPreset>& presets, std::string_view name) -> const TerrainPreset*;
 
 // Scales every height and grade (0 = flat, 1 = as designed).
 auto scaled(Terrain terrain, double scale) -> Terrain;

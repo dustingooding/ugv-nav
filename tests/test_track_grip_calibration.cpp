@@ -6,7 +6,7 @@
 
 #include "control/imu_mount.hpp"
 #include "control/track_grip.hpp"
-#include "sim/default_tuning.hpp"
+#include "shipped_vehicles.hpp"
 #include "sim/skid_steer_plant.hpp"
 
 using Catch::Approx;
@@ -25,9 +25,9 @@ struct SteadyTurn
 // The default skid-steer on ground with `traction`, in a steady turn at `yaw_rate` after it reaches `speed`.
 auto steady_turn(double traction, double speed, double yaw_rate) -> SteadyTurn
 {
-  auto params = sim::SkidSteerDefaults::plant();
+  auto params = shipped::warthog().plant;
   params.body.traction_coefficient = traction;
-  const auto layout = *sim::SkidSteerDefaults::mpc().track_grip;
+  const auto layout = *shipped::warthog().mpc.track_grip;
   sim::SkidSteerPlant plant{ params, {} };
   constexpr double dt = 0.01;
   const double turn_start = 2.0 * speed;
@@ -58,13 +58,14 @@ TEST_CASE("Track grip calibration: below the grip, the reading of the half-patch
 TEST_CASE("Track grip calibration: at the grip on ice, mud and dry ground, the reading shows the grip",
   "[track_grip][calibration]")
 {
-  // Tracks that slide carry the sliding grip (0.9 of the peak). The reading is the least grip that carries the
-  // measured forces, so it is between the sliding grip and a little more than the peak.
+  // Tracks that slide carry the sliding grip (sliding_fraction of the peak). The reading is the least grip that carries
+  // the measured forces, so it is between the sliding grip and a little more than the peak.
+  const double sliding_fraction = shipped::warthog().plant.traction.sliding_fraction;
   for (const double traction : { 0.135, 0.405, 0.9 }) {
     for (const auto& [speed, yaw_rate] : { std::pair{ 1.0, 0.9 }, { 2.5, 0.9 }, { 2.5, 0.45 } }) {
       const auto turn = steady_turn(traction, speed, yaw_rate);
       if (turn.plant_fraction < 0.99) { continue; }
-      CHECK(turn.read_fraction > 0.9);
+      CHECK(turn.read_fraction > sliding_fraction);
       CHECK(turn.read_fraction < 1.1);
     }
   }

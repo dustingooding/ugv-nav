@@ -1,0 +1,87 @@
+// A Clearpath Warthog: a wheeled skid-steer UGV, two wheels on a passively articulated bogie on each side, 24 in Argo
+// tires, 48 V. Published specifications (Clearpath Warthog datasheet and product page): 1.52 × 1.38 × 0.83 m, 280 kg
+// with its battery, 272 kg payload, 18 km/h on dry ground, 254 mm ground clearance. The wheelbase, the track width,
+// the motor power, the center of mass, the IMU mount, the lags, the tires and the turn limits are estimates: start
+// values for system identification.
+//
+// The skid-steer plant models a contact patch on each side. For the Warthog, each patch spans the contacts of the two
+// wheels of its bogie.
+// See vehicles/f150.json for the sections of a vehicle file. The turn input of a skid-steer is the yaw rate [rad/s],
+// so its turn weights differ from those of an Ackermann vehicle (steering angle [rad]).
+{
+  "type": "skid_steer",
+  "label": "Clearpath Warthog (skid-steer UGV)",
+
+  "plant": {
+    // [m/s] 18 km/h. [rad/s] The yaw-rate limit of the wheel speed difference is an estimate.
+    "limits": { "max_track_speed": 5.0, "max_yaw_rate": 1.5 },
+    // The drive mixes the yaw-rate command into wheel speeds with the track width times this factor (as the wheel
+    // separation multiplier of a ROS diff_drive_controller). It calibrates the drive for the scrub of the contact
+    // patches: about 1 / (1 + (L / 2w)²) of the rate without it, for a patch length L and a track width w.
+    "track_width_multiplier": 1.2,
+    "track_time_constant": 0.15,// [s]
+    "max_track_acceleration": 4.0,// [m/s²]
+    // [m/s²] The most force of the motors of each side, per unit mass, to drive or to brake. Enough to carry the
+    // vehicle through mud (rolling resistance about 0.3 g) and up a 15% grade on dry ground: an estimate.
+    "max_track_force": 5.0,
+    "longitudinal": { "max_acceleration": 4.0, "max_deceleration": 3.0, "max_speed": 5.0 },
+    "body": {
+      // 280 kg with the battery + 40 kg of compute, sensors and mounts.
+      "mass": 320.0,
+      "rolling_resistance": 0.06,// low-pressure tires on soft ground
+      "drag_area": 1.0,// C_d·A [m²]: about 0.9 × 1.38 m × 0.83 m
+      "traction_coefficient": 0.9,
+      "max_drive_power": 4000.0// [W] both sides together
+    },
+    // Low-pressure balloon tires: they slip more for the same force than the F-150's tires.
+    "traction": {
+      "longitudinal_stiffness": 10.0,
+      "cornering_stiffness": 10.0,
+      "sliding_fraction": 0.8,
+      "wheel_inertia_ratio": 0.1
+    },
+    // base_link lies on the ground at the middle of the two contact patches. A box of 1.52 m by 1.38 m by 0.83 m.
+    "chassis": {
+      "center_of_mass": { "xyz": [0.0, 0.0, 0.45] },
+      "inertia": { "diagonal": [69.15, 79.98, 112.39] },
+      "imu": { "xyz": [0.2, 0.0, 0.85] }
+    },
+    // Track width 1.10 m (the width less one 24 in Argo tire), patch length 0.9 m (the length less one tire diameter).
+    "tracks": { "left": { "xyz": [0.0, 0.55, 0.0] }, "right": { "xyz": [0.0, -0.55, 0.0] }, "contact_length": 0.9 }
+  },
+
+  // Derived from the plant when not stated: track_width, max_track_speed and max_yaw_rate.
+  "model": { "max_yaw_acceleration": 3.0 },// [rad/s²]
+
+  // Derived from the plant when not stated: longitudinal, grip.nominal, grip.tire_stiffness and track_grip.
+  "mpc": {
+    "weights": { "turn": 0.5, "turn_rate": 0.5 },
+    "grip": { "initial": 1.5, "probe_rate": 1.0, "caution_rate": 0.5, "slip_min_drive": 0.2 },
+    // [rad/s] A skid-steer turns with opposite wheel forces that scrub the ground. Past this yaw rate the mean slip of
+    // its sides does not show its net drive.
+    "slip_max_yaw_rate": 0.1,
+    // A side slips as a fraction of its own speed.
+    "slip_reference_floor": 0.0,
+    // [m/s] Below this speed the slip ratio of a side is mostly sensor error.
+    "slip_min_speed": 0.1,
+    "slip_ratio_tolerance": 0.0005,
+    "speed_sensing_tolerance": 0.0,
+    // The wheels hold a speed, not a torque.
+    "speed_driven": true,
+    "turn_response": { "time_constant": 1.0, "min_yaw_rate": 0.05, "least_response": 0.1 }
+  },
+
+  "speed_profile": {
+    "cruise_speed": 3.5,
+    "max_lateral_acceleration": 1.5,
+    "max_acceleration": 1.0,
+    "max_deceleration": 1.5,
+    // [m] The rejoining turns: a walking-pace turn. The Warthog can also pivot.
+    "turning_radius": 2.0
+  },
+
+  "guidance": { "waypoint_tolerance": 1.0, "cross_track_deadband": 1.0, "recovery_distance": 4.0 },
+
+  // [m/s] The most that the wheel speed setpoint can be ahead of or behind the measured ground speed.
+  "drive": { "slip_lead": 1.0 }
+}

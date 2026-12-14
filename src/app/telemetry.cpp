@@ -43,15 +43,20 @@ namespace {
     return entries;
   }
 
-  auto terrains_to_json() -> json { return named_presets_to_json(terrain_presets()); }
-
-  auto surfaces_to_json() -> json { return named_presets_to_json(surface_presets()); }
+  auto vehicles_to_json(const AppSettings& settings) -> json
+  {
+    json vehicles = json::array();
+    for (const auto& [name, vehicle] : settings.vehicles) {
+      vehicles.push_back({ { "kind", name }, { "label", vehicle.label.empty() ? name : vehicle.label } });
+    }
+    return vehicles;
+  }
 }// namespace
 
 auto knobs_to_json(const KnobRegistry& registry, const AppSettings& settings) -> json
 {
   std::vector<json> knob_entries;
-  std::ranges::transform(registry.knobs(settings.vehicle), std::back_inserter(knob_entries), [&](const auto& knob) -> json {
+  std::ranges::transform(registry.knobs(active_kind(settings)), std::back_inserter(knob_entries), [&](const auto& knob) -> json {
     return { { "key", knob.key },
       { "group", knob.group },
       { "label", knob.label },
@@ -64,18 +69,14 @@ auto knobs_to_json(const KnobRegistry& registry, const AppSettings& settings) ->
       { "value", knob.get(settings) } };
   });
   json knobs = knob_entries;
-  json presets = named_presets_to_json(scenarios());
-  return { { "vehicle", to_string(settings.vehicle) },
-    { "vehicles",
-      json::array({ { { "kind", "ackermann" }, { "label", "Ackermann (car-like)" } },
-        { { "kind", "skid_steer" }, { "label", "Skid-steer (tracked / differential)" } },
-        { { "kind", "x_maxx" }, { "label", "Traxxas X-Maxx (1/5-scale truck)" } } }) },
+  return { { "vehicle", settings.vehicle },
+    { "vehicles", vehicles_to_json(settings) },
     { "knobs", knobs },
-    { "presets", presets },
+    { "presets", named_presets_to_json(settings.scenarios) },
     { "terrain", settings.terrain },
-    { "terrains", terrains_to_json() },
+    { "terrains", named_presets_to_json(settings.terrains) },
     { "surface", settings.surface },
-    { "surfaces", surfaces_to_json() } };
+    { "surfaces", named_presets_to_json(settings.surfaces) } };
 }
 
 namespace {

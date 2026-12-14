@@ -1,0 +1,45 @@
+// Session and simulation settings. Values are in SI units (m, s, rad).
+//
+// vehicle_sim reads this file, then every file in vehicles/, terrains/, surfaces/ and scenarios/ (each under the name
+// of its file), then each --config overlay in order, then each --set assignment. An overlay is a document of the same
+// shape that holds only the values it changes. `vehicle_sim --dump-config` prints the result.
+{
+  "vehicle": "f150",// name of a file in vehicles/
+  "time_scale": 1.0,// real-time multiplier of the visualizer
+  // Geodetic origin [latitude, longitude] of the map (east/north) frame: the Royal Observatory, Greenwich.
+  "datum": [51.4778, -0.0015],
+  "terrain": "flat",// name of a file in terrains/
+  "terrain_scale": 1.0,// scales every height and grade (0 = flat)
+  // When false, the controller predicts flat ground while the plant drives the real terrain.
+  "terrain_aware_prediction": true,
+  "surface": "dry",// name of a file in surfaces/
+  "surface_grip_scale": 1.0,// scales the grip of the full field (lower = slicker)
+  // A headless heading and speed command (--heading) passes when its final errors are within these values.
+  "headless": { "heading_tolerance": 0.03490658503988659, "speed_tolerance": 0.2 },// [rad] (2°), [m/s]
+
+  "simulation": {
+    // [s] The longest physics step. The simulation uses the longest step that is not longer than this and that divides
+    // the control period and each delay into whole steps.
+    "max_physics_dt": 0.01,
+    "control_period": 0.05,// [s] 20 Hz
+    // [s] Age of the measurement when the controller reads it. The controller is not told about it.
+    "sensing_delay": 0.0,
+    // [s] Time from the command to the plant that applies it. The controller is not told about it.
+    "actuation_delay": 0.0,
+    // Standard deviation of the measurement noise.
+    "noise": {
+      "position": 0.0,// [m]
+      "yaw": 0.0,// [rad]
+      "speed": 0.0,// [m/s]
+      "acceleration": 0.0,// [m/s²] IMU
+      "yaw_rate": 0.0,// [rad/s] gyro
+      "wheel_speed": 0.0,// [m/s] wheel-speed sensors or track encoders
+      "drive": 0.0// [m/s²] drive torque sensors, as force per unit mass
+    },
+    // [m/s²] Stated tolerance of the drive torque sensors. null: the vehicle has no such sensor.
+    "drive_sensor_tolerance": 0.05,
+    "seed": 7,// of the noise
+    // [s] Filter of the gyro derivative, run at the IMU rate.
+    "yaw_acceleration_time_constant": 0.03
+  }
+}
