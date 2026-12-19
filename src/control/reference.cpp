@@ -70,14 +70,24 @@ auto Course::speed_at(double distance) const -> double
 }
 
 namespace {
+  // The profile on the ground that the vehicle learned: its grip at most the learned grip.
+  auto within_learned_grip(SpeedProfileParams profile, const VehicleCondition& condition) -> SpeedProfileParams
+  {
+    if (condition.learned_grip and profile.ground) { profile.ground->grip_ceiling = *condition.learned_grip; }
+    return profile;
+  }
+
   // A reference along a route, from its points and its planned speed at each distance.
   // - With a measured speed, the reference starts at that speed and increases toward the plan at the available
-  //   acceleration.
+  //   acceleration of `drive_profile`. The drive for it stays within the drive grip margin of the grip that
+  //   `drive_profile` allows, after the cornering and the pull of a side slope: the controller can then follow it
+  //   without a turn off the path to free grip.
   // - Where gravity pulls harder than the full brakes, the reference speed increases at least as fast as gravity
   //   forces. A slower reference could make the vehicle turn across the slope to lose speed.
   auto walk_reference(const std::function<PathPoint(double)>& point_at,
     const std::function<double(double)>& planned_speed,
     const SpeedProfileParams& profile,
+    const SpeedProfileParams& drive_profile,
     std::optional<double> measured_speed,
     int steps,
     double dt) -> ReferenceTrajectory
@@ -89,6 +99,7 @@ namespace {
     std::optional<double> slowest = ramp;// the lowest speed that the brakes can give at this point
     auto full_brakes = profile;// the full brake limit, without the plan's brake margin
     if (full_brakes.ground) { full_brakes.ground->brake_margin = 1.0; }
+    const double drive_grip_fraction = drive_profile.ground ? drive_profile.ground->drive_grip_margin : 1.0;
     for (int k = 0; k <= steps; ++k) {
       const auto point = point_at(distance);
       const double yaw = k == 0 ? point.yaw : unwrap_near(point.yaw, previous_yaw);
@@ -97,7 +108,7 @@ namespace {
       if (ramp) {
         speed = std::min(speed, *ramp);
         if (available_deceleration(full_brakes, point, *slowest) < 0.0) { speed = std::max(speed, *slowest); }
-        ramp = std::max(0.0, speed + available_acceleration(profile, point, speed) * dt);
+        ramp = std::max(0.0, speed + available_acceleration(drive_profile, point, speed, drive_grip_fraction) * dt);
         slowest = std::max(0.0, speed - available_deceleration(full_brakes, point, speed) * dt);
       }
       reference.points.push_back(
@@ -135,6 +146,7 @@ auto Course::reference_from(double start_distance, int steps, double dt, const V
   return walk_reference([&](double traveled) { return path_.sample(along_path(traveled)); },
     [&](double traveled) { return planned_speed(along_path(traveled)); },
     profile_,
+    within_learned_grip(profile_, condition),
     condition.measured_speed,
     steps,
     dt);
@@ -158,8 +170,7 @@ auto Course::rejoining_reference(const Pose& pose,
     const double distance = join_distance + traveled - rejoin.length();
     return path_.is_closed() ? distance : std::min(distance, path_.length());
   };
-  auto params = profile_;
-  if (condition.learned_grip and params.ground) { params.ground->grip_ceiling = *condition.learned_grip; }
+  const auto params = within_learned_grip(profile_, condition);
   const auto planned_speed = planned_speed_from(join_distance, condition);
   return walk_reference(
     [&](double traveled) {
@@ -170,6 +181,7 @@ auto Course::rejoining_reference(const Pose& pose,
       return std::min(planned_speed(join_distance), curvature_limited_speed(rejoin.sample(traveled), params));
     },
     profile_,
+    params,
     condition.measured_speed,
     steps,
     dt);

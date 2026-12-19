@@ -414,3 +414,61 @@ TEST_CASE("A course follows a new path when the vehicle's tightest turn changes"
   CHECK(curves_within(course.path(), wide_turn));
 }
 
+namespace {
+// The largest change of speed per second between consecutive points of a reference.
+auto steepest_ramp(const control::ReferenceTrajectory& reference, double dt) -> double
+{
+  double steepest = 0.0;
+  for (std::size_t k = 1; k < reference.points.size(); ++k) {
+    steepest = std::max(steepest, (reference.points[k].speed - reference.points[k - 1].speed) / dt);
+  }
+  return steepest;
+}
+}// namespace
+
+TEST_CASE("A course reference speeds up from rest within the drive grip margin of the grip the vehicle has learned",
+  "[reference][ramp]")
+{
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 100, 0 } }, control::PathClosure::open, ground_profile() };
+  constexpr double learned_grip = 1.0;
+  const double margin = course.profile().ground->drive_grip_margin;
+
+  const auto reference = course.reference_from(0.0, 20, 0.1, { .measured_speed = 0.0, .learned_grip = learned_grip });
+
+  CHECK(steepest_ramp(reference, 0.1) <= Approx(margin * learned_grip).epsilon(0.01));
+  CHECK(steepest_ramp(reference, 0.1) == Approx(margin * learned_grip).epsilon(0.01));
+}
+
+TEST_CASE("A course reference speeds up from rest within the grip that the pull of a side slope leaves",
+  "[reference][ramp]")
+{
+  // The path runs east across a 5% slope that rises to the north: the tires hold the pull of the slope at right angles
+  // to the drive.
+  auto profile = ground_profile();
+  profile.ground->terrain = control::Terrain{ .grade_north = 0.05 };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 100, 0 } }, control::PathClosure::open, profile };
+  constexpr double learned_grip = 1.0;
+  const double margin = course.profile().ground->drive_grip_margin;
+  const double pull = control::standard_gravity * std::sin(std::atan(0.05));
+  const double drive = std::sqrt(margin * learned_grip * margin * learned_grip - pull * pull);
+
+  const auto reference = course.reference_from(0.0, 20, 0.1, { .measured_speed = 0.0, .learned_grip = learned_grip });
+
+  CHECK(steepest_ramp(reference, 0.1) <= Approx(drive).epsilon(0.01));
+}
+
+TEST_CASE("A course reference does not speed up down a descent that the brakes hold on the map, whatever the grip the "
+          "vehicle has learned",
+  "[reference][ramp]")
+{
+  // Down a 17% grade, gravity pulls harder than a learned 1.25 m/s² of grip can brake. The brakes on the map's ground
+  // hold it, so the reference stays at the planned 4 m/s.
+  auto profile = ground_profile();
+  profile.cruise_speed = 4.0;
+  profile.ground->terrain = control::Terrain{ .grade_east = -0.17 };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 200, 0 } }, control::PathClosure::open, profile };
+
+  const auto reference = course.reference_from(50.0, 20, 0.1, { .measured_speed = 4.0, .learned_grip = 1.25 });
+
+  for (const auto& point : reference.points) { CHECK(point.speed <= Approx(4.0)); }
+}

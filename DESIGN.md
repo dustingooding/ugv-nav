@@ -718,7 +718,10 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
 - **Reference** (`reference.hpp`, `Course::reference_from`): the points start at the projection of the measured
   position. They advance along the arc at the profiled speed. These features shape the reference:
   - **Reachable-speed ramp:** the reference speed starts at the measured speed. It ramps toward the profile at the
-    available acceleration.
+    available acceleration, with the drive within `drive_grip_margin` of the learned grip that the cornering and the
+    pull of a side slope leave. That is the friction polygon of the controller, so the MPC follows the ramp on its
+    path. A ramp past the polygon made the MPC turn off its path to free grip for the drive: a curve downhill lowers
+    the side force that the tires need.
   - **Gravity floor:** where gravity exceeds the full brakes, the reference speed increases at least as fast as
     gravity forces it. The vehicle can then meet the reference on its path.
   - **Recovery governor** (`RecoveryGovernor`, used by `GuidanceRunner`): past the cross-track deadband, the
@@ -948,18 +951,16 @@ delay, an actuation delay of one control period and one of 50 ms. Each run must 
 the rows into `tests/timing_table.md` in the build directory.
 
 The **guided sweep** (`ctest --preset=gcc-release-guided`) runs every combination of the X-Maxx behind the autopilot
-(`--drive guided`, `tests/guided_expectations.txt`), over MAVLink. Direct drive: 128 of 180 pass, 47 impassable, 5
-marginal. Guided over MAVLink: 110 pass, 47 impassable, 23 marginal. The marginal direct-drive runs are marginal
-behind the autopilot too. The others come from three costs of guided mode that the controller cannot reach:
+(`--drive guided`, `tests/guided_expectations.txt`), over MAVLink. Direct drive: 131 of 180 pass, 47 impassable, 2
+marginal. Guided over MAVLink: 118 pass, 47 impassable, 15 marginal. The marginal direct-drive runs are marginal
+behind the autopilot too, except hairpins ridge ice_patches. The others come from two costs of guided mode that the
+controller cannot reach:
 
 - Wheel spin on ice (12 runs): the autopilot has no traction control, its I term winds up while the wheels spin, and
   the spinning wheels go on pushing after the setpoint falls below the ground speed. The truck overruns the plan.
-- Load on mud (5 runs): the autopilot does not know the grade or the rolling resistance of mud (about 1.2 m/s²), so
+- Load on mud (3 runs): the autopilot does not know the grade or the rolling resistance of mud (about 1.2 m/s²), so
   its slow I term carries the load. The truck lags the plan, then overruns it and slides off, or stalls on a 7 to 10%
   climb. Direct drive gives the controller the measured grade and the learned load.
-- The MAVLink IMU (1 run): 40 Hz samples, up to 25 ms old, in mG. On the figure-eight over rolling hills on ice
-  patches the truck misses a waypoint by 0.74 m (tolerance 0.5 m). An acceleration off by 0.01 m/s² decides such
-  runs, and the stream rate decides which of them fail.
 
 Where the autopilot has grip and no load to carry, guided mode tracks the path almost as well as direct drive: on flat
 dry ground the truck runs all five courses with a largest lateral error of 0.03 to 0.28 m behind the autopilot,

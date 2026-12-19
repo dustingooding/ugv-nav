@@ -3,21 +3,16 @@
 # X-Maxx has an autopilot; the F-150 drives directly.
 # The autopilot has the loop gains of tuned_autopilot (crossover at half the bandwidth of each actuator lag), and the
 # guided drive leads the plan by the time constant of the speed loop. The runs show what guided mode costs against
-# direct drive. The marginal direct-drive runs are marginal here too. Other marginal runs:
+# direct drive. The marginal direct-drive runs are marginal here too, except hairpins ridge ice_patches, which passes
+# behind the autopilot. Other marginal runs:
 # - ice (circuit flat/incline/steep_hill, figure_eight flat/incline, hairpins flat/incline, s_curve flat/incline,
 #   slalom flat/incline): the autopilot has no traction control. Its I term winds up while the wheels spin, and the
 #   spinning wheels go on pushing at the sliding grip after the setpoint falls below the ground speed. The truck runs
 #   past the plan into the bend and slides off. The controller gives only a speed setpoint, so it cannot brake.
-# - mud (figure_eight flat, s_curve flat, hairpins incline, slalom incline, slalom rolling_hills): the autopilot does
+# - mud (hairpins incline, slalom incline, slalom rolling_hills): the autopilot does
 #   not know the rolling resistance of mud (about 1.2 m/s² felt) or the grade, so its slow I term carries them. The
 #   truck lags the plan, then overruns it and slides off, or stalls on a 7 to 10% climb. Direct drive gives the
 #   measured grade to the controller as a load.
-# - figure_eight rolling_hills wet: on an 11% descent the speed loop overruns the plan and the truck slides off
-#   (learned grip 1.1 m/s²).
-# - figure_eight rolling_hills ice_patches: from the MAVLink link. The controller measures what the autopilot streams:
-#   SCALED_IMU and ATTITUDE at 40 Hz (the limit of a stock ArduRover, 0.8 of its 50 Hz loop), in mG and mrad/s. The
-#   acceleration it reads is up to 25 ms old and off by up to 0.01 m/s². Waypoint 4 is missed by 0.74 m (tolerance
-#   0.5 m).
 x_maxx_guided circuit crater dry pass
 x_maxx_guided circuit crater ice marginal
 x_maxx_guided circuit crater ice_patches pass
@@ -63,7 +58,7 @@ x_maxx_guided figure_eight crater wet pass
 x_maxx_guided figure_eight flat dry pass
 x_maxx_guided figure_eight flat ice marginal
 x_maxx_guided figure_eight flat ice_patches pass
-x_maxx_guided figure_eight flat mud marginal
+x_maxx_guided figure_eight flat mud pass
 x_maxx_guided figure_eight flat mud_patches pass
 x_maxx_guided figure_eight flat wet pass
 x_maxx_guided figure_eight incline dry pass
@@ -80,10 +75,10 @@ x_maxx_guided figure_eight ridge mud_patches pass
 x_maxx_guided figure_eight ridge wet pass
 x_maxx_guided figure_eight rolling_hills dry pass
 x_maxx_guided figure_eight rolling_hills ice impassable
-x_maxx_guided figure_eight rolling_hills ice_patches marginal
+x_maxx_guided figure_eight rolling_hills ice_patches pass
 x_maxx_guided figure_eight rolling_hills mud impassable
 x_maxx_guided figure_eight rolling_hills mud_patches pass
-x_maxx_guided figure_eight rolling_hills wet marginal
+x_maxx_guided figure_eight rolling_hills wet pass
 x_maxx_guided figure_eight steep_hill dry impassable
 x_maxx_guided figure_eight steep_hill ice impassable
 x_maxx_guided figure_eight steep_hill ice_patches impassable
@@ -110,7 +105,7 @@ x_maxx_guided hairpins incline mud_patches pass
 x_maxx_guided hairpins incline wet pass
 x_maxx_guided hairpins ridge dry pass
 x_maxx_guided hairpins ridge ice impassable
-x_maxx_guided hairpins ridge ice_patches marginal
+x_maxx_guided hairpins ridge ice_patches pass
 x_maxx_guided hairpins ridge mud impassable
 x_maxx_guided hairpins ridge mud_patches pass
 x_maxx_guided hairpins ridge wet pass
@@ -135,7 +130,7 @@ x_maxx_guided s_curve crater wet pass
 x_maxx_guided s_curve flat dry pass
 x_maxx_guided s_curve flat ice marginal
 x_maxx_guided s_curve flat ice_patches pass
-x_maxx_guided s_curve flat mud marginal
+x_maxx_guided s_curve flat mud pass
 x_maxx_guided s_curve flat mud_patches pass
 x_maxx_guided s_curve flat wet pass
 x_maxx_guided s_curve incline dry pass
@@ -192,9 +187,9 @@ x_maxx_guided slalom rolling_hills ice_patches pass
 x_maxx_guided slalom rolling_hills mud marginal
 x_maxx_guided slalom rolling_hills mud_patches pass
 x_maxx_guided slalom rolling_hills wet pass
-x_maxx_guided slalom steep_hill dry marginal
+x_maxx_guided slalom steep_hill dry pass
 x_maxx_guided slalom steep_hill ice impassable
-x_maxx_guided slalom steep_hill ice_patches marginal
+x_maxx_guided slalom steep_hill ice_patches pass
 x_maxx_guided slalom steep_hill mud impassable
-x_maxx_guided slalom steep_hill mud_patches marginal
+x_maxx_guided slalom steep_hill mud_patches pass
 x_maxx_guided slalom steep_hill wet impassable

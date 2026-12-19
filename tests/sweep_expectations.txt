@@ -13,15 +13,12 @@
 #   (minimum radius 5.25 m from the 47.8 ft turning circle and the 145.4 in wheelbase). That path passes the hairpin
 #   exit waypoint by 1.8 m (tolerance 1 m); the F-150 itself, at full lock through the hairpin, passes it by 1.16 to
 #   1.6 m.
-# - figure_eight rolling_hills mud: marginal. On the 14.5% mud climb the drive takes most of the grip that the
-#   controller allows, and the MPC keeps its speed rather than free grip to steer: the truck drifts 1.75 m off
-#   waypoint 1. It passes with grip_margin 1.0.
-# - slalom incline ice: marginal. With a learned grip of about 1.3 m/s² the truck slides 5.6 m off the path at
-#   131 m, on the icy grade into waypoint 6, and misses waypoint 6 by 1.9 m.
+# - slalom incline ice: marginal. A slide at about 10 s teaches a grip of 0.42 m/s². The reference then ramps within
+#   0.9 of the learned grip, which cannot carry the truck up the 6% grade, so the plan holds it at 13 m and reports
+#   the climb impassable on the learned grip (0.67 m/s²). The estimate does not rise again while the plan holds the
+#   truck (see the learned grip after the first slide in DESIGN.md §16).
 # Warthog:
 # - hairpins steep_hill dry: impassable. The planner judges the 35% flanks beyond the 4 kW drive.
-# - slalom steep_hill dry/ice_patches: marginal. Gate 3 on the 44% hill is missed by 1.4 m. It passes with
-#   grip_margin 1.0.
 # - circuit crater ice: marginal. On the 8.3% descent into the crater the robot slides 5.6 m off the path.
 # - circuit incline mud, hairpins incline mud, s_curve incline mud: marginal. The 6% grade and the rolling resistance
 #   of mud need about 3.5 m/s² of the 3.6 m/s² that the grip margin allows: the robot crawls at 0.15 to 0.45 m/s and
@@ -31,8 +28,6 @@
 # - slalom flat mud: marginal. The robot crawls, stalls at 35 m, and misses gates by 1.08 to 1.32 m.
 # X-Maxx: the 1/5-scale truck rolls on soft tires (C_rr 0.03, against 0.015 for the F-150). On mud (drag 5) that is
 # 0.15, so with the pull of a side slope or a climb the planner calls more mud routes impassable. Marginal X-Maxx runs:
-# - slalom steep_hill dry/ice_patches/mud_patches: gate 3 on the 44% hill is missed by 0.5 to 1.0 m (tolerance 0.5 m).
-#   It passes with grip_margin 1.0.
 # - circuit crater ice, hairpins ridge ice_patches: the first slide teaches the sliding grip (1.4 m/s² on ice, 2.0 m/s²
 #   on the ridge), and the estimate does not rise again while the plan holds the truck. On that grip the route ahead is
 #   impassable (a 10% side slope, a 12% climb), so the plan holds the truck and reports it. See the learned grip after
@@ -100,7 +95,7 @@ f150 figure_eight ridge wet pass
 f150 figure_eight rolling_hills dry pass
 f150 figure_eight rolling_hills ice impassable
 f150 figure_eight rolling_hills ice_patches pass
-f150 figure_eight rolling_hills mud marginal
+f150 figure_eight rolling_hills mud pass
 f150 figure_eight rolling_hills mud_patches pass
 f150 figure_eight rolling_hills wet pass
 f150 figure_eight steep_hill dry impassable
@@ -391,9 +386,9 @@ warthog slalom rolling_hills ice_patches pass
 warthog slalom rolling_hills mud impassable
 warthog slalom rolling_hills mud_patches pass
 warthog slalom rolling_hills wet pass
-warthog slalom steep_hill dry marginal
+warthog slalom steep_hill dry pass
 warthog slalom steep_hill ice impassable
-warthog slalom steep_hill ice_patches marginal
+warthog slalom steep_hill ice_patches pass
 warthog slalom steep_hill mud impassable
 warthog slalom steep_hill mud_patches pass
 warthog slalom steep_hill wet impassable
@@ -571,9 +566,9 @@ x_maxx slalom rolling_hills ice_patches pass
 x_maxx slalom rolling_hills mud pass
 x_maxx slalom rolling_hills mud_patches pass
 x_maxx slalom rolling_hills wet pass
-x_maxx slalom steep_hill dry marginal
+x_maxx slalom steep_hill dry pass
 x_maxx slalom steep_hill ice impassable
-x_maxx slalom steep_hill ice_patches marginal
+x_maxx slalom steep_hill ice_patches pass
 x_maxx slalom steep_hill mud impassable
-x_maxx slalom steep_hill mud_patches marginal
+x_maxx slalom steep_hill mud_patches pass
 x_maxx slalom steep_hill wet impassable

@@ -77,7 +77,9 @@ public:
 
   // Reference that starts at `start_distance` and moves along the path at the profiled speed.
   // - With a measured speed, the reference speed starts at that speed. It then increases toward the profile at the
-  //   available acceleration. Thus the vehicle can always reach it.
+  //   available acceleration: within the drive grip margin of the grip (the learned grip, when there is one) that the
+  //   cornering and the pull of a side slope leave. Thus the vehicle can always reach it, and it need not turn off the
+  //   path to free grip for the drive.
   // - The speed scale multiplies the profiled speed before the ramp. Thus the ramp also climbs from rest to a lowered
   //   target.
   // - With a learned grip, the profile ahead is replanned within that grip: corners and braking for them stay within
