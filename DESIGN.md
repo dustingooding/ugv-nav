@@ -920,6 +920,8 @@ These open items lower the mean or improve determinism:
 - **`web/`:** plain HTML, CSS and JS, with no build step.
   - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its tracks and
     its slip.
+  - A driver HUD (`hud.js`, SVG): steering wheel, brake and gas bars, speedometer and warning lamps. It shows the
+    actuators, with the command as ghost marks.
   - Strip charts with a shared hover, a coordinate-entry panel, and live knobs.
   - Palette: #338ced actual, #e76624 target, #00a888 command. Status colors are good, warning and critical. Surfaces
     are dark.

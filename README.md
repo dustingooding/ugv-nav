@@ -229,6 +229,12 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
   - A tolerance ring for each waypoint, marked ✓ or ✗ after the vehicle passes it.
   - The MPC reference (orange dots, one for each horizon step) and the predicted trajectory of the MPC (aqua), on top.
   - In heading mode, an arrow for the commanded direction.
+- **Driver HUD** (bottom left of the world view; `H` or the *HUD* checkbox shows or hides it):
+  - A steering wheel that turns with the steering, full lock at 135°. The arc fills toward the turn and turns amber
+    at full lock. A white ring marks the commanded steering. For the skid-steer, the wheel shows the yaw rate.
+  - Brake and gas bars: the drive as a fraction of the brake and drive limits, with a dashed mark for the command.
+  - A speedometer with the target speed as an orange tick. The scale grows to fit and does not shrink.
+  - Lamps: *SLIP* when the tires slide sideways more than 0.3 m/s, *GRIP* on slick ground, and the grade.
 - **Charts** (rolling 20 s, with a shared crosshair when you hover over a chart):
   - speed and target
   - turn input and command, with ±limit: steering angle for the Ackermann, yaw rate for the skid-steer

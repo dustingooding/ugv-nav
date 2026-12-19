@@ -71,6 +71,7 @@
 
         <label class="follow"><input type="checkbox" id="follow" checked> follow vehicle (F)</label>
         <label class="follow"><input type="checkbox" id="basemap" checked> basemap</label>
+        <label class="follow"><input type="checkbox" id="hud-toggle" checked> HUD (H)</label>
         <button id="btn-elevation" title="Fetch real ground elevation (OSM Terrarium tiles) for the current datum and feed it to the simulation">Load elevation</button>
         <button id="btn-elevation-clear" title="Remove the sampled elevation" hidden>Clear elevation</button>
       </div>
@@ -87,6 +88,52 @@
           <span id="surface-legend" hidden><i class="swatch slick"></i>slick <i class="swatch sticky"></i>sticky</span>
         </div>
         <div class="readout" id="readout"></div>
+        <div class="hud" id="hud" aria-label="Driver HUD">
+          <figure class="hud-gauge">
+            <svg viewBox="0 0 120 120">
+              <circle class="hud-track" cx="60" cy="60" r="54"/>
+              <path class="hud-steer-fill" data-hud="steer-fill"/>
+              <g class="hud-wheel" data-hud="wheel">
+                <circle class="hud-rim" cx="60" cy="60" r="40"/>
+                <circle class="hud-hub" cx="60" cy="60" r="9"/>
+                <line class="hud-spoke" x1="51" y1="62" x2="21" y2="66"/>
+                <line class="hud-spoke" x1="69" y1="62" x2="99" y2="66"/>
+                <line class="hud-spoke" x1="60" y1="69" x2="60" y2="99"/>
+                <rect class="hud-top-mark" x="57" y="16" width="6" height="9" rx="2"/>
+              </g>
+              <circle class="hud-command" data-hud="steer-command" cx="60" cy="6" r="4"/>
+            </svg>
+            <figcaption><span class="hud-value" data-hud="steer-value">0.0°</span><span class="hud-label">steer</span></figcaption>
+          </figure>
+          <figure class="hud-gauge hud-pedals">
+            <svg viewBox="0 0 76 120">
+              <rect class="hud-pedal-track" x="6" y="20" width="26" height="80" rx="4"/>
+              <rect class="hud-pedal-fill brake" data-hud="brake-fill" x="6" y="100" width="26" height="0" rx="4"/>
+              <line class="hud-pedal-command" data-hud="brake-command" x1="2" x2="36" y1="100" y2="100"/>
+              <rect class="hud-pedal-track" x="44" y="20" width="26" height="80" rx="4"/>
+              <rect class="hud-pedal-fill gas" data-hud="gas-fill" data-height="80" data-bottom="100" x="44" y="100" width="26" height="0" rx="4"/>
+              <line class="hud-pedal-command" data-hud="gas-command" x1="40" x2="74" y1="100" y2="100"/>
+              <text class="hud-pedal-label" x="19" y="114">BRAKE</text>
+              <text class="hud-pedal-label" x="57" y="114">GAS</text>
+            </svg>
+          </figure>
+          <figure class="hud-gauge">
+            <svg viewBox="0 0 120 120">
+              <path class="hud-track" d="M 19.3 83.5 A 47 47 0 1 1 100.7 83.5"/>
+              <g class="hud-ticks" data-hud="speed-ticks"></g>
+              <path class="hud-speed-fill" data-hud="speed-fill"/>
+              <polygon class="hud-speed-target" data-hud="speed-target" points="60,4 55,12 65,12"/>
+              <text class="hud-speed-value" data-hud="speed-value" x="60" y="66">0.0</text>
+              <text class="hud-speed-unit" x="60" y="80">m/s</text>
+              <text class="hud-speed-scale" data-hud="speed-scale" x="60" y="104"></text>
+            </svg>
+            <figcaption class="hud-lamps">
+              <span class="hud-lamp" data-hud="lamp-slip" title="the tires slide sideways">SLIP</span>
+              <span class="hud-lamp" data-hud="lamp-grip" title="slick ground under the vehicle">GRIP</span>
+              <span class="hud-grade" data-hud="grade" title="grade along the heading">▬ 0.0%</span>
+            </figcaption>
+          </figure>
+        </div>
         <div class="attribution" id="basemap-attribution">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
         <form class="coords-panel" id="coords-panel" hidden>
           <div class="coords-head">
@@ -136,6 +183,7 @@
   </main>
 
   <script src="charts.js"></script>
+  <script src="hud.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

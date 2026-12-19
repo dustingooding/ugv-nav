@@ -50,6 +50,7 @@ const state = {
 };
 
 const $ = (id) => document.getElementById(id);
+const hud = createHud($("hud"));
 
 async function api(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -107,6 +108,7 @@ function handleFrame(frame) {
     while (state.trail.length && state.trail[0].t < frame.t - TRAIL_SECONDS) state.trail.shift();
   }
   updateStatus(frame);
+  if (!$("hud").hidden) hud.update(frame);
 }
 
 function toSample(frame) {
@@ -927,6 +929,13 @@ function setFollow(follow) {
 }
 $("follow").addEventListener("change", (event) => setFollow(event.target.checked));
 
+function setHudVisible(visible) {
+  $("hud").hidden = !visible;
+  $("hud-toggle").checked = visible;
+  if (visible && state.frame) hud.update(state.frame);
+}
+$("hud-toggle").addEventListener("change", (event) => setHudVisible(event.target.checked));
+
 $("basemap").checked = state.basemap.enabled;
 $("basemap").addEventListener("change", (event) => {
   state.basemap.enabled = event.target.checked;
@@ -1090,6 +1099,7 @@ window.addEventListener("keydown", (event) => {
   else if (event.key === "r") { action("reset"); }
   else if (event.key === "d") { action("disturb"); }
   else if (event.key === "f") { setFollow(!state.follow); }
+  else if (event.key === "h") { setHudVisible($("hud").hidden); }
   else if (headingMode && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
     event.preventDefault();
     const step = event.key === "ArrowLeft" ? 15 : -15;
