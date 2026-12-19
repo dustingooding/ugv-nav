@@ -706,6 +706,9 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
                          ? tire_drive
                          : std::clamp(tire_drive, std::min(0.0, command.acceleration), std::max(0.0, command.acceleration));
   const double steered_yaw_rate = demanded_yaw_rate(measured, request);
+  // The drive that the wheel torque applies: measured if a sensor is present, else inferred.
+  const auto drive_applied =
+    request.drive.value_or(DriveMeasurement{ .value = tire_drive, .tolerance = config_.inferred_drive_tolerance });
   // The tires supply the cornering force minus the force that the side-slope gravity supplies.
   const auto [demanded, delivered] = grip_forces(measured,
     imu,
@@ -716,10 +719,7 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
   grip_.update({ .demanded = demanded,
                  .delivered = delivered,
                  .saturated = wheels_slipping(measured, request) or understeering(measured, request),
-                 .slip = slip_reading(measured, imu, request).transform([&](double wheel_speed) {
-                   // The drive that the wheel torque applies: measured if a sensor is present, else inferred.
-                   const auto drive_applied =
-                     request.drive.value_or(DriveMeasurement{ .value = tire_drive, .tolerance = config_.inferred_drive_tolerance });
+                 .slip = slip_reading(measured, imu, request, drive_applied.value).transform([&](double wheel_speed) {
                    const double reference_speed = slip_reference_speed(measured.speed, wheel_speed);
                    return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
                      .ratio_tolerance = config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
@@ -785,15 +785,32 @@ auto MpcController<Model>::at_rest(const VehicleState& measured, const ControlRe
   return std::max(std::abs(measured.speed), std::abs(wheel_speed)) < config_.slip_min_speed;
 }
 
-// The wheel speed for the slip reading. There is none while the vehicle turns faster than the slip reading allows, and
-// none below the least speed for a slip reading.
+// The wheel speed for the slip reading. There is none:
+// - while the vehicle turns faster than the slip reading allows,
+// - below the least speed for a slip reading,
+// - while the steered axle, when the wheel speed includes it, corners harder than it drives. A tire that slides sideways
+//   does not roll along its heading, so its wheel speed shows a slip that is not there.
 template<MotionModel Model>
-auto MpcController<Model>::slip_reading(const VehicleState& measured, const ImuReading& imu, const ControlRequest& request) const
-  -> std::optional<double>
+auto MpcController<Model>::slip_reading(const VehicleState& measured,
+  const ImuReading& imu,
+  const ControlRequest& request,
+  double drive) const -> std::optional<double>
 {
   if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate or not request.wheel_speed) { return std::nullopt; }
   if (std::max(std::abs(measured.speed), std::abs(*request.wheel_speed)) < config_.slip_min_speed) { return std::nullopt; }
+  if (steered_axle_corners_harder(imu, drive)) { return std::nullopt; }
   return request.wheel_speed;
+}
+
+// True when the wheel speed includes the steered (front) axle and that axle passes more force across the body than
+// along it: the cornering of the vehicle and the change of its yaw rate against its share of the drive.
+template<MotionModel Model>
+auto MpcController<Model>::steered_axle_corners_harder(const ImuReading& imu, double drive) const -> bool
+{
+  if (not config_.axle_grip or config_.axle_grip->drivetrain.driven_axles == DrivenAxles::rear) { return false; }
+  const auto front = axle_shares(*config_.axle_grip, drive, grip_.estimate()).front;
+  const double across = front.lateral * (imu.lateral_acceleration - imu.lateral_gravity) + front.yaw * imu.yaw_acceleration;
+  return std::abs(across) > std::abs(front.longitudinal * drive);
 }
 
 // The speed that the slip ratio uses: the faster of the ground speed and the wheel speed, and at least the floor.

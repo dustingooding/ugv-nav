@@ -1000,3 +1000,57 @@ TEST_CASE("MPC of a skid-steer whose body turns at a fraction of the command rea
 
   CHECK(heading_error_with_weak_turn(learning, 2.0) < 0.5 * heading_error_with_weak_turn(not_learning, 2.0));
 }
+
+namespace {
+// One control cycle at 3 m/s, driving 2.4 m/s² straight ahead with wheels that slip as tires on 7 m/s² of grip. The
+// steering unwinds: the body slows its yaw at `yaw_acceleration`, a force that the steered axle supplies.
+auto grip_after_slip_while_yaw_slows(control::DrivenAxles driven_axles, double yaw_acceleration) -> double
+{
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  config.grip.tire_stiffness = slip_test_stiffness;
+  config.grip.slip_min_drive = 0.2;
+  config.slip_ratio_tolerance = 0.0005;
+  config.axle_grip = control::AxleGripLayout{};
+  config.axle_grip->drivetrain.driven_axles = driven_axles;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dry = 7.0;
+  constexpr double drive = 2.4;
+  const double slip_ratio =
+    (1.0 - std::cbrt(1.0 - drive / dry)) * 3.0 * dry / (control::standard_gravity * slip_test_stiffness);
+  const control::VehicleState state{ .speed = 3.0 };
+  auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
+  request.previous_command = { .acceleration = drive, .turn = 0.0 };
+  request.measured_turn = 0.0;
+  request.wheel_speed = state.speed / (1.0 - slip_ratio);
+  request.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.0 };
+  request.imu = control::ImuReading{ .longitudinal_acceleration = drive,
+    .lateral_acceleration = 0.0,
+    .yaw_rate = 0.0,
+    .yaw_acceleration = yaw_acceleration };
+
+  controller.compute(request);
+
+  return controller.grip();
+}
+}// namespace
+
+TEST_CASE("MPC reads no grip from the wheel slip while the steered axle, which the wheel speed includes, corners harder "
+          "than it drives",
+  "[mpc][grip]")
+{
+  // A tire that slides sideways does not roll along its heading, so its wheel speed shows a slip that is not there.
+  CHECK(grip_after_slip_while_yaw_slows(control::DrivenAxles::all, -4.0) == Approx(8.8));
+  CHECK(grip_after_slip_while_yaw_slows(control::DrivenAxles::front, -4.0) == Approx(8.8));
+}
+
+TEST_CASE("MPC reads the grip from the wheel slip of an unsteered driven axle while the steered axle corners",
+  "[mpc][grip]")
+{
+  CHECK(grip_after_slip_while_yaw_slows(control::DrivenAxles::rear, -4.0) == Approx(7.0).epsilon(0.02));
+}
+
+TEST_CASE("MPC reads the grip from the wheel slip while the steered axle drives harder than it corners", "[mpc][grip]")
+{
+  CHECK(grip_after_slip_while_yaw_slows(control::DrivenAxles::all, -0.1) == Approx(7.0).epsilon(0.02));
+}

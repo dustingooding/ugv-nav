@@ -592,6 +592,11 @@ lower of two ceilings:
   - a light drive
   - a slip opposite to the drive, while the wheels catch up
   - cornering that is larger than the drive, because the lateral slip has no sensor and can use the grip.
+  - cornering of the steered axle that is larger than its drive, when the wheel speed includes that axle (front or
+    all-wheel drive). The force across the axle is its share of the cornering and of the yaw acceleration (from the
+    axle layout). A steered tire that slides sideways does not roll along its heading, and the projection of its wheel
+    speed onto the body then shows a slip that is not there. On the F-150 on icy incline, steering that unwinds at
+    -0.3 rad/s² slid the front tires, and one such reading set the caution to 0.42 m/s² on ice of 1.3 m/s².
 
   After the slip reads the grip, only delivered acceleration or a new reading raises the estimate. Time and hard use
   then do not raise it.
@@ -1103,12 +1108,12 @@ This section records why the design is as it is, and which approaches it replace
 
 ## 16. Roadmap and deferred work
 
-- **Learned grip after the first slide:** the first slide on ice teaches the estimator the sliding grip, about two
-  thirds of the peak grip. The estimate then does not rise again while the vehicle is at rest. After a slide under
-  drive down a grade, the front axle's share of the braking then cannot slow the vehicle for a hairpin. The sweep
-  marks the Ackermann hairpins on incline ice `marginal` until then. A focused test comes first.
+- **Learned grip while the plan holds the vehicle:** after a slip reading sets the caution, only delivered acceleration
+  or a new reading raises it. While the plan holds the vehicle at a climb beyond the learned grip, neither comes, and
+  the vehicle stays held (X-Maxx circuit crater ice and hairpins ridge ice_patches). A bounded probe, started by
+  guidance and limited to the grip that the route ahead needs, is planned.
 - **Drive spin on a climb on ice:** on the crater climb, the drive spins the wheels of both axles, and the vehicle
-  crawls. The sweep marks the Ackermann hairpins in the crater on ice `marginal` until then.
+  crawls.
 - **Solve time with axle polygons:** two 16-sided polygons per step take the mean QP solve to about 1.7 ms (5.5 ms
   WCET) on dry ground, past the 1 ms budget. A dedicated optimization pass is to come.
 - **Contact fidelity, continued:** per-wheel Ackermann contacts with roll load transfer and axle differentials (split

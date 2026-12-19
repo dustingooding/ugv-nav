@@ -13,10 +13,6 @@
 #   (minimum radius 5.25 m from the 47.8 ft turning circle and the 145.4 in wheelbase). That path passes the hairpin
 #   exit waypoint by 1.8 m (tolerance 1 m); the F-150 itself, at full lock through the hairpin, passes it by 1.16 to
 #   1.6 m.
-# - slalom incline ice: marginal. A slide at about 10 s teaches a grip of 0.42 m/s². The reference then ramps within
-#   0.9 of the learned grip, which cannot carry the truck up the 6% grade, so the plan holds it at 13 m and reports
-#   the climb impassable on the learned grip (0.67 m/s²). The estimate does not rise again while the plan holds the
-#   truck (see the learned grip after the first slide in DESIGN.md §16).
 # Warthog:
 # - hairpins steep_hill dry: impassable. The planner judges the 35% flanks beyond the 4 kW drive.
 # - circuit crater ice: marginal. On the 8.3% descent into the crater the robot slides 5.6 m off the path.
@@ -28,10 +24,10 @@
 # - slalom flat mud: marginal. The robot crawls, stalls at 35 m, and misses gates by 1.08 to 1.32 m.
 # X-Maxx: the 1/5-scale truck rolls on soft tires (C_rr 0.03, against 0.015 for the F-150). On mud (drag 5) that is
 # 0.15, so with the pull of a side slope or a climb the planner calls more mud routes impassable. Marginal X-Maxx runs:
-# - circuit crater ice, hairpins ridge ice_patches: the first slide teaches the sliding grip (1.4 m/s² on ice, 2.0 m/s²
-#   on the ridge), and the estimate does not rise again while the plan holds the truck. On that grip the route ahead is
-#   impassable (a 10% side slope, a 12% climb), so the plan holds the truck and reports it. See the learned grip after
-#   the first slide (DESIGN §16).
+# - circuit crater ice, hairpins ridge ice_patches: a tire-slip reading teaches a low grip (1.35 m/s² on ice, 2.0 m/s²
+#   on the ridge), and it does not rise while the plan holds the truck. On that grip the route ahead is impassable (a
+#   10% side slope, a 12% climb), so the plan holds the truck and reports it. See the learned grip while the plan holds
+#   the vehicle (DESIGN §16).
 f150 circuit crater dry pass
 f150 circuit crater ice pass
 f150 circuit crater ice_patches pass
@@ -189,7 +185,7 @@ f150 slalom flat mud pass
 f150 slalom flat mud_patches pass
 f150 slalom flat wet pass
 f150 slalom incline dry pass
-f150 slalom incline ice marginal
+f150 slalom incline ice pass
 f150 slalom incline ice_patches pass
 f150 slalom incline mud pass
 f150 slalom incline mud_patches pass

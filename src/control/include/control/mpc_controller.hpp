@@ -133,8 +133,11 @@ private:
   [[nodiscard]] auto demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double;
   [[nodiscard]] auto wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool;
   [[nodiscard]] auto at_rest(const VehicleState& measured, const ControlRequest& request) const -> bool;
-  [[nodiscard]] auto slip_reading(const VehicleState& measured, const ImuReading& imu, const ControlRequest& request) const
-    -> std::optional<double>;
+  [[nodiscard]] auto slip_reading(const VehicleState& measured,
+    const ImuReading& imu,
+    const ControlRequest& request,
+    double drive) const -> std::optional<double>;
+  [[nodiscard]] auto steered_axle_corners_harder(const ImuReading& imu, double drive) const -> bool;
   [[nodiscard]] auto slip_reference_speed(double ground_speed, double wheel_speed) const -> double;
   [[nodiscard]] auto grip_forces(const VehicleState& measured,
     const ImuReading& imu,
