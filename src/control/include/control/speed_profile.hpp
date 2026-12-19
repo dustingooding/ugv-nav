@@ -115,7 +115,7 @@ struct Impasse
 // - a descent that the brakes cannot hold within the grip margin, at any entry speed, or
 // - a side slope that, with any turn, takes the grip that the drive needs, or
 // - a waypoint that the vehicle passes farther than params.turn_tolerance from, because the path turns tighter than
-//   params.min_turning_radius. A kinematic vehicle follows the path with pure pursuit at most at full lock, and the
+//   params.min_turning_radius. The vehicle drives the path within that radius (Path::within_turning_radius), and the
 //   impasse is at that waypoint. This check needs no ground map.
 // The check drives a closed path for two laps from its start.
 auto find_impasse(const Path& path, const SpeedProfileParams& params, double start_distance = 0.0)

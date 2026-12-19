@@ -667,6 +667,14 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
 - **Path** (`path.hpp`): a centripetal Catmull-Rom spline through the waypoints, sampled by arc length, with
   projection. The projection searches the samples, then refines on the segment of the best sample and the segments
   next to it. On a closed path the segments next to the seam are the first and the last segment.
+  - **Within the turning radius** (`Path::within_turning_radius`): the course follows the path that the vehicle
+    drives through the waypoints at no turn tighter than `min_turning_radius`. A kinematic follower drives the spline.
+    Its curvature is the spline's curvature, corrected for the lateral and heading errors like a critically damped
+    system over half the radius, and at most that of the radius. Where the spline is no tighter than the radius, the
+    course is the spline. Where it is tighter, the course turns at the radius and comes back onto the spline. A closed
+    course is the follower's second lap, started where it passes the first waypoint. The waypoints keep their
+    positions; each waypoint's distance is where the course passes nearest to it. The reference, the speed profile and
+    the impasse check all use this path, so the MPC never tracks a turn that the steering cannot make.
 - **Speed profile** (`speed_profile.hpp`): `v(s)` comes from the cruise speed and the lateral-acceleration limits. A
   forward (acceleration) pass and a backward (braking) pass then limit it.
   - **Grade:** with a `GroundCapability` (terrain, body and limits), the passes use the *available* net acceleration
@@ -700,11 +708,11 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
   - a **side slope**: the load along the path fits the grip, but the grip across the path, for the side slope and any
     turn, takes what the drive needs. The report gives the slope across the path.
   - a **turn**: where the path curves tighter than `min_turning_radius` (full lock of an Ackermann vehicle; zero for a
-    skid-steer, which can pivot), a kinematic vehicle follows the path with pure pursuit at most at full lock
-    (lookahead 0.4 × the radius). The first waypoint that it passes farther than `turn_tolerance` (the waypoint
-    tolerance) from is the impasse. A short tight kink that the vehicle cuts within the tolerance stays traversable.
-    The pursuit turns later than the MPC, so it overpredicts the miss: 1.6 m against the 1.2 m that the F-150 drives
-    at the hairpin exit. This check needs no ground map, and it runs before the drive check reaches that waypoint.
+    skid-steer, which can pivot), the vehicle drives the path within that radius (see **Path**). The first waypoint
+    that this path passes farther than `turn_tolerance` (the waypoint tolerance) from is the impasse. A short tight
+    kink that the vehicle passes within the tolerance stays traversable. The follower turns only when the path does,
+    so it swings wide and overpredicts the miss: 1.8 m against the 1.2 m that the F-150 drives at the hairpin exit.
+    This check needs no ground map, and it runs before the drive check reaches that waypoint.
 
   The headless runner prints the result for the course from its start.
 - **Reference** (`reference.hpp`, `Course::reference_from`): the points start at the projection of the measured

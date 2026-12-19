@@ -61,8 +61,11 @@ class Course
 {
 public:
   // Consecutive duplicate waypoints merge into one. waypoints() returns the distinct waypoints in travel order.
+  // The path is the one that the vehicle drives through the waypoints, with no turn tighter than
+  // profile.min_turning_radius (see Path::within_turning_radius).
   Course(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile);
 
+  // A new min_turning_radius gives a new path through the same waypoints.
   void set_speed_profile(const SpeedProfileParams& profile);
 
   [[nodiscard]] auto path() const -> const Path& { return path_; }

@@ -61,6 +61,13 @@ public:
 
   [[nodiscard]] auto normalize_distance(double distance) const -> double;
 
+  // The path that a vehicle drives when it follows this path and turns no tighter than `radius`. Where this path turns
+  // no tighter than `radius`, the vehicle drives it as it is. Where it turns tighter, the vehicle turns at `radius`
+  // and then comes back onto it. The knots keep their positions, and each knot's distance is where the vehicle passes
+  // it. A closed path stays closed: the vehicle drives it until the second lap repeats the first. A radius of zero (a
+  // vehicle that can pivot) returns this path.
+  [[nodiscard]] auto within_turning_radius(double radius) const -> Path;
+
 private:
   Path(std::vector<PathPoint> points, std::vector<PathKnot> knots, double spacing, PathClosure closure);
 

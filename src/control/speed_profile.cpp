@@ -361,12 +361,6 @@ namespace {
 }// namespace
 
 namespace {
-  // The pursuit lookahead, as a fraction of the minimum turning radius. Calibrated against the headless sweep: it
-  // predicts the F-150 hairpin miss (1.6 m against 1.2 m driven) and passes the corners that the vehicles cut within
-  // their tolerance.
-  constexpr double pursuit_lookahead_fraction = 0.4;
-  constexpr double pursuit_step = 0.05;// [m]
-
   struct TurnMiss
   {
     double progress{};// [m] from the start of the check, along the path, not wrapped
@@ -377,18 +371,18 @@ namespace {
   struct KnotAhead
   {
     double progress{};
-    const PathKnot* knot{};
-    double closest{ std::numeric_limits<double>::infinity() };
+    std::size_t index{};
   };
 
   auto knots_ahead(const Path& path, double start, double span) -> std::vector<KnotAhead>
   {
     std::vector<KnotAhead> ahead;
     const int laps = path.is_closed() ? 3 : 1;
+    const auto knots = path.knots();
     for (int lap = 0; lap < laps; ++lap) {
-      for (const auto& knot : path.knots()) {
-        const double progress = knot.distance + lap * path.length() - start;
-        if (progress >= 0.0 and progress <= span) { ahead.push_back({ .progress = progress, .knot = &knot }); }
+      for (std::size_t index = 0; index < knots.size(); ++index) {
+        const double progress = knots[index].distance + lap * path.length() - start;
+        if (progress >= 0.0 and progress <= span) { ahead.push_back({ .progress = progress, .index = index }); }
       }
     }
     std::ranges::sort(ahead, {}, &KnotAhead::progress);
@@ -406,62 +400,25 @@ namespace {
     return tightest;
   }
 
-  // Drives a kinematic vehicle along `path` from `start` with pure pursuit, its curvature at most that of full lock,
-  // and returns the first waypoint that it passes farther than the turn tolerance from. A closed path is driven for
-  // two laps.
+  // The first waypoint after `start` that the vehicle passes farther than the turn tolerance from, when it drives the
+  // path within its tightest turn (Path::within_turning_radius). A closed path is checked for two laps.
   auto first_turn_miss(const Path& path, const SpeedProfileParams& params, double start) -> std::optional<TurnMiss>
   {
     const double radius = params.min_turning_radius;
-    const double max_curvature = 1.0 / radius;
-    const bool too_tight =
-      std::ranges::any_of(path.points(), [&](const PathPoint& point) { return std::abs(point.curvature) > max_curvature; });
-    if (not too_tight) { return std::nullopt; }
-
-    const double lookahead = pursuit_lookahead_fraction * radius;
-    // A waypoint's closest approach counts within half a full-lock turn of it, so that a path that crosses itself does
-    // not lend the other branch.
-    const double knot_window = std::numbers::pi * radius + lookahead;
+    const auto driven = path.within_turning_radius(radius);
     const double span = path.is_closed() ? 2.0 * path.length() : path.length() - start;
-    auto ahead = knots_ahead(path, start, span);
-
-    auto pose = path.sample(start);
-    double x = pose.x;
-    double y = pose.y;
-    double yaw = pose.yaw;
-    double projected = path.normalize_distance(start);
-    double progress = 0.0;
-    for (double driven = 0.0; driven < span + knot_window and progress < span; driven += pursuit_step) {
-      const double next = path.project(x, y, projected, 2.0 * lookahead + 1.0);
-      const double delta = next - projected;
-      progress += path.is_closed() ? std::remainder(delta, path.length()) : delta;
-      projected = next;
-
-      for (auto& item : ahead) {
-        if (std::abs(progress - item.progress) <= knot_window) {
-          item.closest = std::min(item.closest, std::hypot(x - item.knot->x, y - item.knot->y));
-        }
-      }
-
-      const double target_distance = path.is_closed() ? projected + lookahead : std::min(projected + lookahead, path.length());
-      const auto target = path.sample(target_distance);
-      const double dx = target.x - x;
-      const double dy = target.y - y;
-      const double lateral = -std::sin(yaw) * dx + std::cos(yaw) * dy;
-      const double reach_squared = dx * dx + dy * dy;
-      const double curvature = reach_squared > 1e-9 ? 2.0 * lateral / reach_squared : 0.0;
-      yaw += std::clamp(curvature, -max_curvature, max_curvature) * pursuit_step;
-      x += std::cos(yaw) * pursuit_step;
-      y += std::sin(yaw) * pursuit_step;
-    }
-
-    for (const auto& item : ahead) {
-      if (item.closest <= params.turn_tolerance) { continue; }
+    for (const auto& item : knots_ahead(path, start, span)) {
+      const auto& knot = driven.knots()[item.index];
+      const auto passing = driven.sample(knot.distance);
+      const double miss = std::hypot(passing.x - knot.x, passing.y - knot.y);
+      if (miss <= params.turn_tolerance) { continue; }
+      const double distance = path.knots()[item.index].distance;
       return TurnMiss{ .progress = item.progress,
-        .impasse = { .distance = item.knot->distance,
+        .impasse = { .distance = distance,
           .grade = 0.0,
           .kind = ImpasseKind::turn,
-          .curvature = tightest_before(path, item.knot->distance, knot_window),
-          .miss = item.closest } };
+          .curvature = tightest_before(path, distance, std::numbers::pi * radius),
+          .miss = miss } };
     }
     return std::nullopt;
   }

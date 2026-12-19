@@ -365,3 +365,52 @@ TEST_CASE("A course reference replanned within the learned grip moves a vehicle 
 
   CHECK(reference.points.back().speed > 0.5);
 }
+
+namespace {
+auto with_tightest_turn(control::SpeedProfileParams params, double radius) -> control::SpeedProfileParams
+{
+  params.min_turning_radius = radius;
+  return params;
+}
+
+auto curves_within(const control::Path& path, double radius) -> bool
+{
+  constexpr double rounding = 1e-6;
+  return std::ranges::all_of(
+    path.points(), [&](const auto& point) { return std::abs(point.curvature) <= 1.0 / radius + rounding; });
+}
+
+const std::vector<control::Waypoint> tight_square{ { 0, 0 }, { 30, 0 }, { 30, 30 }, { 0, 30 } };
+constexpr double wide_turn = 8.0;
+}// namespace
+
+TEST_CASE("A course follows a path that turns no tighter than the vehicle can", "[reference][turning_radius]")
+{
+  const control::Course course{ tight_square, control::PathClosure::closed, with_tightest_turn(profile, wide_turn) };
+
+  CHECK(curves_within(course.path(), wide_turn));
+  CHECK(course.waypoints().size() == tight_square.size());
+  CHECK(course.waypoints()[1].x == Approx(tight_square[1].x));
+  CHECK(course.waypoints()[1].y == Approx(tight_square[1].y));
+}
+
+TEST_CASE("A course reference turns no tighter than the vehicle can", "[reference][turning_radius]")
+{
+  const control::Course course{ tight_square, control::PathClosure::closed, with_tightest_turn(profile, wide_turn) };
+  const auto corner = course.waypoint_distances()[1];
+
+  const auto reference = course.reference_from(corner - 10.0, 40, 0.1);
+
+  for (const auto& point : reference.points) { CHECK(std::abs(point.curvature) <= 1.0 / wide_turn + 1e-6); }
+}
+
+TEST_CASE("A course follows a new path when the vehicle's tightest turn changes", "[reference][turning_radius]")
+{
+  control::Course course{ tight_square, control::PathClosure::closed, profile };
+  REQUIRE_FALSE(curves_within(course.path(), wide_turn));
+
+  course.set_speed_profile(with_tightest_turn(profile, wide_turn));
+
+  CHECK(curves_within(course.path(), wide_turn));
+}
+

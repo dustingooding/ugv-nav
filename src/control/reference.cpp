@@ -45,12 +45,18 @@ namespace {
 }// namespace
 
 Course::Course(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile)
-  : path_{ Path::through_waypoints(waypoints, closure) }, waypoints_{ knot_waypoints(path_) },
-    waypoint_distances_{ knot_distances(path_) }, speeds_{ compute_speed_profile(path_, profile) }, profile_{ profile }
+  : path_{ Path::through_waypoints(waypoints, closure).within_turning_radius(profile.min_turning_radius) },
+    waypoints_{ knot_waypoints(path_) }, waypoint_distances_{ knot_distances(path_) },
+    speeds_{ compute_speed_profile(path_, profile) }, profile_{ profile }
 {}
 
 void Course::set_speed_profile(const SpeedProfileParams& profile)
 {
+  if (profile.min_turning_radius != profile_.min_turning_radius) {
+    path_ = Path::through_waypoints(waypoints_, path_closure(path_.is_closed()))
+              .within_turning_radius(profile.min_turning_radius);
+    waypoint_distances_ = knot_distances(path_);
+  }
   profile_ = profile;
   speeds_ = compute_speed_profile(path_, profile);
 }

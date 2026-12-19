@@ -169,3 +169,112 @@ TEST_CASE("A projection on a closed path finds a point just after its seam", "[p
     CHECK(std::remainder(projected - expected, path.length()) == Approx(0.0).margin(1e-3));
   }
 }
+
+namespace {
+constexpr double tight_radius = 5.0;
+const std::vector<control::Waypoint> tight_square{ { 0, 0 }, { 20, 0 }, { 20, 20 }, { 0, 20 } };
+
+auto turns_no_tighter_than(const control::Path& path, double radius) -> bool
+{
+  constexpr double rounding = 1e-6;
+  return std::ranges::all_of(
+    path.points(), [&](const auto& point) { return std::abs(point.curvature) <= 1.0 / radius + rounding; });
+}
+}// namespace
+
+TEST_CASE("A path that turns no tighter than the turning radius is driven as it is", "[path][turning_radius]")
+{
+  const auto path = circle_path();
+  const auto driven = path.within_turning_radius(tight_radius);
+
+  REQUIRE(driven.points().size() == path.points().size());
+  for (std::size_t i = 0; i < path.points().size(); ++i) {
+    CHECK(driven.points()[i].x == path.points()[i].x);
+    CHECK(driven.points()[i].y == path.points()[i].y);
+  }
+}
+
+TEST_CASE("A vehicle that can pivot drives the path as it is", "[path][turning_radius]")
+{
+  const auto path = control::Path::through_waypoints(l_turn, control::PathClosure::open);
+
+  CHECK(path.within_turning_radius(0.0).length() == path.length());
+}
+
+TEST_CASE("A path driven within a turning radius turns no tighter than that radius", "[path][turning_radius]")
+{
+  const auto path = control::Path::through_waypoints(l_turn, control::PathClosure::open);
+  REQUIRE_FALSE(turns_no_tighter_than(path, tight_radius));
+
+  CHECK(turns_no_tighter_than(path.within_turning_radius(tight_radius), tight_radius));
+}
+
+TEST_CASE("A path driven within a turning radius keeps its waypoints where they are", "[path][turning_radius]")
+{
+  const auto path = control::Path::through_waypoints(l_turn, control::PathClosure::open);
+  const auto driven = path.within_turning_radius(tight_radius);
+
+  REQUIRE(driven.knots().size() == path.knots().size());
+  for (std::size_t i = 0; i < path.knots().size(); ++i) {
+    CHECK(driven.knots()[i].x == path.knots()[i].x);
+    CHECK(driven.knots()[i].y == path.knots()[i].y);
+  }
+  CHECK(std::ranges::is_sorted(driven.knots(), std::ranges::less{}, &control::PathKnot::distance));
+}
+
+TEST_CASE("A path driven within a turning radius gives each waypoint the distance of its nearest point",
+  "[path][turning_radius]")
+{
+  const auto driven =
+    control::Path::through_waypoints(l_turn, control::PathClosure::open).within_turning_radius(tight_radius);
+
+  for (const auto& knot : driven.knots()) {
+    const auto nearest = driven.sample(knot.distance);
+    const double offset = std::hypot(nearest.x - knot.x, nearest.y - knot.y);
+    CHECK(offset < 2.0);
+    CHECK(driven.project(knot.x, knot.y, knot.distance, 1.0) == Approx(knot.distance).margin(0.05));
+  }
+}
+
+TEST_CASE("A path driven within a turning radius returns to the path after a tight corner", "[path][turning_radius]")
+{
+  const std::vector<control::Waypoint> long_exit{ { 0, 0 }, { 10, 0 }, { 20, 0 }, { 20, 10 }, { 20, 40 } };
+  const auto path = control::Path::through_waypoints(long_exit, control::PathClosure::open);
+  const auto driven = path.within_turning_radius(tight_radius);
+  const auto end = driven.sample(driven.length());
+
+  CHECK(end.x == Approx(20.0).margin(0.01));
+  CHECK(end.y == Approx(40.0).margin(0.05));
+  CHECK(end.yaw == Approx(std::numbers::pi / 2).margin(0.01));
+}
+
+TEST_CASE("A closed path driven within a turning radius stays closed", "[path][turning_radius]")
+{
+  const auto path = control::Path::through_waypoints(tight_square, control::PathClosure::closed);
+  REQUIRE_FALSE(turns_no_tighter_than(path, tight_radius));
+  const auto driven = path.within_turning_radius(tight_radius);
+  const auto first = driven.points().front();
+  const auto last = driven.points().back();
+
+  CHECK(driven.is_closed());
+  CHECK(turns_no_tighter_than(driven, tight_radius));
+  CHECK(std::hypot(last.x - first.x, last.y - first.y) < 1e-9);
+  CHECK(std::remainder(last.yaw - first.yaw, 2.0 * std::numbers::pi) == Approx(0.0).margin(0.01));
+}
+
+
+TEST_CASE("A closed path driven within a turning radius starts where it passes its first waypoint, and gives each "
+          "waypoint the distance of its nearest point",
+  "[path][turning_radius]")
+{
+  const auto driven =
+    control::Path::through_waypoints(tight_square, control::PathClosure::closed).within_turning_radius(tight_radius);
+
+  REQUIRE(driven.knots().size() == tight_square.size());
+  CHECK(driven.knots().front().distance == 0.0);
+  for (const auto& knot : driven.knots()) {
+    const double nearest = driven.project(knot.x, knot.y);
+    CHECK(std::remainder(nearest - knot.distance, driven.length()) == Approx(0.0).margin(0.05));
+  }
+  CHECK(std::ranges::is_sorted(driven.knots(), std::ranges::less{}, &control::PathKnot::distance));
+}

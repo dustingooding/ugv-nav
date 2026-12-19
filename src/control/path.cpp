@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -225,6 +226,145 @@ auto Path::normalize_distance(double distance) const -> double
     return wrapped < 0.0 ? wrapped + length_ : wrapped;
   }
   return std::clamp(distance, 0.0, length_);
+}
+
+namespace {
+  // The follower comes back onto the path like a critically damped system over this length per turning radius.
+  constexpr double rejoin_length_per_radius = 0.5;
+  constexpr double follower_step = 0.02;// [m]
+
+  // Ends a recorded lap at its first point.
+  auto close_loop(DenseCurve trace) -> DenseCurve
+  {
+    trace.points.back() = trace.points.front();
+    const auto last = trace.points.size() - 1;
+    trace.cumulative_length[last] = trace.cumulative_length[last - 1] + norm(trace.points[last] - trace.points[last - 1]);
+    return trace;
+  }
+
+  // The index of the point of a closed loop nearest to `knot`.
+  auto nearest_point(const DenseCurve& loop, const PathKnot& knot) -> std::size_t
+  {
+    const Point2 target{ knot.x, knot.y };
+    std::size_t nearest = 0;
+    for (std::size_t i = 1; i + 1 < loop.points.size(); ++i) {
+      if (norm(loop.points[i] - target) < norm(loop.points[nearest] - target)) { nearest = i; }
+    }
+    return nearest;
+  }
+
+  // The same closed loop, started at its point `nearest`.
+  auto start_at(const DenseCurve& loop, std::size_t nearest) -> DenseCurve
+  {
+    const auto unique = loop.points.size() - 1;
+    DenseCurve rotated{ .points = { loop.points[nearest] }, .cumulative_length = { 0.0 }, .knot_indices = {} };
+    for (std::size_t step = 1; step <= unique; ++step) {
+      const Point2 point = loop.points[(nearest + step) % unique];
+      rotated.cumulative_length.push_back(rotated.cumulative_length.back() + norm(point - rotated.points.back()));
+      rotated.points.push_back(point);
+    }
+    return rotated;
+  }
+
+  // A vehicle that follows a path and turns no tighter than a radius: its curvature is the path's curvature, corrected
+  // for the lateral and heading errors, and at most that of the radius.
+  struct PathFollower
+  {
+    double x{};
+    double y{};
+    double yaw{};
+
+    [[nodiscard]] auto curvature_toward(const PathPoint& target, double max_curvature) const -> double
+    {
+      const double rejoin_length = rejoin_length_per_radius / max_curvature;
+      const double lateral_error = -(x - target.x) * std::sin(target.yaw) + (y - target.y) * std::cos(target.yaw);
+      const double heading_error = wrap_angle(yaw - target.yaw);
+      const double curvature =
+        target.curvature - 2.0 * heading_error / rejoin_length - lateral_error / (rejoin_length * rejoin_length);
+      return std::clamp(curvature, -max_curvature, max_curvature);
+    }
+
+    // Drives `distance` along an arc of `curvature`.
+    void drive(double curvature, double distance)
+    {
+      const double turn = curvature * distance;
+      if (std::abs(turn) < 1e-9) {
+        x += distance * std::cos(yaw);
+        y += distance * std::sin(yaw);
+      } else {
+        x += (std::sin(yaw + turn) - std::sin(yaw)) / curvature;
+        y += (std::cos(yaw) - std::cos(yaw + turn)) / curvature;
+      }
+      yaw += turn;
+    }
+  };
+}// namespace
+
+auto Path::within_turning_radius(double radius) const -> Path
+{
+  if (radius <= 0.0) { return *this; }
+  const double max_curvature = 1.0 / radius;
+  const bool too_tight =
+    std::ranges::any_of(points_, [&](const PathPoint& point) { return std::abs(point.curvature) > max_curvature; });
+  if (not too_tight) { return *this; }
+
+  // A closed path is driven for two laps. The second lap starts from where the first lap left the vehicle, and it is
+  // the path that the vehicle drives every lap.
+  const double recorded_from = is_closed() ? length_ : 0.0;
+  const double recorded_to = is_closed() ? 2.0 * length_ : length_;
+  const double search_window = radius + 1.0;
+  const double driven_limit = 2.0 * recorded_to + 20.0 * radius;
+
+  const auto& start = points_.front();
+  PathFollower follower{ .x = start.x, .y = start.y, .yaw = start.yaw };
+  double projected = 0.0;
+  double progress = 0.0;
+  DenseCurve trace;
+  std::vector<std::optional<double>> knot_passes(knots_.size());
+  std::size_t next_knot = 0;
+  for (double driven = 0.0; driven < driven_limit; driven += follower_step) {
+    const double next = project(follower.x, follower.y, projected, search_window);
+    progress += is_closed() ? std::remainder(next - projected, length_) : next - projected;
+    projected = next;
+
+    if (progress >= recorded_from) {
+      const Point2 here{ follower.x, follower.y };
+      const double traced = trace.points.empty() ? 0.0 : trace.cumulative_length.back() + norm(here - trace.points.back());
+      trace.cumulative_length.push_back(traced);
+      trace.points.push_back(here);
+      while (next_knot < knots_.size() and progress >= recorded_from + knots_[next_knot].distance) {
+        knot_passes[next_knot++] = trace.cumulative_length.back();
+      }
+    }
+    const bool at_open_end = not is_closed() and projected >= length_ - 1e-9;
+    if (progress >= recorded_to or at_open_end) { break; }
+
+    follower.drive(follower.curvature_toward(sample(projected), max_curvature), follower_step);
+  }
+  double start_shift = 0.0;
+  if (is_closed()) {
+    trace = close_loop(std::move(trace));
+    const auto first_knot = nearest_point(trace, knots_.front());
+    start_shift = trace.cumulative_length[first_knot];
+    trace = start_at(trace, first_knot);
+  }
+
+  const auto [uniform, uniform_spacing] = resample_uniformly(trace, spacing_);
+  auto driven_points = annotate_geometry(uniform, uniform_spacing, closure_);
+  for (auto& point : driven_points) { point.curvature = std::clamp(point.curvature, -max_curvature, max_curvature); }
+  add_curvature_rate(driven_points, uniform_spacing, closure_);
+
+  const Path unplaced{ driven_points, {}, uniform_spacing, closure_ };
+  std::vector<PathKnot> driven_knots;
+  for (std::size_t i = 0; i < knots_.size(); ++i) {
+    const auto& knot = knots_[i];
+    const bool seam = is_closed() and i == 0;
+    const double passed = seam              ? 0.0
+                          : knot_passes[i] ? unplaced.project(knot.x, knot.y, *knot_passes[i] - start_shift, radius)
+                                           : unplaced.project(knot.x, knot.y);
+    driven_knots.push_back({ .x = knot.x, .y = knot.y, .distance = passed });
+  }
+  return Path{ std::move(driven_points), std::move(driven_knots), uniform_spacing, closure_ };
 }
 
 auto Path::sample(double distance) const -> PathPoint

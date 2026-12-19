@@ -9,17 +9,15 @@
 # Regenerate a line only when the physics changes: a pass that fails is a controller bug, not an expectation.
 # The vehicles: f150 (Ford F-150), warthog (Clearpath Warthog) and x_maxx (Traxxas X-Maxx).
 # F-150:
-# - hairpins (every terrain and surface): impassable. The planner's turn check drives a kinematic vehicle at most at
-#   full lock along the path (minimum radius 5.25 m from the 47.8 ft turning circle and the 145.4 in wheelbase). It
-#   passes the hairpin exit waypoint by 1.6 m (tolerance 1 m); the F-150 itself, at full lock through the hairpin,
-#   passes it by 1.16 to 1.6 m.
+# - hairpins (every terrain and surface): impassable. The planner's turn check drives the path within full lock
+#   (minimum radius 5.25 m from the 47.8 ft turning circle and the 145.4 in wheelbase). That path passes the hairpin
+#   exit waypoint by 1.8 m (tolerance 1 m); the F-150 itself, at full lock through the hairpin, passes it by 1.16 to
+#   1.6 m.
 # - figure_eight rolling_hills mud: marginal. On the 14.5% mud climb the drive takes most of the grip that the
 #   controller allows, and the MPC keeps its speed rather than free grip to steer: the truck drifts 1.75 m off
 #   waypoint 1. It passes with grip_margin 1.0.
-# - slalom flat ice: marginal. The gates need about all of the learned grip at 2 to 2.5 m/s: waypoint 1 is missed by
-#   1.67 m on each lap.
-# - slalom incline ice: marginal. With a learned grip of 0.9 to 1.1 m/s² the truck stalls at 126 m, slides 5.5 m off
-#   the path, and misses waypoint 6 by 2.3 m.
+# - slalom incline ice: marginal. With a learned grip of about 1.3 m/s² the truck slides 5.6 m off the path at
+#   131 m, on the icy grade into waypoint 6, and misses waypoint 6 by 1.9 m.
 # Warthog:
 # - hairpins steep_hill dry: impassable. The planner judges the 35% flanks beyond the 4 kW drive.
 # - slalom steep_hill dry/ice_patches: marginal. Gate 3 on the 44% hill is missed by 1.4 m. It passes with
@@ -190,7 +188,7 @@ f150 slalom crater mud pass
 f150 slalom crater mud_patches pass
 f150 slalom crater wet pass
 f150 slalom flat dry pass
-f150 slalom flat ice marginal
+f150 slalom flat ice pass
 f150 slalom flat ice_patches pass
 f150 slalom flat mud pass
 f150 slalom flat mud_patches pass
