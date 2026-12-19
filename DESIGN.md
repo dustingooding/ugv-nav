@@ -1144,13 +1144,13 @@ This section records why the design is as it is, and which approaches it replace
   controller. The guided path stays as stock ArduRover: the guided drive does not work around the autopilot, so the
   sweep shows what guided mode costs. The findings for the report, from the guided sweep of the X-Maxx (§14):
   - Load: the autopilot does not know the grade or the rolling resistance of mud, and only the slow I term of its
-    speed loop carries the load. On mud the truck lags the plan, then overruns it, or stalls on a 7 to 10% climb (5
+    speed loop carries the load. On mud the truck lags the plan, then overruns it, or stalls on a 7 to 10% climb (3
     runs `marginal`). Direct drive gives the measured grade and the learned load to the controller.
   - Wheel spin: the autopilot has no traction control, and its I term winds up while the wheels spin. The truck
     overruns the plan, and a speed setpoint cannot brake harder than the autopilot does (12 runs on ice `marginal`).
-  - The MAVLink link: the controller measures a 40 Hz IMU in whole mG and no steering angle or drive (1 run
-    `marginal`). On flat dry ground the largest lateral error is 0.03 to 0.28 m behind the autopilot, against 0.01 to
-    0.10 m direct.
+  - The MAVLink link: the controller measures a 40 Hz IMU in whole mG and no steering angle or drive. On flat dry
+    ground the largest lateral error is 0.03 to 0.28 m behind the autopilot, against 0.01 to 0.10 m
+    direct.
 - **Delay compensation:** the controller does not predict over the age of its measurement and the actuation delay. The
   timestamps and the commands in flight make the prediction possible. A stale check goes with it.
 - **Receding-horizon replanner:** the control loop already replans from the pose each cycle where it must: the
