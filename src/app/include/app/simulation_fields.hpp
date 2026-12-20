@@ -38,9 +38,9 @@ template<typename Visitor> void describe(Visitor& visitor, sim::AckermannPlantPa
   visitor.field("front_brake_share", plant.front_brake_share);
 }
 
-template<typename Visitor> void describe(Visitor& visitor, sim::TrackDriveLimits& limits)
+template<typename Visitor> void describe(Visitor& visitor, sim::SideDriveLimits& limits)
 {
-  visitor.field("max_track_speed", limits.max_track_speed);
+  visitor.field("max_side_speed", limits.max_side_speed);
   visitor.field("max_yaw_rate", limits.max_yaw_rate);
 }
 
@@ -48,14 +48,14 @@ template<typename Visitor> void describe(Visitor& visitor, sim::SkidSteerPlantPa
 {
   visitor.field("limits", plant.limits);
   visitor.field("track_width_multiplier", plant.track_width_multiplier);
-  visitor.field("track_time_constant", plant.track_time_constant);
-  visitor.field("max_track_acceleration", plant.max_track_acceleration);
-  visitor.field("max_track_force", plant.max_track_force);
+  visitor.field("side_time_constant", plant.side_time_constant);
+  visitor.field("max_side_acceleration", plant.max_side_acceleration);
+  visitor.field("max_side_force", plant.max_side_force);
   visitor.field("longitudinal", plant.longitudinal);
   visitor.field("body", plant.body);
   visitor.field("traction", plant.traction);
   visitor.field("chassis", plant.chassis);
-  visitor.field("tracks", plant.tracks);
+  visitor.field("sides", plant.sides);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, sim::AutopilotLoopGains& gains)

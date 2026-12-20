@@ -12,12 +12,12 @@ add_executable(
   test_vehicle_body.cpp
   test_drivetrain.cpp
   test_chassis.cpp
-  test_track_grip.cpp
+  test_side_grip.cpp
   test_guided_drive.cpp
-  test_track_speed_drive.cpp
+  test_side_speed_drive.cpp
   test_app_settings.cpp
   test_configuration.cpp
-  test_track_grip_calibration.cpp
+  test_side_grip_calibration.cpp
   test_terrain_aware_model.cpp
   test_ackermann_model.cpp
   test_skid_steer_model.cpp

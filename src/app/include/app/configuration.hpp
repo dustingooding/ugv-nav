@@ -32,8 +32,8 @@ auto shipped_config_root() -> std::filesystem::path;
 auto load_configuration_document(const ConfigSources& sources) -> config::Json;
 
 // A vehicle from its document. Values that the document does not state are derived from the plant:
-// - Ackermann model: the wheelbase and the steering limits. Skid-steer model: the track width and the track limits.
-// - MPC: the longitudinal limits, the nominal grip (μ·g), the tire stiffness and the axle or track layout.
+// - Ackermann model: the wheelbase and the steering limits. Skid-steer model: the track width and the side limits.
+// - MPC: the longitudinal limits, the nominal grip (μ·g), the tire stiffness and the axle or side layout.
 // - Ackermann speed profile: the turning radius of the rejoining turns (80% of full lock of the model) and the minimum
 //   turning radius (full lock).
 // - Speed profile: the turn tolerance of the planner, the waypoint tolerance of the guidance.

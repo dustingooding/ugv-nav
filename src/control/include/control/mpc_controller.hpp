@@ -7,7 +7,7 @@
 
 #include "control/ackermann_model.hpp"
 #include "control/axle_grip.hpp"
-#include "control/track_grip.hpp"
+#include "control/side_grip.hpp"
 #include "control/turn_response.hpp"
 #include "control/disturbance_estimator.hpp"
 #include "control/grip_estimator.hpp"
@@ -32,7 +32,7 @@ struct MpcWeights
   double acceleration_rate{ 0.5 };
   double turn_rate{ 4.0 };
   double terminal_factor{ 4.0 };
-  double constraint_violation{ 1000.0 };// for soft limits: speed range, coupled limits (skid-steer track speeds)
+  double constraint_violation{ 1000.0 };// for soft limits: speed range, coupled limits (skid-steer side speeds)
 };
 
 struct MpcConfig
@@ -54,15 +54,15 @@ struct MpcConfig
   // share of the grip (see axle_shares): a quick steering change thus uses the grip of the front axle. Without it, one
   // friction circle holds the tire force of the whole vehicle.
   std::optional<AxleGripLayout> axle_grip;
-  // The controller's own copy of the track layout. With it, the grip reading takes the force of the track that works
-  // hardest (see hardest_track_force): in a turn the outer track also works against the scrub of the inner track, so
+  // The controller's own copy of the side layout. With it, the grip reading takes the force of the side that works
+  // hardest (see hardest_side_force): in a turn the outer side also works against the scrub of the inner side, so
   // it reaches its grip first. The prediction keeps one friction circle for the whole vehicle.
-  std::optional<TrackGripLayout> track_grip;
-  // The drive holds a wheel or track speed, not a torque. Then the ground force can be more than the commanded drive
-  // while the tracks catch up to their speed, so the grip reading takes the drive from the IMU alone.
+  std::optional<SideGripLayout> side_grip;
+  // The drive holds a wheel or side speed, not a torque. Then the ground force can be more than the commanded drive
+  // while the sides catch up to their speed, so the grip reading takes the drive from the IMU alone.
   bool speed_driven{ false };
   // Learns the fraction of the commanded yaw rate that the body turns, and predicts with it (see
-  // TurnResponseEstimator). Tracks that slip turn less than the difference of their speeds. The default disables it.
+  // TurnResponseEstimator). Sides that slip turn less than the difference of their speeds. The default disables it.
   TurnResponseParams turn_response{};
   // [m/s²] Tolerance of the inferred drive (IMU acceleration minus the modeled and learned road load). The controller
   // uses it when no drive sensor is available. The default is infinite, so the slip is read only against a measured
@@ -74,16 +74,16 @@ struct MpcConfig
   // [m/s] Tolerance of each of the measured ground speed and wheel speed. At low speed it hides more of the slip.
   double speed_sensing_tolerance{ 0.0 };
   // [m/s] The least speed that the slip ratio uses: (wheel speed − ground speed) / the faster of the two and this value.
-  // It matches the tire model of the plant: a wheel slips against at least 1 m/s, and a track slips as a fraction of
+  // It matches the tire model of the plant: a wheel slips against at least 1 m/s, and a side slips as a fraction of
   // its own speed (0).
   double slip_reference_floor{ 1.0 };
   // [m/s] The controller reads the slip for grip only while the faster of the ground speed and the wheel speed is at
-  // least this value. A track at rest grips with no slip until it slides, so its slip shows nothing of its grip. Below
-  // this speed the forces also show nothing of the grip: static friction holds the tracks whatever force they apply
+  // least this value. A side at rest grips with no slip until it slides, so its slip shows nothing of its grip. Below
+  // this speed the forces also show nothing of the grip: static friction holds the sides whatever force they apply
   // below it.
   double slip_min_speed{ 0.0 };
   // [rad/s] The controller reads the slip for grip only while the gyro yaw rate is at most this value. A skid-steer
-  // turns with opposite track forces, and the mean slip of its tracks does not show its net drive.
+  // turns with opposite forces on its sides, and the mean slip of its sides does not show its net drive.
   double slip_max_yaw_rate{ std::numeric_limits<double>::infinity() };
   // The fraction by which the kinematic yaw rate of the steering can be more than the true yaw rate (wheelbase, tire
   // stiffness). A larger shortfall counts toward a slide.
@@ -143,7 +143,7 @@ private:
   [[nodiscard]] auto slip_reference_speed(double ground_speed, double wheel_speed) const -> double;
   [[nodiscard]] auto grip_forces(const VehicleState& measured,
     const ImuReading& imu,
-    const std::optional<TrackDrives>& track_drives,
+    const std::optional<SideDrives>& side_drives,
     const PlanarAcceleration& demanded,
     double demanded_yaw_rate,
     const PlanarAcceleration& delivered) const -> std::pair<PlanarAcceleration, PlanarAcceleration>;

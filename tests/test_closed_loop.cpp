@@ -25,7 +25,7 @@ using AckermannController = control::MpcController<control::TerrainAwareModel<co
 using SkidSteerController = control::MpcController<control::TerrainAwareModel<control::SkidSteerModel>>;
 using AckermannSimulation = sim::ClosedLoopSimulation<sim::AckermannPlant, AckermannController>;
 using SkidSteerSimulation =
-  sim::ClosedLoopSimulation<sim::SkidSteerPlant, SkidSteerController, control::TrackSpeedDrive>;
+  sim::ClosedLoopSimulation<sim::SkidSteerPlant, SkidSteerController, control::SideSpeedDrive>;
 using MavlinkGuidedSimulation =
   sim::ClosedLoopSimulation<sim::AutopilotPlant, AckermannController, control::GuidedDrive, sim::MavlinkGuidedLink>;
 
@@ -61,7 +61,7 @@ auto make_skid_steer_simulation(sim::SkidSteerPlantParams plant = shipped::warth
   return SkidSteerSimulation{ config,
     sim::SkidSteerPlant{ plant, {} },
     SkidSteerController{ { .kinematics = setup.controller_model, .terrain = {}, .body = setup.plant.body }, setup.mpc },
-    control::TrackSpeedDrive{ setup.drive } };
+    control::SideSpeedDrive{ setup.drive } };
 }
 
 // Puts the terrain under the plant. The controller learns only the current local grade, through the local-grade hook
@@ -178,7 +178,7 @@ TEST_CASE(
   CHECK(peak_steering <= Approx(simulation.plant().params().steering.max_steering_angle));
 }
 
-TEST_CASE("Ackermann closed loop: tracks S-bends as closely at a 1 kHz control rate as at 100 Hz", "[closed_loop]")
+TEST_CASE("Ackermann closed loop: sides S-bends as closely at a 1 kHz control rate as at 100 Hz", "[closed_loop]")
 {
   const std::vector<control::Waypoint> bends{ { 0, 10 }, { 25, -5 }, { 50, 12 }, { 75, -5 }, { 100, 10 } };
   const auto largest_lateral_error_at = [&](double control_rate) {
@@ -507,14 +507,14 @@ TEST_CASE("Skid-steer closed loop: follows tight hairpins", "[closed_loop][skid_
 }
 
 TEST_CASE(
-  "Skid-steer closed loop: achieves waypoints despite track slip, lag "
+  "Skid-steer closed loop: achieves waypoints despite side slip, lag "
   "and sensor noise",
   "[closed_loop][skid_steer]")
 {
   auto plant = shipped::warthog().plant;
-  plant.tracks.left = control::pose_at(0.0, 0.675, 0.0);
-  plant.tracks.right = control::pose_at(0.0, -0.675, 0.0);
-  plant.track_time_constant = 0.3;
+  plant.sides.left = control::pose_at(0.0, 0.675, 0.0);
+  plant.sides.right = control::pose_at(0.0, -0.675, 0.0);
+  plant.side_time_constant = 0.3;
   auto simulation = make_skid_steer_simulation(plant);
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
@@ -681,7 +681,7 @@ TEST_CASE("Ackermann closed loop: with its drive sensed, learns the grip of slic
   CHECK(simulation.controller().grip() == Approx(slick_grip).epsilon(0.02));
 }
 
-TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its tracks spinning at launch",
+TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its sides spinning at launch",
   "[closed_loop][grip][skid_steer]")
 {
   auto simulation = make_skid_steer_simulation();

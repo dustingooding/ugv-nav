@@ -7,8 +7,8 @@ several attempts, so that nobody has to find them again.
 
 ## 1. Purpose and scope
 
-ugv-nav is low-level trajectory-tracking control for **Ackermann** (car-like) and **skid-steer** (differential or
-tracked) vehicles. It drives a simulated plant to a commanded heading and speed, or along waypoints. The ground has
+ugv-nav is low-level trajectory-tracking control for **Ackermann** (car-like) and **skid-steer** (wheeled
+differential-drive) vehicles. It drives a simulated plant to a commanded heading and speed, or along waypoints. The ground has
 **terrain** (grade) and **variable surface friction** (wet, icy, muddy). A **browser visualizer** and a **headless**
 mode show the results. The controller is linear time-varying MPC, solved as a sparse QP.
 
@@ -20,7 +20,7 @@ for system identification. They live in `config/vehicles/` (§13):
 - `x_maxx`: a Traxxas X-Maxx 8S, a 1/5-scale RC truck (§6), the deployment surrogate and the only vehicle that also
   drives behind an ArduRover autopilot.
 
-The tire and track contact model is quasi-static (a brush-model slip curve, §6). The controller uses it to learn the
+The tire and speed-held contact model is quasi-static (a brush-model slip curve, §6). The controller uses it to learn the
 grip from the slip of the wheels. These items are out of scope for now:
 
 - transient tire dynamics
@@ -90,7 +90,7 @@ flowchart TD
   C["<b>CONTROLLER</b> — MpcController&lt;Model&gt;<br/>compute(): linearize nominal → assemble QP →<br/>warm-start → apply u0 (fallback if unusable)"]
   Q["QpSolver<br/>persistent, in-place OSQP"]
   HK["local_grade_hook<br/>prediction terrain = current local gradient<br/>+ easing grade trend (IMU), no map"]
-  PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>Ackermann: two-axle rigid body · skid-steer: two-track rigid body<br/>brush-model tire slip"]
+  PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>Ackermann: two-axle rigid body · skid-steer: two-side rigid body<br/>brush-model tire slip"]
   GT["Terrain h(x,y) + SurfaceField μ(x,y)<br/><i>ground truth — controller never sees these</i>"]
   TEL["telemetry JSON → SSE /api/stream → browser / CSV"]
 
@@ -129,10 +129,10 @@ flowchart TD
   subgraph control["src/control — namespace control"]
     VS["vehicle_state · angles<br/>shared types"]
     MODELS["motion_model (concept, step, linearize)<br/>ackermann_model · skid_steer_model"]
-    PHYS["terrain · surface · vehicle_body<br/>chassis · drivetrain · imu_mount<br/>axle_grip · track_grip · terrain_aware_model"]
+    PHYS["terrain · surface · vehicle_body<br/>chassis · drivetrain · imu_mount<br/>axle_grip · side_grip · terrain_aware_model"]
     QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;<br/>grip_estimator · disturbance_estimator"]
     GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission · impasse_monitor · guidance_runner<br/>geodesy (MapFrame)"]
-    DRIVE["drive_interface · track_speed_drive · guided_drive"]
+    DRIVE["drive_interface · side_speed_drive · guided_drive"]
   end
   subgraph sim["src/simulation — namespace sim"]
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
@@ -183,7 +183,7 @@ classDiagram
   VehiclePlant <|.. SkidSteerPlant
   TrackingController <|.. MpcController~Model~
   DriveInterface <|.. DirectDrive
-  DriveInterface <|.. TrackSpeedDrive
+  DriveInterface <|.. SideSpeedDrive
 
   MpcController~Model~ ..> MotionModel : templated on
   ClosedLoopSimulation ..> VehiclePlant : templated on
@@ -193,7 +193,7 @@ classDiagram
 ```
 
 The app instantiates `ClosedLoopSimulation<AckermannPlant, MpcController<TerrainAwareModel<AckermannModel>>>` and the
-skid-steer equivalent with `TrackSpeedDrive`. `AnySimulation` holds the two in a `std::variant`, and `std::visit` dispatches to them.
+skid-steer equivalent with `SideSpeedDrive`. `AnySimulation` holds the two in a `std::variant`, and `std::visit` dispatches to them.
 
 ### 3d. Runtime (app / server / web)
 
@@ -229,7 +229,7 @@ plant. The QP code stays the same.
   `reset(state)`, `displace(lateral,yaw)`, `state()` and `actuators()`. The command is what its drive takes.
 - **`DriveInterface`** (`drive_interface.hpp`) turns the `ControllerOutput` into the command of the drive, at the
   control rate, on the controller side. `DirectDrive` passes the command as it is (Ackermann: drive torque and
-  steering). `TrackSpeedDrive` gives the speed loop of a skid-steer (§7). `GuidedDrive` gives the speed and yaw-rate
+  steering). `SideSpeedDrive` gives the speed loop of a skid-steer (§7). `GuidedDrive` gives the speed and yaw-rate
   setpoints of an autopilot in guided mode: the speed that the plan reaches at the end of its first step and the mean
   yaw rate of that step. The autopilot closes its own loops on the throttle and the steering.
 - **`TrackingController`** (`tracking_controller.hpp`) turns a `ControlRequest` into a `ControllerOutput`. It requires
@@ -252,7 +252,7 @@ compile-time constants, so the blocks of each step are fixed-size Eigen.
 | turn input | steering angle δ | yaw rate ω |
 | yaw dynamics | `ψ̇ = v·tanδ / L` | `ψ̇ = ω` |
 | turn limits | `|δ|≤δ_max`, `|Δδ|≤δ̇_max·dt` | `|ω|≤ω_max`, `|Δω|≤ω̇_max·dt` |
-| coupled limits | none | each track `|v ± ωB/2| ≤ v_track` (soft) |
+| coupled limits | none | each side `|v ± ωB/2| ≤ v_side` (soft) |
 | curvature feedforward | `δ_ff = atan(Lκ)` | `ω_ff = vκ` |
 | pivot at v=0 | no | yes |
 | solver-failure fallback | hold steering | ω = 0 |
@@ -312,13 +312,13 @@ Gravity, the normal reaction, rolling resistance (proportional to the normal loa
   slides sideways balance their torque. They pass the drive that the controller asks for, at the slip that it takes.
   Torque-driven wheels spin or lock only when the drive is more than the slide can pass. The rotating mass of the
   wheels sets how fast they spin or lock.
-- **Tracks** are speed-controlled. The drive takes a `TrackDriveCommand` (speed, ramp rate, yaw rate). Each track runs
-  at the speed that the drive asks for, and the ground force comes from the slip between the track and the ground.
-  Tracks keep their grip to a higher slip, and they lose little of it when they slide.
-  - The motor of each track has a force limit (`max_track_force`) and a power limit. The motors share the power: each
+- **Sides** are speed-controlled. The drive takes a `SideDriveCommand` (speed, ramp rate, yaw rate). Each side runs
+  at the speed that the drive asks for, and the ground force comes from the slip between the side and the ground.
+  Sides keep their grip to a higher slip, and they lose little of it when they slide.
+  - The motor of each side has a force limit (`max_side_force`) and a power limit. The motors share the power: each
     has at least half of it, and all that the other motor does not use. A motor that cannot apply the force that
-    holds its track speed applies its limit, and the track runs at the slip of that force (`WheelInput::motor`).
-  - The drive has no limit on the slip. On ground that cannot take the force, a track spins as fast as its target.
+    holds its side speed applies its limit, and the side runs at the slip of that force (`WheelInput::motor`).
+  - The drive has no limit on the slip. On ground that cannot take the force, a side spins as fast as its target.
 - **Steering** turns the body only as fast as the cornering force can turn its velocity. The cornering force is the
   grip that remains after the drive. The pull of a side slope adds to that force:
   - when the vehicle turns down the slope, the tires carry more turn than their grip alone
@@ -328,9 +328,9 @@ Gravity, the normal reaction, rolling resistance (proportional to the normal loa
 - **Driver aids:** the plants model neither traction control nor ABS, so the controller manages spin and lockup itself.
   The brakes and the drive hold the mass on any slope that they can grip. The mass never rolls backward.
 
-**Rigid body on wheels or tracks** (`wheeled_body.hpp`, `step_wheeled_body`; both plants): a rigid body in the tangent
+**Rigid body on wheels or speed-held contacts** (`wheeled_body.hpp`, `step_wheeled_body`; both plants): a rigid body in the tangent
 plane of the surface, with a yaw rate of its own. The Ackermann plant has one lumped wheel for each axle. The
-skid-steer plant has two contacts for each track, at the middles of the front and rear halves of its ground patch.
+skid-steer plant has two contacts for each side, at the middles of the front and rear halves of its ground patch.
 
 - **Grip as a constraint:** a gripping wheel leaves its contact no velocity across the wheel heading at the end of the
   step. One linear solve gives the lateral forces of all gripping wheels together, through the mass and the yaw
@@ -351,30 +351,31 @@ skid-steer plant has two contacts for each track, at the middles of the front an
 - **Held at rest:** where `base_link` would roll back, the brakes or the drive hold it. With all wheels gripping,
   nothing else can move, so the body is at rest. The anti-windup at rest applies to the drive only: a brake request
   stays applied, so the brakes hold a vehicle on a descent.
-- **Brakes at rest** (`hold_with_brake`): a braked wheel at rest is a held contact at speed 0, like a track. The brake
+- **Brakes at rest** (`hold_with_brake`): a braked wheel at rest is a speed-held contact at speed 0. The brake
   is its motor, with the brake force as the limit both ways. The brake thus applies only the force that holds the
   wheel. On level ground the tire force is zero. Where the hold needs more than the brake force, the wheel gets the
-  full brake force, as a track motor at its limit. A wheel is at rest when it does not slip and has no wheel speed. Its
+  full brake force, as a motor at its limit. A wheel is at rest when it does not slip and has no wheel speed. Its
   ground speed must also be one that the brake stops in one step. A fixed brake force at rest pushes a steered wheel
   sideways. The rear axle then slides and grips in turn, and the tire force cycles at standstill.
 - Left and right are one lumped wheel per axle, so an open and a locked axle differential act the same. Per-wheel
   contacts come later (§16).
-- **Tracks** (`WheelInput::track_speed`): a track contact is held at the track speed, so its drive is a constraint
-  too. A gripping track contact moves at the track speed less the slip that its drive needs, and across its heading
-  at the slip angle that its lateral force needs. Both slips are fractions of the track or ground speed, because the
-  ground under a track shears in proportion to the distance that the track moves over it. Thus a track at rest grips
-  with no slip, and a skid-steer parked on a side slope stays put. Newton steps on the brush curves find the slips. A
-  step past the grip falls back inside it. A track that needs more than its peak slip to reach its speed slides.
-- **Scrub:** a turn needs the ends of each track patch to move sideways. At speed they move at their slip angle. At
-  rest or in a tight turn they slide. Nothing in the model sets a turn efficiency: the tracks slip along their length
+- **Speed-held contacts** (`WheelInput::held_speed`): a motor holds the contact at the held speed, so its drive is a
+  constraint too. The skid-steer sides are speed-held contacts. A gripping contact moves at the held speed less the
+  slip that its drive needs, and across its heading at the slip angle that its lateral force needs. Both slips are
+  fractions of the held or ground speed, because the ground under the contact shears in proportion to the distance
+  that the contact moves over it. Thus a contact at rest grips with no slip, and a skid-steer parked on a side slope
+  stays put. Newton steps on the brush curves find the slips. A step past the grip falls back inside it. A contact
+  that needs more than its peak slip to reach its speed slides.
+- **Scrub:** a turn needs the ends of each side patch to move sideways. At speed they move at their slip angle. At
+  rest or in a tight turn they slide. Nothing in the model sets a turn efficiency: the sides slip along their length
   until their drive balances the scrub. In a pivot on firm ground the body yaws at about
-  `1 / (1 + (C_across / C_along) · (L / 2w)²)` of the track rate (3/4 for the default tracks, patch length `L` =
-  track width `w`). A gripping track also resists a small turn at rest until the drive breaks the patch ends loose.
-- **Track loads** (`chassis.hpp`, `track_loads`): the static split by the position of the center of mass, plus the
-  load transfer from the ground forces of the last step: a force to the left moves load to the right track, and a
-  forward force moves load to the rear halves. A track or a half on a side slope downhill carries more.
-- **Ground under each contact:** a strip of ice under one track leaves only the other track to drive. The vehicle then
-  accelerates only as hard as that track can push, and it turns toward the ice once that track nears its grip.
+  `1 / (1 + (C_across / C_along) · (L / 2w)²)` of the side rate (3/4 for the default sides, patch length `L` =
+  track width `w`). A gripping side also resists a small turn at rest until the drive breaks the patch ends loose.
+- **Side loads** (`chassis.hpp`, `side_loads`): the static split by the position of the center of mass, plus the
+  load transfer from the ground forces of the last step: a force to the left moves load to the right side, and a
+  forward force moves load to the rear halves. A side or a half on a side slope downhill carries more.
+- **Ground under each contact:** a strip of ice under one side leaves only the other side to drive. The vehicle then
+  accelerates only as hard as that side can push, and it turns toward the ice once that side nears its grip.
 
 **Plant sensors** (what a real vehicle reports over CAN):
 
@@ -383,13 +384,13 @@ skid-steer plant has two contacts for each track, at the middles of the front an
   out of the acceleration, and the gravity components come from the attitude. The Ackermann plant reports the
   acceleration of the mount point (`Chassis::imu`, 1.2 m ahead of the rear axle and 0.8 m above it) and the angular
   rate, in the axes of the IMU (`MountedImuReading`, `imu_mount.hpp`). The measurement path takes the reading to
-  `base_link` (§11). The skid-steer IMU is at (0.3, 0, 0.7) m from the middle of its track patches.
-- the wheel or track speed. For the Ackermann, the mean of the driven axles, with the steered wheels taken along the
+  `base_link` (§11). The skid-steer IMU is at (0.3, 0, 0.7) m from the middle of its side patches.
+- the wheel or side speed. For the Ackermann, the mean of the driven axles, with the steered wheels taken along the
   body (`speed·cos δ`): without slip it is the speed of `base_link`. The raw front wheels roll faster than the rear in
   a turn, and the grip estimator would read that as slip.
 - the steering position
-- the drive that the motors apply (a torque sensor). A vehicle on tracks with a motor for each track also reads the
-  drive of each track (`DriveMeasurement::tracks`).
+- the drive that the motors apply (a torque sensor). A skid-steer with a motor for each side also reads the
+  drive of each side (`DriveMeasurement::sides`).
 
 **`TerrainAwareModel<Kinematics>`** (`terrain_aware_model.hpp`) wraps a kinematic model with a terrain and a body. It
 satisfies `MotionModel` itself, so `MpcController<TerrainAwareModel<…>>` predicts grade with the same QP. It does these
@@ -407,7 +408,7 @@ The plants wrap `step_wheeled_body` with their actuators (`ackermann_plant.*`, `
 
 - actuator lag and power limits
 - steering-rate limits (Ackermann)
-- lagged track drives (skid-steer). The drive mixes the yaw rate command into track speeds with the track width times
+- lagged side drives (skid-steer). The drive mixes the yaw rate command into side speeds with the track width times
   `track_width_multiplier` (1.35), as the wheel separation multiplier of a ROS `diff_drive_controller` does. The
   calibration makes the body yaw at about the commanded rate on firm ground. On ice the body still yaws slower, so the
   controller sees the understeer.
@@ -489,7 +490,7 @@ and encode each cycle (`CLOCK_THREAD_CPUTIME_ID`) is in the headless report and 
 The **X-Maxx** (`--vehicle x_maxx`, `config/vehicles/x_maxx.json`) is the deployment surrogate: a Traxxas X-Maxx 8S, a 1/5-scale RC
 monster truck, stock except for an autonomy payload (compute, cameras, GNSS). It uses the Ackermann plant, model and
 controller with its own setup. The Traxxas specifications (77096-4) give the mass without batteries (8.66 kg), the
-wheelbase (0.480 m), the track (0.540 m), the tires (8.4 in) and the drivetrain (shaft-driven four-wheel drive,
+wheelbase (0.480 m), the track width (0.540 m), the tires (8.4 in) and the drivetrain (shaft-driven four-wheel drive,
 limited-slip differentials). The rest are start values for system identification on the real truck:
 
 | Quantity | X-Maxx | Basis |
@@ -524,7 +525,7 @@ Each control cycle has these steps:
    cannot climb, the reference speed is zero. Thus the plan does not turn away from the commanded heading to gain
    speed.
    A **hold** reference (`TrackingMode::hold`, §8) has no QP. The controller gives the full service brake and the
-   model's safe turn input (`fallback_turn`: the steering stays, the tracks do not turn), and it forgets its plan. Its
+   model's safe turn input (`fallback_turn`: the steering stays, the sides do not turn), and it forgets its plan. Its
    predicted states keep the measured pose, with the speed braked to rest at the full brake. A speed drive, which
    moves its setpoint by the planned net acceleration, thus takes its setpoint to zero.
 2. **Nominal trajectory:** the previous optimal inputs, shifted by the elapsed time, rolled out from the measured state
@@ -546,7 +547,7 @@ Each control cycle has these steps:
    - input bounds and turn-rate bounds
    - a **soft** `0 ≤ v ≤ v_max`, with a slack. The QP stays feasible when the prediction goes past the range on a
      steep slope.
-   - soft coupled limits (the skid-steer tracks)
+   - soft coupled limits (the skid-steer sides)
    - a **soft friction polygon**. It keeps the drive and the lateral tire force within `grip_margin` of the learned
      grip. The lateral force is `v·ψ̇` linearized along the nominal, less the pull of the side slope. The polygon has
      16 sides, with corners straight ahead, behind and to each side. Pure drive, braking and cornering can use the
@@ -559,7 +560,7 @@ Each control cycle has these steps:
      is at the rear axle. Thus the front axle carries `(b² + k²)·ṙ / L`, with `b` the distance from the rear axle to
      the center of mass. A quick steering change thus uses the grip of the front axle. On ice at 4 m/s, the steering
      rate that the front axle carries is about 0.25 rad/s.
-   - With a track layout (`MpcConfig::track_grip`, `track_grip.hpp`), the prediction keeps one polygon. The layout
+   - With a side layout (`MpcConfig::side_grip`, `side_grip.hpp`), the prediction keeps one polygon. The layout
      is for the grip reading only (see Grip estimation).
 6. **Solve** (§12) with a warm start, and apply `u_0` (ZOH). When the solve is unusable, the controller uses the
    fallback: `fallback_turn`, a gentle brake, and no warm start for the next solve.
@@ -570,10 +571,10 @@ prediction for the speed error uses the applied drive. A speed drive applies the
 the load, so its speed shows no load. For a speed drive (`MpcConfig::speed_driven`) with a drive sensor, the applied
 drive is the drive that the sensor reads.
 
-**Track speed drive** (`track_speed_drive.*`, skid-steer): each control cycle, the speed setpoint moves by the net
+**Side speed drive** (`side_speed_drive.*`, skid-steer): each control cycle, the speed setpoint moves by the net
 acceleration of the first step of the plan. The plan includes the road load that the controller estimates. A setpoint
-ahead of the ground speed gives the tracks the slip that their force needs. The setpoint stays within `slip_lead`
-(1.0 m/s) of the measured ground speed, and at or above zero. This limits the windup while the tracks spin or lock, and
+ahead of the ground speed gives the sides the slip that their force needs. The setpoint stays within `slip_lead`
+(1.0 m/s) of the measured ground speed, and at or above zero. This limits the windup while the sides spin or lock, and
 thus how far they spin or lock. The command asks the drive to reach the setpoint in one control period. The knob
 `slip_lead` sets the bound. The telemetry and the headless CSV (`speed_setpoint`) show the setpoint.
 
@@ -587,9 +588,9 @@ lower of two ceilings:
 - **Caution** for ground that the vehicle did not feel yet: it starts low and increases with time. It increases faster
   while the vehicle uses most of it without a slide. A driver does the same: pull away gently, then push harder while
   the ground holds.
-- **At rest:** below `slip_min_speed` (0.1 m/s for tracks), by both the ground speed and the wheel speed, the
-  estimator gets no force and no slide. Static friction holds the tracks whatever force they apply below the grip, so
-  the forces show nothing of it. A speed drive that holds a small turn at a crawl pushes the two tracks against each
+- **At rest:** below `slip_min_speed` (0.1 m/s for sides), by both the ground speed and the wheel speed, the
+  estimator gets no force and no slide. Static friction holds the sides whatever force they apply below the grip, so
+  the forces show nothing of it. A speed drive that holds a small turn at a crawl pushes the two sides against each
   other. Read as a moving turn, these forces gave false slides and false grip, and on mud the estimate fell while the
   plan held zero speed, so the vehicle did not pull away. At rest, caution still increases with time. Wheels that spin
   or lock under a vehicle at rest move faster than `slip_min_speed`, so they still confirm a slide.
@@ -601,12 +602,12 @@ lower of two ceilings:
     slip reading restores the peak.
   - A reading that can be only proportional proves only a lower bound.
   - The slip ratio uses the faster of the ground speed and the wheel speed, and at least `slip_reference_floor`, as
-    the tire model of the plant does: 1 m/s for wheels, 0 for tracks, which slip as a fraction of their own speed.
+    the tire model of the plant does: 1 m/s for wheels, 0 for sides, which slip as a fraction of their own speed.
 
   The estimator skips readings in these conditions:
-  - a skid-steer that turns faster than `slip_max_yaw_rate` (0.1 rad/s): it turns with opposite track forces, and the
-    mean slip of its tracks does not show its net drive
-  - a speed below `slip_min_speed` (0.1 m/s for tracks): a track at rest grips with no slip until it slides
+  - a skid-steer that turns faster than `slip_max_yaw_rate` (0.1 rad/s): it turns with opposite forces on its sides, and the
+    mean slip of its sides does not show its net drive
+  - a speed below `slip_min_speed` (0.1 m/s for sides): a side at rest grips with no slip until it slides
   - a light drive
   - a slip opposite to the drive, while the wheels catch up
   - cornering that is larger than the drive, because the lateral slip has no sensor and can use the grip.
@@ -619,25 +620,25 @@ lower of two ceilings:
   After the slip reads the grip, only delivered acceleration or a new reading raises the estimate. Time and hard use
   then do not raise it.
 
-**Track grip reading:** with a track layout, the estimator reads the grip of the track that works hardest, not of
-the whole vehicle. The tracks share the drive, the braking and the side force by their loads. A turn adds the
-difference of track forces that works against the scrub moment and gives the yaw acceleration of the body (`k²·ṙ`,
-with `ṙ` the filtered derivative of the gyro, `ImuReading::yaw_acceleration`). A track at its grip slides along its
-length, so it works against only the scrub of the other track. In a yaw reversal on ice the body lags the tracks, and
+**Side grip reading:** with a side layout, the estimator reads the grip of the side that works hardest, not of
+the whole vehicle. The sides share the drive, the braking and the side force by their loads. A turn adds the
+difference of the forces on the sides that works against the scrub moment and gives the yaw acceleration of the body (`k²·ṙ`,
+with `ṙ` the filtered derivative of the gyro, `ImuReading::yaw_acceleration`). A side at its grip slides along its
+length, so it works against only the scrub of the other side. In a yaw reversal on ice the body lags the sides, and
 the force of the path is small. Without `k²·ṙ`, the understeer check and the shortfall read this as a slide at that
 small force, and the learned grip fell from 1.4 to 0.4 m/s² in one cycle. The reading finds the grip at which the delivered force puts the
-hardest track at its grip (`grip_at_track_limit`). On mud, an understeer thus reads about 3.9 m/s², not the lateral
+hardest side at its grip (`grip_at_side_limit`). On mud, an understeer thus reads about 3.9 m/s², not the lateral
 acceleration alone.
 
-**Half-patch reading:** with the drive of each track, the estimator reads the grip from the four halves of the track
+**Half-patch reading:** with the drive of each side, the estimator reads the grip from the four halves of the side
 patches (`hardest_half_force`), as the plant has them. Each half meets the ground a quarter of the patch length from
-the middle of its patch, with the load that `track_loads` gives it from the longitudinal and lateral forces.
-- Along: the drive of its track, shared between the halves by their loads.
+the middle of its patch, with the load that `side_loads` gives it from the longitudinal and lateral forces.
+- Along: the drive of its side, shared between the halves by their loads.
 - Across: a share of the lateral force, plus its scrub. The scrub carries the yaw moment that the drives, the lateral
   force and `k²·ṙ` leave.
-The measured forces fix only the sums. The tracks share the lateral force and the scrub in the way that needs the
+The measured forces fix only the sums. The sides share the lateral force and the scrub in the way that needs the
 least grip (golden-section searches). Thus the scrub comes from the measured forces and not from an assumed grip.
-`track_grip_calibration` checks the reading against the grip use of the plant (`SkidSteerPlant::track_grip_used`):
+`side_grip_calibration` checks the reading against the grip use of the plant (`SkidSteerPlant::side_grip_used`):
 within 0.05 below the grip, and between the sliding fraction and 1.1 of the grip at the grip on ice, mud and dry
 ground.
 The estimator compares the demanded and the delivered force component by component, so both must be of the same half
@@ -647,19 +648,19 @@ a small change of motion would move it to the other half, with its force pointin
 patches 1.1 m apart) at 3.5 m/s, a commanded yaw rate 0.005 rad/s below the delivered one would read as a 0.6 m/s²
 shortfall: a false slide, which lowers the learned grip.
 
-**Turn response** (`MpcConfig::turn_response`, `TurnResponseEstimator`): tracks that slip turn the body less than the
+**Turn response** (`MpcConfig::turn_response`, `TurnResponseEstimator`): sides that slip turn the body less than the
 difference of their speeds. The controller learns the fraction of the commanded yaw rate that the body turns: the
 gyro yaw rate over the yaw rate of the measured turn actuator, low-pass filtered (1 s for the skid-steer), between
 0.1 and 1. It learns nothing while the command is below 0.05 rad/s, or while the body turns against the command. In a
-yaw reversal on ice the body lags the tracks and then overshoots. The reading takes the overshoot up to twice the
+yaw reversal on ice the body lags the sides and then overshoots. The reading takes the overshoot up to twice the
 command, so the overshoot balances the lag. The prediction (`WithTurnResponse`) scales the yaw rate and its Jacobians
 by the estimate, and the feedforward turn divides the curvature by it. The turn weights weigh the yaw rate of the
 body, so they scale with the square of the estimate. The estimate is on the headless CSV (`turn_response`). The
 Ackermann does not use it: there an understeer is a slide that the grip reading takes, and more steering makes it
 worse.
 
-**Speed-driven tracks** (`MpcConfig::speed_driven`): the tracks hold a speed, so they can push harder than the
-commanded drive. The reading then does not clamp the drive to the command. Without this, spinning tracks on ice read
+**Speed-driven sides** (`MpcConfig::speed_driven`): the sides hold a speed, so they can push harder than the
+commanded drive. The reading then does not clamp the drive to the command. Without this, spinning sides on ice read
 as a low grip, and the estimate locked low.
 
 **Drive measurement:** the drive comes from a `DriveMeasurement {value, tolerance}`. The interface of the vehicle
@@ -744,8 +745,8 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     of the grip, as in the controller. Where the curvature changes, the yaw rate changes. The plan then also keeps the
     force that starts the turn (`yaw share × v²·κ'`) within the grip of each axle. `PathPoint::curvature_rate` gives
     `κ'` over a 2 m baseline. Down a grade, the front axle's share of the braking thus lowers the corner speed.
-  - **Tracks:** with a track layout (`GroundCapability::tracks`), each track corners, brakes and drives within its
-    share of the grip, by its load with the load transfer. Where the curvature changes, the outer track also carries
+  - **Sides:** with a side layout (`GroundCapability::sides`), each side corners, brakes and drives within its
+    share of the grip, by its load with the load transfer. Where the curvature changes, the outer side also carries
     the force that starts the yaw (`k²·v²·κ'` over the track width). The plan leaves out the scrub moment: it does not
     change with speed, so a lower speed cannot relieve it, and on mud it gave false impasses.
   - **Drive swing:** braking starts only after the controller swings its drive from holding speed to the planned
@@ -764,7 +765,7 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
   - **tipping**: with a tipping geometry (`GroundCapability::tipping`), the vehicle tips over its rear edge (a climb),
     its front edge (a descent) or its side (a side slope). Momentum does not carry the vehicle past it. The geometry
     (`tipping.hpp`) comes from the frames: the center of mass over the support polygon of the wheel contacts or the
-    track patches. The line of gravity through the center of mass must meet the slope plane inside the polygon. The
+    side patches. The line of gravity through the center of mass must meet the slope plane inside the polygon. The
     static limits (uphill, downhill, across) are 69°, 63° and 47° for the F-150. They are 45°, 45° and 51° for the
     Warthog, and 52°, 52° and 55° for the X-Maxx.
   - a **climb**: the load along the path (grade, rolling resistance and drag) needs more than the drive grip margin of
@@ -998,7 +999,7 @@ These open items lower the mean or improve determinism:
     `scenarios/` under its stem, the `--config` overlays and the `--set` assignments, in that order (`config::merge`:
     objects merge, other values replace).
   - `resolve_vehicle` derives the controller's copies of plant values after the merge (model geometry and limits,
-    MPC longitudinal limits, nominal grip, tire stiffness, axle or track layout, the Ackermann rejoin radius); a stated
+    MPC longitudinal limits, nominal grip, tire stiffness, axle or side layout, the Ackermann rejoin radius); a stated
     value wins. An overlay that changes the plant thus reaches the controller unless it states otherwise.
   - `settings_to_document` writes the settings back, every value stated (`--dump-config`, `GET /api/config`).
   - `vehicle_config` links only the control library: a deployed vehicle reads its controller description with it.
@@ -1006,7 +1007,7 @@ These open items lower the mean or improve determinism:
   - `VehicleKind` (the dynamics type: ackermann or skid_steer), the per-vehicle
     `VehicleSetup{controller_model, plant, mpc, speed_profile, guidance, drive}`, a named `Vehicle` (a label and the
     setup variant), and `AppSettings` (the vehicles by name, the terrain, surface and scenario presets, the session).
-    `drive` holds the parameters of the drive interface (`TrackSpeedDriveParams` for the skid-steer,
+    `drive` holds the parameters of the drive interface (`SideSpeedDriveParams` for the skid-steer,
     `AckermannDriveParams` with the autopilot overrides for the Ackermann).
   - `make_simulation` returns `std::variant<AckermannSimulation, SkidSteerSimulation>` (`AnySimulation`).
   - `apply_settings` pushes settings into a running simulation. `install_control_hook` connects the local-grade hook.
@@ -1058,7 +1059,7 @@ These open items lower the mean or improve determinism:
   until a step sets it off. It prints each step with its time and result, and the scored waypoints of every route. It
   passes when every step did what it states and every required waypoint is within tolerance.
 - **`web/`:** plain HTML, CSS and JS, with no build step.
-  - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its tracks and
+  - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its trail and
     its slip.
   - A driver HUD (`hud.js`, SVG): steering wheel, brake and gas bars, speedometer and warning lamps. It shows the
     actuators, with the command as ghost marks. The pedals show the drive or brake that the actuators apply
@@ -1192,43 +1193,43 @@ This section records why the design is as it is, and which approaches it replace
   swerved around a hill that it could not climb, because the predicted wall made a turn away cheaper.
 - **The controller holds no map.** It gets only the current local gradient. The planner has the map. This is adaptive
   MPC.
-- **Two contacts for each track, not a fitted scrub moment.** A lateral constraint at one point per track lets the
-  body yaw for free. Two contacts per track, at a quarter of the patch length from its middle, give the scrub moment
+- **Two contacts for each side, not a fitted scrub moment.** A lateral constraint at one point per side lets the
+  body yaw for free. Two contacts per side, at a quarter of the patch length from its middle, give the scrub moment
   `μN·L/4` of a uniform pressure, and the scrub then comes from the same friction circle as the drive. The slip angle
-  of a rolling track is necessary: with rigid lateral constraints, a small track speed difference at speed gave no
+  of a rolling side is necessary: with rigid lateral constraints, a small side speed difference at speed gave no
   yaw at all. The controller read that as understeer and dropped its grip estimate to the delivered acceleration.
-- **One friction polygon for the tracks in the prediction, not one per track.** Per-track rows in the QP gave 20
-  sweep failures against 10 without them. On mud, holding speed takes most of the margin of the outer track, so the
+- **One friction polygon for the sides in the prediction, not one per side.** Per-side rows in the QP gave 20
+  sweep failures against 10 without them. On mud, holding speed takes most of the margin of the outer side, so the
   rows stopped the turn while the plant still turned by sliding. The scrub moment also steps at a yaw rate of zero, so
-  a linearization of it in the yaw rate fails at low speed. The track layout reads the grip instead.
-- **A track at its grip pays only the scrub of the other track.** The track that drives at its grip slides along its
+  a linearization of it in the yaw rate fails at low speed. The side layout reads the grip instead.
+- **A side at its grip pays only the scrub of the other side.** The side that drives at its grip slides along its
   length, and its own scrub goes nearly to zero. With this, the model's mud limit (κ ≈ 0.07–0.08) matches the plant
   (0.07–0.085).
-- **A speed-driven grip reading for tracks.** Tracks that hold a speed push past the commanded drive while they spin.
+- **A speed-driven grip reading for sides.** Sides that hold a speed push past the commanded drive while they spin.
   A reading clamped to the command locked the learned grip low on ice.
-- **The speed loop of the tracks on the controller side, not in the plant.** The plant added up the commanded drive
+- **The speed loop of the sides on the controller side, not in the plant.** The plant added up the commanded drive
   less the true road load into its speed setpoint, and kept the setpoint within 1.0 m/s of the ground speed. That was
-  a hidden slip limiter (a traction control and an ABS) and a use of ground truth in the drive. `TrackSpeedDrive` now
-  holds the setpoint and its windup limit against the measured ground speed. The plant tracks spin as far as the
+  a hidden slip limiter (a traction control and an ABS) and a use of ground truth in the drive. `SideSpeedDrive` now
+  holds the setpoint and its windup limit against the measured ground speed. The plant sides spin as far as the
   command tells them. Skid-steer sweep failures went from 12 to 6.
-- **Shared motor power.** With half of the power for each motor, the outer track on mud reached its power limit in a
-  3 m/s bend, and the vehicle could not turn. One engine or one DC bus feeds both motors, so a track that brakes gives
+- **Shared motor power.** With half of the power for each motor, the outer side on mud reached its power limit in a
+  3 m/s bend, and the vehicle could not turn. One engine or one DC bus feeds both motors, so a side that brakes gives
   its power to the other.
 - **The load from the drive sensor for a speed drive.** With the speed loop on the controller side, the speed follows
   the plan whatever the load. The disturbance estimator then learned no mud load, the grip reading added too little
   road load, and the learned grip fell until the plan stopped the vehicle.
-- **The grip of a skid-steer from the halves of the patches, with a drive sensor on each track.** The track model
-  (`hardest_track_force`) took the scrub from the assumed grip. Against the plant, it read up to 40% low in light
+- **The grip of a skid-steer from the halves of the patches, with a drive sensor on each side.** The side model
+  (`hardest_side_force`) took the scrub from the assumed grip. Against the plant, it read up to 40% low in light
   turns on ice, 13% high in hard turns, and 2 to 3 times low on dry ground. The total forces cannot show the scrub,
-  because the drive difference and the scrub cancel in the yaw moment. The drive of each track shows it.
-- **A learned turn response in the controller.** On mud the tracks commanded up to 1.5 rad/s and the body turned at
+  because the drive difference and the scrub cancel in the yaw moment. The drive of each side shows it.
+- **A learned turn response in the controller.** On mud the sides commanded up to 1.5 rad/s and the body turned at
   0.02 to 0.08 rad/s, while the MPC predicted the commanded turn. The controller now learns the response from the gyro.
   The first estimator read a yaw reversal on ice as no response and clipped the overshoot, so it fell to 0.2 on ice.
   The larger commands then gave larger overshoots. It now skips the reversal and takes the overshoot. Sweep: 357 to
   358 of 360 (the slalom on flat mud passes).
 - **A calibrated drive, not a turn efficiency.** `turn_efficiency` scaled the yaw rate of the body: the plant moved
-  less than its tracks asked, with no force cost. The track width multiplier is a calibration in the drive. The
-  tracks really run further apart, and the scrub stays in the physics, so it changes with the ground.
+  less than its sides asked, with no force cost. The track width multiplier is a calibration in the drive. The
+  sides really run further apart, and the scrub stays in the physics, so it changes with the ground.
 - **Adaptive rho stays on.** A fixed rho made the solution for the coupled limits of the skid-steer worse and did not
   help the timing.
 - **Solver tolerance 1e-4, not 1e-3.** A warm start that is already within the tolerance stops at the first check (25
@@ -1305,8 +1306,8 @@ This section records why the design is as it is, and which approaches it replace
   1.32 m/s² of grip, and the plan accelerates out of each gate during the reversal. A plan acceleration of 0.3 m/s²
   passes both runs. The slalom on incline ice passes its gates within 0.23 m, but the same lag slows it: it closes its
   lap at about 120.3 s, at the limit of the 120 s run. The sweep marks it `marginal` too. These did not fix it:
-  - a grip limit for each track in the MPC: a speed drive applies the force that holds the planned speed, so a limit
-    on the drive command does not limit the track force (sweep 346 of 360, mean solve 1.7 ms),
+  - a grip limit for each side in the MPC: a speed drive applies the force that holds the planned speed, so a limit
+    on the drive command does not limit the side force (sweep 346 of 360, mean solve 1.7 ms),
   - the scrub of the turn in the drive limit of the profile: the scrub is near zero at the inflection of the path,
     where the body still reverses, and a turn on mud then leaves no acceleration from rest,
   - a learned yaw acceleration limit on the turn rate: the body also lags a slower command.
@@ -1315,9 +1316,9 @@ This section records why the design is as it is, and which approaches it replace
   drive and the turn do not share the grip. On mud, holding speed takes 74% of the grip (rolling resistance 0.3 against
   traction 0.405), and the body yaws at 0.02 to 0.15 rad/s against 0.2 to 1.0 rad/s commanded at 1 to 2 m/s. On ice a
   turn costs speed. The learned turn response (§7) brings the slalom on flat mud through all gates. The next step: the
-  MPC keeps the drive and the turn force difference within the grip of each track, so that it does not ask for a full
+  MPC keeps the drive and the turn force difference within the grip of each side, so that it does not ask for a full
   drive and a full turn together.
-- **Track bulldozing:** soft ground pushes back on the side of a track that slides across it, so the scrub grows on
+- **Side bulldozing:** soft ground pushes back on the side of a side that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 
 - **Report: ArduRover guided mode against direct drive.** The report argues for direct control of the vehicle by this
@@ -1347,7 +1348,7 @@ This section records why the design is as it is, and which approaches it replace
   and the controller stays the same.
 - **Braking late into a steepening descent:** the controller feels only the grade where it is, and it follows only
   easing trends. As a descent steepens, it brakes a little late. Down a flank beyond the brakes (the skid-steer over
-  `steep_hill`), it cannot shed that lateness. It turns across the slope, about 5 m off its path on the two-track
+  `steep_hill`), it cannot shed that lateness. It turns across the slope, about 5 m off its path on the two-side
   plant. The fix is to predict
   steepening trends in the controller too, with a limit so that it does not swerve around hills. The fix does not give
   the controller the grade ahead from the map.

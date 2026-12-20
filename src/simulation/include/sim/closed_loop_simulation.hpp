@@ -41,7 +41,7 @@ using control::MountedImuReading;
 using control::PathClosure;
 using control::ReferenceTrajectory;
 using control::SpeedProfileParams;
-using control::TrackDrives;
+using control::SideDrives;
 using control::TrackingController;
 using control::Waypoint;
 using control::WaypointMission;
@@ -55,7 +55,7 @@ struct MeasurementNoise
   double speed{ 0.0 };
   double acceleration{ 0.0 };// IMU acceleration [m/s²]
   double yaw_rate{ 0.0 };// gyro [rad/s]
-  double wheel_speed{ 0.0 };// wheel-speed sensors or track encoders [m/s]
+  double wheel_speed{ 0.0 };// wheel-speed sensors or side encoders [m/s]
   double drive{ 0.0 };// drive torque sensors, as force per unit mass [m/s²]
 };
 
@@ -435,7 +435,7 @@ private:
     std::optional<ImuReading> imu{};// an IMU without a mount
     std::optional<double> wheel_speed{};
     std::optional<double> drive{};
-    std::optional<TrackDrives> track_drives{};
+    std::optional<SideDrives> side_drives{};
     double lateral_velocity{};// [m/s] for the telemetry of an autopilot
     double wheel_distance{};// [m] rolled since the start, for the telemetry of an autopilot
     double steering_output{};// the steering output of an autopilot, −1 to 1
@@ -460,8 +460,8 @@ private:
     record.wheel_distance = wheel_distance_;
     if constexpr (requires { plant_.applied_drive(); }) {
       record.drive = plant_.applied_drive();
-      if constexpr (requires { plant_.applied_track_drives(); }) {
-        record.track_drives = plant_.applied_track_drives();
+      if constexpr (requires { plant_.applied_side_drives(); }) {
+        record.side_drives = plant_.applied_side_drives();
       }
     }
     sensor_history_.push_back(std::move(record));
@@ -529,7 +529,7 @@ private:
     }
   }
 
-  // The surface speed of the driven wheels or tracks, when the plant senses it.
+  // The surface speed of the driven wheels or sides, when the plant senses it.
   [[nodiscard]] auto measure_wheel_speed(const SensorRecord& record) -> std::optional<double>
   {
     if (not record.wheel_speed) { return std::nullopt; }
@@ -539,16 +539,16 @@ private:
   }
 
   // The drive that the motors of the plant apply, with the tolerance of the sensors, when the plant senses it. A plant
-  // with a motor for each track gives the reading of each motor, and the drive is their sum.
+  // with a motor for each side gives the reading of each motor, and the drive is their sum.
   [[nodiscard]] auto measure_drive(const SensorRecord& record) -> std::optional<DriveMeasurement>
   {
     if (not record.drive or not config_.drive_sensor_tolerance) { return std::nullopt; }
-    if (record.track_drives) {
-      auto tracks = *record.track_drives;
-      add_noise(tracks.left, config_.noise.drive);
-      add_noise(tracks.right, config_.noise.drive);
+    if (record.side_drives) {
+      auto sides = *record.side_drives;
+      add_noise(sides.left, config_.noise.drive);
+      add_noise(sides.right, config_.noise.drive);
       return DriveMeasurement{
-        .value = tracks.left + tracks.right, .tolerance = *config_.drive_sensor_tolerance, .tracks = tracks
+        .value = sides.left + sides.right, .tolerance = *config_.drive_sensor_tolerance, .sides = sides
       };
     }
     double reading = *record.drive;

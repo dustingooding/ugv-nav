@@ -211,10 +211,10 @@ namespace {
   {
     const auto& params = plant.params();
     return { { "kind", "skid_steer" },
-      { "track_width", track_width(params.tracks) },
-      { "left_track", plant.left_track_speed() },
-      { "right_track", plant.right_track_speed() },
-      { "max_track_speed", params.limits.max_track_speed },
+      { "track_width", track_width(params.sides) },
+      { "left_side", plant.left_side_speed() },
+      { "right_side", plant.right_side_speed() },
+      { "max_side_speed", params.limits.max_side_speed },
       { "turn_label", "Yaw rate" },
       { "turn_unit", "deg/s" },
       { "turn_limit", params.limits.max_yaw_rate * radians_to_degrees } };

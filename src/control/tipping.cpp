@@ -15,13 +15,13 @@ auto support_polygon(const Axles& axles) -> std::vector<Eigen::Vector2d>
   return { planar(axles.rear_right), planar(axles.front_right), planar(axles.front_left), planar(axles.rear_left) };
 }
 
-auto support_polygon(const Tracks& tracks) -> std::vector<Eigen::Vector2d>
+auto support_polygon(const Sides& sides) -> std::vector<Eigen::Vector2d>
 {
-  const Eigen::Vector2d half_patch{ tracks.contact_length / 2.0, 0.0 };
-  return { planar(tracks.right) - half_patch,
-    planar(tracks.right) + half_patch,
-    planar(tracks.left) + half_patch,
-    planar(tracks.left) - half_patch };
+  const Eigen::Vector2d half_patch{ sides.contact_length / 2.0, 0.0 };
+  return { planar(sides.right) - half_patch,
+    planar(sides.right) + half_patch,
+    planar(sides.left) + half_patch,
+    planar(sides.left) - half_patch };
 }
 
 auto TippingGeometry::limits() const -> TippingLimits

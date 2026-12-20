@@ -1,6 +1,6 @@
 # ugv-nav: MPC trajectory tracking for Ackermann and skid-steer
 
-ugv-nav is low-level trajectory-tracking control for **Ackermann-steered** (car-like) and **skid-steered** (tracked or
+ugv-nav is low-level trajectory-tracking control for **Ackermann-steered** (car-like) and **skid-steered** (wheeled
 differential-drive) vehicles. It uses linear time-varying model-predictive control (LTV-MPC), solved as a sparse
 quadratic program with [OSQP](https://osqp.org). It drives a simulated vehicle to a commanded **heading and speed**,
 or along a smooth path through **waypoints** with a curvature-aware speed profile. Waypoints can be in local meters or
@@ -121,7 +121,7 @@ config/overlays/          example overlays (not loaded unless named with --confi
 
 The name of a file is the name of its preset: a new file `config/vehicles/heavy_truck.json` gives
 `--vehicle heavy_truck` and a new entry in the UI. A vehicle file states the true vehicle (`plant`). The controller's own
-copies of plant values (its model geometry, limits, nominal grip, tire stiffness and axle or track layout) follow the
+copies of plant values (its model geometry, limits, nominal grip, tire stiffness and axle or side layout) follow the
 plant unless the file states them, so a plant/model mismatch is one stated value.
 
 Layers apply in this order, each over the one before:
@@ -258,14 +258,14 @@ Friction is a property of the surface: a field of grip and rolling-resistance mu
 grip. **Grip limits the vehicle only when something demands force:** drive, braking or cornering. A vehicle that coasts
 straight on flat ice keeps its speed. The ice affects it when it brakes or turns.
 
-The skid-steer plant models the contact as a track force on a point mass (`control::step_contact`). The Ackermann
+The skid-steer plant models the contact as a ground force on a point mass (`control::step_contact`). The Ackermann
 plant is a rigid body on two axles (`control::step_wheeled_body`): each axle has its own load, the grip of the ground
 under it and its own wheel speed. The drivetrain splits the drive between the axles, and the yaw rate comes from the
 moments of the axle forces. Both use the same tire behavior:
 
 - **Brush-model slip curve.** A tire passes force only when it slips. A light force needs a slip proportional to the
   force. Near the grip limit μN the curve bends over, and past its peak the force decreases toward a sliding fraction
-  of the grip. Tracks keep their grip to a higher slip and lose less of it when they slide.
+  of the grip. Sides keep their grip to a higher slip and lose less of it when they slide.
 - **Combined slip.** The force along the heading (drive or braking) and the force across it (cornering, the pull of a
   side slope) share the grip. When the demand exceeds the grip, the vehicle slides. It understeers wide on a slick
   corner, or drifts downhill across a side slope.
@@ -298,8 +298,8 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
 - **Vehicle selector** (top bar): changes the vehicle type in place. The current pose and guidance stay (heading
   command or waypoint course), and each type keeps its own tuning.
 - **World view**:
-  - The vehicle: for the Ackermann, a body with steered front wheels. For the skid-steer, a body, two tracks, and an
-    arrow for each track proportional to its speed.
+  - The vehicle: for the Ackermann, a body with steered front wheels. For the skid-steer, a body, two sides, and an
+    arrow for each side proportional to its speed.
   - The trail of the vehicle, and the course shaded by planned speed.
   - A tolerance ring for each waypoint, marked ✓ or ✗ after the vehicle passes it. A suggested waypoint is a small
     hollow mark with no ring.
@@ -344,7 +344,7 @@ src/control/              library control::control (namespace control): guidance
   angles                  angle wrapping and unwrapping
   motion_model            MotionModel concept; generic RK4 step + discrete linearization (A, B, c)
   ackermann_model         kinematic bicycle (turn input = steering angle δ)
-  skid_steer_model        unicycle (turn input = yaw rate ω) with coupled track-speed limits |v ± ωB/2| ≤ v_track
+  skid_steer_model        unicycle (turn input = yaw rate ω) with coupled side-speed limits |v ± ωB/2| ≤ v_side
   geodesy                 MapFrame: wgs84 (lat/lon) <-> map (ENU meters) via ECEF; the only frame translation
   terrain                 height field: constant grade + Gaussian hills, analytic gradient, slope, in-plane gravity
   surface                 grip and rolling-resistance field; with_surface() gives the local body
@@ -368,12 +368,12 @@ src/mavlink/              library mavlink_link::link (namespace mavlink_link): t
                           LOCAL_POSITION_NED, WHEEL_DISTANCE, SERVO_OUTPUT_RAW; NED/FRD to ENU/FLU
   telemetry_receiver      the companion side: the latest of each message as the controller's measurement
 src/simulation/           library sim::simulation (namespace sim): the simulated vehicles and the closed-loop harness
-  tire                    brush-model tire and track force: slip curve, sliding force, wheel spin and lockup
-  surface_contact         3D point-mass contact (skid-steer): tire and track force on the surface
+  tire                    brush-model tire force: slip curve, sliding force, wheel spin and lockup
+  surface_contact         3D point-mass contact (skid-steer): ground force on the surface
   wheeled_body            3D rigid body on wheel contacts: grip as a lateral constraint, slides, yaw dynamics
   vehicle_plant           VehiclePlant concept for the "true" simulated vehicles
   ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
-  skid_steer_plant        track mixer: per-track lag, saturation, turn efficiency, surface contact
+  skid_steer_plant        side mixer: per-side lag, saturation, turn efficiency, surface contact
   autopilot_plant         Ackermann plant behind an ArduRover autopilot in guided mode: speed and yaw-rate loops
   autopilot_telemetry     the autopilot side: streams the telemetry messages at their rates
   mavlink_guided_link     the MAVLink link between the controller and the autopilot, with its CPU time
@@ -415,15 +415,15 @@ share `ẋ = v cos ψ`, `ẏ = v sin ψ` and `v̇ = a`. They differ in the turn 
 | Turn input | steering angle δ | yaw rate ω |
 | Yaw dynamics | `ψ̇ = v tan δ / L` | `ψ̇ = ω` |
 | Turn limits | `|δ| ≤ δ_max`, `|Δδ| ≤ δ̇_max·dt` | `|ω| ≤ ω_max`, `|Δω| ≤ ω̇_max·dt` |
-| Coupled limits | none | each track: `|v ± ω B/2| ≤ v_track` (soft) |
+| Coupled limits | none | each side: `|v ± ω B/2| ≤ v_side` (soft) |
 | Curvature feedforward | `δ_ff = atan(L κ)` | `ω_ff = v κ` |
 | Can turn at v = 0 | no | yes (pivot) |
 | Solver-failure fallback | hold steering, brake gently | ω = 0, brake gently |
 
-The skid-steer plant receives `[a, ω]` and mixes it into track speed targets, `v_l,r = v_sp ∓ ω B/2`. Each track then
-lags, has a rate limit and saturates independently. A turn efficiency below 1 models track slip. The MPC sees only the
+The skid-steer plant receives `[a, ω]` and mixes it into side speed targets, `v_l,r = v_sp ∓ ω B/2`. Each side then
+lags, has a rate limit and saturates independently. A turn efficiency below 1 models side slip. The MPC sees only the
 vehicle speed and yaw rate. The coupled limit lets it trade forward speed for yaw rate, so it plans only turns that the
-tracks can make.
+sides can make.
 
 At each control period:
 
@@ -483,7 +483,7 @@ Both vehicles have these knobs. Each vehicle type keeps its own values.
 | Actuator limits | Accel, decel, top speed | Hard limits for both the plant and the QP |
 | True vehicle | Sensor noise σ (position, heading, speed, IMU acceleration, gyro, wheel speed) | Measurement noise that the controller sees |
 | Guidance | Cruise speed, max lateral accel, profile accel/decel, waypoint tolerance | The shape of the speed profile, and the distance that counts as "achieved" |
-| | Soft-limit violation | Slack penalty on soft limits: speed range, and the skid-steer track speeds |
+| | Soft-limit violation | Slack penalty on soft limits: speed range, and the skid-steer side speeds |
 | True vehicle | Mass, rolling resistance, drag area, traction μ, max drive power | Body physics. The controller uses the same values |
 | Terrain | Height scale, surface grip scale, *Terrain-aware prediction* | Scale the selected terrain and the surface grip. Turn off the grade knowledge of the controller |
 | QP solver | Max ADMM iterations, tolerance | Accuracy against solve time |
@@ -496,11 +496,11 @@ Knobs for one vehicle type:
 | Ackermann | Model wheelbase | The wheelbase that the controller uses. Set it different from the true wheelbase to study model mismatch |
 | | Max steering angle / rate | Hard limits for both the plant and the QP |
 | | True wheelbase, steering lag τ, drive/brake lag τ | Plant dynamics that the controller does not model |
-| Skid-steer | Model track width | The track width that the controller uses in the track-speed limits |
-| | Max track speed, max yaw rate | Hard limits for both the plant and the QP |
+| Skid-steer | Model track width | The track width that the controller uses in the side-speed limits |
+| | Max side speed, max yaw rate | Hard limits for both the plant and the QP |
 | | Max yaw acceleration | The turn-rate limit of the MPC |
-| | True track width, track drive lag τ, track acceleration limit | Plant dynamics that the controller does not model |
-| | Turn efficiency | The fraction of the commanded yaw rate that the tracks achieve (slip). A value below 1 is a model mismatch that the MPC must reject |
+| | True track width, side drive lag τ, side acceleration limit | Plant dynamics that the controller does not model |
+| | Turn efficiency | The fraction of the commanded yaw rate that the sides achieve (slip). A value below 1 is a model mismatch that the MPC must reject |
 
 Things to try:
 
@@ -513,7 +513,7 @@ Things to try:
 - Terrain `steep_hill`: the planner stops the vehicle at the foot of the climb, and the QP stays feasible.
 - Skid-steer: decrease *Turn efficiency* to 0.6. Turns lag at first, then feedback closes the gap.
 - Skid-steer: in heading mode, set the speed to 0 and select a new heading. The vehicle pivots in place.
-- Skid-steer: decrease *Max track speed* toward the cruise speed. The MPC slows in corners to give the tracks the speed
+- Skid-steer: decrease *Max side speed* toward the cruise speed. The MPC slows in corners to give the sides the speed
   difference that a turn needs.
 - Surface `ice`, Ackermann on the `slalom`: the vehicle starts gently, learns the low grip from the wheel slip, and
   plans its corners within that grip.
@@ -543,7 +543,7 @@ run met every waypoint within tolerance.
 
 ## Modeling limitations
 
-- **Point contact.** The tire or track force acts at one point on the mass. The model has no per-wheel or per-track
+- **Point contact.** The ground force acts at one point on the mass. The model has no per-wheel or per-side
   load, no load transfer, no suspension and no roll. A vehicle cannot tip over. The Ackermann drive uses the grip of
   all wheels together, as an ideal 4x4. The skid-steer has no scrub moment.
 - **Quasi-static tires.** The slip curve applies at once. The model has no relaxation length or other transient tire
@@ -561,5 +561,5 @@ run met every waypoint within tolerance.
 - **Actuator lag is not in the prediction model.** It shows as model mismatch. A state that includes the turn input
   can capture it.
 - **Skid-steer pivots overshoot.** A large pivot at zero speed overshoots by about 17° before it settles, because the
-  model has no track lag. A higher turn-rate weight gives less overshoot and a slower turn.
+  model has no side lag. A higher turn-rate weight gives less overshoot and a slower turn.
 - **No computation delay.** A solve takes about 1 ms, so the command applies in the same control period.

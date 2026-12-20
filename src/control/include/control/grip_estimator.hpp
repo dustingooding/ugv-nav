@@ -15,7 +15,7 @@ struct PlanarAcceleration
   double lateral{};
 };
 
-// The slip of the driven wheels or tracks during one control interval, and the drive [m/s²] that the tires passed.
+// The slip of the driven wheels or sides during one control interval, and the drive [m/s²] that the tires passed.
 // - ratio: (wheel speed − ground speed) / speed.
 // - ratio_tolerance: comes from the accuracy of the speed sensors and the tire rolling radius.
 // - drive_tolerance: small for a drive torque sensor, large for an inferred drive.
@@ -37,7 +37,7 @@ struct GripObservation
   // True when a sensor shows that the tires are at their grip limit: the wheels spin or lock, or the vehicle turns much
   // less than the steering asks. This value overrides the accelerations.
   bool saturated{};
-  // How far the driven wheels or tracks slipped to pass the drive, when sensed.
+  // How far the driven wheels or sides slipped to pass the drive, when sensed.
   std::optional<TireSlip> slip{};
 };
 

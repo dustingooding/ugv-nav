@@ -42,7 +42,7 @@ namespace {
   }
 }// namespace
 
-// The sliding force of spinning or locked wheels, or of tracks:
+// The sliding force of spinning or locked wheels, or of sides:
 // - Each slip (along and across the heading) is divided by its peak slip. Together they set the force direction.
 // - How far the slip is past the peak sets the fraction of the grip that the tire passes.
 // - With no slip, the force points in the direction that stops the slide.

@@ -264,16 +264,16 @@ namespace {
     };
   }
 
-  // The distance between the tracks. The tracks stay on either side of base_link, the same distance from it.
+  // The distance between the sides. The sides stay on either side of base_link, the same distance from it.
   auto plant_track_width_knob() -> Knob
   {
     auto knob = bind({ "plant_track_width", group::plant, "True track width", "m", 0.4, 3.0 },
-      [](auto& s) -> auto& { return position_coordinate(active_skid_steer_setup(s).plant.tracks.left, 1); });
-    knob.get = [](const AppSettings& settings) { return track_width(active_skid_steer_setup(settings).plant.tracks); };
+      [](auto& s) -> auto& { return position_coordinate(active_skid_steer_setup(s).plant.sides.left, 1); });
+    knob.get = [](const AppSettings& settings) { return track_width(active_skid_steer_setup(settings).plant.sides); };
     knob.set = [](AppSettings& settings, double value) {
-      auto& tracks = active_skid_steer_setup(settings).plant.tracks;
-      position_coordinate(tracks.left, 1) = 0.5 * value;
-      position_coordinate(tracks.right, 1) = -0.5 * value;
+      auto& sides = active_skid_steer_setup(settings).plant.sides;
+      position_coordinate(sides.left, 1) = 0.5 * value;
+      position_coordinate(sides.right, 1) = -0.5 * value;
     };
     return knob;
   }
@@ -284,26 +284,26 @@ namespace {
       bind({ "model_track_width", group::horizon, "Model track width", "m", 0.4, 3.0 },
         [](auto& s) -> auto& { return active_skid_steer_setup(s).controller_model.track_width; }),
       bind_limit(
-        { "max_track_speed", group::limits, "Max track speed", "m/s", 0.5, 20.0 },
-        [](auto& s) -> auto& { return active_skid_steer_setup(s).controller_model.max_track_speed; },
-        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.limits.max_track_speed; }),
+        { "max_side_speed", group::limits, "Max side speed", "m/s", 0.5, 20.0 },
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).controller_model.max_side_speed; },
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.limits.max_side_speed; }),
       bind_limit(
         { "max_yaw_rate", group::limits, "Max yaw rate", "deg/s", 0.1, 4.0, degrees },
         [](auto& s) -> auto& { return active_skid_steer_setup(s).controller_model.max_yaw_rate; },
         [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.limits.max_yaw_rate; }),
-      bind({ "slip_lead", group::horizon, "Track slip lead (speed drive)", "m/s", 0.1, 3.0 },
+      bind({ "slip_lead", group::horizon, "Side slip lead (speed drive)", "m/s", 0.1, 3.0 },
         [](auto& s) -> auto& { return active_skid_steer_setup(s).drive.slip_lead; }),
       bind({ "max_yaw_acceleration", group::limits, "Max yaw accel (MPC)", "deg/s²", 0.2, 10.0, degrees },
         [](auto& s) -> auto& { return active_skid_steer_setup(s).controller_model.max_yaw_acceleration; }),
       plant_track_width_knob(),
-      bind({ "track_contact_length", group::plant, "Track patch length", "m", 0.3, 3.0 },
-        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.tracks.contact_length; }),
+      bind({ "side_contact_length", group::plant, "Side patch length", "m", 0.3, 3.0 },
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.sides.contact_length; }),
       bind({ "skid_steer_center_of_mass_height", group::plant, "Center of mass height", "m", 0.1, 2.0 },
         [](auto& s) -> auto& { return position_coordinate(active_skid_steer_setup(s).plant.chassis.center_of_mass, 2); }),
-      bind({ "track_lag", group::plant, "Track drive lag τ", "s", 0.0, 1.0 },
-        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.track_time_constant; }),
-      bind({ "max_track_acceleration", group::plant, "Track acceleration limit", "m/s²", 0.2, 20.0 },
-        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.max_track_acceleration; }),
+      bind({ "side_lag", group::plant, "Side drive lag τ", "s", 0.0, 1.0 },
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.side_time_constant; }),
+      bind({ "max_side_acceleration", group::plant, "Side acceleration limit", "m/s²", 0.2, 20.0 },
+        [](auto& s) -> auto& { return active_skid_steer_setup(s).plant.max_side_acceleration; }),
     };
   }
 

@@ -153,8 +153,8 @@ namespace {
   auto derived_model(const SkidSteerPlantParams& plant) -> SkidSteerModel
   {
     SkidSteerModel model;
-    model.track_width = control::track_width(plant.tracks);
-    model.max_track_speed = plant.limits.max_track_speed;
+    model.track_width = control::track_width(plant.sides);
+    model.max_side_speed = plant.limits.max_side_speed;
     model.max_yaw_rate = plant.limits.max_yaw_rate;
     return model;
   }
@@ -179,8 +179,8 @@ namespace {
     mpc.longitudinal = plant.longitudinal;
     mpc.grip.nominal = plant.body.traction_coefficient * control::standard_gravity;
     mpc.grip.tire_stiffness = plant.traction.longitudinal_stiffness;
-    mpc.track_grip = control::TrackGripLayout{ .chassis = plant.chassis,
-      .tracks = plant.tracks,
+    mpc.side_grip = control::SideGripLayout{ .chassis = plant.chassis,
+      .sides = plant.sides,
       .mass = plant.body.mass,
       .cornering_stiffness = plant.traction.cornering_stiffness };
     return mpc;

@@ -38,8 +38,8 @@ using control::SpeedProfileParams;
 using control::SurfaceField;
 using control::Terrain;
 using control::TerrainAwareModel;
-using control::TrackSpeedDrive;
-using control::TrackSpeedDriveParams;
+using control::SideSpeedDrive;
+using control::SideSpeedDriveParams;
 using control::VehicleState;
 using sim::AckermannPlant;
 using sim::AckermannPlantParams;
@@ -85,7 +85,7 @@ struct AckermannDriveParams
 };
 
 using AckermannSetup = VehicleSetup<AckermannModel, AckermannPlantParams, AckermannDriveParams>;
-using SkidSteerSetup = VehicleSetup<SkidSteerModel, SkidSteerPlantParams, TrackSpeedDriveParams>;
+using SkidSteerSetup = VehicleSetup<SkidSteerModel, SkidSteerPlantParams, SideSpeedDriveParams>;
 
 // A named vehicle: its label for the UI and the setup of its dynamics type.
 struct Vehicle
@@ -176,7 +176,7 @@ using SkidSteerController = MpcController<TerrainAwareModel<SkidSteerModel>>;
 using AckermannSimulation = ClosedLoopSimulation<AckermannPlant, AckermannController>;
 using GuidedAckermannSimulation =
   ClosedLoopSimulation<AutopilotPlant, AckermannController, GuidedDrive, sim::MavlinkGuidedLink>;
-using SkidSteerSimulation = ClosedLoopSimulation<SkidSteerPlant, SkidSteerController, TrackSpeedDrive>;
+using SkidSteerSimulation = ClosedLoopSimulation<SkidSteerPlant, SkidSteerController, SideSpeedDrive>;
 using AnySimulation = std::variant<AckermannSimulation, GuidedAckermannSimulation, SkidSteerSimulation>;
 
 // The simulated vehicle itself: the plant, or the vehicle behind the autopilot of a guided plant.
@@ -202,13 +202,13 @@ template<typename Simulation> auto setup_for(const AppSettings& settings) -> con
   }
 }
 
-// Where the center of mass of the plant sits over its wheels or its tracks.
+// Where the center of mass of the plant sits over its wheels or its sides.
 template<typename Plant> auto tipping_geometry(const Plant& plant) -> control::TippingGeometry
 {
   if constexpr (requires { plant.axles; }) {
     return control::tipping_geometry(plant.chassis, control::support_polygon(plant.axles));
   } else {
-    return control::tipping_geometry(plant.chassis, control::support_polygon(plant.tracks));
+    return control::tipping_geometry(plant.chassis, control::support_polygon(plant.sides));
   }
 }
 
@@ -220,7 +220,7 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
   // The measurement path has its own copy of the IMU mount, for a vehicle with chassis frames.
   if constexpr (requires { setup.plant.chassis; }) { config.imu_mount = setup.plant.chassis.imu; }
   // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling
-  // resistance of the surface, and the axle or track layout of the vehicle.
+  // resistance of the surface, and the axle or side layout of the vehicle.
   if (settings.terrain_aware_prediction) {
     config.speed_profile.ground = GroundCapability{ .terrain = active_terrain(settings),
       .body = setup.plant.body,
@@ -228,7 +228,7 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
       .surface = active_surface(settings),
       .drive_grip_margin = setup.mpc.grip_margin,
       .axles = setup.mpc.axle_grip,
-      .tracks = setup.mpc.track_grip,
+      .sides = setup.mpc.side_grip,
       .tipping = tipping_geometry(setup.plant) };
   }
   return config;

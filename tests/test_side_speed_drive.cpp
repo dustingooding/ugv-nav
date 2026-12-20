@@ -1,7 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "control/track_speed_drive.hpp"
+#include "control/side_speed_drive.hpp"
 
 using Catch::Approx;
 
@@ -24,10 +24,10 @@ auto request(const control::ControllerOutput& output, double measured_speed) -> 
 }
 }// namespace
 
-TEST_CASE("Track speed drive: it starts at the measured speed and moves its setpoint by the planned net acceleration",
-  "[track_speed_drive]")
+TEST_CASE("Side speed drive: it starts at the measured speed and moves its setpoint by the planned net acceleration",
+  "[side_speed_drive]")
 {
-  control::TrackSpeedDrive drive{ {} };
+  control::SideSpeedDrive drive{ {} };
 
   const auto command = drive.command(request(plan(2.0, 0.5), 2.0));
 
@@ -35,40 +35,40 @@ TEST_CASE("Track speed drive: it starts at the measured speed and moves its setp
   CHECK(command.acceleration == Approx(0.5));
 }
 
-TEST_CASE("Track speed drive: it passes the yaw rate of the plan", "[track_speed_drive]")
+TEST_CASE("Side speed drive: it passes the yaw rate of the plan", "[side_speed_drive]")
 {
-  control::TrackSpeedDrive drive{ {} };
+  control::SideSpeedDrive drive{ {} };
 
   CHECK(drive.command(request(plan(2.0, 0.0, 0.4), 2.0)).yaw_rate == Approx(0.4));
 }
 
-TEST_CASE("Track speed drive: it adds up its setpoint while the ground speed lags, so that the tracks build the slip "
+TEST_CASE("Side speed drive: it adds up its setpoint while the ground speed lags, so that the sides build the slip "
           "that their force needs",
-  "[track_speed_drive]")
+  "[side_speed_drive]")
 {
-  control::TrackSpeedDrive drive{ {} };
+  control::SideSpeedDrive drive{ {} };
 
-  control::TrackDriveCommand command;
+  control::SideDriveCommand command;
   for (int cycle = 0; cycle < 10; ++cycle) { command = drive.command(request(plan(2.0, 0.5), 2.0)); }
 
   CHECK(command.speed == Approx(2.0 + 10 * 0.5 * period));
 }
 
-TEST_CASE("Track speed drive: it keeps its setpoint within the slip lead of the measured ground speed",
-  "[track_speed_drive]")
+TEST_CASE("Side speed drive: it keeps its setpoint within the slip lead of the measured ground speed",
+  "[side_speed_drive]")
 {
-  control::TrackSpeedDrive drive{ { .slip_lead = 0.6 } };
+  control::SideSpeedDrive drive{ { .slip_lead = 0.6 } };
 
-  control::TrackDriveCommand command;
+  control::SideDriveCommand command;
   for (int cycle = 0; cycle < 100; ++cycle) { command = drive.command(request(plan(1.0, 2.0), 1.0)); }
 
   CHECK(command.speed == Approx(1.6));
 }
 
-TEST_CASE("Track speed drive: a plan to brake after its setpoint reached the slip lead brakes from the lead at once",
-  "[track_speed_drive]")
+TEST_CASE("Side speed drive: a plan to brake after its setpoint reached the slip lead brakes from the lead at once",
+  "[side_speed_drive]")
 {
-  control::TrackSpeedDrive drive{ { .slip_lead = 0.6 } };
+  control::SideSpeedDrive drive{ { .slip_lead = 0.6 } };
   for (int cycle = 0; cycle < 100; ++cycle) { drive.command(request(plan(1.0, 2.0), 1.0)); }
 
   const auto command = drive.command(request(plan(1.0, -2.0), 1.0));
@@ -77,29 +77,29 @@ TEST_CASE("Track speed drive: a plan to brake after its setpoint reached the sli
   CHECK(command.acceleration == Approx(-2.0));
 }
 
-TEST_CASE("Track speed drive: it keeps its setpoint within the slip lead below the measured ground speed",
-  "[track_speed_drive]")
+TEST_CASE("Side speed drive: it keeps its setpoint within the slip lead below the measured ground speed",
+  "[side_speed_drive]")
 {
-  control::TrackSpeedDrive drive{ { .slip_lead = 0.6 } };
+  control::SideSpeedDrive drive{ { .slip_lead = 0.6 } };
 
-  control::TrackDriveCommand command;
+  control::SideDriveCommand command;
   for (int cycle = 0; cycle < 100; ++cycle) { command = drive.command(request(plan(3.0, -2.0), 3.0)); }
 
   CHECK(command.speed == Approx(2.4));
 }
 
-TEST_CASE("Track speed drive: it does not ask the tracks to run backward", "[track_speed_drive]")
+TEST_CASE("Side speed drive: it does not ask the sides to run backward", "[side_speed_drive]")
 {
-  control::TrackSpeedDrive drive{ {} };
+  control::SideSpeedDrive drive{ {} };
 
   const auto command = drive.command(request(plan(0.05, -3.0), 0.05));
 
   CHECK(command.speed == 0.0);
 }
 
-TEST_CASE("Track speed drive: without a plan it uses the commanded acceleration", "[track_speed_drive]")
+TEST_CASE("Side speed drive: without a plan it uses the commanded acceleration", "[side_speed_drive]")
 {
-  control::TrackSpeedDrive drive{ {} };
+  control::SideSpeedDrive drive{ {} };
   control::ControllerOutput fallback;
   fallback.command = { .acceleration = -1.0, .turn = 0.0 };
 
@@ -108,9 +108,9 @@ TEST_CASE("Track speed drive: without a plan it uses the commanded acceleration"
   CHECK(command.speed == Approx(2.0 - 1.0 * period));
 }
 
-TEST_CASE("Track speed drive: after a reset it starts again at the measured speed", "[track_speed_drive]")
+TEST_CASE("Side speed drive: after a reset it starts again at the measured speed", "[side_speed_drive]")
 {
-  control::TrackSpeedDrive drive{ {} };
+  control::SideSpeedDrive drive{ {} };
   for (int cycle = 0; cycle < 10; ++cycle) { drive.command(request(plan(2.0, 0.5), 2.0)); }
 
   drive.reset();

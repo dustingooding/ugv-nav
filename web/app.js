@@ -186,7 +186,7 @@ function updateStatus(frame) {
   rows.push(["lat, lon", `${v.wgs84[0].toFixed(7)}, ${v.wgs84[1].toFixed(7)}`]);
   rows.push(["elevation", `${v.elevation.toFixed(2)} m`]);
   if (v.kind === "skid_steer") {
-    rows.push(["left / right track", `${v.left_track.toFixed(2)} / ${v.right_track.toFixed(2)} m/s`]);
+    rows.push(["left / right side", `${v.left_side.toFixed(2)} / ${v.right_side.toFixed(2)} m/s`]);
     rows.push(["speed setpoint / lead", `${v.speed_setpoint.toFixed(2)} / ${(v.speed_setpoint - v.speed).toFixed(2)} m/s`]);
   }
   if (frame.mode === "waypoints") rows.splice(4, 0, ["lateral error", `${frame.errors.lateral.toFixed(3)} m`]);
@@ -877,10 +877,10 @@ function bodyFrame(vehicle) {
   return (lx, ly) => worldToScreen(vehicle.x + lx * cos - ly * sin, vehicle.y + lx * sin + ly * cos);
 }
 
-// Body centered on the reference point, two tracks, and an arrow for each track that shows its speed.
+// Body centered on the reference point, two sides, and an arrow for each side that shows its speed.
 function drawSkidSteer(ctx, vehicle) {
   const toScreen = bodyFrame(vehicle);
-  const halfLength = 1.1, halfTrack = vehicle.track_width / 2, trackWidth = 0.3;
+  const halfLength = 1.1, halfTrack = vehicle.track_width / 2, wheelWidth = 0.3;
   ctx.fillStyle = "rgba(217,217,217,0.18)";
   ctx.strokeStyle = COLORS.vehicle;
   ctx.lineWidth = 1.5;
@@ -889,17 +889,17 @@ function drawSkidSteer(ctx, vehicle) {
 
   ctx.fillStyle = COLORS.vehicle;
   for (const side of [-1, 1]) {
-    const y0 = side * halfTrack - trackWidth / 2, y1 = side * halfTrack + trackWidth / 2;
+    const y0 = side * halfTrack - wheelWidth / 2, y1 = side * halfTrack + wheelWidth / 2;
     drawPolygon(ctx, [[-halfLength - 0.1, y0], [halfLength + 0.1, y0], [halfLength + 0.1, y1], [-halfLength - 0.1, y1]], toScreen);
     ctx.fill();
   }
 
-  const scale = 1.2 / Math.max(vehicle.max_track_speed, 0.1);
+  const scale = 1.2 / Math.max(vehicle.max_side_speed, 0.1);
   ctx.strokeStyle = COLORS.series3;
   ctx.fillStyle = COLORS.series3;
   ctx.lineWidth = 2.5;
-  for (const [side, speed] of [[1, vehicle.left_track], [-1, vehicle.right_track]]) {
-    const y = side * (halfTrack + trackWidth / 2 + 0.25);
+  for (const [side, speed] of [[1, vehicle.left_side], [-1, vehicle.right_side]]) {
+    const y = side * (halfTrack + wheelWidth / 2 + 0.25);
     const length = speed * scale * 2;
     if (Math.abs(length) < 0.05) continue;
     const [ax, ay] = toScreen(-length / 2, y);
@@ -922,7 +922,7 @@ function drawSkidSteer(ctx, vehicle) {
 function drawAckermann(ctx, vehicle) {
   const wheelbase = vehicle.wheelbase;
   const steering = vehicle.turn / DEG;
-  const halfWidth = 0.95, rearOverhang = 0.9, frontOverhang = 0.9, track = 0.8;
+  const halfWidth = 0.95, rearOverhang = 0.9, frontOverhang = 0.9, halfTrack = 0.8;
   const wheelLength = 0.7, wheelWidth = 0.28;
   const toScreen = bodyFrame(vehicle);
 
@@ -946,10 +946,10 @@ function drawAckermann(ctx, vehicle) {
     corners.forEach(([px, py], i) => (i === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
     ctx.closePath(); ctx.fill();
   };
-  wheel(0, -track, 0);
-  wheel(0, track, 0);
-  wheel(wheelbase, -track, steering);
-  wheel(wheelbase, track, steering);
+  wheel(0, -halfTrack, 0);
+  wheel(0, halfTrack, 0);
+  wheel(wheelbase, -halfTrack, steering);
+  wheel(wheelbase, halfTrack, steering);
 
   const [rx, ry] = toScreen(0, 0);
   ctx.fillStyle = COLORS.series1;

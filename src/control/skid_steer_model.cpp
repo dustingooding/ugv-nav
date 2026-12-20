@@ -26,8 +26,8 @@ auto SkidSteerModel::jacobians(const VehicleState& state, const ControlInput& /*
 auto SkidSteerModel::coupled_limits() const -> std::vector<CoupledLimit>
 {
   const double half_track = track_width / 2.0;
-  return { { .speed_coefficient = 1.0, .turn_coefficient = half_track, .lower = -max_track_speed, .upper = max_track_speed },
-    { .speed_coefficient = 1.0, .turn_coefficient = -half_track, .lower = -max_track_speed, .upper = max_track_speed } };
+  return { { .speed_coefficient = 1.0, .turn_coefficient = half_track, .lower = -max_side_speed, .upper = max_side_speed },
+    { .speed_coefficient = 1.0, .turn_coefficient = -half_track, .lower = -max_side_speed, .upper = max_side_speed } };
 }
 
 }// namespace control

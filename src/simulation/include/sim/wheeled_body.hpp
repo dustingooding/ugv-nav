@@ -18,8 +18,8 @@ using control::Terrain;
 using control::VehicleBody;
 using control::VehicleState;
 
-// A rigid body on the terrain surface, carried by wheels (torque-driven) or tracks (speed-driven). `base_link` is the reference point of the body.
-// Its velocity lies in the tangent plane of the surface.
+// A rigid body on the terrain surface, carried by wheels (torque-driven) or speed-held contacts (a motor holds their
+// speed). `base_link` is the reference point of the body. Its velocity lies in the tangent plane of the surface.
 struct WheeledBodyState
 {
   Eigen::Vector3d position;// of base_link, on the surface (map frame)
@@ -44,7 +44,7 @@ struct BodyGeometry
   Eigen::Vector2d imu{ Eigen::Vector2d::Zero() };
 };
 
-// The most force that the motor of a track can apply at a contact, per unit mass of the vehicle: along the heading of
+// The most force that the motor of a speed-held contact can apply, per unit mass of the vehicle: along the heading of
 // the contact (forward) and against it (backward). Both are positive.
 struct MotorLimits
 {
@@ -52,7 +52,7 @@ struct MotorLimits
   double backward{};
 };
 
-// One contact for one step: a wheel, one axle as one lumped wheel, or a part of the ground patch of a track.
+// One contact for one step: a wheel, one axle as one lumped wheel, or a part of the ground patch of a skid-steer side.
 struct WheelInput
 {
   Eigen::Vector2d position{ Eigen::Vector2d::Zero() };// the contact in the x-y plane of base_link
@@ -62,11 +62,11 @@ struct WheelInput
   double traction_coefficient{};// μ of the ground under the wheel
   double rolling_resistance{};// C_rr of the ground under the wheel
   double inertia_ratio{ 0.05 };// rotating mass of the wheel, as a fraction of the vehicle mass
-  // A track: its drive holds its surface speed at this value (negative backward), and `torque` has no effect. The
-  // ground force comes from the slip between the track and the ground.
-  std::optional<double> track_speed{};
-  // The motor of a track. When it cannot apply the force that holds the track speed, it applies its limit, and the
-  // track runs at the slip of that force. Empty: the motor holds the track speed with any force.
+  // A speed-held contact: its drive holds its surface speed at this value (negative backward), and `torque` has no
+  // effect. The ground force comes from the slip between the contact and the ground.
+  std::optional<double> held_speed{};
+  // The motor of a speed-held contact. When it cannot apply the force that holds the held speed, it applies its limit,
+  // and the contact runs at the slip of that force. Empty: the motor holds the held speed with any force.
   std::optional<MotorLimits> motor{};
 };
 
@@ -97,16 +97,16 @@ struct WheeledBodyStep
 // One step of the body on the surface. Forces are per unit mass: gravity in the surface plane and drag act at the
 // center of mass; the tire forces and rolling resistance act at the wheel contacts.
 // - Grip: a wheel grips while its torque, together with the lateral force that leaves its contact no velocity across
-//   the wheel heading, fits in its friction circle (μ times its load). A track grips while its drive and its lateral
-//   force fit in the circle. The drive moves its contact at the track speed, less the slip that the drive needs. The
-//   lateral force leaves its contact the slip angle that this force needs. Both slips are fractions of the track or
-//   ground speed, so a track at rest grips with no slip. One solve gives these forces for all gripping contacts
-//   together, through the mass and yaw inertia of the body. Wheels that make the same constraint share its force by
-//   their grip.
+//   the wheel heading, fits in its friction circle (μ times its load). A speed-held contact grips while its drive and
+//   its lateral force fit in the circle. The drive moves its contact at the held speed, less the slip that the drive
+//   needs. The lateral force leaves its contact the slip angle that this force needs. Both slips are fractions of the
+//   held or ground speed, so a speed-held contact at rest grips with no slip. One solve gives these forces for all
+//   gripping contacts together, through the mass and yaw inertia of the body. Wheels that make the same constraint
+//   share its force by their grip.
 // - Slide: a contact that cannot grip slides. `traction` gives its force from the slip along and across its heading.
 //   The other contacts grip with that force as a load. A sliding front axle turns the body less than its steering
-//   asks (understeer). A sliding rear axle lets the body turn more (oversteer). A track turns the body only when the
-//   ends of its ground patch slide sideways (scrub), at rest or at a turn too tight for their slip angle.
+//   asks (understeer). A sliding rear axle lets the body turn more (oversteer). A skid-steer side turns the body only
+//   when the ends of its ground patch slide sideways (scrub), at rest or at a turn too tight for their slip angle.
 // - The yaw rate is a state of the body. The moments of the tire forces about the center of mass change it.
 // - base_link moves forward only, at most at `max_speed`.
 // `body` gives the drag and the mass. The wheels give the ground under them.

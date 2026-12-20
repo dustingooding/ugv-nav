@@ -9,7 +9,7 @@
 using Catch::Approx;
 
 namespace {
-const control::SkidSteerModel model{ .track_width = 1.2, .max_track_speed = 4.0 };
+const control::SkidSteerModel model{ .track_width = 1.2, .max_side_speed = 4.0 };
 static_assert(control::MotionModel<control::SkidSteerModel>);
 }// namespace
 
@@ -73,16 +73,16 @@ TEST_CASE("Skid-steer: feedforward yaw rate is speed times curvature", "[skid_st
   CHECK(model.feedforward_turn(0.2, 3.0) == Approx(0.6));
 }
 
-TEST_CASE("Skid-steer: track speeds couple forward speed and yaw rate", "[skid_steer_model]")
+TEST_CASE("Skid-steer: side speeds couple forward speed and yaw rate", "[skid_steer_model]")
 {
   const auto limits = model.coupled_limits();
   REQUIRE(limits.size() == 2);
 
-  // The speed of each track, v ± ω · B / 2, must stay within the track speed limit.
+  // The speed of each side, v ± ω · B / 2, must stay within the side speed limit.
   for (const auto& limit : limits) {
     CHECK(limit.speed_coefficient == Approx(1.0));
     CHECK(std::abs(limit.turn_coefficient) == Approx(model.track_width / 2.0));
-    CHECK(limit.lower == Approx(-model.max_track_speed));
-    CHECK(limit.upper == Approx(model.max_track_speed));
+    CHECK(limit.lower == Approx(-model.max_side_speed));
+    CHECK(limit.upper == Approx(model.max_side_speed));
   }
 }

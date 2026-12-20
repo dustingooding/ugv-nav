@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include "control/track_speed_drive.hpp"
+#include "control/side_speed_drive.hpp"
 #include "sim/ackermann_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
 #include "sim/skid_steer_plant.hpp"
@@ -399,21 +399,21 @@ TEST_CASE("Before one sensing delay has passed, the controller reads the first m
   CHECK(seen[3] == Catch::Approx(true_position_at(true_positions, 0.03)));
 }
 
-TEST_CASE("The simulation gives the controller the drive of each track of a plant that senses them", "[simulation]")
+TEST_CASE("The simulation gives the controller the drive of each side of a plant that senses them", "[simulation]")
 {
   sim::SimulationConfig config;
   config.noise.drive = 0.0;
   sim::ClosedLoopSimulation simulation{ config,
     sim::SkidSteerPlant{ {}, {} },
     DriveRecordingController{},
-    control::TrackSpeedDrive{ {} } };
+    control::SideSpeedDrive{ {} } };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 2.0 });
 
   while (simulation.time() < 2.0 - 1e-9) { simulation.step(); }
 
   const auto& drive = simulation.controller().last_drive;
   REQUIRE(drive.has_value());
-  REQUIRE(drive->tracks.has_value());
-  CHECK(drive->tracks->left + drive->tracks->right == Catch::Approx(drive->value).margin(1e-9));
-  CHECK(drive->tracks->right > drive->tracks->left);
+  REQUIRE(drive->sides.has_value());
+  CHECK(drive->sides->left + drive->sides->right == Catch::Approx(drive->value).margin(1e-9));
+  CHECK(drive->sides->right > drive->sides->left);
 }

@@ -55,7 +55,7 @@
       "speed": 0.0,// [m/s]
       "acceleration": 0.0,// [m/s²] IMU
       "yaw_rate": 0.0,// [rad/s] gyro
-      "wheel_speed": 0.0,// [m/s] wheel-speed sensors or track encoders
+      "wheel_speed": 0.0,// [m/s] wheel-speed sensors or side encoders
       "drive": 0.0// [m/s²] drive torque sensors, as force per unit mass
     },
     // [m/s²] Stated tolerance of the drive torque sensors. null: the vehicle has no such sensor.

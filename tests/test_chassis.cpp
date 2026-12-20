@@ -110,50 +110,50 @@ TEST_CASE("Chassis: by default the center of mass lies between the axles, above 
 }
 
 namespace {
-// Tracks 1.2 m apart with 1.6 m ground patches, centered on base_link. The center of mass is 0.2 m ahead of
+// Sides 1.2 m apart with 1.6 m ground patches, centered on base_link. The center of mass is 0.2 m ahead of
 // base_link, 0.1 m to the left of it, and 0.6 m above the ground.
-auto tracked_chassis() -> control::Chassis
+auto sideed_chassis() -> control::Chassis
 {
   return { .center_of_mass = control::pose_at(0.2, 0.1, 0.6),
     .inertia = Eigen::Vector3d{ 130.0, 230.0, 300.0 }.asDiagonal(),
     .imu = control::pose_at(0.0, 0.0, 0.6) };
 }
 
-auto test_tracks() -> control::Tracks
+auto test_sides() -> control::Sides
 {
   return { .left = control::pose_at(0.0, 0.6, 0.0), .right = control::pose_at(0.0, -0.6, 0.0), .contact_length = 1.6 };
 }
 
-auto total(const control::TrackLoads& loads) -> double
+auto total(const control::SideLoads& loads) -> double
 {
   return loads.left.front + loads.left.rear + loads.right.front + loads.right.rear;
 }
 }// namespace
 
-TEST_CASE("Chassis: the track width is the distance between the tracks", "[chassis][tracks]")
+TEST_CASE("Chassis: the track width is the distance between the sides", "[chassis][sides]")
 {
-  CHECK(control::track_width(test_tracks()) == Approx(1.2));
+  CHECK(control::track_width(test_sides()) == Approx(1.2));
 }
 
-TEST_CASE("Chassis: at rest the track and the half of each track nearer the center of mass carry more of the weight",
-  "[chassis][tracks]")
+TEST_CASE("Chassis: at rest the side and the half of each side nearer the center of mass carry more of the weight",
+  "[chassis][sides]")
 {
-  const auto loads = control::track_loads(tracked_chassis(), test_tracks(), g, Eigen::Vector2d::Zero());
+  const auto loads = control::side_loads(sideed_chassis(), test_sides(), g, Eigen::Vector2d::Zero());
 
   CHECK(total(loads) == Approx(g));
   // The center of mass is 0.1 m left of the middle of the 1.2 m track width.
   CHECK(loads.left.front + loads.left.rear == Approx(g * 0.7 / 1.2));
-  // The front and rear contacts of a track are 0.8 m apart, and the center of mass is 0.2 m ahead of their middle.
+  // The front and rear contacts of a side are 0.8 m apart, and the center of mass is 0.2 m ahead of their middle.
   CHECK(loads.left.front / (loads.left.front + loads.left.rear) == Approx(0.6 / 0.8));
   CHECK(loads.right.front / (loads.right.front + loads.right.rear) == Approx(0.6 / 0.8));
 }
 
 TEST_CASE("Chassis: a ground force to the left, as in a left turn or on a slope that falls to the left, moves load to "
-          "the right track",
-  "[chassis][tracks]")
+          "the right side",
+  "[chassis][sides]")
 {
-  const auto still = control::track_loads(tracked_chassis(), test_tracks(), g, Eigen::Vector2d::Zero());
-  const auto turning = control::track_loads(tracked_chassis(), test_tracks(), g, Eigen::Vector2d{ 0.0, 2.0 });
+  const auto still = control::side_loads(sideed_chassis(), test_sides(), g, Eigen::Vector2d::Zero());
+  const auto turning = control::side_loads(sideed_chassis(), test_sides(), g, Eigen::Vector2d{ 0.0, 2.0 });
 
   const double moved = 0.6 * 2.0 / 1.2;
   CHECK(turning.left.front + turning.left.rear == Approx(still.left.front + still.left.rear - moved));
@@ -161,10 +161,10 @@ TEST_CASE("Chassis: a ground force to the left, as in a left turn or on a slope 
   CHECK(total(turning) == Approx(g));
 }
 
-TEST_CASE("Chassis: a forward ground force moves load to the rear of each track", "[chassis][tracks]")
+TEST_CASE("Chassis: a forward ground force moves load to the rear of each side", "[chassis][sides]")
 {
-  const auto still = control::track_loads(tracked_chassis(), test_tracks(), g, Eigen::Vector2d::Zero());
-  const auto driving = control::track_loads(tracked_chassis(), test_tracks(), g, Eigen::Vector2d{ 2.0, 0.0 });
+  const auto still = control::side_loads(sideed_chassis(), test_sides(), g, Eigen::Vector2d::Zero());
+  const auto driving = control::side_loads(sideed_chassis(), test_sides(), g, Eigen::Vector2d{ 2.0, 0.0 });
 
   CHECK(driving.left.rear > still.left.rear);
   CHECK(driving.right.rear > still.right.rear);
@@ -172,9 +172,9 @@ TEST_CASE("Chassis: a forward ground force moves load to the rear of each track"
   CHECK(total(driving) == Approx(g));
 }
 
-TEST_CASE("Chassis: a track that the load transfer would lift carries no load", "[chassis][tracks]")
+TEST_CASE("Chassis: a side that the load transfer would lift carries no load", "[chassis][sides]")
 {
-  const auto loads = control::track_loads(tracked_chassis(), test_tracks(), g, Eigen::Vector2d{ 0.0, 20.0 });
+  const auto loads = control::side_loads(sideed_chassis(), test_sides(), g, Eigen::Vector2d{ 0.0, 20.0 });
 
   CHECK(loads.left.front == Approx(0.0));
   CHECK(loads.left.rear == Approx(0.0));

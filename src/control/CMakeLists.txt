@@ -7,9 +7,9 @@ add_library(
   vehicle_body.cpp
   drivetrain.cpp
   axle_grip.cpp
-  track_grip.cpp
+  side_grip.cpp
   guided_drive.cpp
-  track_speed_drive.cpp
+  side_speed_drive.cpp
   chassis.cpp
   imu_mount.cpp
   ackermann_model.cpp

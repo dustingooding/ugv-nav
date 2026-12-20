@@ -93,20 +93,20 @@ TEST_CASE("The planner's turn tolerance is the waypoint tolerance unless stated"
 
 TEST_CASE("A skid-steer can pivot: it has no minimum turning radius")
 {
-  const auto vehicle = app::resolve_vehicle(Json::parse(R"({ "type": "skid_steer" })"), "tracked");
+  const auto vehicle = app::resolve_vehicle(Json::parse(R"({ "type": "skid_steer" })"), "skid");
   CHECK(std::get<app::SkidSteerSetup>(vehicle.setup).speed_profile.min_turning_radius == 0.0);
 }
 
-TEST_CASE("The skid-steer model follows the tracks of the plant")
+TEST_CASE("The skid-steer model follows the sides of the plant")
 {
   const auto vehicle = app::resolve_vehicle(
-    Json::parse(R"({ "type": "skid_steer", "plant": { "tracks": { "left": { "xyz": [0, 0.8, 0] }, "right": { "xyz": [0, -0.8, 0] } } } })"),
-    "tracked");
+    Json::parse(R"({ "type": "skid_steer", "plant": { "sides": { "left": { "xyz": [0, 0.8, 0] }, "right": { "xyz": [0, -0.8, 0] } } } })"),
+    "skid");
   const auto& setup = std::get<app::SkidSteerSetup>(vehicle.setup);
 
   CHECK(setup.controller_model.track_width == Approx(1.6));
-  REQUIRE(setup.mpc.track_grip.has_value());
-  CHECK(control::track_width(setup.mpc.track_grip->tracks) == Approx(1.6));
+  REQUIRE(setup.mpc.side_grip.has_value());
+  CHECK(control::track_width(setup.mpc.side_grip->sides) == Approx(1.6));
 }
 
 TEST_CASE("A vehicle needs a known type")

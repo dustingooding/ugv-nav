@@ -14,8 +14,8 @@ namespace control {
 // The ground contacts of the wheels in the x-y plane of base_link, in order around the vehicle: rear right, front right,
 // front left, rear left.
 auto support_polygon(const Axles& axles) -> std::vector<Eigen::Vector2d>;
-// The corners of the track patches in the x-y plane of base_link, in the same order.
-auto support_polygon(const Tracks& tracks) -> std::vector<Eigen::Vector2d>;
+// The corners of the side patches in the x-y plane of base_link, in the same order.
+auto support_polygon(const Sides& sides) -> std::vector<Eigen::Vector2d>;
 
 // [rad] The slope angles at which the vehicle tips: facing uphill (over its rear edge), facing downhill (over its front
 // edge), and across the slope (over its downhill side, the nearer of the two sides).

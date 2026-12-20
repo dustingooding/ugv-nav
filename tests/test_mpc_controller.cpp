@@ -9,7 +9,7 @@
 
 #include "control/mpc_controller.hpp"
 #include "control/terrain_aware_model.hpp"
-#include "control/track_grip.hpp"
+#include "control/side_grip.hpp"
 
 using Catch::Approx;
 
@@ -25,7 +25,7 @@ auto make_skid_steer_mpc() -> SkidSteerMpc
   config.longitudinal = { .max_acceleration = 1.5, .max_deceleration = 3.0, .max_speed = 4.0 };
   config.weights.turn = 0.5;
   config.weights.turn_rate = 0.5;
-  return SkidSteerMpc{ control::SkidSteerModel{ .track_width = 1.2, .max_track_speed = 4.0 }, config };
+  return SkidSteerMpc{ control::SkidSteerModel{ .track_width = 1.2, .max_side_speed = 4.0 }, config };
 }
 
 auto straight_reference(double speed, int steps, double dt) -> control::ReferenceTrajectory
@@ -130,7 +130,7 @@ TEST_CASE("Skid-steer MPC pivots toward a heading command at standstill without 
   CHECK(output.predicted_states.back().yaw == Approx(std::numbers::pi / 2.0).margin(0.2));
 }
 
-TEST_CASE("Skid-steer MPC trades speed for yaw rate to keep track speeds within limits", "[mpc]")
+TEST_CASE("Skid-steer MPC trades speed for yaw rate to keep side speeds within limits", "[mpc]")
 {
   auto controller = make_skid_steer_mpc();
   const auto& model = controller.model();
@@ -143,8 +143,8 @@ TEST_CASE("Skid-steer MPC trades speed for yaw rate to keep track speeds within 
   for (std::size_t k = 0; k < output.predicted_inputs.size(); ++k) {
     const double speed = output.predicted_states[k].speed;
     const double differential = output.predicted_inputs[k].turn * model.track_width / 2.0;
-    CHECK(std::abs(speed + differential) <= model.max_track_speed + tolerance);
-    CHECK(std::abs(speed - differential) <= model.max_track_speed + tolerance);
+    CHECK(std::abs(speed + differential) <= model.max_side_speed + tolerance);
+    CHECK(std::abs(speed - differential) <= model.max_side_speed + tolerance);
   }
   CHECK(output.predicted_states.back().yaw > 0.5);
 }
@@ -398,7 +398,7 @@ TEST_CASE("MPC reads the slip of driven wheels against their own speed, as tires
 TEST_CASE("MPC does not read for grip the slip of a vehicle that turns faster than its slip reading allows",
   "[mpc][grip]")
 {
-  // A skid-steer turns with opposite track forces. Their slips do not show the net drive.
+  // A skid-steer turns with opposite forces on its sides. Their slips do not show the net drive.
   auto config = control::MpcConfig{};
   config.grip.nominal = 8.8;
   config.grip.tire_stiffness = slip_test_stiffness;
@@ -673,18 +673,18 @@ TEST_CASE("MPC with front-wheel drive drives straight ahead within the front axl
 namespace {
 using TerrainSkidSteerMpc = control::MpcController<control::TerrainAwareModel<control::SkidSteerModel>>;
 
-// The controller's copy of a skid-steer on two tracks 1.2 m apart with 1.2 m patches.
-auto track_layout() -> control::TrackGripLayout
+// The controller's copy of a skid-steer on two sides 1.2 m apart with 1.2 m patches.
+auto side_layout() -> control::SideGripLayout
 {
   return { .chassis = { .center_of_mass = control::pose_at(0.0, 0.0, 0.45),
              .inertia = Eigen::Vector3d{ 90.0, 146.0, 200.0 }.asDiagonal(),
              .imu = control::pose_at(0.3, 0.0, 0.7) },
-    .tracks = {},
+    .sides = {},
     .mass = 600.0,
     .cornering_stiffness = 18.0 };
 }
 
-auto track_grip_config(double grip) -> control::MpcConfig
+auto side_grip_config(double grip) -> control::MpcConfig
 {
   control::MpcConfig config;
   config.longitudinal = { .max_acceleration = 4.0, .max_deceleration = 4.0, .max_speed = 4.0 };
@@ -692,7 +692,7 @@ auto track_grip_config(double grip) -> control::MpcConfig
   config.weights.turn_rate = 0.5;
   config.grip = { .nominal = grip };
   config.grip_margin = 0.9;
-  config.track_grip = track_layout();
+  config.side_grip = side_layout();
   return config;
 }
 
@@ -708,13 +708,13 @@ auto mud_model() -> control::TerrainAwareModel<control::SkidSteerModel>
 }
 }// namespace
 
-TEST_CASE("MPC of a skid-steer that understeers on mud learns the grip that its outer track uses, not its lateral "
+TEST_CASE("MPC of a skid-steer that understeers on mud learns the grip that its outer side uses, not its lateral "
           "acceleration",
-  "[mpc][grip][track_grip]")
+  "[mpc][grip][side_grip]")
 {
-  // The tracks yaw the body at 0.3 rad/s of the 0.8 rad/s that they ask for: the outer track is at its grip. It passes
-  // its share of the drive that holds speed and works against the scrub of the inner track.
-  TerrainSkidSteerMpc controller{ mud_model(), track_grip_config(0.9 * control::standard_gravity) };
+  // The sides yaw the body at 0.3 rad/s of the 0.8 rad/s that they ask for: the outer side is at its grip. It passes
+  // its share of the drive that holds speed and works against the scrub of the inner side.
+  TerrainSkidSteerMpc controller{ mud_model(), side_grip_config(0.9 * control::standard_gravity) };
   const double hold = mud_rolling_resistance * control::standard_gravity;
   const double speed = 2.0;
   const double yaw_rate = 0.3;
@@ -725,18 +725,18 @@ TEST_CASE("MPC of a skid-steer that understeers on mud learns the grip that its 
 
   controller.compute(request);
 
-  const double outer_track_grip = control::grip_at_track_limit(track_layout(), { hold, speed * yaw_rate }, { .speed = speed, .yaw_rate = yaw_rate });
-  CHECK(outer_track_grip > 1.2 * std::hypot(hold, speed * yaw_rate));
-  CHECK(controller.grip() == Approx(outer_track_grip).epsilon(0.02));
+  const double outer_side_grip = control::grip_at_side_limit(side_layout(), { hold, speed * yaw_rate }, { .speed = speed, .yaw_rate = yaw_rate });
+  CHECK(outer_side_grip > 1.2 * std::hypot(hold, speed * yaw_rate));
+  CHECK(controller.grip() == Approx(outer_side_grip).epsilon(0.02));
 }
 
-TEST_CASE("MPC of a skid-steer in a yaw reversal on ice learns the grip that its tracks use to yaw the body, not the "
+TEST_CASE("MPC of a skid-steer in a yaw reversal on ice learns the grip that its sides use to yaw the body, not the "
           "small force of its path",
-  "[mpc][grip][track_grip]")
+  "[mpc][grip][side_grip]")
 {
-  // The tracks ask for -0.083 rad/s. The body still turns at -0.042 rad/s and yaws up at -1.2 rad/s², which is all
-  // that the grip of the tracks gives. The path still curves the old way.
-  SkidSteerMpc controller{ control::SkidSteerModel{}, track_grip_config(0.9 * control::standard_gravity) };
+  // The sides ask for -0.083 rad/s. The body still turns at -0.042 rad/s and yaws up at -1.2 rad/s², which is all
+  // that the grip of the sides gives. The path still curves the old way.
+  SkidSteerMpc controller{ control::SkidSteerModel{}, side_grip_config(0.9 * control::standard_gravity) };
   const double speed = 3.7;
   const double gyro = -0.042;
   const double yaw_acceleration = -1.2;
@@ -748,17 +748,17 @@ TEST_CASE("MPC of a skid-steer in a yaw reversal on ice learns the grip that its
 
   controller.compute(request);
 
-  const double track_grip = control::grip_at_track_limit(
-    track_layout(), { 0.0, lateral }, { .speed = speed, .yaw_rate = gyro, .yaw_acceleration = yaw_acceleration });
-  CHECK(track_grip > 3.0 * std::abs(lateral));
-  CHECK(controller.grip() == Approx(track_grip).epsilon(0.02));
+  const double side_grip = control::grip_at_side_limit(
+    side_layout(), { 0.0, lateral }, { .speed = speed, .yaw_rate = gyro, .yaw_acceleration = yaw_acceleration });
+  CHECK(side_grip > 3.0 * std::abs(lateral));
+  CHECK(controller.grip() == Approx(side_grip).epsilon(0.02));
 }
 
 namespace {
-// A skid-steer that reads the slip of its tracks against a drive sensor. A track slips as a fraction of its own speed.
-auto track_slip_config() -> control::MpcConfig
+// A skid-steer that reads the slip of its sides against a drive sensor. A side slips as a fraction of its own speed.
+auto side_slip_config() -> control::MpcConfig
 {
-  auto config = track_grip_config(0.9 * control::standard_gravity);
+  auto config = side_grip_config(0.9 * control::standard_gravity);
   config.speed_driven = true;
   config.grip.tire_stiffness = 13.5;
   config.slip_ratio_tolerance = 0.0005;
@@ -767,9 +767,9 @@ auto track_slip_config() -> control::MpcConfig
   return config;
 }
 
-// The track speed at which a track at `speed` passes `drive` and uses `used` of its grip: the brush slip ratio
-// (track − ground) / track.
-auto track_speed_for(double speed, double drive, double used) -> double
+// The side speed at which a side at `speed` passes `drive` and uses `used` of its grip: the brush slip ratio
+// (side − ground) / side.
+auto side_speed_for(double speed, double drive, double used) -> double
 {
   const double excess = 3.0 * (1.0 - std::cbrt(1.0 - used)) / used;
   const double ratio = excess * drive / (control::standard_gravity * 13.5);
@@ -777,16 +777,16 @@ auto track_speed_for(double speed, double drive, double used) -> double
 }
 }// namespace
 
-TEST_CASE("MPC of a skid-steer at a crawl reads the slip of its tracks as a fraction of the track speed",
-  "[mpc][grip][track_grip]")
+TEST_CASE("MPC of a skid-steer at a crawl reads the slip of its sides as a fraction of the side speed",
+  "[mpc][grip][side_grip]")
 {
-  // At 0.5 m/s the tracks pass 1.5 m/s² at 3/4 of a grip of 2.0 m/s².
-  SkidSteerMpc controller{ control::SkidSteerModel{}, track_slip_config() };
+  // At 0.5 m/s the sides pass 1.5 m/s² at 3/4 of a grip of 2.0 m/s².
+  SkidSteerMpc controller{ control::SkidSteerModel{}, side_slip_config() };
   const double speed = 0.5;
   const double drive = 1.5;
   auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = drive, .turn = 0.0 };
-  request.wheel_speed = track_speed_for(speed, drive, 0.75);
+  request.wheel_speed = side_speed_for(speed, drive, 0.75);
   request.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.05 };
   request.imu = control::ImuReading{ .longitudinal_acceleration = drive };
 
@@ -795,14 +795,14 @@ TEST_CASE("MPC of a skid-steer at a crawl reads the slip of its tracks as a frac
   CHECK(controller.grip() == Approx(2.0).epsilon(0.1));
 }
 
-TEST_CASE("MPC of a skid-steer at rest reads no grip from the slip of its tracks, which grip with no slip until they "
+TEST_CASE("MPC of a skid-steer at rest reads no grip from the slip of its sides, which grip with no slip until they "
           "slide",
-  "[mpc][grip][track_grip]")
+  "[mpc][grip][side_grip]")
 {
-  auto config = track_slip_config();
+  auto config = side_slip_config();
   config.grip.initial = 1.5;
   SkidSteerMpc controller{ control::SkidSteerModel{}, config };
-  // The body creeps 0.1 mm/s past the stopped tracks, as at the start of a launch.
+  // The body creeps 0.1 mm/s past the stopped sides, as at the start of a launch.
   auto request = request_for({ .speed = 1e-4 }, straight_reference(0.0, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = -0.6, .turn = 0.0 };
   request.wheel_speed = 0.0;
@@ -815,53 +815,53 @@ TEST_CASE("MPC of a skid-steer at rest reads no grip from the slip of its tracks
 }
 
 namespace {
-// A skid-steer at rest whose track motors push against each other, as a speed drive does when it holds a small turn
-// against the scrub of the ground. Static friction holds the tracks. The body neither moves nor turns.
-auto request_at_rest_with_opposed_tracks(const SkidSteerMpc& controller) -> control::ControlRequest
+// A skid-steer at rest whose side motors push against each other, as a speed drive does when it holds a small turn
+// against the scrub of the ground. Static friction holds the sides. The body neither moves nor turns.
+auto request_at_rest_with_opposed_sides(const SkidSteerMpc& controller) -> control::ControlRequest
 {
-  const control::TrackDrives drives{ .left = -1.5, .right = 1.5 };
+  const control::SideDrives drives{ .left = -1.5, .right = 1.5 };
   auto request =
     request_for({ .speed = 0.005 }, straight_reference(0.0, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = 0.0, .turn = 0.0002 };
   request.measured_turn = 0.0002;
   request.wheel_speed = 0.005;
   request.drive =
-    control::DriveMeasurement{ .value = drives.left + drives.right, .tolerance = 0.05, .tracks = drives };
+    control::DriveMeasurement{ .value = drives.left + drives.right, .tolerance = 0.05, .sides = drives };
   request.imu = control::ImuReading{};
   return request;
 }
 }// namespace
 
-TEST_CASE("MPC of a skid-steer at rest reads no grip from track forces that static friction holds",
-  "[mpc][grip][track_grip]")
+TEST_CASE("MPC of a skid-steer at rest reads no grip from forces on the sides that static friction holds",
+  "[mpc][grip][side_grip]")
 {
-  auto config = track_slip_config();
+  auto config = side_slip_config();
   config.grip.initial = 1.5;
   SkidSteerMpc controller{ control::SkidSteerModel{}, config };
 
-  for (int cycle = 0; cycle < 20; ++cycle) { controller.compute(request_at_rest_with_opposed_tracks(controller)); }
+  for (int cycle = 0; cycle < 20; ++cycle) { controller.compute(request_at_rest_with_opposed_sides(controller)); }
 
   CHECK(controller.grip() == Approx(1.5));
 }
 
-TEST_CASE("MPC of a skid-steer at rest raises its caution with time while static friction holds its tracks",
-  "[mpc][grip][track_grip]")
+TEST_CASE("MPC of a skid-steer at rest raises its caution with time while static friction holds its sides",
+  "[mpc][grip][side_grip]")
 {
-  auto config = track_slip_config();
+  auto config = side_slip_config();
   config.grip.initial = 1.5;
   config.grip.caution_rate = 0.5;
   SkidSteerMpc controller{ control::SkidSteerModel{}, config };
 
   constexpr int cycles = 20;
-  for (int cycle = 0; cycle < cycles; ++cycle) { controller.compute(request_at_rest_with_opposed_tracks(controller)); }
+  for (int cycle = 0; cycle < cycles; ++cycle) { controller.compute(request_at_rest_with_opposed_sides(controller)); }
 
   CHECK(controller.grip() == Approx(1.5 + 0.5 * cycles * 0.05));
 }
 
-TEST_CASE("MPC of a skid-steer whose tracks spin under a body at rest learns the grip from the acceleration",
-  "[mpc][grip][track_grip]")
+TEST_CASE("MPC of a skid-steer whose sides spin under a body at rest learns the grip from the acceleration",
+  "[mpc][grip][side_grip]")
 {
-  SkidSteerMpc controller{ control::SkidSteerModel{}, track_slip_config() };
+  SkidSteerMpc controller{ control::SkidSteerModel{}, side_slip_config() };
   auto request = request_for({ .speed = 0.0 }, straight_reference(0.0, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = 2.0, .turn = 0.0 };
   request.wheel_speed = 0.6;
@@ -872,38 +872,38 @@ TEST_CASE("MPC of a skid-steer whose tracks spin under a body at rest learns the
   CHECK(controller.grip() == Approx(0.3).epsilon(0.05));
 }
 
-TEST_CASE("MPC of a skid-steer with a torque sensor on each track motor learns the grip from the forces of the halves "
-          "of the track patches",
-  "[mpc][grip][track_grip]")
+TEST_CASE("MPC of a skid-steer with a torque sensor on each side motor learns the grip from the forces of the halves "
+          "of the side patches",
+  "[mpc][grip][side_grip]")
 {
-  // The tracks yaw the body at 0.3 rad/s of the 0.8 rad/s that they ask for: they are at their grip. The motors show
-  // how hard each track works: the outer track drives against the scrub, the inner track brakes against it.
-  auto config = track_grip_config(0.9 * control::standard_gravity);
+  // The sides yaw the body at 0.3 rad/s of the 0.8 rad/s that they ask for: they are at their grip. The motors show
+  // how hard each side works: the outer side drives against the scrub, the inner side brakes against it.
+  auto config = side_grip_config(0.9 * control::standard_gravity);
   config.speed_driven = true;
   SkidSteerMpc controller{ control::SkidSteerModel{}, config };
   const double speed = 1.0;
   const double yaw_rate = 0.3;
-  const control::TrackDrives drives{ .left = -0.3, .right = 0.9 };
+  const control::SideDrives drives{ .left = -0.3, .right = 0.9 };
   auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = 0.6, .turn = 0.8 };
   request.measured_turn = 0.8;
-  request.drive = control::DriveMeasurement{ .value = drives.left + drives.right, .tolerance = 0.05, .tracks = drives };
+  request.drive = control::DriveMeasurement{ .value = drives.left + drives.right, .tolerance = 0.05, .sides = drives };
   request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0, .lateral_acceleration = speed * yaw_rate, .yaw_rate = yaw_rate };
 
   controller.compute(request);
 
-  const double halves = control::hardest_half_force(track_layout(),
+  const double halves = control::hardest_half_force(side_layout(),
     { .drives = drives, .lateral = speed * yaw_rate, .yaw_rate = yaw_rate })
                           .norm();
   CHECK(controller.grip() == Approx(halves).epsilon(0.02));
 }
 
-TEST_CASE("MPC of a skid-steer whose tracks spin on ice learns the grip from the acceleration, which the speed-driven "
-          "tracks can push past the commanded drive",
+TEST_CASE("MPC of a skid-steer whose sides spin on ice learns the grip from the acceleration, which the speed-driven "
+          "sides can push past the commanded drive",
   "[mpc][grip]")
 {
-  // The drive holds the track speed ahead of the ground speed after the command drops, so the tracks keep pushing.
-  auto config = track_grip_config(0.9 * control::standard_gravity);
+  // The drive holds the side speed ahead of the ground speed after the command drops, so the sides keep pushing.
+  auto config = side_grip_config(0.9 * control::standard_gravity);
   config.speed_driven = true;
   SkidSteerMpc controller{ control::SkidSteerModel{}, config };
   auto request = request_for({ .speed = 1.4 }, straight_reference(1.4, controller.horizon_steps(), controller.step_dt()));
@@ -916,13 +916,13 @@ TEST_CASE("MPC of a skid-steer whose tracks spin on ice learns the grip from the
   CHECK(controller.grip() == Approx(1.0).epsilon(0.05));
 }
 
-TEST_CASE("MPC of speed-driven tracks learns the road load from the drive that its sensor reads, while the speed "
+TEST_CASE("MPC of speed-driven sides learns the road load from the drive that its sensor reads, while the speed "
           "follows the plan",
   "[mpc][disturbance]")
 {
-  // Mud takes 3.3 m/s² to hold speed, and the model knows only the dry rolling resistance. The tracks hold the planned
-  // speed, so the speed shows no load. The drive sensor reads the force that the tracks pass.
-  auto config = track_grip_config(0.4 * control::standard_gravity);
+  // Mud takes 3.3 m/s² to hold speed, and the model knows only the dry rolling resistance. The sides hold the planned
+  // speed, so the speed shows no load. The drive sensor reads the force that the sides pass.
+  auto config = side_grip_config(0.4 * control::standard_gravity);
   config.speed_driven = true;
   const control::VehicleBody dry{ .mass = 600.0, .rolling_resistance = 0.06, .drag_area = 0.0, .traction_coefficient = 0.9 };
   TerrainSkidSteerMpc controller{ { .kinematics = {}, .terrain = {}, .body = dry, .grade_trend = {} }, config };
@@ -949,7 +949,7 @@ auto turn_response_mpc() -> SkidSteerMpc
   return controller;
 }
 
-// Cycles in which the tracks command `commanded` yaw rate and the gyro reads `measured`.
+// Cycles in which the sides command `commanded` yaw rate and the gyro reads `measured`.
 void teach_turn_response(SkidSteerMpc& controller, double commanded, double measured)
 {
   auto request = request_for({ .speed = 2.0 }, straight_reference(2.0, controller.horizon_steps(), controller.step_dt()));

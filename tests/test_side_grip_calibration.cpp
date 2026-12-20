@@ -5,14 +5,14 @@
 #include <utility>
 
 #include "control/imu_mount.hpp"
-#include "control/track_grip.hpp"
+#include "control/side_grip.hpp"
 #include "shipped_vehicles.hpp"
 #include "sim/skid_steer_plant.hpp"
 
 using Catch::Approx;
 
 // The reading of the half-patch forces against the plant. The reading gets what the sensors give: the drive of each
-// track, the IMU acceleration and the gyro. The plant gives the fraction of its grip that each half of each patch
+// side, the IMU acceleration and the gyro. The plant gives the fraction of its grip that each half of each patch
 // uses.
 
 namespace {
@@ -27,7 +27,7 @@ auto steady_turn(double traction, double speed, double yaw_rate) -> SteadyTurn
 {
   auto params = shipped::warthog().plant;
   params.body.traction_coefficient = traction;
-  const auto layout = *shipped::warthog().mpc.track_grip;
+  const auto layout = *shipped::warthog().mpc.side_grip;
   sim::SkidSteerPlant plant{ params, {} };
   constexpr double dt = 0.01;
   const double turn_start = 2.0 * speed;
@@ -36,17 +36,17 @@ auto steady_turn(double traction, double speed, double yaw_rate) -> SteadyTurn
   }
   const auto imu = control::to_base_link(plant.imu(), params.chassis.imu, 0.0);
   const auto felt = control::hardest_half_force(layout,
-    { .drives = plant.applied_track_drives(),
+    { .drives = plant.applied_side_drives(),
       .longitudinal = imu.longitudinal_acceleration,
       .lateral = imu.lateral_acceleration,
       .yaw_rate = imu.yaw_rate });
-  return { .plant_fraction = std::max(plant.track_grip_used().left, plant.track_grip_used().right),
+  return { .plant_fraction = std::max(plant.side_grip_used().left, plant.side_grip_used().right),
     .read_fraction = felt.norm() / (traction * control::standard_gravity) };
 }
 }// namespace
 
-TEST_CASE("Track grip calibration: below the grip, the reading of the half-patch forces matches the plant",
-  "[track_grip][calibration]")
+TEST_CASE("Side grip calibration: below the grip, the reading of the half-patch forces matches the plant",
+  "[side_grip][calibration]")
 {
   for (const auto& [speed, yaw_rate] : { std::pair{ 2.5, 0.2 }, { 4.0, 0.2 }, { 2.5, 0.4 }, { 4.0, 0.4 }, { 1.0, 0.2 } }) {
     const auto turn = steady_turn(0.9, speed, yaw_rate);
@@ -55,10 +55,10 @@ TEST_CASE("Track grip calibration: below the grip, the reading of the half-patch
   }
 }
 
-TEST_CASE("Track grip calibration: at the grip on ice, mud and dry ground, the reading shows the grip",
-  "[track_grip][calibration]")
+TEST_CASE("Side grip calibration: at the grip on ice, mud and dry ground, the reading shows the grip",
+  "[side_grip][calibration]")
 {
-  // Tracks that slide carry the sliding grip (sliding_fraction of the peak). The reading is the least grip that carries
+  // Sides that slide carry the sliding grip (sliding_fraction of the peak). The reading is the least grip that carries
   // the measured forces, so it is between the sliding grip and a little more than the peak.
   const double sliding_fraction = shipped::warthog().plant.traction.sliding_fraction;
   for (const double traction : { 0.135, 0.405, 0.9 }) {

@@ -18,10 +18,10 @@ struct TurnResponseParams
 // Estimates the fraction of the commanded yaw rate that the body turns: the turn response.
 // - At each control interval: the gyro yaw rate over the yaw rate that the measured turn actuator commands. A
 //   low-pass filter with the given time constant smooths it.
-// - A vehicle on tracks that slip turns less than the difference of its track speeds. On mud, where holding speed takes
+// - A vehicle on sides that slip turns less than the difference of its side speeds. On mud, where holding speed takes
 //   most of the grip, the body turns at a small fraction of it.
 // - The estimate is between least_response and 1. A body that turns faster than the command, or against it, is in a
-//   transient of the yaw rate: in a yaw reversal the body lags the tracks and then overshoots. The estimator learns
+//   transient of the yaw rate: in a yaw reversal the body lags the sides and then overshoots. The estimator learns
 //   the overshoot (up to twice the command), so that it balances the lag. It learns nothing in an interval in which
 //   the body turns against the command.
 // - It uses only the gyro and the turn actuator. It uses no map and no surface model.

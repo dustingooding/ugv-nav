@@ -17,8 +17,8 @@
 #include "control/speed_profile.hpp"
 #include "control/surface.hpp"
 #include "control/terrain.hpp"
-#include "control/track_grip.hpp"
-#include "control/track_speed_drive.hpp"
+#include "control/side_grip.hpp"
+#include "control/side_speed_drive.hpp"
 #include "control/vehicle_body.hpp"
 
 // The fields of the control-side parameter structures, in SI units.
@@ -78,11 +78,11 @@ template<typename Visitor> void describe(Visitor& visitor, control::Axles& axles
   visitor.field("rear_right", axles.rear_right);
 }
 
-template<typename Visitor> void describe(Visitor& visitor, control::Tracks& tracks)
+template<typename Visitor> void describe(Visitor& visitor, control::Sides& sides)
 {
-  visitor.field("left", tracks.left);
-  visitor.field("right", tracks.right);
-  visitor.field("contact_length", tracks.contact_length);
+  visitor.field("left", sides.left);
+  visitor.field("right", sides.right);
+  visitor.field("contact_length", sides.contact_length);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::Drivetrain& drivetrain)
@@ -101,10 +101,10 @@ template<typename Visitor> void describe(Visitor& visitor, control::AxleGripLayo
   visitor.field("front_brake_share", layout.front_brake_share);
 }
 
-template<typename Visitor> void describe(Visitor& visitor, control::TrackGripLayout& layout)
+template<typename Visitor> void describe(Visitor& visitor, control::SideGripLayout& layout)
 {
   visitor.field("chassis", layout.chassis);
-  visitor.field("tracks", layout.tracks);
+  visitor.field("sides", layout.sides);
   visitor.field("mass", layout.mass);
   visitor.field("cornering_stiffness", layout.cornering_stiffness);
 }
@@ -119,7 +119,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::AckermannMod
 template<typename Visitor> void describe(Visitor& visitor, control::SkidSteerModel& model)
 {
   visitor.field("track_width", model.track_width);
-  visitor.field("max_track_speed", model.max_track_speed);
+  visitor.field("max_side_speed", model.max_side_speed);
   visitor.field("max_yaw_rate", model.max_yaw_rate);
   visitor.field("max_yaw_acceleration", model.max_yaw_acceleration);
 }
@@ -181,7 +181,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::MpcConfig& m
   visitor.field("grip", mpc.grip);
   visitor.field("grip_margin", mpc.grip_margin);
   visitor.field("axle_grip", mpc.axle_grip);
-  visitor.field("track_grip", mpc.track_grip);
+  visitor.field("side_grip", mpc.side_grip);
   visitor.field("speed_driven", mpc.speed_driven);
   visitor.field("turn_response", mpc.turn_response);
   visitor.field("inferred_drive_tolerance", mpc.inferred_drive_tolerance);
@@ -232,7 +232,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::GuidancePara
   visitor.field("solver_failure_time", guidance.solver_failure_time);
 }
 
-template<typename Visitor> void describe(Visitor& visitor, control::TrackSpeedDriveParams& drive)
+template<typename Visitor> void describe(Visitor& visitor, control::SideSpeedDriveParams& drive)
 {
   visitor.field("slip_lead", drive.slip_lead);
 }

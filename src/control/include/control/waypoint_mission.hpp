@@ -35,7 +35,7 @@ struct WaypointMissionParams
   double pass_margin{ 0.5 };
 };
 
-// Tracks progress along a course. For each waypoint passed, it records the closest approach.
+// Sides progress along a course. For each waypoint passed, it records the closest approach.
 class WaypointMission
 {
 public:

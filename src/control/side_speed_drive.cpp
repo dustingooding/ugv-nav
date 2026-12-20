@@ -1,4 +1,4 @@
-#include "control/track_speed_drive.hpp"
+#include "control/side_speed_drive.hpp"
 
 #include <algorithm>
 
@@ -14,7 +14,7 @@ namespace {
   }
 }// namespace
 
-auto TrackSpeedDrive::command(const DriveRequest& request) -> TrackDriveCommand
+auto SideSpeedDrive::command(const DriveRequest& request) -> SideDriveCommand
 {
   const double ground_speed = request.measured.speed;
   const double previous = setpoint_.value_or(ground_speed);

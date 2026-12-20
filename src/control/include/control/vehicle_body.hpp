@@ -11,7 +11,7 @@ struct VehicleBody
   double mass{ 1500.0 };// [kg]
   double rolling_resistance{ 0.015 };// coefficient C_rr
   double drag_area{ 0.65 };// C_d·A [m²]
-  double traction_coefficient{ 0.9 };// tire/track-ground friction μ: limits drive and brake force
+  double traction_coefficient{ 0.9 };// tire-ground friction μ: limits drive and brake force
   double max_drive_power{ 60'000.0 };// [W]
 
   auto operator==(const VehicleBody&) const -> bool = default;

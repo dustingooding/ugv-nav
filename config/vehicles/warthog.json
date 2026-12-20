@@ -14,16 +14,16 @@
 
   "plant": {
     // [m/s] 18 km/h. [rad/s] The yaw-rate limit of the wheel speed difference is an estimate.
-    "limits": { "max_track_speed": 5.0, "max_yaw_rate": 1.5 },
+    "limits": { "max_side_speed": 5.0, "max_yaw_rate": 1.5 },
     // The drive mixes the yaw-rate command into wheel speeds with the track width times this factor (as the wheel
     // separation multiplier of a ROS diff_drive_controller). It calibrates the drive for the scrub of the contact
     // patches: about 1 / (1 + (L / 2w)²) of the rate without it, for a patch length L and a track width w.
     "track_width_multiplier": 1.2,
-    "track_time_constant": 0.15,// [s]
-    "max_track_acceleration": 4.0,// [m/s²]
+    "side_time_constant": 0.15,// [s]
+    "max_side_acceleration": 4.0,// [m/s²]
     // [m/s²] The most force of the motors of each side, per unit mass, to drive or to brake. Enough to carry the
     // vehicle through mud (rolling resistance about 0.3 g) and up a 15% grade on dry ground: an estimate.
-    "max_track_force": 5.0,
+    "max_side_force": 5.0,
     "longitudinal": { "max_acceleration": 4.0, "max_deceleration": 3.0, "max_speed": 5.0 },
     "body": {
       // 280 kg with the battery + 40 kg of compute, sensors and mounts.
@@ -49,13 +49,13 @@
       "outline": [[-0.76, -0.69], [0.76, -0.69], [0.76, 0.69], [-0.76, 0.69]]
     },
     // Track width 1.10 m (the width less one 24 in Argo tire), patch length 0.9 m (the length less one tire diameter).
-    "tracks": { "left": { "xyz": [0.0, 0.55, 0.0] }, "right": { "xyz": [0.0, -0.55, 0.0] }, "contact_length": 0.9 }
+    "sides": { "left": { "xyz": [0.0, 0.55, 0.0] }, "right": { "xyz": [0.0, -0.55, 0.0] }, "contact_length": 0.9 }
   },
 
-  // Derived from the plant when not stated: track_width, max_track_speed and max_yaw_rate.
+  // Derived from the plant when not stated: track_width, max_side_speed and max_yaw_rate.
   "model": { "max_yaw_acceleration": 3.0 },// [rad/s²]
 
-  // Derived from the plant when not stated: longitudinal, grip.nominal, grip.tire_stiffness and track_grip.
+  // Derived from the plant when not stated: longitudinal, grip.nominal, grip.tire_stiffness and side_grip.
   "mpc": {
     "weights": { "turn": 0.5, "turn_rate": 0.5 },
     "grip": { "initial": 1.5, "probe_rate": 1.0, "caution_rate": 0.5, "slip_min_drive": 0.2 },

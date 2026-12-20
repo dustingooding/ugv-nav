@@ -1,6 +1,6 @@
 // A Ford F-150 (2024, SuperCrew cab, 5.5 ft box, 4x4, 3.5 L EcoBoost V6) with an autonomy kit, tuned for a comfortable
 // ride with a human aboard. Published specifications (Ford 2024 F-150 tech specs; Autoblog, XLT 4x4 SuperCrew 5.5 ft):
-// wheelbase 145.4 in, track 67.9 in front and 68.3 in rear, turning circle 47.8 ft curb to curb, curb weight 4,941 lb,
+// wheelbase 145.4 in, side 67.9 in front and 68.3 in rear, turning circle 47.8 ft curb to curb, curb weight 4,941 lb,
 // overall length 231.7 in, 400 hp, two-speed transfer case (2H, 4H, 4L). The autonomy kit, the center of mass, the
 // inertia, the IMU mount, the steering rate, the lags, the tires, the drag and the brake balance are estimates: start
 // values for system identification.
@@ -20,10 +20,10 @@
 
   "plant": {
     // [rad] The mean front-wheel angle of a bicycle model that turns the 47.8 ft curb-to-curb circle on a 145.4 in
-    // wheelbase and a 68.1 in track: 35°. [rad/s] The steering rate is an estimate.
+    // wheelbase and a 68.1 in side: 35°. [rad/s] The steering rate is an estimate.
     "steering": { "max_steering_angle": 0.6129, "max_steering_rate": 0.7 },
     // Poses in base_link: on the ground below the middle of the rear axle, x forward, y left, z up.
-    // The middle of each axle, and each wheel's contact at the published tracks (67.9 in front, 68.3 in rear).
+    // The middle of each axle, and each wheel's contact at the published sides (67.9 in front, 68.3 in rear).
     "axles": {
       "front": { "xyz": [3.6932, 0.0, 0.0] },
       "rear": { "xyz": [0.0, 0.0, 0.0] },

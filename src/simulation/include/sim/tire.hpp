@@ -4,7 +4,7 @@
 
 namespace sim {
 
-// Force-slip curve of a tire or track (a brush model):
+// Force-slip curve of a tire or side (a brush model):
 // - A force needs slip. At a light force the stiffness sets the slip, the same on all ground.
 // - Near the grip the curve bends. The force peaks at a slip of 3μ/stiffness, so the peak comes sooner on slick ground.
 // - Past the peak the force falls toward the sliding grip as the slip increases.
@@ -41,7 +41,7 @@ auto peak_slip(const TractionCurve& traction, double mu) -> PeakSlip;
 // and angles stay finite at rest.
 auto slip_reference(double ground_speed, double wheel_speed) -> double;
 
-// The sliding force of spinning or locked wheels, or of tracks, from the slip along and across the heading. With no
+// The sliding force of spinning or locked wheels, or of sides, from the slip along and across the heading. With no
 // slip, the force points in the direction of `wanted`.
 auto sliding_force(double ground_speed,
   double wheel_speed,

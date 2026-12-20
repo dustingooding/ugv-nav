@@ -72,7 +72,7 @@ void check_wheels_on_axles(const control::Axles& axles)
 }
 }// namespace
 
-TEST_CASE("Vehicle outlines: the F-150 wheels sit on its axles at the published tracks", "[vehicle_outline]")
+TEST_CASE("Vehicle outlines: the F-150 wheels sit on its axles at the published sides", "[vehicle_outline]")
 {
   const auto& axles = shipped::f150().plant.axles;
   check_wheels_on_axles(axles);
@@ -80,7 +80,7 @@ TEST_CASE("Vehicle outlines: the F-150 wheels sit on its axles at the published 
   CHECK(y_of(axles.rear_left) - y_of(axles.rear_right) == Approx(68.3 * 0.0254).margin(0.001));
 }
 
-TEST_CASE("Vehicle outlines: the X-Maxx wheels sit on its axles at the published track", "[vehicle_outline]")
+TEST_CASE("Vehicle outlines: the X-Maxx wheels sit on its axles at the published side", "[vehicle_outline]")
 {
   const auto& axles = shipped::x_maxx().plant.axles;
   check_wheels_on_axles(axles);

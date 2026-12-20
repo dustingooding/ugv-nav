@@ -712,7 +712,7 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
   // The tires supply the cornering force minus the force that the side-slope gravity supplies.
   const auto [demanded, delivered] = grip_forces(measured,
     imu,
-    request.drive ? request.drive->tracks : std::nullopt,
+    request.drive ? request.drive->sides : std::nullopt,
     { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
     steered_yaw_rate,
     { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity });
@@ -730,27 +730,27 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
     request.elapsed);
 }
 
-// The demanded and delivered force, as the grip estimator compares them. A vehicle on tracks also uses grip for the
-// scrub of a turn and for the yaw acceleration of the body, and one track reaches its grip first.
-// - With the drive of each track sensed, both forces are as the half of a track patch that works hardest feels them,
+// The demanded and delivered force, as the grip estimator compares them. A vehicle on sides also uses grip for the
+// scrub of a turn and for the yaw acceleration of the body, and one side reaches its grip first.
+// - With the drive of each side sensed, both forces are as the half of a side patch that works hardest feels them,
 //   both on the half and the split of the delivered reading (see hardest_half_forces). The drives and the gyro show the
 //   scrub, so the reading assumes no grip.
-// - Otherwise both forces are as the track that works hardest feels them (see hardest_track_force), at the grip at
-//   which the delivered force puts that track at its grip.
-// Both use the measured yaw acceleration: the tracks carry it, whatever the command asks.
+// - Otherwise both forces are as the side that works hardest feels them (see hardest_side_force), at the grip at
+//   which the delivered force puts that side at its grip.
+// Both use the measured yaw acceleration: the sides carry it, whatever the command asks.
 template<MotionModel Model>
 auto MpcController<Model>::grip_forces(const VehicleState& measured,
   const ImuReading& imu,
-  const std::optional<TrackDrives>& track_drives,
+  const std::optional<SideDrives>& side_drives,
   const PlanarAcceleration& demanded,
   double demanded_yaw_rate,
   const PlanarAcceleration& delivered) const -> std::pair<PlanarAcceleration, PlanarAcceleration>
 {
-  if (not config_.track_grip) { return { demanded, delivered }; }
-  const auto& vehicle = *config_.track_grip;
-  if (track_drives) {
+  if (not config_.side_grip) { return { demanded, delivered }; }
+  const auto& vehicle = *config_.side_grip;
+  if (side_drives) {
     const auto reading = [&](double lateral, double yaw_rate) {
-      return TrackForceReading{ .drives = *track_drives,
+      return SideForceReading{ .drives = *side_drives,
         .longitudinal = imu.longitudinal_acceleration - imu.longitudinal_gravity,
         .lateral = lateral,
         .yaw_rate = yaw_rate,
@@ -769,14 +769,14 @@ auto MpcController<Model>::grip_forces(const VehicleState& measured,
   };
   const auto felt = [&](double grip, const PlanarAcceleration& force, double yaw_rate) {
     const Eigen::Vector2d hardest =
-      hardest_track_force(vehicle, grip, { force.longitudinal, force.lateral }, motion(yaw_rate));
+      hardest_side_force(vehicle, grip, { force.longitudinal, force.lateral }, motion(yaw_rate));
     return PlanarAcceleration{ .longitudinal = hardest.x(), .lateral = hardest.y() };
   };
-  const double grip = grip_at_track_limit(vehicle, { delivered.longitudinal, delivered.lateral }, motion(imu.yaw_rate));
+  const double grip = grip_at_side_limit(vehicle, { delivered.longitudinal, delivered.lateral }, motion(imu.yaw_rate));
   return { felt(grip, demanded, demanded_yaw_rate), felt(grip, delivered, imu.yaw_rate) };
 }
 
-// True when the ground speed and the wheel or track speed are both below the least speed for a slip reading. Wheels
+// True when the ground speed and the wheel or side speed are both below the least speed for a slip reading. Wheels
 // that spin or lock under a vehicle at rest move faster than that speed, so they do not count as at rest.
 template<MotionModel Model>
 auto MpcController<Model>::at_rest(const VehicleState& measured, const ControlRequest& request) const -> bool

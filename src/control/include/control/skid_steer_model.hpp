@@ -7,11 +7,11 @@
 namespace control {
 
 // Differential-drive (unicycle) kinematics about the geometric center. Turn input: yaw rate [rad/s]. Left and right
-// track speeds are v ∓ yaw_rate · track_width / 2. Each is limited to max_track_speed.
+// side speeds are v ∓ yaw_rate · track_width / 2. Each is limited to max_side_speed.
 struct SkidSteerModel
 {
   double track_width{ 1.2 };
-  double max_track_speed{ 5.0 };
+  double max_side_speed{ 5.0 };
   double max_yaw_rate{ 1.5 };
   double max_yaw_acceleration{ 3.0 };
 

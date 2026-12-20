@@ -73,12 +73,12 @@ TEST_CASE("Tipping: the support polygon of axles is the four wheel contacts", "[
   CHECK(support[0].isApprox(axles.rear_right.translation().head<2>()));
 }
 
-TEST_CASE("Tipping: the support polygon of tracks is the corners of their patches", "[tipping]")
+TEST_CASE("Tipping: the support polygon of sides is the corners of their patches", "[tipping]")
 {
-  const control::Tracks tracks;
-  const auto support = control::support_polygon(tracks);
+  const control::Sides sides;
+  const auto support = control::support_polygon(sides);
   REQUIRE(support.size() == 4);
-  const double half = tracks.contact_length / 2.0;
-  CHECK(support[0].isApprox(Eigen::Vector2d{ -half, tracks.right.translation().y() }));
-  CHECK(support[2].isApprox(Eigen::Vector2d{ half, tracks.left.translation().y() }));
+  const double half = sides.contact_length / 2.0;
+  CHECK(support[0].isApprox(Eigen::Vector2d{ -half, sides.right.translation().y() }));
+  CHECK(support[2].isApprox(Eigen::Vector2d{ half, sides.left.translation().y() }));
 }
