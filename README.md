@@ -26,8 +26,8 @@ cpp-httplib, Catch2, the MAVLink C library). The toolchain comes from the `ugv-n
 direnv allow                       # or: source .envrc (it also sets CTEST_PARALLEL_LEVEL to the core count)
 cmake --preset=gcc-release
 cmake --build --preset=gcc-release
-ctest --preset=gcc-release
-ctest --preset=gcc-release-quick   # a sample of the two sweeps below (75 runs), for checks between slices
+ctest --preset=gcc-release           # unit and closed-loop tests, and the operator missions in tests/missions/
+ctest --preset=gcc-release-quick   # a sample of the two sweeps below (60 runs), for checks between slices
 ctest --preset=gcc-release-sweep   # every vehicle × scenario × terrain × surface against tests/sweep_expectations.txt
 ctest --preset=gcc-release-guided  # every X-Maxx combination behind an autopilot (guided_expectations)
 ctest --preset=gcc-release-timing  # control rates × actuation delays against tests/timing_expectations.txt (about 20 min)
@@ -47,7 +47,56 @@ out/build/gcc-release/src/vehicle_sim --headless --surface ice --scenario s_curv
 out/build/gcc-release/src/vehicle_sim --headless --control-rate 100 --sensing-delay 0.01 --actuation-delay 0.02
 out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --drive guided --scenario s_curve  # behind an ArduRover autopilot
 out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --scenario slalom  # the 1/5-scale RC truck
+out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_routes.json  # a scripted operator mission
 ```
+
+## Operator workflow: gear, routes and approval
+
+- **Gear.** *Drive* follows the route or the heading command. *Park* stops the vehicle along its path at the comfort
+  deceleration, then holds it with the service brake, also on a slope. *Drive* again resumes the route from where the
+  vehicle stands. In Drive, before any command and after it arrives at the end of an open route, the vehicle holds
+  with the brakes. The visualizer starts in Park; headless runs start in Drive.
+- **Replace or append.** A route replaces the course, from the vehicle's position. An appended route adds its points
+  after the end of the open route: the vehicle drives on through the join, or starts a new leg after it arrives. A
+  closed route takes no append.
+- **Approval.** A route waits as the pending route, with a preview: the course the vehicle will drive, the planner's
+  verdict on the ground the vehicle knows, its length and its time from rest. The operator approves or rejects it.
+  With auto-approve, a route goes to the vehicle at once. Headless runs use auto-approve.
+- **Required and suggested waypoints.** The path passes through both, and the vehicle drives for both. A suggested
+  waypoint (a breadcrumb that shapes the path) is recorded but not scored, and a turn that misses it does not make the
+  route impassable. The last waypoint of an open route is always required. In JSON, a point is a pair (required) or
+  an object with a kind:
+
+  ```json
+  { "frame": "map", "points": [[0, 0], { "point": [30, 6], "kind": "suggested" }, [60, 0]] }
+  ```
+
+- **Endpoints.** `POST /api/waypoints` takes `"mode": "replace"` (the default) or `"append"`. `POST /api/gear
+  {"gear": "park" | "drive"}`, `GET /api/pending` (the preview), `POST /api/approve`, `POST /api/reject` (gives the
+  route back), and `POST /api/auto_approve {"auto_approve": true | false}`.
+- **Scripted missions** (`--mission FILE`): a list of steps, run in order from a parked start at the first route's
+  start. A wait has the rest of `--duration` to end.
+
+  ```json
+  { "steps": [
+      { "gear": "drive" },
+      { "waypoints": [[0, 0], [40, 0]] },
+      { "wait": "arrived" },
+      { "wait_s": 2 },
+      { "auto_approve": false },
+      { "waypoints": [[40, 0], [70, 10], [90, 30]], "mode": "replace" },
+      { "wait": "pending" },
+      { "expect_verdict": "traversable" },
+      { "approve": true },
+      { "wait": "arrived" },
+      { "gear": "park" },
+      { "wait": "parked" } ] }
+  ```
+
+  A `waypoints` step takes the keys of a `/api/waypoints` body (`frame`, `closed`, `datum`) and `mode`. `wait` is
+  `arrived`, `parked` or `pending`. `approve: false` rejects the pending route. `expect_verdict` is `traversable` or
+  `impassable`. The report gives each step with its time, and the waypoints of every route. The run passes when every
+  step did what it states and every required waypoint is within tolerance.
 
 ## Configuration files
 
@@ -220,13 +269,17 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
 
 ## Visualizer
 
+- **Gear selector** (top bar, keys `P` and `G`): Park or Drive. The route chip beside it shows the route number,
+  *arrived*, *holding*, *stopping* or *parked*.
 - **Vehicle selector** (top bar): changes the vehicle type in place. The current pose and guidance stay (heading
   command or waypoint course), and each type keeps its own tuning.
 - **World view**:
   - The vehicle: for the Ackermann, a body with steered front wheels. For the skid-steer, a body, two tracks, and an
     arrow for each track proportional to its speed.
   - The trail of the vehicle, and the course shaded by planned speed.
-  - A tolerance ring for each waypoint, marked ✓ or ✗ after the vehicle passes it.
+  - A tolerance ring for each waypoint, marked ✓ or ✗ after the vehicle passes it. A suggested waypoint is a small
+    hollow mark with no ring.
+  - The pending route, dashed and shaded by planned speed, with a red cross at an impasse.
   - The MPC reference (orange dots, one for each horizon step) and the predicted trajectory of the MPC (aqua), on top.
   - In heading mode, an arrow for the commanded direction.
 - **Driver HUD** (bottom left of the world view; `H` or the *HUD* checkbox shows or hides it):
@@ -234,7 +287,8 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
     at full lock. A white ring marks the commanded steering. For the skid-steer, the wheel shows the yaw rate.
   - Brake and gas bars: the drive as a fraction of the brake and drive limits, with a dashed mark for the command.
   - A speedometer with the target speed as an orange tick. The scale grows to fit and does not shrink.
-  - Lamps: *SLIP* when the tires slide sideways more than 0.3 m/s, *GRIP* on slick ground, and the grade.
+  - Lamps: *SLIP* when the tires slide sideways more than 0.3 m/s, *GRIP* on slick ground, *ARRIVED* at the end of
+    an open route, and the grade. The gear shows under the wheel.
 - **Charts** (rolling 20 s, with a shared crosshair when you hover over a chart):
   - speed and target
   - turn input and command, with ±limit: steering angle for the Ackermann, yaw rate for the skid-steer
@@ -242,10 +296,16 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
   - cross-track error
   - heading error
   - QP solve time.
-- **Waypoint objectives** table: the closest approach to each waypoint, and whether it was within tolerance.
+- **Waypoint objectives** table: each passed waypoint by route and index, its closest approach, and whether it was
+  within tolerance. Suggested waypoints show grey as *near* or *wide*, not scored.
+- **Approval panel** (top right, while a route waits): replace or append, the verdict, the number of waypoints, the
+  length and the time from rest. *Approve* (key `A`) sends it to the vehicle, *Edit* drops it and opens its points for
+  editing, *Reject* drops it.
 - **Controls**:
-  - *Waypoints* tab: select a preset, or use *Draw waypoints*. Click to add a point, right-click to undo, and click
-    *Drive* to send.
+  - *Waypoints* tab: select a preset, or use *Draw waypoints*. Click to add a point, shift-click a point to change it
+    between required and suggested, right-click to undo, choose *replace* or *append*, and click *Send*. The
+    *auto-approve* checkbox sends each route to the vehicle with no approval. In *Enter coordinates*, add `suggested`
+    after a point to make it a breadcrumb.
   - *Heading & speed* tab: sliders or arrow keys.
   - Buttons: *Pause*/*Step*, *Reset*, and *Disturb* (moves the vehicle 1.5 m sideways and 14° off heading).
   - Mouse: scroll to zoom, drag to pan. A pan turns off follow mode, and `F` turns it on again.

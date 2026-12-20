@@ -342,7 +342,8 @@ skid-steer plant has two contacts for each track, at the middles of the front an
 - **Ground under each axle:** each axle samples the surface field at its own contact, so one axle can be on ice and the
   other on dry ground.
 - **Held at rest:** where `base_link` would roll back, the brakes or the drive hold it. With all wheels gripping,
-  nothing else can move, so the body is at rest.
+  nothing else can move, so the body is at rest. The anti-windup at rest applies to the drive only: a brake request
+  stays applied, so the brakes hold a vehicle on a descent.
 - Left and right are one lumped wheel per axle, so an open and a locked axle differential act the same. Per-wheel
   contacts come later (§16).
 - **Tracks** (`WheelInput::track_speed`): a track contact is held at the track speed, so its drive is a constraint
@@ -509,6 +510,10 @@ Each control cycle has these steps:
    that the model gives along the commanded heading, after the grade and the road load. On a grade that the vehicle
    cannot climb, the reference speed is zero. Thus the plan does not turn away from the commanded heading to gain
    speed.
+   A **hold** reference (`TrackingMode::hold`, §8) has no QP. The controller gives the full service brake and the
+   model's safe turn input (`fallback_turn`: the steering stays, the tracks do not turn), and it forgets its plan. Its
+   predicted states keep the measured pose, with the speed braked to rest at the full brake. A speed drive, which
+   moves its setpoint by the planned net acceleration, thus takes its setpoint to zero.
 2. **Nominal trajectory:** the previous optimal inputs, shifted by the elapsed time, rolled out from the measured state
    with the nonlinear model. The first solve uses the feedforward.
 3. **Linearize** along the nominal: `z_{k+1} = A_k z_k + B_k u_k + c_k`.
@@ -665,12 +670,36 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     setup has its own (the `guidance` section of its vehicle file).
   - Its `WaypointMission` follows the progress along the path from the measured position, at the control rate. Each
     update searches only `projection_window` from the last progress.
-  - `GuidanceStatus` reports to a supervisor: the mode, the progress, the distance traveled, the lateral error, the
-    next waypoint, the laps, the impasse reports, and two end states of an open route. `path_end_reached`: the
-    progress reached the end of the path, and the vehicle can still move. `arrived`: the vehicle stayed within the
-    waypoint tolerance of the final waypoint, slower than `stopped_speed` (0.2 m/s), for `arrival_dwell` (1 s).
+  - `GuidanceStatus` reports to a supervisor: the mode, the gear, the progress, the distance traveled, the lateral
+    error, the next waypoint, the laps, the impasse reports, the route number, the log of passed waypoints, and these
+    end states. `path_end_reached`: the progress reached the end of an open path, and the vehicle can still move.
+    `arrived`: the vehicle stayed within the waypoint tolerance of the final waypoint, slower than `stopped_speed`
+    (0.2 m/s), for `arrival_dwell` (1 s). `parked`: in Park, the vehicle stayed slower than `stopped_speed` for
+    `arrival_dwell`.
+  - **Gear** (`Gear`, `set_gear`): Drive follows the command. Park stops the vehicle and holds it:
+    - It stops along the path with the stopping reference (`Course::stopping_reference`). In heading mode, or when the
+      vehicle faces away from its path, it stops on the vehicle's heading (`make_heading_stop_reference`). Each step
+      decelerates at the least of the cap, the brakes within the margin and the drive grip margin of the learned grip.
+      `StopKind::comfortable` caps the deceleration at the profile's `max_deceleration` and keeps the planned brake
+      margin. `StopKind::urgent` has no cap and uses all the brakes (`brake_margin` 1.0), within the learned grip; with
+      no ground map it brakes at the comfortable deceleration. Park uses the comfortable stop. Nothing uses the urgent
+      stop yet (§16).
+    - Below `stopped_speed` the reference becomes the hold (`make_hold_reference`, `TrackingMode::hold`): the pose and
+      yaw where the vehicle stopped, at zero speed. The MPC answers it with the full service brake (§7).
+    - Drive resumes the route from the vehicle's projection. In Drive, before any command and after an open route
+      arrives, guidance also gives the hold. A parked vehicle gives no impasse report (§11).
+  - **Append** (`append_waypoints`, `append_course`): an open route takes more waypoints after its end. The new course
+    starts at the vehicle (when it is more than 1 m from the first point), goes through the waypoints not yet passed,
+    then through the new ones, which are the next route. The controller keeps its plan, so the vehicle drives on
+    through the join. After arrival the append starts a new leg from rest. A closed route takes no append
+    (`std::invalid_argument`). `append_course` gives the course that an append follows, without the change, for a
+    preview. The log keeps each passed waypoint with its route and its index in that route (`WaypointLog`), across
+    replaced and appended routes.
 - **Path** (`path.hpp`): a centripetal Catmull-Rom spline through the waypoints, sampled by arc length, with
-  projection. The projection searches the samples, then refines on the segment of the best sample and the segments
+  projection. Each waypoint is `required` or `suggested` (`WaypointKind`). The path passes through both, and the
+  vehicle drives for both. A suggested waypoint (a breadcrumb) is recorded but not scored: `mission_passed` counts only
+  required waypoints. A duplicate pair of points merges to required when either is required. The last waypoint of an
+  open path is always required. The projection searches the samples, then refines on the segment of the best sample and the segments
   next to it. On a closed path the segments next to the seam are the first and the last segment.
   - **Within the turning radius** (`Path::within_turning_radius`): the course follows the path that the vehicle
     drives through the waypoints at no turn tighter than `min_turning_radius`. A kinematic follower drives the spline.
@@ -699,7 +728,8 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
   - **Drive swing:** braking starts only after the controller swings its drive from holding speed to the planned
     braking. The swing occurs at `drive_swing_rate`, the rate that the jerk weight allows. Each speed is thus no
     faster than the plan at the point that the vehicle reaches by the end of the swing. Up a climb into a crest, the
-    swing is long.
+    swing is long. On an open path, the rest at the last sample is where the braking for the end stops, not where it
+    starts. The look-ahead thus ends at the sample before it, and the plan moves up to the end.
   - **Brake margin:** braking keeps a part of the brakes in reserve. The plan uses `brake_margin` (0.8) of the brake
     limit. The controller uses the rest to catch up with the plan when it arrives too fast. Where only the full brakes
     can hold a descent, the plan holds speed. Where even the full brakes cannot hold it, the plan speeds up by the
@@ -714,7 +744,8 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     turn, takes what the drive needs. The report gives the slope across the path.
   - a **turn**: where the path curves tighter than `min_turning_radius` (full lock of an Ackermann vehicle; zero for a
     skid-steer, which can pivot), the vehicle drives the path within that radius (see **Path**). The first waypoint
-    that this path passes farther than `turn_tolerance` (the waypoint tolerance) from is the impasse. A short tight
+    that this path passes farther than `turn_tolerance` (the waypoint tolerance) from is the impasse. A suggested
+    waypoint that the turn misses is not an impasse. A short tight
     kink that the vehicle passes within the tolerance stays traversable. The follower turns only when the path does,
     so it swings wide and overpredicts the miss: 1.8 m against the 1.2 m that the F-150 drives at the hairpin exit.
     This check needs no ground map, and it runs before the drive check reaches that waypoint.
@@ -735,7 +766,9 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     floor. The impasse monitor reads that state. This is a mitigation. §16 describes
     the full fix.
   - **Rejoining path** (`Course::rejoining_reference`, `dubins.hpp`): this applies past the deadband, when the vehicle
-    faces away from the nearest point of the path. The reference then follows the shortest forward path (Dubins). The
+    faces away from the nearest point of the path, and within the deadband, when the vehicle heads more than 90
+    degrees from the direction of the path. The second case is a new route that starts behind the vehicle: its first
+    waypoint is at the vehicle, which faces against it. The reference then follows the shortest forward path (Dubins). The
     path goes from the vehicle pose to the course point `2R + cross-track` ahead. Its turns are no tighter than R, the
     `turning_radius` of the speed profile. The reference then continues along the course. Its speed is the planned
     speed at the join, no faster than its turns allow. When the vehicle faces the path, the ordinary reference brings
@@ -807,10 +840,12 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
   autopilot streams the delayed, noisy sensor record as telemetry, the controller measures only what it parsed, and
   each setpoint goes through the actuation delay as a frame that the autopilot parses when it arrives.
 - A `GuidanceRunner` (§8) gives the reference at each control cycle, from the measured state. The guidance modes are
-  `heading_speed` and `waypoints`.
+  `heading_speed` and `waypoints`, in the gear Park or Drive (`set_gear`). `follow_waypoints` replaces the route and
+  resets the controller. `append_waypoints` adds to it and keeps the controller's plan.
 - The waypoint score (`mission()`) is a second `WaypointMission` on the same course. It follows the true state of the
   plant every physics step, and it gives the closest approach to each waypoint and pass or fail. The guidance does not
-  read it.
+  read it. It starts again on each new course; `score_log()` keeps the scored waypoints of every route since the
+  reset, with the route and index that the guidance gives each waypoint (`GuidanceRunner::course_origins`).
 - The control hook (§9) is optional.
 - The recovery governor and the rejoining path (§8) apply in waypoint mode.
 - **Impasse evidence** (`ImpasseMonitor`, `impasse_monitor.hpp`): in waypoint mode, the guidance runner watches the
@@ -824,8 +859,8 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
     5 s. The plan, not the drive, then keeps it where it is: for example, the grip that it learned is less than the
     road load ahead. Each stop gives at most one stall report and one held report.
 
-  At the end of an open route (the end of the path reached, or within the waypoint tolerance of the final waypoint)
-  there is no stall and no held report. There the reference can still ask for speed to close a gap that is within
+  At the end of an open route (the end of the path reached, or within the waypoint tolerance of the final waypoint),
+  and in Park, there is no stall and no held report. There the reference can still ask for speed to close a gap that is within
   tolerance.
 
   Each report gives the time, the distance along the path (`WaypointMission::traveled`, not wrapped on a closed
@@ -907,22 +942,50 @@ These open items lower the mean or improve determinism:
   setup. Vehicle-specific knobs set geometry, limits, body, terrain and surface. Physical limits set both the plant and
   the MPC.
 - **`scenarios.*`, `terrains.*`, `surfaces.*`:** the preset types, loaded from `config/`, and lookup by name.
+- **Operator workflow** (`route_gate.*`, `supervisor.hpp`, `operator_mission.*`): the steps between the operator and
+  the guidance. The control library has none of them.
+  - `RouteGate` holds one pending route. A route sent with approval required waits as the pending route until the
+    operator approves or rejects it; a newer route takes its place. With auto-approve the gate passes the route at
+    once. A pending route does not change the vehicle's course.
+  - `preview_route` gives the course that the vehicle will drive, the planner's verdict from the start of that course
+    within the learned ground (`Course::impasse_from`), its length, and its time from rest (`drive_time`, empty where
+    the vehicle cannot start). A route that replaces the course starts at the vehicle (`replacement_waypoints`, when
+    the vehicle is more than 1 m from its first point). An appended route is previewed as `append_course` gives it.
+  - `Supervisor` sends a route to a simulation through the gate, and applies the released route: the previewed course
+    for a replacement, `append_waypoints` for an append.
+  - `parse_operator_mission` reads a mission file (a list of steps), and `OperatorMissionRunner` runs it on a
+    simulation through a `Supervisor`, before each simulation step. A step that does not wait ends when it starts. A
+    wait ends when its event comes (arrived, parked, pending, or a time). A wait that has not ended when the run stops
+    fails.
 - **`telemetry.*`:** JSON for frame, course, knobs, terrain and surface. It includes grade, grip, slip, lat/lon,
-  solver timing and, for a speed drive, the speed setpoint.
+  solver timing and, for a speed drive, the speed setpoint. The frame carries the guidance state (gear, parked,
+  arrived, route, hold, the last 60 logged waypoints), and the course and the preview carry the kind of each
+  waypoint.
 - **`simulation_server.*`:** a jthread simulation loop and cpp-httplib.
-  - Endpoints: `GET /api/config`, `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (and `/api/datum`), `/api/vehicle`,
-    `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`, `GET /api/course`, `GET /api/stream` (SSE).
+  - Endpoints: `GET /api/config`, `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (with `mode` replace or
+    append; and `/api/datum`), `/api/gear`, `GET /api/pending`, `/api/approve`, `/api/reject`, `/api/auto_approve`,
+    `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`, `GET /api/course`, `GET /api/stream`
+    (SSE).
+  - It starts with the circuit loaded, in Park, with approval required. Each route goes through its `Supervisor`.
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
 - **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints
-  --terrain[-unaware] --surface --datum`. It prints the result for each waypoint, the error and solve-time statistics,
-  and the controller CPU-time breakdown with the deadline misses.
+  --mission --terrain[-unaware] --surface --datum`. A scenario or waypoint run starts in Drive with auto-approve. It
+  prints the result for each waypoint, the error and solve-time statistics, and the controller CPU-time breakdown with
+  the deadline misses. A mission run (`--mission`) starts parked at the start of the first route, with auto-approve
+  until a step sets it off. It prints each step with its time and result, and the scored waypoints of every route. It
+  passes when every step did what it states and every required waypoint is within tolerance.
 - **`web/`:** plain HTML, CSS and JS, with no build step.
   - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its tracks and
     its slip.
   - A driver HUD (`hud.js`, SVG): steering wheel, brake and gas bars, speedometer and warning lamps. It shows the
     actuators, with the command as ghost marks.
   - Strip charts with a shared hover, a coordinate-entry panel, and live knobs.
+  - The operator controls: a P/D gear selector (keys P and G), a route chip, replace or append for each route sent,
+    auto-approve, and an approval panel with the verdict, length and time from rest (Approve, key A; Edit; Reject).
+    The pending route shows dashed, with a cross at an impasse. Suggested waypoints show as small hollow marks;
+    shift-click toggles the kind of a drawn point, and a typed line takes `suggested` after the point. The HUD shows
+    the gear and an ARRIVED lamp.
   - Palette: #338ced actual, #e76624 target, #00a888 command. Status colors are good, warning and critical. Surfaces
     are dark.
 
@@ -949,6 +1012,13 @@ and before a push. Each combination has one of these expectations:
 - `marginal`: the planner judges the route traversable, but the drive needs about all of the grip margin. Examples are
   a long climb on mud, a side slope steeper than the grip, and a climb beyond the drive from a crawl. The sweep runs
   these but does not judge them. The impasse check must first learn to judge such routes (§16).
+
+The **operator missions** (label `mission`, in the default test preset) run the files in `tests/missions/` headless
+with `--mission`: two routes in turn, a route that starts behind the vehicle, an append before arrival, Park while
+moving and then Drive, the gate (a route rejected, then a corrected one approved), and breadcrumbs (suggested points,
+one of them too tight to pass near). Each runs for the F-150, the Warthog and the X-Maxx on flat, dry ground. The holds
+in Park on a climb and a descent run on the incline. The impassable verdict in the gate runs for the F-150 only: the
+Warthog pivots and the X-Maxx turns tightly enough for that route. A mission passes on `-> PASS`.
 
 The **timing sweep** (`ctest --preset=gcc-release-timing`) runs six routes (the F-150 and the Warthog on s_curve flat
 dry and slalom rolling_hills wet; the F-150 on figure_eight flat wet, as it cannot make the hairpins; the Warthog on
@@ -1016,6 +1086,15 @@ This section records why the design is as it is, and which approaches it replace
   for such a reference.
 - **The speed scale outside the braking pass of the replan.** With the scale in the pass, the skid-steer hairpins on
   steep_hill stopped for good before a descent steeper than the brakes, after a slide at the crest.
+- **The approval gate in the app layer, not in guidance.** The guidance follows only what it is given. Approval,
+  previews and scripted missions are the operator's steps, and a vehicle runtime can have its own. A pending route
+  thus never changes the reference.
+- **Park stops with the MPC, then holds without a QP.** A zero-speed MPC reference let the F-150 creep: about 1 cm/s
+  uphill, where the linear speed model balanced gravity with drive, and 3 to 9 cm/s downhill, where the plant released
+  its brakes at rest. Once stopped, the hold gives the full service brake, and the plant keeps its brakes applied at
+  rest.
+- **One stopping reference, two kinds.** The comfortable and the urgent stop differ only in the cap, the brake margin
+  and the grip margin. Park uses the comfortable stop.
 - **Rejoin forward along a Dubins path, only when facing away.** An earlier reference started at the nearest point of
   the path. For a vehicle facing away, it led the vehicle further off. The MPC found it cheapest to hold still, and the
   vehicle never moved. With the Dubins path, the controller is unchanged and still tracks a reference. Guidance gives it
@@ -1109,6 +1188,12 @@ This section records why the design is as it is, and which approaches it replace
   measurement (§12).
 
 ## 16. Roadmap and deferred work
+
+- **Urgent stop:** `StopKind::urgent` is built and tested, but no command uses it. An emergency stop from the operator
+  or a safety monitor is its first user.
+- **Turn-around onto a route behind the vehicle:** the rejoin within the deadband turns the vehicle around, but the
+  reference changes between the rejoining path and the course as the heading crosses 90 degrees, so the turn wanders
+  before it settles. During it, the impasse monitor gives a false slide-off report (report only).
 
 - **Learned grip while the plan holds the vehicle:** after a slip reading sets the caution, only delivered acceleration
   or a new reading raises it. While the plan holds the vehicle at a climb beyond the learned grip, neither comes, and
