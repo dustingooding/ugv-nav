@@ -1,0 +1,68 @@
+#pragma once
+
+#include <optional>
+#include <vector>
+
+#include "control/reference.hpp"
+#include "control/speed_profile.hpp"
+
+namespace app {
+
+// How a route joins the course of the vehicle: it takes the place of the course, or it comes after its end.
+enum class RouteMode { replace, append };
+
+// A route that the operator sends.
+struct RouteRequest
+{
+  std::vector<control::Waypoint> waypoints;
+  control::PathClosure closure{ control::PathClosure::open };
+  RouteMode mode{ RouteMode::replace };
+};
+
+// What the operator sees before approving a route: the course that the vehicle will drive and the planner's verdict
+// on it from where the vehicle stands.
+struct RoutePreview
+{
+  RouteRequest request;
+  control::Course course;
+  bool ground_known{ false };// the planner has a map of the ground, so it judges climbs, descents and side slopes
+  std::optional<control::Impasse> impasse;// where the vehicle stops on the course, when it does
+  double length{};// [m] of the path
+  std::optional<double> time;// [s] to drive the course from rest; empty when the vehicle stops before the end
+
+  [[nodiscard]] auto traversable() const -> bool { return not impasse; }
+};
+
+// The preview of `request`, which the vehicle drives as `course`. The planner judges the course from its start (the
+// vehicle) on its map, within the ground that the vehicle learned. It checks turns without a map.
+auto preview_route(RouteRequest request, control::Course course, const control::LearnedGround& learned) -> RoutePreview;
+
+// The time to drive `course` from rest: the speed rises at the available acceleration and stays within the speed
+// profile. Empty when the vehicle stops before the end. On a closed course: one lap.
+auto drive_time(const control::Course& course) -> std::optional<double>;
+
+// Holds a route until the operator approves it. Guidance receives only approved routes.
+// - With approval required, a route waits as the pending route. A newer route takes its place.
+// - With auto-approve, each route is released at once.
+class RouteGate
+{
+public:
+  explicit RouteGate(bool auto_approve) : auto_approve_{ auto_approve } {}
+
+  // The route to send to guidance now, if any.
+  auto submit(RoutePreview preview) -> std::optional<RouteRequest>;
+  // Releases the pending route.
+  auto approve() -> std::optional<RouteRequest>;
+  // Drops the pending route and gives it back for editing.
+  auto reject() -> std::optional<RouteRequest>;
+  void set_auto_approve(bool auto_approve) { auto_approve_ = auto_approve; }
+
+  [[nodiscard]] auto auto_approve() const -> bool { return auto_approve_; }
+  [[nodiscard]] auto pending() const -> const std::optional<RoutePreview>& { return pending_; }
+
+private:
+  bool auto_approve_;
+  std::optional<RoutePreview> pending_;
+};
+
+}// namespace app

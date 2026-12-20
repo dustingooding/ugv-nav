@@ -110,6 +110,9 @@ public:
   // With no route, the new waypoints become the route, from the vehicle's position. Throws std::invalid_argument on a
   // closed route, and when the course has fewer than two distinct waypoints.
   void append_waypoints(const std::vector<Waypoint>& waypoints);
+  // The course that append_waypoints(waypoints) follows, from the state of now. The runner does not change. Throws as
+  // append_waypoints does.
+  [[nodiscard]] auto append_course(const std::vector<Waypoint>& waypoints) const -> Course;
   // Starts the route again from its beginning, with the same course. Keeps the command. Clears the waypoint log.
   void reset();
   void set_params(const GuidanceParams& params);
@@ -132,6 +135,7 @@ private:
     std::optional<WaypointOrigin> origin;
   };
 
+  [[nodiscard]] auto append_points(const std::vector<Waypoint>& waypoints, int route) const -> std::vector<RoutePoint>;
   void start_course(const std::vector<RoutePoint>& points, PathClosure closure, const SpeedProfileParams& profile, int route);
   void log_passed_waypoints();
   [[nodiscard]] auto hold_reference(const VehicleState& measured, int steps) -> ReferenceTrajectory;

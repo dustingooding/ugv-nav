@@ -591,3 +591,27 @@ TEST_CASE("A reset of the route clears the waypoint log", "[guidance][log]")
 
   CHECK(runner.status().waypoint_log.empty());
 }
+
+TEST_CASE("The course that an append would follow is the course that the append follows, and asking for it changes "
+          "nothing",
+  "[guidance][append]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_three_waypoints(runner);
+  (void)drive_along_x(runner, 0.0, 0.0, 60.0, 5.0);
+  const auto length_before = runner.mission()->course().path().length();
+
+  const auto preview = runner.append_course({ { 150.0, 20.0 } });
+
+  CHECK(runner.status().route == 1);
+  CHECK(runner.mission()->course().path().length() == Approx(length_before));
+
+  runner.append_waypoints({ { 150.0, 20.0 } });
+  const auto& followed = runner.mission()->course();
+  REQUIRE(preview.waypoints().size() == followed.waypoints().size());
+  for (std::size_t i = 0; i < followed.waypoints().size(); ++i) {
+    CHECK(preview.waypoints()[i].x == Approx(followed.waypoints()[i].x));
+    CHECK(preview.waypoints()[i].y == Approx(followed.waypoints()[i].y));
+  }
+  CHECK(preview.path().length() == Approx(followed.path().length()));
+}

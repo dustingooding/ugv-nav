@@ -48,10 +48,25 @@ void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
 
 void GuidanceRunner::append_waypoints(const std::vector<Waypoint>& waypoints)
 {
+  const int route = status_.route + 1;
+  start_course(append_points(waypoints, route), PathClosure::open, profile_, route);
+}
+
+auto GuidanceRunner::append_course(const std::vector<Waypoint>& waypoints) const -> Course
+{
+  const auto points = append_points(waypoints, status_.route + 1);
+  std::vector<Waypoint> course_waypoints;
+  std::ranges::transform(points, std::back_inserter(course_waypoints), &RoutePoint::waypoint);
+  return Course{ course_waypoints, PathClosure::open, profile_ };
+}
+
+// The points of the course that an append of `waypoints` as `route` follows: the vehicle's position, the waypoints of
+// the route not yet passed, then the new waypoints.
+auto GuidanceRunner::append_points(const std::vector<Waypoint>& waypoints, int route) const -> std::vector<RoutePoint>
+{
   if (mission_ and mission_->course().path().is_closed()) {
     throw std::invalid_argument("a closed route takes no appended waypoints");
   }
-  const int route = status_.route + 1;
   std::vector<RoutePoint> points;
   if (mission_ and not mission_->completed()) {
     const auto& course_waypoints = mission_->course().waypoints();
@@ -71,7 +86,7 @@ void GuidanceRunner::append_waypoints(const std::vector<Waypoint>& waypoints)
                 > start_gap)) {
     points.insert(points.begin(), { .waypoint = { .x = last_measured_->x, .y = last_measured_->y }, .origin = {} });
   }
-  start_course(points, PathClosure::open, profile_, route);
+  return points;
 }
 
 // Each waypoint of the course takes the origin of the route point at its position. The course merges consecutive

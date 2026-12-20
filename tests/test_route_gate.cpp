@@ -1,0 +1,151 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <vector>
+
+#include "app/route_gate.hpp"
+
+using Catch::Approx;
+
+namespace {
+const control::SpeedProfileParams profile{
+  .cruise_speed = 5.0, .max_lateral_acceleration = 2.0, .max_acceleration = 1.5, .max_deceleration = 2.0
+};
+
+auto request(std::vector<control::Waypoint> waypoints, app::RouteMode mode = app::RouteMode::replace)
+  -> app::RouteRequest
+{
+  return { .waypoints = std::move(waypoints), .closure = control::PathClosure::open, .mode = mode };
+}
+
+auto preview_of(const app::RouteRequest& route, const control::SpeedProfileParams& params = profile)
+  -> app::RoutePreview
+{
+  return app::preview_route(route, control::Course{ route.waypoints, route.closure, params }, {});
+}
+
+const std::vector<control::Waypoint> straight{ { 0, 0 }, { 100, 0 } };
+const std::vector<control::Waypoint> corrected{ { 0, 0 }, { 50, 20 } };
+}// namespace
+
+TEST_CASE("With approval required, a submitted route waits as the pending course and is not released", "[route_gate]")
+{
+  app::RouteGate gate{ false };
+
+  const auto released = gate.submit(preview_of(request(straight)));
+
+  CHECK_FALSE(released.has_value());
+  REQUIRE(gate.pending().has_value());
+  CHECK(gate.pending()->request.waypoints.size() == 2);
+}
+
+TEST_CASE("Approve releases the pending route and clears it", "[route_gate]")
+{
+  app::RouteGate gate{ false };
+  (void)gate.submit(preview_of(request(straight, app::RouteMode::append)));
+
+  const auto released = gate.approve();
+
+  REQUIRE(released.has_value());
+  CHECK(released->mode == app::RouteMode::append);
+  CHECK(released->waypoints.back().x == Approx(100.0));
+  CHECK_FALSE(gate.pending().has_value());
+}
+
+TEST_CASE("Reject drops the pending route and gives it back for editing", "[route_gate]")
+{
+  app::RouteGate gate{ false };
+  (void)gate.submit(preview_of(request(straight)));
+
+  const auto rejected = gate.reject();
+
+  REQUIRE(rejected.has_value());
+  CHECK(rejected->waypoints.back().x == Approx(100.0));
+  CHECK_FALSE(gate.pending().has_value());
+  CHECK_FALSE(gate.approve().has_value());
+}
+
+TEST_CASE("With no pending route, approve and reject release nothing", "[route_gate]")
+{
+  app::RouteGate gate{ false };
+
+  CHECK_FALSE(gate.approve().has_value());
+  CHECK_FALSE(gate.reject().has_value());
+}
+
+TEST_CASE("A newer route takes the place of the pending one", "[route_gate]")
+{
+  app::RouteGate gate{ false };
+  (void)gate.submit(preview_of(request(straight)));
+
+  (void)gate.submit(preview_of(request(corrected)));
+
+  REQUIRE(gate.pending().has_value());
+  CHECK(gate.pending()->request.waypoints.back().y == Approx(20.0));
+}
+
+TEST_CASE("With auto-approve, a submitted route is released at once and nothing waits", "[route_gate]")
+{
+  app::RouteGate gate{ true };
+
+  const auto released = gate.submit(preview_of(request(straight)));
+
+  REQUIRE(released.has_value());
+  CHECK(released->waypoints.back().x == Approx(100.0));
+  CHECK_FALSE(gate.pending().has_value());
+}
+
+TEST_CASE("The preview of a route that turns tighter than the vehicle can names the waypoint that it misses",
+  "[route_gate]")
+{
+  auto tight = profile;
+  tight.min_turning_radius = 10.0;
+  tight.turn_tolerance = 1.0;
+  // A hairpin 4 m wide: the vehicle cannot turn within it.
+  const auto route = request({ { 0, 0 }, { 30, 0 }, { 32, 2 }, { 30, 4 }, { 0, 4 } });
+
+  const auto preview = preview_of(route, tight);
+
+  REQUIRE(preview.impasse.has_value());
+  CHECK(preview.impasse->kind == control::ImpasseKind::turn);
+  CHECK(preview.impasse->miss > 1.0);
+  CHECK_FALSE(preview.traversable());
+}
+
+TEST_CASE("The preview of a route on known ground that the vehicle can climb is traversable", "[route_gate]")
+{
+  auto known = profile;
+  known.ground = control::GroundCapability{ .terrain = control::Terrain{ .grade_east = 0.05 },
+    .body = { .rolling_resistance = 0.0, .drag_area = 0.0 },
+    .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } };
+
+  const auto preview = preview_of(request(straight), known);
+
+  CHECK(preview.ground_known);
+  CHECK_FALSE(preview.impasse.has_value());
+  CHECK(preview.traversable());
+}
+
+TEST_CASE("The preview of a climb beyond the grip that the vehicle learned is impassable", "[route_gate]")
+{
+  auto known = profile;
+  known.ground = control::GroundCapability{ .terrain = control::Terrain{ .grade_east = 0.12 },
+    .body = { .rolling_resistance = 0.0, .drag_area = 0.0 },
+    .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } };
+  const auto route = request(straight);
+
+  const auto preview = app::preview_route(route, control::Course{ route.waypoints, route.closure, known }, { .grip = 1.0 });
+
+  REQUIRE(preview.impasse.has_value());
+  CHECK(preview.impasse->kind == control::ImpasseKind::climb);
+}
+
+TEST_CASE("The preview gives the length of the path and the time to drive it from rest", "[route_gate]")
+{
+  // 100 m at a cruise of 5 m/s: 3.3 s to reach cruise, 2.5 s to stop, and 85.4 m at cruise.
+  const auto preview = preview_of(request(straight));
+
+  CHECK(preview.length == Approx(100.0).epsilon(0.001));
+  REQUIRE(preview.time.has_value());
+  CHECK(*preview.time == Approx(5.0 / 1.5 + 5.0 / 2.0 + (100.0 - 8.33 - 6.25) / 5.0).epsilon(0.02));
+}
