@@ -37,6 +37,12 @@ struct RoutePreview
 // vehicle) on its map, within the ground that the vehicle learned. It checks turns without a map.
 auto preview_route(RouteRequest request, control::Course course, const control::LearnedGround& learned) -> RoutePreview;
 
+// The waypoints of a course that takes the place of the vehicle's course. An open route starts at the vehicle, so
+// the vehicle does not miss its first waypoint at once. A route whose first waypoint is at the vehicle starts there.
+auto replacement_waypoints(std::vector<control::Waypoint> waypoints,
+  control::PathClosure closure,
+  const control::VehicleState& vehicle) -> std::vector<control::Waypoint>;
+
 // The time to drive `course` from rest: the speed rises at the available acceleration and stays within the speed
 // profile. Empty when the vehicle stops before the end. On a closed course: one lap.
 auto drive_time(const control::Course& course) -> std::optional<double>;
@@ -49,10 +55,10 @@ class RouteGate
 public:
   explicit RouteGate(bool auto_approve) : auto_approve_{ auto_approve } {}
 
-  // The route to send to guidance now, if any.
-  auto submit(RoutePreview preview) -> std::optional<RouteRequest>;
-  // Releases the pending route.
-  auto approve() -> std::optional<RouteRequest>;
+  // The route to send to guidance now, if any, with its preview.
+  auto submit(RoutePreview preview) -> std::optional<RoutePreview>;
+  // Releases the pending route, with its preview.
+  auto approve() -> std::optional<RoutePreview>;
   // Drops the pending route and gives it back for editing.
   auto reject() -> std::optional<RouteRequest>;
   void set_auto_approve(bool auto_approve) { auto_approve_ = auto_approve; }

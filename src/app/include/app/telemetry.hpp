@@ -6,6 +6,7 @@
 #include "control/surface.hpp"
 #include "app/app_settings.hpp"
 #include "app/knobs.hpp"
+#include "app/route_gate.hpp"
 
 namespace app {
 
@@ -21,5 +22,10 @@ auto terrain_to_json(const Terrain& terrain, const std::string& name, int versio
 // Grip sampled on a regular grid (same layout as terrain_to_json), to shade slick and sticky patches.
 auto surface_to_json(const SurfaceField& surface, const std::string& name, int version) -> nlohmann::json;
 auto course_to_json(const AnySimulation& simulation, const MapFrame& map_frame, int course_version) -> nlohmann::json;
+// Waypoints in the map frame and in wgs84, with their kinds.
+auto waypoints_to_json(const std::vector<control::Waypoint>& waypoints, const MapFrame& map_frame) -> nlohmann::json;
+// The preview of a route that waits for approval: the path with its planned speeds, the waypoints with their kinds,
+// the planner's verdict with the place of the impasse, the length and the time.
+auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> nlohmann::json;
 
 }// namespace app

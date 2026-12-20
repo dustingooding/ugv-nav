@@ -75,6 +75,7 @@ SimulationServer::SimulationServer(AppSettings settings, std::filesystem::path w
     map_frame_{ settings_.datum }
 {
   if (const auto initial = find_scenario(settings_.scenarios, "circuit")) { load_scenario(*initial); }
+  set_gear(control::Gear::park);
   register_routes();
 }
 
@@ -140,6 +141,9 @@ void SimulationServer::publish_frame()
     const std::scoped_lock lock{ simulation_mutex_ };
     auto data = frame_to_json(simulation_, map_frame_, paused_, course_version_);
     data["terrain_version"] = terrain_version_;
+    data["pending"] = supervisor_.gate().pending().has_value();
+    data["pending_version"] = pending_version_;
+    data["auto_approve"] = supervisor_.gate().auto_approve();
     frame = data.dump();
   }
   {
@@ -164,6 +168,8 @@ auto SimulationServer::vehicle_pose() const -> VehicleState
 
 void SimulationServer::load_scenario(const Scenario& scenario)
 {
+  supervisor_.clear_pending();
+  ++pending_version_;
   start_pose_ = start_pose(scenario);
   std::visit(
     [&](auto& simulation) {
@@ -178,6 +184,9 @@ void SimulationServer::load_scenario(const Scenario& scenario)
 void SimulationServer::switch_vehicle(const std::string& vehicle)
 {
   if (vehicle == settings_.vehicle) { return; }
+  supervisor_.clear_pending();
+  ++pending_version_;
+  const auto gear_before = gear();
   auto pose = vehicle_pose();
   pose.speed = 0.0;
   auto guidance = std::visit(
@@ -203,38 +212,51 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
       }
     },
     simulation_);
+  set_gear(gear_before);
   ++course_version_;
 }
 
-void SimulationServer::follow_custom_waypoints(std::vector<Waypoint> waypoints, PathClosure closure)
+void SimulationServer::set_gear(control::Gear gear)
 {
-  const auto state = vehicle_pose();
-  constexpr double start_gap = 1.0;
-  // An open course starts from the vehicle position, so the vehicle does not miss the first objective at once.
-  if (not is_closed(closure) and not waypoints.empty()
-      and std::hypot(waypoints.front().x - state.x, waypoints.front().y - state.y) > start_gap) {
-    waypoints.insert(waypoints.begin(), Waypoint{ .x = state.x, .y = state.y });
-  }
-  std::visit([&](auto& simulation) { simulation.follow_waypoints(waypoints, closure); }, simulation_);
-  if (waypoints.size() >= 2) {
-    start_pose_ = start_pose(Scenario{ .name = {}, .description = {}, .waypoints = waypoints, .closure = closure });
-  }
+  std::visit([&](auto& simulation) { simulation.set_gear(gear); }, simulation_);
+}
+
+auto SimulationServer::gear() const -> control::Gear
+{
+  return std::visit([](const auto& simulation) { return simulation.guidance().status().gear; }, simulation_);
+}
+
+// The vehicle starts again at the start of its course on a reset.
+void SimulationServer::after_route_applied()
+{
+  std::visit(
+    [&](const auto& simulation) {
+      const auto& course = simulation.mission()->course();
+      start_pose_ = start_pose(Scenario{ .name = {},
+        .description = {},
+        .waypoints = course.waypoints(),
+        .closure = path_closure(course.path().is_closed()) });
+    },
+    simulation_);
   ++course_version_;
 }
 
-// A new datum makes the map-frame pose of the vehicle invalid, so the vehicle starts again at the start of the course.
-void SimulationServer::follow_requested_waypoints(const WaypointRequest& request)
+// Sends the route through the approval gate. A new datum makes the map-frame pose of the vehicle invalid: the vehicle
+// then starts again at the start of the route, with no approval, and an append is refused.
+void SimulationServer::send_route(const WaypointRequest& request, RouteMode mode)
 {
   auto resolved = resolve_waypoints(request, map_frame_);
-  if (not resolved.datum_changed) {
-    follow_custom_waypoints(std::move(resolved.points), request.closure);
+  if (resolved.datum_changed) {
+    if (mode == RouteMode::append) { throw std::invalid_argument("an appended route must use the current datum"); }
+    map_frame_ = resolved.map_frame;
+    load_scenario(
+      Scenario{ .name = {}, .description = {}, .waypoints = std::move(resolved.points), .closure = request.closure });
     return;
   }
-  map_frame_ = resolved.map_frame;
-  const Scenario course{
-    .name = {}, .description = {}, .waypoints = std::move(resolved.points), .closure = request.closure
-  };
-  load_scenario(course);
+  const RouteRequest route{ .waypoints = std::move(resolved.points), .closure = request.closure, .mode = mode };
+  const bool applied = std::visit([&](auto& simulation) { return supervisor_.send(simulation, route); }, simulation_);
+  ++pending_version_;
+  if (applied) { after_route_applied(); }
 }
 
 void SimulationServer::perform_action(const std::string& action)
@@ -298,12 +320,61 @@ void SimulationServer::register_routes()
     respond_json(response, { { "ok", true } });
   }));
 
+  // A route: "mode" is "replace" (the default) or "append". It waits for approval unless auto-approve is on.
   http_.Post("/api/waypoints", json_endpoint([this](const json& body, httplib::Response& response) {
     const auto request = parse_waypoint_request(body);
     if (not request) { return respond_error(response, 400, request.error()); }
+    const auto mode_name = body.value("mode", std::string{ "replace" });
+    if (mode_name != "replace" and mode_name != "append") {
+      return respond_error(response, 400, "mode must be 'replace' or 'append'");
+    }
     const std::scoped_lock lock{ simulation_mutex_ };
-    follow_requested_waypoints(*request);
-    respond_json(response, { { "ok", true }, { "datum", geodetic_to_json(map_frame_.origin()) } });
+    send_route(*request, mode_name == "append" ? RouteMode::append : RouteMode::replace);
+    respond_json(response,
+      { { "ok", true },
+        { "datum", geodetic_to_json(map_frame_.origin()) },
+        { "pending", supervisor_.gate().pending().has_value() } });
+  }));
+
+  http_.Post("/api/gear", json_endpoint([this](const json& body, httplib::Response& response) {
+    const auto name = body.at("gear").get<std::string>();
+    if (name != "park" and name != "drive") { return respond_error(response, 400, "gear must be 'park' or 'drive'"); }
+    const std::scoped_lock lock{ simulation_mutex_ };
+    set_gear(name == "park" ? control::Gear::park : control::Gear::drive);
+    respond_json(response, { { "gear", name } });
+  }));
+
+  http_.Get("/api/pending", [this](const httplib::Request&, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    const auto& pending = supervisor_.gate().pending();
+    respond_json(response, pending ? preview_to_json(*pending, map_frame_) : json{ { "pending", false } });
+  });
+
+  http_.Post("/api/approve", json_endpoint([this](const json&, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    const bool applied = std::visit([&](auto& simulation) { return supervisor_.approve(simulation); }, simulation_);
+    if (not applied) { return respond_error(response, 409, "no route waits for approval"); }
+    ++pending_version_;
+    after_route_applied();
+    respond_json(response, { { "ok", true } });
+  }));
+
+  // Drops the route that waits, and gives it back for editing.
+  http_.Post("/api/reject", json_endpoint([this](const json&, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    const auto rejected = supervisor_.reject();
+    if (not rejected) { return respond_error(response, 409, "no route waits for approval"); }
+    ++pending_version_;
+    json result = waypoints_to_json(rejected->waypoints, map_frame_);
+    result.update({ { "closed", is_closed(rejected->closure) },
+      { "mode", rejected->mode == RouteMode::append ? "append" : "replace" } });
+    respond_json(response, result);
+  }));
+
+  http_.Post("/api/auto_approve", json_endpoint([this](const json& body, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    supervisor_.set_auto_approve(body.at("auto_approve").get<bool>());
+    respond_json(response, { { "auto_approve", supervisor_.gate().auto_approve() } });
   }));
 
   // Moves the datum. The course and vehicle keep their positions in the map frame.

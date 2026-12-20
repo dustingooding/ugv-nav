@@ -335,6 +335,19 @@ TEST_CASE("A route is traversable where the vehicle can climb and hold every gra
   CHECK_FALSE(impasse.has_value());
 }
 
+TEST_CASE("A route is traversable where the plan stops before its end to swing the drive to the brakes", "[speed_profile][impasse]")
+{
+  auto swinging = ground_on({}, 0.9);
+  swinging.drive_swing_rate = 2.5;
+  const auto path = east_path();
+  const auto planned = control::compute_speed_profile(path, swinging);
+  REQUIRE(planned[planned.size() - 2] == 0.0);
+
+  const auto impasse = control::find_impasse(path, swinging);
+
+  CHECK_FALSE(impasse.has_value());
+}
+
 TEST_CASE("A route is impassable where a climb needs more grip than the ground gives", "[speed_profile][impasse]")
 {
   // Ice: traction 0.1 cannot climb a 20% grade against gravity and rolling resistance.

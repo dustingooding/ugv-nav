@@ -5,6 +5,7 @@
 #include "app/waypoint_input.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <iterator>
 #include <numbers>
@@ -116,7 +117,76 @@ namespace {
 }// namespace
 
 namespace {
+  auto kind_name(control::WaypointKind kind) -> const char*
+  {
+    return kind == control::WaypointKind::suggested ? "suggested" : "required";
+  }
+
+}// namespace
+
+auto waypoints_to_json(const std::vector<control::Waypoint>& waypoints, const MapFrame& map_frame) -> json
+{
+  json points = json::array();
+  json geodetic = json::array();
+  json kinds = json::array();
+  for (const auto& waypoint : waypoints) {
+    points.push_back({ waypoint.x, waypoint.y });
+    geodetic.push_back(geodetic_to_json(map_frame.to_geodetic(waypoint)));
+    kinds.push_back(kind_name(waypoint.kind));
+  }
+  return { { "waypoints", points }, { "wgs84_waypoints", geodetic }, { "kinds", kinds } };
+}
+
+
+namespace {
   constexpr double radians_to_degrees = 180.0 / std::numbers::pi;
+
+  // The path with its planned speed, sampled every few points, and its last point.
+  auto path_to_json(const control::Course& course) -> json
+  {
+    const auto points = course.path().points();
+    const auto& speeds = course.speeds();
+    constexpr std::size_t stride = 5;
+    auto sampled = std::views::zip(points, speeds)
+                   | std::views::stride(stride)
+                   | std::views::transform([](const auto& sample) -> json {
+                       const auto& [point, speed] = sample;
+                       return { point.x, point.y, speed };
+                     });
+    std::vector<json> path_points;
+    std::ranges::copy(sampled, std::back_inserter(path_points));
+    json path = path_points;
+    path.push_back({ points.back().x, points.back().y, speeds.back() });
+    return path;
+  }
+
+  auto gear_name(control::Gear gear) -> const char* { return gear == control::Gear::park ? "park" : "drive"; }
+
+  // The state of the guidance for the operator, and the waypoints passed on all routes (the last ones).
+  template<typename Simulation> auto guidance_to_json(const Simulation& simulation) -> json
+  {
+    const auto& status = simulation.guidance().status();
+    json log = json::array();
+    constexpr std::size_t log_limit = 60;
+    const auto& entries = status.waypoint_log;
+    const auto first = entries.size() > log_limit ? entries.size() - log_limit : 0;
+    for (auto i = first; i < entries.size(); ++i) {
+      const auto& entry = entries[i];
+      log.push_back({ { "route", entry.route },
+        { "index", entry.index },
+        { "lap", entry.record.lap },
+        { "closest", entry.record.closest_approach },
+        { "time", entry.record.time },
+        { "ok", entry.record.within_tolerance },
+        { "suggested", entry.record.kind == control::WaypointKind::suggested } });
+    }
+    return { { "gear", gear_name(status.gear) },
+      { "parked", status.parked },
+      { "arrived", status.arrived },
+      { "route", status.route },
+      { "hold", simulation.reference().tracking == TrackingMode::hold },
+      { "log", log } };
+  }
 
   auto vehicle_details(const AckermannPlant& plant) -> json
   {
@@ -213,6 +283,7 @@ namespace {
       { "predicted", predicted },
       { "reference", reference_points },
       { "mission", mission_to_json(simulation, course_version) },
+      { "guidance", guidance_to_json(simulation) },
     };
   }
 
@@ -223,32 +294,10 @@ namespace {
     if (not simulation.mission()) { return course; }
 
     const auto& active = simulation.mission()->course();
-    json waypoints = json::array();
-    json geodetic_waypoints = json::array();
-    for (const auto& waypoint : active.waypoints()) {
-      waypoints.push_back({ waypoint.x, waypoint.y });
-      geodetic_waypoints.push_back(geodetic_to_json(map_frame.to_geodetic(waypoint)));
-    }
-
-    const auto points = active.path().points();
-    const auto& speeds = active.speeds();
-    constexpr std::size_t stride = 5;
-    auto sampled = std::views::zip(points, speeds)
-                   | std::views::stride(stride)
-                   | std::views::transform([](const auto& sample) -> json {
-                       const auto& [point, speed] = sample;
-                       return { point.x, point.y, speed };
-                     });
-    std::vector<json> path_points;
-    std::ranges::copy(sampled, std::back_inserter(path_points));
-    json path = path_points;
-    path.push_back({ points.back().x, points.back().y, speeds.back() });
-
+    course.update(waypoints_to_json(active.waypoints(), map_frame));
     course.update({ { "closed", active.path().is_closed() },
       { "length", active.path().length() },
-      { "waypoints", waypoints },
-      { "wgs84_waypoints", geodetic_waypoints },
-      { "path", path } });
+      { "path", path_to_json(active) } });
     return course;
   }
 }// namespace
@@ -263,6 +312,32 @@ auto course_to_json(const AnySimulation& simulation, const MapFrame& map_frame, 
 {
   return std::visit(
     [&](const auto& active) { return simulation_course(active, map_frame, course_version); }, simulation);
+}
+
+auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> json
+{
+  const auto& course = preview.course;
+  json verdict = { { "traversable", preview.traversable() }, { "ground_known", preview.ground_known } };
+  if (preview.impasse) {
+    const auto& impasse = *preview.impasse;
+    constexpr std::array kind_names{ "climb", "descent", "side_slope", "turn" };
+    const auto place = course.path().sample(impasse.distance);
+    verdict["impasse"] = { { "kind", kind_names.at(static_cast<std::size_t>(impasse.kind)) },
+      { "distance", impasse.distance },
+      { "x", place.x },
+      { "y", place.y },
+      { "grade", impasse.grade },
+      { "miss", impasse.miss } };
+  }
+  json result = waypoints_to_json(course.waypoints(), map_frame);
+  result.update({ { "pending", true },
+    { "mode", preview.request.mode == RouteMode::append ? "append" : "replace" },
+    { "closed", course.path().is_closed() },
+    { "path", path_to_json(course) },
+    { "verdict", verdict },
+    { "length", preview.length },
+    { "time", preview.time ? json(*preview.time) : json(nullptr) } });
+  return result;
 }
 
 auto terrain_to_json(const Terrain& terrain, const std::string& name, int version) -> json

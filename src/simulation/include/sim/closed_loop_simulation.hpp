@@ -271,6 +271,11 @@ public:
   [[nodiscard]] auto mode() const -> GuidanceMode { return guidance_.status().mode; }
   [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return guidance_.heading_command(); }
   [[nodiscard]] auto errors() const -> const TrackingErrors& { return errors_; }
+  // The grip and the resistance that the controller learned, as guidance and the planner receive them.
+  [[nodiscard]] auto learned_ground() const -> control::LearnedGround
+  {
+    return { .grip = learned_grip(), .resistance = learned_resistance() };
+  }
   [[nodiscard]] auto impasse_reports() const -> const std::vector<ImpasseReport>&
   {
     return guidance_.status().impasse_reports;

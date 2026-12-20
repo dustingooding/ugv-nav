@@ -40,7 +40,8 @@ const state = {
   camera: { x: 0, y: 0, scale: 6 },
   follow: true,
   editing: false,
-  draft: [],
+  draft: [],// [x, y, kind]
+  pending: { version: -1, preview: null },
   knobDefaults: {},// per vehicle kind: { key: value }
   terrain: { version: -1, image: null, contours: null, interval: 1 },
   surface: { version: -1, image: null },
@@ -92,6 +93,7 @@ function handleFrame(frame) {
   state.frame = frame;
 
   if (frame.mission.course_version !== state.course.version) refreshCourse();
+  if (frame.pending_version !== state.pending.version) refreshPending(frame.pending_version);
   if (frame.terrain_version !== state.terrain.version) refreshTerrain(frame.terrain_version);
   if (frame.terrain_version !== state.surface.version) refreshSurface(frame.terrain_version);
   if (frame.vehicle.kind !== state.frameVehicle) {
@@ -142,6 +144,17 @@ async function refreshCourse() {
   }
 }
 
+async function refreshPending(version) {
+  state.pending.version = version;
+  try {
+    const preview = await api("/api/pending");
+    state.pending.preview = preview.pending ? preview : null;
+  } catch (error) {
+    console.error(error);
+  }
+  updateApproval();
+}
+
 // ---------------------------------------------------------------- status & panels
 
 function setChip(id, text, tone) {
@@ -157,6 +170,7 @@ function updateStatus(frame) {
   setChip("chip-solver", `QP ${solver.ok ? "✓" : "✗"} ${solver.status} · ${solver.iterations} it · ${solver.solve_ms.toFixed(2)} ms`,
     solver.ok ? "good" : "bad");
   $("btn-pause").textContent = frame.paused ? "Resume" : "Pause";
+  updateGuidance(frame);
 
   const v = frame.vehicle;
   const rows = [
@@ -181,6 +195,59 @@ function updateStatus(frame) {
   updateMission(frame.mission);
 }
 
+function updateGuidance(frame) {
+  const guidance = frame.guidance;
+  document.querySelectorAll("#gear button").forEach((button) =>
+    button.classList.toggle("active", button.dataset.gear === guidance.gear));
+  if (document.activeElement !== $("auto-approve")) $("auto-approve").checked = frame.auto_approve;
+  if (guidance.gear === "park") setChip("chip-route", guidance.parked ? "parked" : "stopping", guidance.parked ? "" : "warn");
+  else if (guidance.arrived) setChip("chip-route", `route ${guidance.route} · arrived`, "good");
+  else if (guidance.hold) setChip("chip-route", "holding", "");
+  else setChip("chip-route", `route ${guidance.route}`, "");
+}
+
+function formatDuration(seconds) {
+  if (seconds === null || seconds === undefined) return "never (the vehicle cannot start it)";
+  return seconds < 90 ? `${seconds.toFixed(0)} s` : `${(seconds / 60).toFixed(1)} min`;
+}
+
+function impasseText(impasse) {
+  const at = `at ${impasse.distance.toFixed(1)} m`;
+  if (impasse.kind === "turn") return `a turn the vehicle cannot make ${at} (misses by ${impasse.miss.toFixed(1)} m)`;
+  const name = { climb: "a climb", descent: "a descent", side_slope: "a side slope" }[impasse.kind] || impasse.kind;
+  return `${name} of ${impasse.grade.toFixed(1)}% ${at}`;
+}
+
+function updateApproval() {
+  const preview = state.pending.preview;
+  $("approval-panel").hidden = !preview;
+  if (!preview) return;
+  $("approval-mode").textContent = preview.mode;
+  const verdict = preview.verdict;
+  const element = $("approval-verdict");
+  if (verdict.impasse) {
+    element.textContent = `impassable: ${impasseText(verdict.impasse)}`;
+    element.className = "approval-verdict bad";
+  } else if (!verdict.ground_known) {
+    element.textContent = "passable on the ground seen so far; the ground ahead is not known";
+    element.className = "approval-verdict unknown";
+  } else {
+    element.textContent = "passable";
+    element.className = "approval-verdict good";
+  }
+  const shape = preview.closed ? "closed loop" : "open route";
+  $("approval-figures").textContent =
+    `${preview.waypoints.length} waypoints · ${shape} · ${preview.length.toFixed(1)} m · from rest ${formatDuration(preview.time)}`;
+}
+
+function recordRow(r) {
+  const result = r.suggested
+    ? `<td>${r.ok ? "near" : "wide"}</td>`
+    : `<td class="${r.ok ? "result-ok" : "result-miss"}">${r.ok ? "✓ ok" : "✗ missed"}</td>`;
+  return `<tr class="${r.suggested ? "suggested" : ""}"><td>${r.route} · ${r.index}</td><td>${r.lap}</td>` +
+    `<td>${r.time.toFixed(1)}</td><td>${r.closest.toFixed(3)}</td>${result}</tr>`;
+}
+
 function updateMission(mission) {
   if (!("history" in mission)) {
     $("mission-summary").textContent = "No waypoint mission (heading & speed mode)";
@@ -191,9 +258,7 @@ function updateMission(mission) {
   const laps = state.course.closed ? ` · laps <strong>${mission.laps}</strong>` : "";
   $("mission-summary").innerHTML =
     `${status}${laps} · achieved <strong>${mission.achieved}/${mission.passed}</strong> within ${mission.tolerance.toFixed(2)} m`;
-  $("records").innerHTML = mission.history.slice().reverse().map((r) =>
-    `<tr><td>${r.index}</td><td>${r.lap}</td><td>${r.time.toFixed(1)}</td><td>${r.closest.toFixed(3)}</td>` +
-    `<td class="${r.ok ? "result-ok" : "result-miss"}">${r.ok ? "✓ ok" : "✗ missed"}</td></tr>`).join("");
+  $("records").innerHTML = state.frame.guidance.log.slice().reverse().map(recordRow).join("");
 }
 
 const normalizeDegrees = (deg) => ((deg + 540) % 360) - 180;
@@ -235,6 +300,7 @@ function drawWorld() {
   drawSurface(ctx);
   drawGrid(ctx, width, height);
   drawCourse(ctx);
+  drawPending(ctx);
   drawDraft(ctx);
   if (!frame) return;
   drawTrail(ctx);
@@ -624,9 +690,14 @@ function drawCourse(ctx) {
   const lastResult = new Map();
   for (const record of mission.history || []) lastResult.set(record.index, record.ok);
   const tolerance = mission.tolerance || 1;
+  const kinds = course.kinds || [];
   course.waypoints.forEach(([x, y], index) => {
     const [px, py] = worldToScreen(x, y);
     const isNext = !mission.completed && mission.next === index;
+    if (kinds[index] === "suggested") {
+      drawSuggestedMarker(ctx, px, py, isNext ? COLORS.textPrimary : COLORS.textSecondary);
+      return;
+    }
     ctx.setLineDash([4, 4]);
     ctx.lineWidth = isNext ? 2 : 1.5;
     ctx.strokeStyle = isNext ? COLORS.textPrimary : COLORS.textSecondary;
@@ -643,6 +714,48 @@ function drawCourse(ctx) {
     const mark = result === undefined ? "" : result ? " ✓" : " ✗";
     ctx.fillText(`${index}${mark}`, px + 7, py - 5);
   });
+}
+
+function drawSuggestedMarker(ctx, px, py, stroke) {
+  ctx.setLineDash([]);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = stroke;
+  ctx.beginPath(); ctx.arc(px, py, 3.5, 0, 2 * Math.PI); ctx.stroke();
+}
+
+// The route that waits for approval: a dashed line shaded by planned speed, its waypoints, and the impasse if any.
+function drawPending(ctx) {
+  const preview = state.pending.preview;
+  if (!preview) return;
+  const maxSpeed = Math.max(...preview.path.map((p) => p[2]));
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 6]);
+  for (let i = 1; i < preview.path.length; i++) {
+    const [ax, ay] = worldToScreen(preview.path[i - 1][0], preview.path[i - 1][1]);
+    const [bx, by] = worldToScreen(preview.path[i][0], preview.path[i][1]);
+    ctx.strokeStyle = speedColor(preview.path[i][2], maxSpeed);
+    ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  preview.waypoints.forEach(([x, y], index) => {
+    const [px, py] = worldToScreen(x, y);
+    if (preview.kinds[index] === "suggested") {
+      drawSuggestedMarker(ctx, px, py, COLORS.warning);
+    } else {
+      ctx.fillStyle = COLORS.warning;
+      ctx.beginPath(); ctx.arc(px, py, 4, 0, 2 * Math.PI); ctx.fill();
+    }
+  });
+  const impasse = preview.verdict.impasse;
+  if (impasse) {
+    const [px, py] = worldToScreen(impasse.x, impasse.y);
+    ctx.strokeStyle = COLORS.critical;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(px - 7, py - 7); ctx.lineTo(px + 7, py + 7);
+    ctx.moveTo(px + 7, py - 7); ctx.lineTo(px - 7, py + 7);
+    ctx.stroke();
+  }
 }
 
 function drawDraft(ctx) {
@@ -662,9 +775,13 @@ function drawDraft(ctx) {
   }
   ctx.stroke();
   ctx.setLineDash([]);
-  state.draft.forEach(([x, y], i) => {
+  state.draft.forEach(([x, y, kind], i) => {
     const [px, py] = worldToScreen(x, y);
-    ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI); ctx.fill();
+    if (kind === "suggested") {
+      drawSuggestedMarker(ctx, px, py, COLORS.warning);
+    } else {
+      ctx.beginPath(); ctx.arc(px, py, 5, 0, 2 * Math.PI); ctx.fill();
+    }
     ctx.font = "12px system-ui, sans-serif";
     ctx.fillText(String(i), px + 7, py - 7);
   });
@@ -902,7 +1019,9 @@ window.addEventListener("mousemove", (event) => {
 window.addEventListener("mouseup", (event) => {
   if (drag && !drag.moved && state.editing && event.target === world) {
     const rect = world.getBoundingClientRect();
-    state.draft.push(screenToWorld(event.clientX - rect.left, event.clientY - rect.top));
+    const [x, y] = screenToWorld(event.clientX - rect.left, event.clientY - rect.top);
+    if (event.shiftKey) toggleNearestKind(x, y);
+    else state.draft.push([x, y, "required"]);
   }
   drag = null;
 });
@@ -1007,9 +1126,30 @@ document.querySelectorAll(".compass button").forEach((button) => button.addEvent
 
 $("preset").addEventListener("change", () => api("/api/preset", { name: $("preset").value }).catch(console.error));
 
-function setEditing(editing) {
+// Shift-click: the draft point nearest the click changes between required and suggested.
+function toggleNearestKind(x, y) {
+  let nearest = null, best = Infinity;
+  state.draft.forEach((point, index) => {
+    const distance = Math.hypot(point[0] - x, point[1] - y);
+    if (distance < best) { best = distance; nearest = index; }
+  });
+  if (nearest === null || best * state.camera.scale > 20) return;
+  const point = state.draft[nearest];
+  point[2] = point[2] === "suggested" ? "required" : "suggested";
+}
+
+// A point goes to the server as a pair when required, and as { point, kind } when suggested.
+const pointToRequest = ([x, y, kind]) => kind === "suggested" ? { point: [x, y], kind } : [x, y];
+
+async function sendRoute(body) {
+  const result = await api("/api/waypoints", body);
+  refreshPending(-1);
+  return result;
+}
+
+function setEditing(editing, draft = []) {
   state.editing = editing;
-  state.draft = [];
+  state.draft = draft;
   $("edit-controls").hidden = !editing;
   $("btn-edit").classList.toggle("active", editing);
   world.style.cursor = editing ? "crosshair" : "default";
@@ -1019,7 +1159,8 @@ $("btn-cancel-edit").addEventListener("click", () => setEditing(false));
 $("btn-drive").addEventListener("click", async () => {
   if (state.draft.length < 2) { alert("Add at least two waypoints."); return; }
   try {
-    await api("/api/waypoints", { frame: "map", points: state.draft, closed: $("edit-closed").checked });
+    await sendRoute({ frame: "map", points: state.draft.map(pointToRequest), closed: $("edit-closed").checked,
+      mode: $("edit-mode").value });
     setEditing(false);
   } catch (error) {
     alert(error.message);
@@ -1038,7 +1179,9 @@ function fillCoordinates() {
   const frame = $("coords-frame").value;
   const points = (frame === "wgs84" ? state.course.wgs84_waypoints : state.course.waypoints) || [];
   const digits = COORD_FORMAT[frame].digits;
-  $("coords-text").value = points.map(([a, b]) => `${a.toFixed(digits)}, ${b.toFixed(digits)}`).join("\n");
+  const kinds = state.course.kinds || [];
+  $("coords-text").value = points.map(([a, b], index) =>
+    `${a.toFixed(digits)}, ${b.toFixed(digits)}${kinds[index] === "suggested" ? ", suggested" : ""}`).join("\n");
   $("coords-hint").textContent = COORD_FORMAT[frame].hint;
   $("coords-closed").checked = Boolean(state.course.closed);
   if (state.course.datum) [$("datum-lat").value, $("datum-lon").value] = state.course.datum;
@@ -1046,11 +1189,13 @@ function fillCoordinates() {
 
 function parseCoordinates(text) {
   return text.split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#")).map((line, index) => {
-    const values = line.split(/[\s,;]+/).filter(Boolean).map(Number);
+    const tokens = line.split(/[\s,;]+/).filter(Boolean);
+    const kind = ["required", "suggested"].includes(tokens[tokens.length - 1]) ? tokens.pop() : "required";
+    const values = tokens.map(Number);
     if (values.length !== 2 || values.some((value) => !Number.isFinite(value))) {
-      throw new Error(`Line ${index + 1}: expected two numbers, got "${line}"`);
+      throw new Error(`Line ${index + 1}: expected two numbers and an optional kind, got "${line}"`);
     }
-    return values;
+    return [values[0], values[1], kind];
   });
 }
 
@@ -1067,7 +1212,8 @@ $("coords-panel").addEventListener("submit", async (event) => {
   try {
     const points = parseCoordinates($("coords-text").value);
     if (points.length < 2) throw new Error("Enter at least two waypoints.");
-    await api("/api/waypoints", { frame: $("coords-frame").value, points, closed: $("coords-closed").checked });
+    await sendRoute({ frame: $("coords-frame").value, points: points.map(pointToRequest),
+      closed: $("coords-closed").checked, mode: $("coords-mode").value });
     state.trail = [];
     state.course = await api("/api/course");
     fillCoordinates();
@@ -1085,6 +1231,43 @@ $("btn-datum").addEventListener("click", async () => {
   }
 });
 
+// ---------------------------------------------------------------- gear and route approval
+
+const setGear = (gear) => api("/api/gear", { gear }).catch((error) => alert(error.message));
+document.querySelectorAll("#gear button").forEach((button) =>
+  button.addEventListener("click", () => setGear(button.dataset.gear)));
+$("auto-approve").addEventListener("change", (event) =>
+  api("/api/auto_approve", { auto_approve: event.target.checked }).catch(console.error));
+
+async function approveRoute() {
+  if (!state.pending.preview) return;
+  try {
+    await api("/api/approve", {});
+    state.trail = [];
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+// Drops the route that waits. With `edit`, its points open in the draft in their frame of entry, map XY.
+async function rejectRoute(edit) {
+  try {
+    const rejected = await api("/api/reject", {});
+    state.pending.preview = null;
+    updateApproval();
+    if (!edit) return;
+    showMode("waypoints");
+    $("edit-closed").checked = rejected.closed;
+    $("edit-mode").value = rejected.mode;
+    setEditing(true, rejected.waypoints.map(([x, y], index) => [x, y, rejected.kinds[index]]));
+  } catch (error) {
+    alert(error.message);
+  }
+}
+$("btn-approve").addEventListener("click", approveRoute);
+$("btn-reject-edit").addEventListener("click", () => rejectRoute(true));
+$("btn-reject").addEventListener("click", () => rejectRoute(false));
+
 const action = (name) => api("/api/action", { action: name }).catch(console.error);
 $("btn-pause").addEventListener("click", () => action("toggle_pause"));
 $("btn-step").addEventListener("click", () => action("step"));
@@ -1100,6 +1283,9 @@ window.addEventListener("keydown", (event) => {
   else if (event.key === "d") { action("disturb"); }
   else if (event.key === "f") { setFollow(!state.follow); }
   else if (event.key === "h") { setHudVisible($("hud").hidden); }
+  else if (event.key === "p") { setGear("park"); }
+  else if (event.key === "g") { setGear("drive"); }
+  else if (event.key === "a") { approveRoute(); }
   else if (headingMode && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
     event.preventDefault();
     const step = event.key === "ArrowLeft" ? 15 : -15;

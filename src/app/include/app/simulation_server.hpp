@@ -12,6 +12,7 @@
 #include "app/app_settings.hpp"
 #include "app/knobs.hpp"
 #include "app/scenarios.hpp"
+#include "app/supervisor.hpp"
 #include "app/waypoint_input.hpp"
 
 #include <httplib.h>
@@ -43,8 +44,10 @@ private:
   void publish_frame();
   void apply_settings();
   void load_scenario(const Scenario& scenario);
-  void follow_custom_waypoints(std::vector<Waypoint> waypoints, PathClosure closure);
-  void follow_requested_waypoints(const WaypointRequest& request);
+  void send_route(const WaypointRequest& request, RouteMode mode);
+  void after_route_applied();
+  void set_gear(control::Gear gear);
+  [[nodiscard]] auto gear() const -> control::Gear;
   void perform_action(const std::string& action);
   void switch_vehicle(const std::string& vehicle);
   [[nodiscard]] auto vehicle_pose() const -> VehicleState;
@@ -61,6 +64,9 @@ private:
   bool paused_{ false };
   int course_version_{ 0 };
   int terrain_version_{ 0 };
+  // The operator's routes pass the approval gate. The visualizer asks for approval; a checkbox sets auto-approve.
+  Supervisor supervisor_{ false };
+  int pending_version_{ 0 };// changes when a route starts or stops waiting for approval
 
   std::mutex frame_mutex_;
   std::condition_variable frame_ready_;

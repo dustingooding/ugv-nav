@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <vector>
 
 #include "app/route_gate.hpp"
@@ -47,8 +48,8 @@ TEST_CASE("Approve releases the pending route and clears it", "[route_gate]")
   const auto released = gate.approve();
 
   REQUIRE(released.has_value());
-  CHECK(released->mode == app::RouteMode::append);
-  CHECK(released->waypoints.back().x == Approx(100.0));
+  CHECK(released->request.mode == app::RouteMode::append);
+  CHECK(released->request.waypoints.back().x == Approx(100.0));
   CHECK_FALSE(gate.pending().has_value());
 }
 
@@ -91,7 +92,7 @@ TEST_CASE("With auto-approve, a submitted route is released at once and nothing 
   const auto released = gate.submit(preview_of(request(straight)));
 
   REQUIRE(released.has_value());
-  CHECK(released->waypoints.back().x == Approx(100.0));
+  CHECK(released->request.waypoints.back().x == Approx(100.0));
   CHECK_FALSE(gate.pending().has_value());
 }
 
@@ -148,4 +149,34 @@ TEST_CASE("The preview gives the length of the path and the time to drive it fro
   CHECK(preview.length == Approx(100.0).epsilon(0.001));
   REQUIRE(preview.time.has_value());
   CHECK(*preview.time == Approx(5.0 / 1.5 + 5.0 / 2.0 + (100.0 - 8.33 - 6.25) / 5.0).epsilon(0.02));
+}
+
+TEST_CASE("The time from rest counts the plan's stop a little before the end as arrival", "[route_gate]")
+{
+  // The drive takes time to swing from holding speed to the brakes. Thus the plan comes to rest just before the end.
+  auto swinging = profile;
+  swinging.drive_swing_rate = 2.5;
+  swinging.ground = control::GroundCapability{ .terrain = control::Terrain{},
+    .body = { .rolling_resistance = 0.02, .drag_area = 0.0 },
+    .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } };
+  const control::Course course{ straight, control::PathClosure::open, swinging };
+  REQUIRE(course.speeds()[course.speeds().size() - 2] == 0.0);
+
+  const auto time = app::drive_time(course);
+
+  REQUIRE(time.has_value());
+  CHECK(*time == Approx(5.0 / 1.5 + 5.0 / 2.0 + (100.0 - 8.33 - 6.25) / 5.0).epsilon(0.05));
+}
+
+TEST_CASE("A route where the plan never leaves rest has no time from rest", "[route_gate]")
+{
+  // Ice across a 15% side slope: the plan gives no speed anywhere on the path.
+  auto stuck = profile;
+  stuck.ground = control::GroundCapability{ .terrain = control::Terrain{ .grade_north = 0.15 },
+    .body = { .rolling_resistance = 0.02, .drag_area = 0.0, .traction_coefficient = 0.1 },
+    .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } };
+  const control::Course course{ straight, control::PathClosure::open, stuck };
+  REQUIRE(std::ranges::all_of(course.speeds(), [](double speed) { return speed == 0.0; }));
+
+  CHECK_FALSE(app::drive_time(course).has_value());
 }

@@ -43,6 +43,7 @@ add_executable(
   test_waypoint_mission.cpp
   test_waypoint_input.cpp
   test_route_gate.cpp
+  test_supervisor.cpp
   test_elevation_input.cpp
   test_simulation_timing.cpp
   test_closed_loop.cpp)

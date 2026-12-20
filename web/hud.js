@@ -53,6 +53,8 @@ function createHud(root) {
     speedTicks: element("speed-ticks"),
     slipLamp: element("lamp-slip"),
     gripLamp: element("lamp-grip"),
+    arrivedLamp: element("lamp-arrived"),
+    gearLetters: [...element("gear").querySelectorAll("b")],
     grade: element("grade"),
   };
   const pedalHeight = Number(parts.gasFill.dataset.height);
@@ -138,12 +140,18 @@ function createHud(root) {
     parts.grade.textContent = `${arrow} ${Math.abs(grade).toFixed(1)}%`;
   }
 
+  function updateGuidance(guidance) {
+    parts.arrivedLamp.classList.toggle("lit", guidance.arrived);
+    for (const letter of parts.gearLetters) letter.classList.toggle("lit", letter.dataset.gear === guidance.gear);
+  }
+
   return {
     update(frame) {
       updateSteering(frame.vehicle, frame.command);
       updatePedals(frame);
       updateSpeedometer(frame);
       updateLamps(frame.vehicle);
+      updateGuidance(frame.guidance);
     },
   };
 }

@@ -18,10 +18,15 @@
     <label class="vehicle-select">Surface
       <select id="surface"></select>
     </label>
+    <div class="gear-select" id="gear" role="radiogroup" aria-label="Gear">
+      <button data-gear="park" title="Park (P): stop and hold">P</button>
+      <button data-gear="drive" title="Drive (G): follow the route">D</button>
+    </div>
     <div class="status" id="status">
       <span class="chip" id="chip-connection">connecting…</span>
       <span class="chip" id="chip-time">t = 0.0 s</span>
       <span class="chip" id="chip-mode">mode</span>
+      <span class="chip" id="chip-route">route</span>
       <span class="chip" id="chip-solver">QP</span>
     </div>
     <div class="actions">
@@ -46,11 +51,16 @@
           </label>
           <button id="btn-edit">Draw waypoints</button>
           <button id="btn-coords">Enter coordinates</button>
+          <label title="Send each route to the vehicle at once, with no approval"><input type="checkbox" id="auto-approve"> auto-approve</label>
           <span id="edit-controls" hidden>
             <label><input type="checkbox" id="edit-closed"> closed loop</label>
-            <button id="btn-drive" class="primary">Drive</button>
+            <select id="edit-mode" title="Replace the route, or add the points after its end">
+              <option value="replace">replace</option>
+              <option value="append">append</option>
+            </select>
+            <button id="btn-drive" class="primary">Send</button>
             <button id="btn-cancel-edit">Cancel</button>
-            <span class="hint">click to add · right-click to undo</span>
+            <span class="hint">click to add · shift-click a point: suggested ⇄ required · right-click to undo</span>
           </span>
         </div>
 
@@ -84,6 +94,8 @@
           <span><i class="swatch line" style="--c: var(--series-3)"></i>MPC predicted trajectory</span>
           <span><i class="swatch ramp"></i>path, shaded by planned speed</span>
           <span><i class="swatch ring"></i>waypoint tolerance</span>
+          <span><i class="swatch hollow"></i>suggested waypoint (not scored)</span>
+          <span><i class="swatch dashed"></i>route waiting for approval</span>
           <span id="terrain-legend" hidden><i class="swatch relief"></i>terrain relief, contours every <span id="contour-interval"></span></span>
           <span id="surface-legend" hidden><i class="swatch slick"></i>slick <i class="swatch sticky"></i>sticky</span>
         </div>
@@ -104,6 +116,7 @@
               <circle class="hud-command" data-hud="steer-command" cx="60" cy="6" r="4"/>
             </svg>
             <figcaption><span class="hud-value" data-hud="steer-value">0.0°</span><span class="hud-label">steer</span></figcaption>
+            <div class="hud-gear" data-hud="gear" title="gear"><b data-gear="park">P</b><b data-gear="reverse">R</b><b data-gear="drive">D</b></div>
           </figure>
           <figure class="hud-gauge hud-pedals">
             <svg viewBox="0 0 76 120">
@@ -130,11 +143,22 @@
             <figcaption class="hud-lamps">
               <span class="hud-lamp" data-hud="lamp-slip" title="the tires slide sideways">SLIP</span>
               <span class="hud-lamp" data-hud="lamp-grip" title="slick ground under the vehicle">GRIP</span>
+              <span class="hud-lamp arrived" data-hud="lamp-arrived" title="the vehicle arrived at the end of its route">ARRIVED</span>
               <span class="hud-grade" data-hud="grade" title="grade along the heading">▬ 0.0%</span>
             </figcaption>
           </figure>
         </div>
         <div class="attribution" id="basemap-attribution">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</div>
+        <div class="approval-panel" id="approval-panel" hidden>
+          <div class="approval-head"><strong>Route waiting for approval</strong><span id="approval-mode" class="chip"></span></div>
+          <div id="approval-verdict" class="approval-verdict"></div>
+          <div id="approval-figures" class="hint"></div>
+          <div class="approval-actions">
+            <button id="btn-approve" class="primary" title="A">Approve</button>
+            <button id="btn-reject-edit" title="Drop the route and edit its points">Edit</button>
+            <button id="btn-reject" title="Drop the route">Reject</button>
+          </div>
+        </div>
         <form class="coords-panel" id="coords-panel" hidden>
           <div class="coords-head">
             <strong>Waypoint coordinates</strong>
@@ -143,7 +167,7 @@
               <option value="wgs84">wgs84: latitude, longitude [deg]</option>
             </select>
           </div>
-          <textarea id="coords-text" rows="10" spellcheck="false"></textarea>
+          <textarea id="coords-text" rows="10" spellcheck="false" title="Add 'suggested' after a point for a breadcrumb that is not scored"></textarea>
           <div class="hint" id="coords-hint"></div>
           <div class="coords-datum">
             <span>map datum (wgs84)</span>
@@ -153,7 +177,11 @@
           </div>
           <div class="coords-actions">
             <label><input type="checkbox" id="coords-closed"> closed loop</label>
-            <button type="submit" class="primary">Drive</button>
+            <select id="coords-mode" title="Replace the route, or add the points after its end">
+              <option value="replace">replace</option>
+              <option value="append">append</option>
+            </select>
+            <button type="submit" class="primary">Send</button>
             <button type="button" id="btn-coords-cancel">Close</button>
           </div>
         </form>
@@ -167,7 +195,7 @@
         <h2>Waypoint objectives</h2>
         <div id="mission-summary" class="mission-summary">No waypoint mission</div>
         <table class="records">
-          <thead><tr><th>wp</th><th>lap</th><th>t [s]</th><th>closest [m]</th><th>result</th></tr></thead>
+          <thead><tr><th>route · wp</th><th>lap</th><th>t [s]</th><th>closest [m]</th><th>result</th></tr></thead>
           <tbody id="records"></tbody>
         </table>
       </section>
