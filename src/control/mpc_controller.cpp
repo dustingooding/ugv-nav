@@ -994,8 +994,14 @@ auto MpcController<Model>::hold(const VehicleState& measured, const ControlReque
     .turn = model_.fallback_turn(clamp_to_limits(request.previous_command).turn) };
   const SolverDiagnostics diagnostics{ .status = QpStatus::solved,
     .assembly_time_ms = thread_cpu_ms() - compute_start_ms };
+  // The plan: the vehicle stands where it is, and its speed falls to rest at the full brake.
+  std::vector<VehicleState> states(static_cast<std::size_t>(config_.horizon_steps) + 1, measured);
+  for (std::size_t k = 1; k < states.size(); ++k) {
+    const double braked = std::abs(measured.speed) - config_.longitudinal.max_deceleration * config_.step_dt * static_cast<double>(k);
+    states[k].speed = std::copysign(std::max(0.0, braked), measured.speed);
+  }
   return ControllerOutput{ .command = brake,
-    .predicted_states = std::vector<VehicleState>(static_cast<std::size_t>(config_.horizon_steps) + 1, measured),
+    .predicted_states = std::move(states),
     .predicted_inputs = std::vector<ControlInput>(static_cast<std::size_t>(config_.horizon_steps), brake),
     .diagnostics = diagnostics };
 }

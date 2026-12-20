@@ -1,0 +1,145 @@
+#include "app/operator_mission.hpp"
+
+#include <array>
+#include <format>
+#include <string_view>
+
+namespace app {
+
+namespace {
+  using nlohmann::json;
+  using StepResult = std::expected<MissionStep, std::string>;
+
+  constexpr std::array step_names{ "gear", "waypoints", "wait", "wait_s", "auto_approve", "approve", "expect_verdict" };
+
+  auto parse_gear(const json& value) -> StepResult
+  {
+    const auto name = value.is_string() ? value.get<std::string>() : std::string{};
+    if (name == "park") { return GearStep{ control::Gear::park }; }
+    if (name == "drive") { return GearStep{ control::Gear::drive }; }
+    return std::unexpected("gear must be 'park' or 'drive'");
+  }
+
+  auto parse_route(const json& step) -> StepResult
+  {
+    const auto mode = step.value("mode", std::string{ "replace" });
+    if (mode != "replace" and mode != "append") { return std::unexpected("mode must be 'replace' or 'append'"); }
+    json body = step;
+    body.erase("mode");
+    body["points"] = body.at("waypoints");
+    body.erase("waypoints");
+    return parse_waypoint_request(body).transform([&](WaypointRequest request) -> MissionStep {
+      return RouteStep{ .request = std::move(request), .mode = mode == "append" ? RouteMode::append : RouteMode::replace };
+    });
+  }
+
+  auto parse_wait(const json& value) -> StepResult
+  {
+    const auto name = value.is_string() ? value.get<std::string>() : std::string{};
+    if (name == "arrived") { return WaitStep{ MissionEvent::arrived }; }
+    if (name == "parked") { return WaitStep{ MissionEvent::parked }; }
+    if (name == "pending") { return WaitStep{ MissionEvent::pending }; }
+    return std::unexpected("wait must be 'arrived', 'parked' or 'pending'");
+  }
+
+  auto parse_seconds(const json& value) -> StepResult
+  {
+    if (not value.is_number() or value.get<double>() < 0.0) { return std::unexpected("wait_s must be a number of seconds, 0 or more"); }
+    return WaitSecondsStep{ value.get<double>() };
+  }
+
+  auto parse_flag(const json& value, std::string_view name) -> std::expected<bool, std::string>
+  {
+    if (not value.is_boolean()) { return std::unexpected(std::format("{} must be true or false", name)); }
+    return value.get<bool>();
+  }
+
+  auto parse_verdict(const json& value) -> StepResult
+  {
+    const auto name = value.is_string() ? value.get<std::string>() : std::string{};
+    if (name == "traversable") { return ExpectVerdictStep{ true }; }
+    if (name == "impassable") { return ExpectVerdictStep{ false }; }
+    return std::unexpected("expect_verdict must be 'traversable' or 'impassable'");
+  }
+
+  // The name of the step: the one key of the object that names a step.
+  auto step_name(const json& step) -> std::expected<std::string, std::string>
+  {
+    std::string found;
+    for (const auto* name : step_names) {
+      if (not step.contains(name)) { continue; }
+      if (not found.empty()) { return std::unexpected(std::format("a step has both '{}' and '{}'", found, name)); }
+      found = name;
+    }
+    if (found.empty()) { return std::unexpected("a step names none of: gear, waypoints, wait, wait_s, auto_approve, approve, expect_verdict"); }
+    return found;
+  }
+
+  auto parse_step(const json& step) -> StepResult
+  {
+    if (not step.is_object()) { return std::unexpected("a step must be an object"); }
+    return step_name(step).and_then([&](const std::string& name) -> StepResult {
+      const auto& value = step.at(name);
+      if (name == "gear") { return parse_gear(value); }
+      if (name == "waypoints") { return parse_route(step); }
+      if (name == "wait") { return parse_wait(value); }
+      if (name == "wait_s") { return parse_seconds(value); }
+      if (name == "auto_approve") {
+        return parse_flag(value, name).transform([](bool on) -> MissionStep { return AutoApproveStep{ on }; });
+      }
+      if (name == "approve") {
+        return parse_flag(value, name).transform([](bool on) -> MissionStep { return ApproveStep{ on }; });
+      }
+      return parse_verdict(value);
+    });
+  }
+
+  auto point_count(const WaypointRequest& request) -> std::size_t
+  {
+    return request.frame == WaypointFrame::map ? request.map_points.size() : request.geodetic_points.size();
+  }
+}// namespace
+
+auto parse_operator_mission(const json& mission) -> std::expected<std::vector<MissionStep>, std::string>
+{
+  if (not mission.is_object() or not mission.contains("steps") or not mission.at("steps").is_array()) {
+    return std::unexpected("a mission is an object with a list of 'steps'");
+  }
+  std::vector<MissionStep> steps;
+  for (std::size_t index = 0; index < mission.at("steps").size(); ++index) {
+    auto step = parse_step(mission.at("steps").at(index));
+    if (not step) { return std::unexpected(std::format("step {}: {}", index + 1, step.error())); }
+    steps.push_back(std::move(*step));
+  }
+  return steps;
+}
+
+auto describe_step(const MissionStep& step) -> std::string
+{
+  return std::visit(
+    [](const auto& item) -> std::string {
+      using Step = std::decay_t<decltype(item)>;
+      if constexpr (std::is_same_v<Step, GearStep>) {
+        return std::format("gear {}", item.gear == control::Gear::park ? "park" : "drive");
+      } else if constexpr (std::is_same_v<Step, RouteStep>) {
+        return std::format("{} {} waypoints{}",
+          item.mode == RouteMode::append ? "append" : "replace with",
+          point_count(item.request),
+          control::is_closed(item.request.closure) ? ", closed" : "");
+      } else if constexpr (std::is_same_v<Step, WaitStep>) {
+        constexpr std::array names{ "arrived", "parked", "pending" };
+        return std::format("wait for {}", names.at(static_cast<std::size_t>(item.event)));
+      } else if constexpr (std::is_same_v<Step, WaitSecondsStep>) {
+        return std::format("wait {:.1f} s", item.seconds);
+      } else if constexpr (std::is_same_v<Step, AutoApproveStep>) {
+        return std::format("auto-approve {}", item.auto_approve ? "on" : "off");
+      } else if constexpr (std::is_same_v<Step, ApproveStep>) {
+        return item.approve ? "approve" : "reject";
+      } else {
+        return std::format("expect {}", item.traversable ? "traversable" : "impassable");
+      }
+    },
+    step);
+}
+
+}// namespace app

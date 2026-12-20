@@ -12,6 +12,7 @@
 #include <string_view>
 #include <variant>
 
+#include "app/operator_mission.hpp"
 #include "app/scenarios.hpp"
 #include "app/waypoint_input.hpp"
 
@@ -295,7 +296,10 @@ namespace {
             "max_speed_error_mps,waypoints_passed,first_lap_s,config\n";
     file << std::format("{},{},{},{},{:.1f},{:.1f},{:.1f},{},{:.3f},{:.3f},{:.3f},{},{},{}\n",
       vehicle_label(settings),
-      options.heading_deg ? "heading" : options.waypoints_path ? *options.waypoints_path : options.scenario,
+      options.mission_path    ? *options.mission_path
+      : options.heading_deg   ? "heading"
+      : options.waypoints_path ? *options.waypoints_path
+                               : options.scenario,
       settings.terrain,
       settings.surface,
       1.0 / simulation.config().control_period,
@@ -357,6 +361,37 @@ namespace {
       1000.0 * simulation.config().actuation_delay);
   }
 
+  void report_statistics(const RunStatistics& statistics, double budget_ms)
+  {
+  const double samples = std::max(1, statistics.control_samples);
+  std::cout << std::format("lateral error: max {:.3f} m, rms {:.3f} m\n",
+    statistics.max_lateral,
+    std::sqrt(statistics.sum_squared_lateral / samples));
+  std::cout << std::format("max speed error {:.3f} m/s, steepest grade {:.1f}%\n",
+    statistics.max_speed_error,
+    100.0 * statistics.max_abs_grade);
+  std::cout << std::format("QP solve time: mean {:.3f} ms, max {:.3f} ms, failures {}\n",
+    statistics.sum_solve_ms / samples,
+    statistics.max_solve_ms,
+    statistics.solver_failures);
+  std::cout << std::format(
+    "controller CPU time (mean/max ms): assembly {:.3f}/{:.3f}, solve {:.3f}/{:.3f}; "
+    "compute WCET {:.3f} ms, deadline misses {}/{} over {:.2f} ms budget\n",
+    statistics.sum_assembly_ms / samples,
+    statistics.max_assembly_ms,
+    statistics.sum_solve_ms / samples,
+    statistics.max_solve_ms,
+    statistics.max_compute_ms,
+    statistics.deadline_misses,
+    statistics.control_samples,
+    budget_ms);
+  if (statistics.max_link_ms) {
+    std::cout << std::format("MAVLink CPU time (mean/max ms): parse and encode {:.4f}/{:.4f}, in the compute WCET\n",
+      statistics.sum_link_ms / samples,
+      *statistics.max_link_ms);
+  }
+  }
+
   template<typename Simulation>
   auto run_scenario(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options) -> int
   {
@@ -407,33 +442,107 @@ namespace {
     }
 
     const bool success = simulation.mission() ? report_mission(simulation) : report_heading(simulation, settings.headless);
-    const double samples = std::max(1, statistics.control_samples);
-    std::cout << std::format("lateral error: max {:.3f} m, rms {:.3f} m\n",
-      statistics.max_lateral,
-      std::sqrt(statistics.sum_squared_lateral / samples));
-    std::cout << std::format("max speed error {:.3f} m/s, steepest grade {:.1f}%\n",
-      statistics.max_speed_error,
-      100.0 * statistics.max_abs_grade);
-    std::cout << std::format("QP solve time: mean {:.3f} ms, max {:.3f} ms, failures {}\n",
-      statistics.sum_solve_ms / samples,
-      statistics.max_solve_ms,
-      statistics.solver_failures);
-    std::cout << std::format(
-      "controller CPU time (mean/max ms): assembly {:.3f}/{:.3f}, solve {:.3f}/{:.3f}; "
-      "compute WCET {:.3f} ms, deadline misses {}/{} over {:.2f} ms budget\n",
-      statistics.sum_assembly_ms / samples,
-      statistics.max_assembly_ms,
-      statistics.sum_solve_ms / samples,
-      statistics.max_solve_ms,
-      statistics.max_compute_ms,
-      statistics.deadline_misses,
-      statistics.control_samples,
-      budget_ms);
-    if (statistics.max_link_ms) {
-      std::cout << std::format("MAVLink CPU time (mean/max ms): parse and encode {:.4f}/{:.4f}, in the compute WCET\n",
-        statistics.sum_link_ms / samples,
-        *statistics.max_link_ms);
+    report_statistics(statistics, budget_ms);
+    std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
+    if (options.summary_path) { write_summary(*options.summary_path, simulation, settings, options, statistics, success); }
+    return success ? 0 : 1;
+  }
+  auto load_mission_file(const std::string& path) -> std::vector<MissionStep>
+  {
+    std::ifstream file{ path };
+    if (not file) { throw std::invalid_argument("cannot open mission file " + path); }
+    auto steps = parse_operator_mission(nlohmann::json::parse(file));
+    if (not steps) { throw std::invalid_argument(path + ": " + steps.error()); }
+    return std::move(*steps);
+  }
+
+  // The vehicle starts at the first waypoint of the first route, toward its second waypoint. With no route, at the
+  // origin of the map.
+  auto mission_start_pose(const std::vector<MissionStep>& steps, const MapFrame& map_frame) -> VehicleState
+  {
+    for (const auto& step : steps) {
+      const auto* route = std::get_if<RouteStep>(&step);
+      if (route == nullptr) { continue; }
+      const auto resolved = resolve_waypoints(route->request, map_frame);
+      return start_pose(Scenario{ .name = {}, .description = {}, .waypoints = resolved.points, .closure = route->request.closure });
     }
+    return {};
+  }
+
+  void report_steps(const OperatorMissionRunner& runner)
+  {
+    std::cout << "\nsteps:\n";
+    std::size_t number = 0;
+    for (const auto& outcome : runner.outcomes()) {
+      const std::string span = outcome.ended > outcome.started + 1e-9
+                                 ? std::format("{:7.2f}-{:7.2f} s", outcome.started, outcome.ended)
+                                 : std::format("{:7.2f} s{:9}", outcome.started, "");
+      std::cout << std::format("  {:>2} {} {:<28} {}{}\n",
+        ++number,
+        span,
+        outcome.description,
+        outcome.met ? "ok" : "NOT MET",
+        outcome.note.empty() ? "" : " (" + outcome.note + ")");
+    }
+  }
+
+  // The waypoints of every route, scored from the true state. True when every required one is within tolerance.
+  template<typename Simulation> auto report_routes(const Simulation& simulation) -> bool
+  {
+    const auto& score = simulation.score_log();
+    std::cout << std::format("\n{:>5} {:>4} {:>8} {:>4} {:>12} {:>8}\n", "route", "wp", "time[s]", "lap", "closest[m]", "result");
+    std::vector<WaypointRecord> records;
+    for (const auto& entry : score) {
+      const auto& record = entry.record;
+      records.push_back(record);
+      std::cout << std::format("{:>5} {:>4} {:>8.2f} {:>4} {:>12.3f} {:>8}\n",
+        entry.route,
+        entry.index,
+        record.time,
+        record.lap,
+        record.closest_approach,
+        waypoint_result(record));
+    }
+    std::cout << std::format("\nwaypoints passed: {} on {} routes\n", score.size(), simulation.guidance().status().route);
+    return not records.empty() and control::mission_passed(records);
+  }
+
+  template<typename Simulation>
+  auto run_mission(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options) -> int
+  {
+    report_timing(simulation);
+    const MapFrame map_frame{ settings.datum };
+    auto steps = load_mission_file(*options.mission_path);
+    std::cout << std::format("mission: {} ({} steps)\n", *options.mission_path, steps.size());
+    simulation.reset(mission_start_pose(steps, map_frame));
+    simulation.set_gear(control::Gear::park);
+    OperatorMissionRunner runner{ std::move(steps), map_frame };
+
+    std::ofstream csv;
+    if (options.csv_path) {
+      csv.open(*options.csv_path);
+      write_csv_header(csv);
+    }
+    RunStatistics statistics;
+    const auto control_steps = simulation.control_interval_steps();
+    const double budget_ms = simulation.controller().config().real_time_budget_ms;
+    std::int64_t step = 0;
+    while (simulation.time() < options.duration) {
+      runner.advance(simulation);
+      if (runner.finished()) { break; }
+      simulation.step();
+      if (step++ % control_steps == 0) {
+        statistics.record(simulation, budget_ms);
+        if (csv.is_open()) { write_csv_row(csv, simulation); }
+      }
+    }
+    runner.stop(simulation.time());
+
+    report_steps(runner);
+    const bool routes_passed = report_routes(simulation);
+    report_impasse_evidence(simulation.impasse_reports());
+    report_statistics(statistics, budget_ms);
+    const bool success = runner.passed() and routes_passed;
     std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
     if (options.summary_path) { write_summary(*options.summary_path, simulation, settings, options, statistics, success); }
     return success ? 0 : 1;
@@ -446,7 +555,11 @@ auto run_headless(const AppSettings& settings, const HeadlessOptions& options) -
             << ", surface: " << settings.surface
             << (settings.terrain_aware_prediction ? "" : " (controller predicts flat ground)") << '\n';
   auto simulation = make_simulation(settings, {});
-  return std::visit([&](auto& active) { return run_scenario(active, settings, options); }, simulation);
+  return std::visit(
+    [&](auto& active) {
+      return options.mission_path ? run_mission(active, settings, options) : run_scenario(active, settings, options);
+    },
+    simulation);
 }
 
 }// namespace app

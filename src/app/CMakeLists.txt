@@ -8,7 +8,8 @@ add_library(
   surfaces.cpp
   scenarios.cpp
   configuration.cpp
-  route_gate.cpp)
+  route_gate.cpp
+  operator_mission.cpp)
 add_library(app::support ALIAS app_support)
 target_include_directories(app_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(app_support PUBLIC control::control config::config sim::simulation nlohmann_json::nlohmann_json)

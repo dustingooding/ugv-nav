@@ -1,0 +1,227 @@
+#pragma once
+
+#include <algorithm>
+#include <cstddef>
+#include <expected>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include <nlohmann/json.hpp>
+
+#include "app/route_gate.hpp"
+#include "app/supervisor.hpp"
+#include "app/waypoint_input.hpp"
+#include "control/guidance_runner.hpp"
+#include "control/geodesy.hpp"
+
+namespace app {
+
+// What a wait step waits for.
+enum class MissionEvent { arrived, parked, pending };
+
+struct GearStep
+{
+  control::Gear gear{};
+};
+
+struct RouteStep
+{
+  WaypointRequest request;
+  RouteMode mode{ RouteMode::replace };
+};
+
+struct WaitStep
+{
+  MissionEvent event{};
+};
+
+struct WaitSecondsStep
+{
+  double seconds{};
+};
+
+struct AutoApproveStep
+{
+  bool auto_approve{};
+};
+
+// Approves the pending route, or rejects it.
+struct ApproveStep
+{
+  bool approve{};
+};
+
+// Checks the planner's verdict in the preview of the last route sent.
+struct ExpectVerdictStep
+{
+  bool traversable{};
+};
+
+using MissionStep =
+  std::variant<GearStep, RouteStep, WaitStep, WaitSecondsStep, AutoApproveStep, ApproveStep, ExpectVerdictStep>;
+
+// Reads an operator mission: an object with "steps", a list of objects with one key each that names the step:
+// "gear" ("park" or "drive"), "waypoints" (points as /api/waypoints takes them, with optional "frame", "closed" and
+// "mode" ("replace" or "append")), "wait" ("arrived", "parked" or "pending"), "wait_s" (seconds), "auto_approve" (a
+// boolean), "approve" (true approves the pending route, false rejects it) and "expect_verdict" ("traversable" or
+// "impassable").
+auto parse_operator_mission(const nlohmann::json& mission) -> std::expected<std::vector<MissionStep>, std::string>;
+
+// The step as one line for the report.
+auto describe_step(const MissionStep& step) -> std::string;
+
+// What happened to a step: when it started and ended, and whether it did what it states.
+struct StepOutcome
+{
+  std::string description;
+  double started{};
+  double ended{};
+  bool met{};
+  std::string note;
+};
+
+// Runs the steps of an operator mission on a simulated vehicle, through the approval gate of a Supervisor. Auto-approve
+// is on until a step sets it off. A step that does not wait ends when it starts. A wait ends when its event comes.
+class OperatorMissionRunner
+{
+public:
+  OperatorMissionRunner(std::vector<MissionStep> steps, control::MapFrame map_frame)
+    : steps_{ std::move(steps) }, map_frame_{ std::move(map_frame) }
+  {}
+
+  // Runs the steps that are due: each step in order until a wait whose event has not come. Call it before each
+  // simulation step.
+  template<typename Simulation> void advance(Simulation& simulation)
+  {
+    while (not finished()) {
+      const double now = simulation.time();
+      if (not started_) {
+        started_ = now;
+        if (not std::holds_alternative<WaitStep>(steps_[next_]) and not std::holds_alternative<WaitSecondsStep>(steps_[next_])) {
+          auto [met, note] = run(simulation, steps_[next_]);
+          end_step(now, met, std::move(note));
+          continue;
+        }
+      }
+      if (not wait_over(simulation, steps_[next_], now)) { return; }
+      end_step(now, true, {});
+    }
+  }
+
+  // The wait that did not end, as an outcome that is not met, at `time`. Call it when the run stops.
+  void stop(double time)
+  {
+    if (finished()) { return; }
+    outcomes_.push_back({ .description = describe_step(steps_[next_]),
+      .started = started_.value_or(time),
+      .ended = time,
+      .met = false,
+      .note = "not met before the end of the run" });
+    next_ = steps_.size();
+  }
+
+  [[nodiscard]] auto finished() const -> bool { return next_ == steps_.size(); }
+  [[nodiscard]] auto outcomes() const -> const std::vector<StepOutcome>& { return outcomes_; }
+  // True when every step ran and did what it states.
+  [[nodiscard]] auto passed() const -> bool
+  {
+    return finished() and std::ranges::all_of(outcomes_, &StepOutcome::met);
+  }
+  [[nodiscard]] auto supervisor() const -> const Supervisor& { return supervisor_; }
+
+private:
+  struct Result
+  {
+    bool met{};
+    std::string note;
+  };
+
+  void end_step(double time, bool met, std::string note)
+  {
+    outcomes_.push_back({ .description = describe_step(steps_[next_]),
+      .started = *started_,
+      .ended = time,
+      .met = met,
+      .note = std::move(note) });
+    started_.reset();
+    ++next_;
+  }
+
+  template<typename Simulation> auto wait_over(const Simulation& simulation, const MissionStep& step, double now) const
+    -> bool
+  {
+    if (const auto* seconds = std::get_if<WaitSecondsStep>(&step)) { return now - *started_ >= seconds->seconds - 1e-9; }
+    const auto& status = simulation.guidance().status();
+    switch (std::get<WaitStep>(step).event) {
+    case MissionEvent::arrived:
+      return status.arrived;
+    case MissionEvent::parked:
+      return status.parked;
+    case MissionEvent::pending:
+      return supervisor_.gate().pending().has_value();
+    }
+    return false;
+  }
+
+  template<typename Simulation> auto run(Simulation& simulation, const MissionStep& step) -> Result
+  {
+    return std::visit(
+      [&](const auto& item) -> Result {
+        using Step = std::decay_t<decltype(item)>;
+        if constexpr (std::is_same_v<Step, GearStep>) {
+          simulation.set_gear(item.gear);
+          return { true, {} };
+        } else if constexpr (std::is_same_v<Step, RouteStep>) {
+          return send(simulation, item);
+        } else if constexpr (std::is_same_v<Step, AutoApproveStep>) {
+          supervisor_.set_auto_approve(item.auto_approve);
+          return { true, {} };
+        } else if constexpr (std::is_same_v<Step, ApproveStep>) {
+          if (item.approve) {
+            return supervisor_.approve(simulation) ? Result{ true, {} } : Result{ false, "no route waits for approval" };
+          }
+          return supervisor_.reject() ? Result{ true, {} } : Result{ false, "no route waits for approval" };
+        } else if constexpr (std::is_same_v<Step, ExpectVerdictStep>) {
+          return check_verdict(item);
+        } else {
+          return { false, "a wait does not run" };
+        }
+      },
+      step);
+  }
+
+  template<typename Simulation> auto send(Simulation& simulation, const RouteStep& step) -> Result
+  {
+    auto resolved = resolve_waypoints(step.request, map_frame_);
+    if (resolved.datum_changed) { return { false, "a mission keeps one datum" }; }
+    try {
+      const bool taken = supervisor_.send(
+        simulation, RouteRequest{ .waypoints = std::move(resolved.points), .closure = step.request.closure, .mode = step.mode });
+      return { true, taken ? "taken" : "waits for approval" };
+    } catch (const std::invalid_argument& error) {
+      return { false, error.what() };
+    }
+  }
+
+  [[nodiscard]] auto check_verdict(const ExpectVerdictStep& step) const -> Result
+  {
+    const auto& preview = supervisor_.last_preview();
+    if (not preview) { return { false, "no route was sent" }; }
+    const bool traversable = preview->traversable();
+    return { traversable == step.traversable, traversable ? "traversable" : "impassable" };
+  }
+
+  std::vector<MissionStep> steps_;
+  control::MapFrame map_frame_;
+  Supervisor supervisor_{ true };
+  std::size_t next_{ 0 };
+  std::optional<double> started_;
+  std::vector<StepOutcome> outcomes_;
+};
+
+}// namespace app

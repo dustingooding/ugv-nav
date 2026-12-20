@@ -335,17 +335,19 @@ TEST_CASE("A route is traversable where the vehicle can climb and hold every gra
   CHECK_FALSE(impasse.has_value());
 }
 
-TEST_CASE("A route is traversable where the plan stops before its end to swing the drive to the brakes", "[speed_profile][impasse]")
+TEST_CASE("With time to swing the drive to the brakes, an open path plans speed up to its last sample",
+  "[speed_profile][impasse]")
 {
+  // The rest at the end of the path is where the braking for the end stops. The plan does not come to rest before it.
   auto swinging = ground_on({}, 0.9);
   swinging.drive_swing_rate = 2.5;
   const auto path = east_path();
+
   const auto planned = control::compute_speed_profile(path, swinging);
-  REQUIRE(planned[planned.size() - 2] == 0.0);
 
-  const auto impasse = control::find_impasse(path, swinging);
-
-  CHECK_FALSE(impasse.has_value());
+  CHECK(planned[planned.size() - 2] > 0.0);
+  CHECK(planned.back() == 0.0);
+  CHECK_FALSE(control::find_impasse(path, swinging).has_value());
 }
 
 TEST_CASE("A route is impassable where a climb needs more grip than the ground gives", "[speed_profile][impasse]")

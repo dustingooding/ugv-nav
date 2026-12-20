@@ -127,6 +127,8 @@ public:
   [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return heading_command_; }
   // The progress of the route, from the measurements. Empty in heading mode.
   [[nodiscard]] auto mission() const -> const std::optional<WaypointMission>& { return mission_; }
+  // The route and index of each waypoint of the course. Empty for the start that the guidance put at the vehicle.
+  [[nodiscard]] auto course_origins() const -> const std::vector<std::optional<WaypointOrigin>>& { return log_.origins(); }
 
 private:
   struct RoutePoint

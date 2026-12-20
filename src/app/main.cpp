@@ -67,7 +67,9 @@ void print_usage()
                "  --duration S       simulated duration, the upper bound (default 120)\n"
                "  --csv PATH         write control-rate telemetry to a CSV file\n"
                "  --summary PATH     write a one-row CSV summary of the run\n"
-               "  --waypoints FILE   JSON waypoints in the map (x/y) or wgs84 (lat/lon) frame; overrides --scenario\n";
+               "  --waypoints FILE   JSON waypoints in the map (x/y) or wgs84 (lat/lon) frame; overrides --scenario\n"
+               "  --mission FILE     JSON operator mission: gear, routes, approvals and waits, in order; the vehicle\n"
+               "                     starts parked; overrides --scenario and --waypoints\n";
 }
 
 auto parse_number(std::string_view text) -> double
@@ -159,6 +161,8 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       options.headless_options.csv_path = std::string{ next_value() };
     } else if (flag == "--waypoints") {
       options.headless_options.waypoints_path = std::string{ next_value() };
+    } else if (flag == "--mission") {
+      options.headless_options.mission_path = std::string{ next_value() };
     } else if (flag == "--datum") {
       options.datum = parse_datum(next_value());
     } else if (flag == "--terrain") {

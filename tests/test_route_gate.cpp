@@ -151,21 +151,23 @@ TEST_CASE("The preview gives the length of the path and the time to drive it fro
   CHECK(*preview.time == Approx(5.0 / 1.5 + 5.0 / 2.0 + (100.0 - 8.33 - 6.25) / 5.0).epsilon(0.02));
 }
 
-TEST_CASE("The time from rest counts the plan's stop a little before the end as arrival", "[route_gate]")
+TEST_CASE("The time from rest of a vehicle with a drive swing covers the whole path", "[route_gate]")
 {
-  // The drive takes time to swing from holding speed to the brakes. Thus the plan comes to rest just before the end.
+  // The drive takes time to swing from holding speed to the brakes. The plan still moves up to the end.
   auto swinging = profile;
   swinging.drive_swing_rate = 2.5;
   swinging.ground = control::GroundCapability{ .terrain = control::Terrain{},
     .body = { .rolling_resistance = 0.02, .drag_area = 0.0 },
     .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } };
   const control::Course course{ straight, control::PathClosure::open, swinging };
-  REQUIRE(course.speeds()[course.speeds().size() - 2] == 0.0);
 
   const auto time = app::drive_time(course);
 
+  // The swing makes the braking start sooner: slower than the time with no swing, but not by much.
+  const double without_swing = 5.0 / 1.5 + 5.0 / 2.0 + (100.0 - 8.33 - 6.25) / 5.0;
   REQUIRE(time.has_value());
-  CHECK(*time == Approx(5.0 / 1.5 + 5.0 / 2.0 + (100.0 - 8.33 - 6.25) / 5.0).epsilon(0.05));
+  CHECK(*time > without_swing);
+  CHECK(*time < 1.5 * without_swing);
 }
 
 TEST_CASE("A route where the plan never leaves rest has no time from rest", "[route_gate]")

@@ -306,10 +306,12 @@ void allow_for_drive_swing(const SpeedProfileParams& params,
   if (not params.ground or params.drive_swing_rate <= 0.0 or speeds.size() < 2 or spacing <= 0.0) { return; }
   const auto& ground = *params.ground;
   const auto planned = speeds;
-  // A closed path repeats its first sample as its last. Look ahead over the unique samples cyclically.
+  // A closed path repeats its first sample as its last. Look ahead over the unique samples cyclically. On an open path,
+  // the rest at the last sample is where the braking for the end stops, not where it starts: look ahead no farther
+  // than the sample before it.
   const auto unique = closed ? planned.size() - 1 : planned.size();
   const auto ahead_of = [&](std::size_t i, std::size_t step) {
-    return closed ? (i + step) % unique : std::min(i + step, unique - 1);
+    return closed ? (i + step) % unique : std::min(i + step, std::max(unique, std::size_t{ 2 }) - 2);
   };
   // The drive that the plan applies at each sample: the acceleration to the next sample plus the road load.
   std::vector<double> holding(unique);
@@ -425,24 +427,6 @@ namespace {
   }
 }// namespace
 
-namespace {
-  // An open path plans its stop at the end. Where the drive must swing to the brakes before the end, the plan comes to
-  // rest a little before the end. Gives the first sample of that rest: rest there is arrival, not an impasse.
-  auto drive_swing_stop(const Path& path,
-    const SpeedProfileParams& params,
-    const std::vector<double>& planned,
-    double at_rest) -> std::size_t
-  {
-    auto first = planned.size() - 1;
-    if (first == 0 or planned[first - 1] > at_rest) { return first; }
-    auto without_swing = params;
-    without_swing.drive_swing_rate = 0.0;
-    const auto unswung = compute_speed_profile(path, without_swing);
-    while (first > 0 and planned[first - 1] <= at_rest and unswung[first - 1] > at_rest) { --first; }
-    return first;
-  }
-}// namespace
-
 auto find_impasse(const Path& path, const SpeedProfileParams& params, double start_distance) -> std::optional<Impasse>
 {
   const auto points = path.points();
@@ -461,7 +445,6 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params, double sta
   const double ds = path.length() / static_cast<double>(points.size() - 1);
   constexpr double at_rest = 1e-6;
   constexpr double crawl_speed = 0.5;
-  const auto stop_at_end = path.is_closed() ? unique : drive_swing_stop(path, params, planned, at_rest);
   double speed = 0.0;
   for (std::size_t step = start + 1; step <= start + steps; ++step) {
     if (turn and static_cast<double>(step - start) * ds >= turn->progress) { return turn->impasse; }
@@ -472,7 +455,7 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params, double sta
     const double rolling_speed = std::max(speed, crawl_speed);
     const double drive = available_acceleration(params, previous, rolling_speed, params.ground->drive_grip_margin);
     speed = std::min(planned[i], reachable_speed(speed, drive, ds));
-    const bool at_end = not path.is_closed() and i >= stop_at_end;
+    const bool at_end = not path.is_closed() and i == unique - 1;
     if (speed > at_rest or at_end) { continue; }
     return impasse_at(params, points[i], crawl_speed);
   }

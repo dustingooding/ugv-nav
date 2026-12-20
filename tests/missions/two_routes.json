@@ -1,0 +1,9 @@
+{ "steps": [
+  { "gear": "drive" },
+  { "waypoints": [[0, 0], [40, 0]] },
+  { "wait": "arrived" },
+  { "wait_s": 2 },
+  { "waypoints": [[40, 0], [70, 10], [90, 30]] },
+  { "wait": "arrived" },
+  { "gear": "park" },
+  { "wait": "parked" } ] }

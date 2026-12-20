@@ -1,0 +1,181 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <variant>
+
+#include <nlohmann/json.hpp>
+
+#include "app/app_settings.hpp"
+#include "app/operator_mission.hpp"
+#include "shipped_vehicles.hpp"
+
+using nlohmann::json;
+
+namespace {
+auto f150_simulation() -> app::AckermannSimulation
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  auto simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
+  simulation.set_gear(control::Gear::park);
+  return simulation;
+}
+
+auto steps_of(const char* text) -> std::vector<app::MissionStep>
+{
+  auto steps = app::parse_operator_mission(json::parse(text));
+  REQUIRE(steps.has_value());
+  return *steps;
+}
+
+auto runner_for(const char* text) -> app::OperatorMissionRunner
+{
+  return app::OperatorMissionRunner{ steps_of(text), control::MapFrame{ shipped::settings().datum } };
+}
+
+// Runs the mission until it ends or `seconds` pass, then stops it.
+void run_mission(app::OperatorMissionRunner& runner, app::AckermannSimulation& simulation, double seconds)
+{
+  while (not runner.finished() and simulation.time() < seconds) {
+    runner.advance(simulation);
+    if (not runner.finished()) { simulation.step(); }
+  }
+  runner.stop(simulation.time());
+}
+}// namespace
+
+TEST_CASE("A mission file gives one step for each entry, in order", "[operator_mission]")
+{
+  const auto steps = steps_of(R"({ "steps": [
+    { "gear": "drive" },
+    { "waypoints": [[0, 0], { "point": [30, 0], "kind": "suggested" }, [60, 0]], "mode": "append" },
+    { "wait": "arrived" },
+    { "wait_s": 3 },
+    { "auto_approve": false },
+    { "approve": true },
+    { "expect_verdict": "impassable" } ] })");
+
+  REQUIRE(steps.size() == 7);
+  CHECK(std::get<app::GearStep>(steps[0]).gear == control::Gear::drive);
+  const auto& route = std::get<app::RouteStep>(steps[1]);
+  CHECK(route.mode == app::RouteMode::append);
+  CHECK(route.request.map_points.size() == 3);
+  CHECK(route.request.kinds[1] == control::WaypointKind::suggested);
+  CHECK(std::get<app::WaitStep>(steps[2]).event == app::MissionEvent::arrived);
+  CHECK(std::get<app::WaitSecondsStep>(steps[3]).seconds == 3.0);
+  CHECK_FALSE(std::get<app::AutoApproveStep>(steps[4]).auto_approve);
+  CHECK(std::get<app::ApproveStep>(steps[5]).approve);
+  CHECK_FALSE(std::get<app::ExpectVerdictStep>(steps[6]).traversable);
+}
+
+TEST_CASE("A mission step that names no known step is refused with its number", "[operator_mission]")
+{
+  const auto steps = app::parse_operator_mission(json::parse(R"({ "steps": [ { "gear": "park" }, { "fly": true } ] })"));
+
+  REQUIRE_FALSE(steps.has_value());
+  CHECK(steps.error().starts_with("step 2:"));
+}
+
+TEST_CASE("A mission step with a value that the step does not take is refused", "[operator_mission]")
+{
+  CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "gear": "reverse" } ] })")).has_value());
+  CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "wait": "lunch" } ] })")).has_value());
+  CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "wait_s": -1 } ] })")).has_value());
+  CHECK_FALSE(
+    app::parse_operator_mission(json::parse(R"({ "steps": [ { "waypoints": [[0, 0], [9, 0]], "mode": "insert" } ] })"))
+      .has_value());
+  CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "approve": "yes" } ] })")).has_value());
+}
+
+TEST_CASE("A mission that drives a route, arrives and parks passes, with each step's time", "[operator_mission]")
+{
+  auto simulation = f150_simulation();
+  auto runner = runner_for(R"({ "steps": [
+    { "gear": "drive" },
+    { "waypoints": [[0, 0], [40, 0]] },
+    { "wait": "arrived" },
+    { "gear": "park" },
+    { "wait": "parked" } ] })");
+
+  run_mission(runner, simulation, 60.0);
+
+  CHECK(runner.passed());
+  REQUIRE(runner.outcomes().size() == 5);
+  CHECK(runner.outcomes()[2].ended > 5.0);
+  CHECK(runner.outcomes()[4].ended > runner.outcomes()[3].ended);
+  CHECK(simulation.guidance().status().parked);
+}
+
+TEST_CASE("A wait that does not end before the run stops fails the mission", "[operator_mission]")
+{
+  auto simulation = f150_simulation();
+  auto runner = runner_for(R"({ "steps": [ { "waypoints": [[0, 0], [40, 0]] }, { "wait": "arrived" } ] })");
+
+  run_mission(runner, simulation, 10.0);
+
+  CHECK_FALSE(runner.passed());
+  REQUIRE(runner.outcomes().size() == 2);
+  CHECK_FALSE(runner.outcomes()[1].met);
+}
+
+TEST_CASE("A wait for a few seconds ends after them", "[operator_mission]")
+{
+  auto simulation = f150_simulation();
+  auto runner = runner_for(R"({ "steps": [ { "wait_s": 2.5 } ] })");
+
+  run_mission(runner, simulation, 10.0);
+
+  CHECK(runner.passed());
+  CHECK(runner.outcomes()[0].ended == Catch::Approx(2.5).margin(0.01));
+}
+
+TEST_CASE("With auto-approve off, a rejected route leaves the vehicle on its course and an approved one replaces it",
+  "[operator_mission]")
+{
+  auto simulation = f150_simulation();
+  auto runner = runner_for(R"({ "steps": [
+    { "gear": "drive" },
+    { "waypoints": [[0, 0], [60, 0]] },
+    { "auto_approve": false },
+    { "waypoints": [[0, 0], [30, 2], [31, 6], [28, 9]] },
+    { "wait": "pending" },
+    { "expect_verdict": "impassable" },
+    { "approve": false },
+    { "waypoints": [[0, 0], [40, 30]] },
+    { "expect_verdict": "traversable" },
+    { "approve": true } ] })");
+
+  run_mission(runner, simulation, 5.0);
+
+  CHECK(runner.passed());
+  const auto end = simulation.guidance().mission()->course().waypoints().back();
+  CHECK((end.x == 40.0 and end.y == 30.0));
+  CHECK(simulation.guidance().status().route == 2);
+}
+
+TEST_CASE("An approve step with no pending route fails", "[operator_mission]")
+{
+  auto simulation = f150_simulation();
+  auto runner = runner_for(R"({ "steps": [ { "approve": true } ] })");
+
+  run_mission(runner, simulation, 1.0);
+
+  CHECK_FALSE(runner.passed());
+  CHECK(runner.outcomes()[0].note == "no route waits for approval");
+}
+
+TEST_CASE("An append to a closed route fails its step, and the mission goes on", "[operator_mission]")
+{
+  auto simulation = f150_simulation();
+  auto runner = runner_for(R"({ "steps": [
+    { "waypoints": [[0, 0], [40, 0], [40, 40]], "closed": true },
+    { "waypoints": [[80, 0]], "mode": "append" },
+    { "gear": "drive" } ] })");
+
+  run_mission(runner, simulation, 1.0);
+
+  CHECK_FALSE(runner.passed());
+  REQUIRE(runner.outcomes().size() == 3);
+  CHECK_FALSE(runner.outcomes()[1].met);
+  CHECK(runner.outcomes()[2].met);
+}

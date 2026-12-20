@@ -158,7 +158,10 @@ public:
     if constexpr (requires { plant_.wheel_speed(); }) { wheel_distance_ += plant_.wheel_speed() * physics_dt_; }
     sample_imu();
     ++step_count_;
-    if (mission_) { mission_->update(plant_.state(), time()); }
+    if (mission_) {
+      mission_->update(plant_.state(), time());
+      score_log_.record(mission_->history());
+    }
   }
 
   void reset(const VehicleState& state)
@@ -182,11 +185,12 @@ public:
     yaw_acceleration_estimate_ = 0.0;
     imu_sample_.reset();
     guidance_.reset();
+    score_log_ = control::WaypointLog{};
     if (mission_) {
       // Copy the course first: emplace destroys the current mission and its course before it constructs the new one.
       auto course = mission_->course();
       mission_.emplace(std::move(course), control::mission_params(config_.guidance));
-      mission_->update(plant_.state(), time());
+      start_score();
     }
   }
 
@@ -203,19 +207,19 @@ public:
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure)
   {
     guidance_.follow_waypoints(waypoints, closure, config_.speed_profile);
-    mission_.emplace(
-      guidance_.mission()->course(), control::mission_params(config_.guidance));
-    mission_->update(plant_.state(), time());
+    mission_.emplace(guidance_.mission()->course(), control::mission_params(config_.guidance));
+    start_score();
     controller_.reset();
   }
 
   // Adds waypoints after the end of the open route (see GuidanceRunner::append_waypoints). The controller keeps its
-  // plan, so the vehicle drives on through the join. The waypoint score starts again on the new course.
+  // plan, so the vehicle drives on through the join. The waypoint score of the new course starts again, and the score
+  // log keeps the waypoints passed before.
   void append_waypoints(const std::vector<Waypoint>& waypoints)
   {
     guidance_.append_waypoints(waypoints);
     mission_.emplace(guidance_.mission()->course(), control::mission_params(config_.guidance));
-    mission_->update(plant_.state(), time());
+    start_score();
   }
 
   void disturb(double lateral_offset, double yaw_offset) { plant_.displace(lateral_offset, yaw_offset); }
@@ -267,6 +271,8 @@ public:
   [[nodiscard]] auto reference() const -> const ReferenceTrajectory& { return reference_; }
   // The waypoint score, from the true state of the plant.
   [[nodiscard]] auto mission() const -> const std::optional<WaypointMission>& { return mission_; }
+  // The waypoints passed on every route since the reset, scored from the true state of the plant.
+  [[nodiscard]] auto score_log() const -> const std::vector<control::LoggedWaypoint>& { return score_log_.entries(); }
   [[nodiscard]] auto guidance() const -> const GuidanceRunner& { return guidance_; }
   [[nodiscard]] auto mode() const -> GuidanceMode { return guidance_.status().mode; }
   [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return guidance_.heading_command(); }
@@ -356,6 +362,14 @@ private:
         .wheel_distance = record.wheel_distance,
         .steering = record.steering_output,
         .throttle = record.throttle_output });
+  }
+
+  // The score of a new course: its waypoints take their routes from the guidance.
+  void start_score()
+  {
+    score_log_.start_course(guidance_.course_origins());
+    mission_->update(plant_.state(), time());
+    score_log_.record(mission_->history());
   }
 
   void run_controller()
@@ -618,6 +632,7 @@ private:
   std::optional<MountedImuReading> imu_sample_;
   GuidanceRunner guidance_;
   std::optional<WaypointMission> mission_;
+  control::WaypointLog score_log_;
   ReferenceTrajectory reference_;
   ControllerOutput last_output_;
   ControlInput command_{};

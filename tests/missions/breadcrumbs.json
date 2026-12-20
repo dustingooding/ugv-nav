@@ -1,0 +1,10 @@
+{ "steps": [
+  { "gear": "drive" },
+  { "waypoints": [[0, 0], [20, 0],
+                  { "point": [35, 12], "kind": "suggested" },
+                  { "point": [37, 9], "kind": "suggested" },
+                  { "point": [50, 12], "kind": "suggested" },
+                  [70, 0]] },
+  { "wait": "arrived" },
+  { "gear": "park" },
+  { "wait": "parked" } ] }

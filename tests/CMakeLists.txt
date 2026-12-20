@@ -44,6 +44,7 @@ add_executable(
   test_waypoint_input.cpp
   test_route_gate.cpp
   test_supervisor.cpp
+  test_operator_mission.cpp
   test_elevation_input.cpp
   test_simulation_timing.cpp
   test_closed_loop.cpp)
@@ -101,6 +102,30 @@ add_test(NAME "headless: with no lap count, a closed course runs the whole durat
   COMMAND vehicle_sim --headless --scenario s_curve --laps 0)
 set_tests_properties("headless: with no lap count, a closed course runs the whole duration" PROPERTIES
   PASS_REGULAR_EXPRESSION "simulated 120\\.0 s")
+
+# Operator missions (label "mission"): scripted gear changes, routes, approvals and waits (see tests/missions/), run
+# headless on flat, dry ground for each vehicle, and the holds in Park on the incline. The turn impasse in the gate
+# needs a vehicle that cannot turn tightly: the F-150.
+set(operator_missions two_routes route_behind append park_resume gate breadcrumbs)
+foreach(vehicle IN ITEMS f150 warthog x_maxx)
+  foreach(mission IN LISTS operator_missions)
+    add_test(NAME "mission: ${vehicle} ${mission}"
+      COMMAND vehicle_sim --headless --vehicle ${vehicle} --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json
+              --duration 150)
+    set_tests_properties("mission: ${vehicle} ${mission}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+  endforeach()
+  add_test(NAME "mission: ${vehicle} slope_hold incline"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain incline
+            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/slope_hold.json --duration 150)
+  set_tests_properties("mission: ${vehicle} slope_hold incline" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+endforeach()
+add_test(NAME "mission: f150 gate_turn_impasse"
+  COMMAND vehicle_sim --headless --vehicle f150 --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/gate_turn_impasse.json
+          --duration 150)
+set_tests_properties("mission: f150 gate_turn_impasse" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_test(NAME "mission: refuses a mission file with an unknown step"
+  COMMAND vehicle_sim --headless --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/bad_step.json)
+set_tests_properties("mission: refuses a mission file with an unknown step" PROPERTIES WILL_FAIL TRUE LABELS mission)
 
 # Headless sweep over every vehicle, scenario, terrain and surface (label "sweep", run by the sweep test presets). A
 # combination expected to pass must have its route judged traversable and complete its mission; one expected

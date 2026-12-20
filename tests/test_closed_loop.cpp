@@ -863,3 +863,52 @@ TEST_CASE("Ackermann closed loop: a route appended before the end drives on thro
   for (const auto& entry : log) { CHECK(entry.record.within_tolerance); }
   CHECK((log.back().route == 2 and log.back().index == 1));
 }
+
+TEST_CASE("Closed loop: the waypoint score of the true state keeps the waypoints of every route", "[closed_loop][append]")
+{
+  auto simulation = make_ackermann_simulation();
+  simulation.follow_waypoints({ { 0, 0 }, { 40, 0 } }, control::PathClosure::open);
+  run_for(simulation, 30.0);
+  REQUIRE(simulation.guidance().status().arrived);
+
+  simulation.follow_waypoints({ { 40, 0 }, { 80, 0 } }, control::PathClosure::open);
+  while (simulation.plant().state().x < 60.0) { simulation.step(); }
+  simulation.append_waypoints({ { 120, 0 } });
+  run_for(simulation, 40.0);
+
+  const auto& score = simulation.score_log();
+  REQUIRE(score.size() == 5);
+  CHECK((score[0].route == 1 and score[0].index == 0));
+  CHECK((score[1].route == 1 and score[1].index == 1));
+  CHECK((score[2].route == 2 and score[2].index == 0));
+  CHECK((score[3].route == 2 and score[3].index == 1));
+  CHECK((score[4].route == 3 and score[4].index == 0));
+  for (const auto& entry : score) { CHECK(entry.record.within_tolerance); }
+}
+
+TEST_CASE("Ackermann closed loop: at the start of a route that runs behind it, turns around and arrives",
+  "[closed_loop]")
+{
+  auto simulation = make_ackermann_simulation();
+  simulation.follow_waypoints({ { 0, 0 }, { -20, 25 }, { -50, 25 } }, control::PathClosure::open);
+
+  run_for(simulation, 60.0);
+
+  CHECK(simulation.guidance().status().arrived);
+}
+
+TEST_CASE("Skid-steer closed loop: parked while it climbs a slope, it stops and holds where it stopped",
+  "[closed_loop][gear][skid_steer]")
+{
+  auto simulation = make_skid_steer_simulation();
+  set_terrain(simulation, { .grade_east = 0.06 });
+  simulation.follow_waypoints({ { 0, 0 }, { 60, 0 } }, control::PathClosure::open);
+  run_for(simulation, 7.0);
+  simulation.set_gear(control::Gear::park);
+  while (not simulation.guidance().status().parked) { simulation.step(); }
+  const auto stopped = simulation.plant().state();
+
+  run_for(simulation, 10.0);
+
+  CHECK(std::hypot(simulation.plant().state().x - stopped.x, simulation.plant().state().y - stopped.y) < 0.05);
+}

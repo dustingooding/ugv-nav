@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <ranges>
 #include <utility>
 
 namespace app {
@@ -33,14 +32,6 @@ auto replacement_waypoints(std::vector<control::Waypoint> waypoints,
   return waypoints;
 }
 
-namespace {
-  // True when the plan is at rest from sample `first` to the end: the stop at the end of an open path.
-  auto at_rest_to_end(const std::vector<double>& speeds, std::size_t first, double least_speed) -> bool
-  {
-    return std::ranges::all_of(speeds | std::views::drop(first), [&](double speed) { return speed <= least_speed; });
-  }
-}// namespace
-
 auto drive_time(const control::Course& course) -> std::optional<double>
 {
   constexpr double least_speed = 1e-6;// [m/s]
@@ -54,10 +45,7 @@ auto drive_time(const control::Course& course) -> std::optional<double>
     const double acceleration = control::available_acceleration(profile, points[i], speed);
     const double next = std::min(speeds[i + 1], std::sqrt(std::max(0.0, speed * speed + 2.0 * acceleration * ds)));
     const double mean = 0.5 * (speed + next);
-    if (mean <= least_speed) {
-      const bool arrived = time > 0.0 and at_rest_to_end(speeds, i + 1, least_speed);
-      return arrived ? std::optional{ time } : std::nullopt;
-    }
+    if (mean <= least_speed) { return std::nullopt; }
     time += ds / mean;
     speed = next;
   }

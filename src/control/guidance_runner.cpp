@@ -267,15 +267,18 @@ auto GuidanceRunner::waypoint_reference(const GuidanceObservation& observation, 
   return course.reference_from(start, steps, dt, condition);
 }
 
-// True when the vehicle is past the cross-track deadband and heads away from the nearest point of the path. Then
-// forward driving takes the vehicle farther off, and a reference that starts at that point gives it no better choice
-// than to stand still.
+// True when forward driving takes the vehicle away from the path, and a reference that starts at the nearest point of
+// the path gives it no better choice than to stand still:
+// - past the cross-track deadband, the vehicle heads away from the nearest point of the path,
+// - within the deadband, it heads more than 90 degrees from the direction of the path at that point.
 auto GuidanceRunner::facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) const -> bool
 {
   const double to_path_x = nearest.x - measured.x;
   const double to_path_y = nearest.y - measured.y;
   const bool off_path = std::hypot(to_path_x, to_path_y) > params_.cross_track_deadband;
-  return off_path and std::cos(measured.yaw) * to_path_x + std::sin(measured.yaw) * to_path_y < 0.0;
+  const bool heads_from_path = std::cos(measured.yaw) * to_path_x + std::sin(measured.yaw) * to_path_y < 0.0;
+  const bool against_path = std::cos(measured.yaw - nearest.yaw) < 0.0;
+  return off_path ? heads_from_path : against_path;
 }
 
 // Gives the impasse monitor what the guidance measured in this cycle.

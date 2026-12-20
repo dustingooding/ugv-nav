@@ -1,0 +1,11 @@
+{ "steps": [
+  { "auto_approve": false },
+  { "waypoints": [[0, 0], [30, 0], [31, 4], [28, 6]] },
+  { "wait": "pending" },
+  { "expect_verdict": "impassable" },
+  { "approve": false },
+  { "waypoints": [[0, 0], [40, 0], [60, 20]] },
+  { "expect_verdict": "traversable" },
+  { "approve": true },
+  { "gear": "drive" },
+  { "wait": "arrived" } ] }

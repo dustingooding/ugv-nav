@@ -72,6 +72,18 @@ TEST_CASE("Off the path and facing away, the waypoint reference rejoins from the
   CHECK(reference.points.front().y == Approx(3.0).margin(0.05));
 }
 
+TEST_CASE("On the path and facing against its direction, the waypoint reference rejoins from the measured pose",
+  "[guidance]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+
+  const auto reference = runner.update(at(10.0, 0.0, std::numbers::pi), steps, dt);
+
+  CHECK(reference.points.front().x == Approx(10.0).margin(0.05));
+  CHECK(std::cos(reference.points.front().yaw) < -0.9);
+}
+
 TEST_CASE("A wider cross-track deadband keeps a vehicle that faces away on the path reference", "[guidance]")
 {
   control::GuidanceRunner runner{ control::GuidanceParams{ .cross_track_deadband = 2.0 } };

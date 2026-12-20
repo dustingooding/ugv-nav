@@ -1074,6 +1074,21 @@ TEST_CASE("MPC answers a hold reference with the full service brake and keeps th
   CHECK(output.command.turn == Approx(0.1));
 }
 
+TEST_CASE("MPC answers a hold reference with a plan whose speed falls to rest at the full service brake", "[mpc][hold]")
+{
+  auto controller = make_skid_steer_mpc();
+  auto request =
+    request_for({ .x = 2.0, .y = 1.0, .yaw = 0.3, .speed = 0.08 }, hold_reference(controller.horizon_steps()));
+
+  const auto output = controller.compute(request);
+
+  const auto& states = output.predicted_states;
+  REQUIRE(states.size() >= 2);
+  CHECK(states.front().speed == Approx(0.08));
+  CHECK(states[1].speed == Approx(0.0));
+  CHECK(states.back().speed == Approx(0.0));
+}
+
 TEST_CASE("MPC answers a hold reference for a skid-steer with the full service brake and no turn", "[mpc][hold]")
 {
   auto controller = make_skid_steer_mpc();
