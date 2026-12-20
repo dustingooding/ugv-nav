@@ -20,8 +20,9 @@ struct ReferencePoint
   double curvature{};
 };
 
-// What the controller regulates: the full map-frame pose, or only heading and speed (manual driving).
-enum class TrackingMode { heading_speed, position };
+// What the controller regulates: the full map-frame pose, only heading and speed (manual driving), or a hold of the
+// vehicle at rest. For a hold, the controller applies the brakes.
+enum class TrackingMode { heading_speed, position, hold };
 
 // Desired state at each MPC step k = 0..N.
 struct ReferenceTrajectory
@@ -46,6 +47,27 @@ struct VehicleCondition
   double speed_scale{ 1.0 };// fraction of the profiled speed to use (see recovery_speed_scale)
   std::optional<double> learned_grip{};// [m/s²] the grip that the controller felt the ground give
 };
+
+// How hard a stop brakes. Both kinds stay within the grip that the vehicle learned.
+// - comfortable: within the comfort deceleration of the profile, the brake margin and the grip margin of the plan.
+// - urgent: within all of the brakes and the drive grip margin of the grip. With no map of the ground, the brakes are
+//   not known, and an urgent stop slows at the comfort deceleration.
+// On a descent that the brakes cannot hold, a stop gains speed as gravity forces it.
+enum class StopKind { comfortable, urgent };
+
+// Reference that stops the vehicle on `heading` from the measured position, as a stop of `kind` within `profile`
+// brakes. It starts at the measured speed of `condition`.
+auto make_heading_stop_reference(const VehicleState& state,
+  double heading,
+  const SpeedProfileParams& profile,
+  const VehicleCondition& condition,
+  StopKind kind,
+  int steps,
+  double dt) -> ReferenceTrajectory;
+
+// Reference that holds a vehicle at rest: zero speed at the measured position, on `yaw`. The controller holds it with
+// the brakes (TrackingMode::hold).
+auto make_hold_reference(const VehicleState& state, double yaw, int steps) -> ReferenceTrajectory;
 
 // What the vehicle learned of the ground where it is, from its own measurements:
 // - grip: the grip that the controller felt the ground give [m/s²], when it learned one,
@@ -98,6 +120,14 @@ public:
     int steps,
     double dt,
     const VehicleCondition& condition = {}) const -> ReferenceTrajectory;
+
+  // Reference that stops the vehicle along the path from `start_distance`, as a stop of `kind` brakes (see StopKind).
+  // It starts at the measured speed of `condition`, and it never asks for more speed than reference_from plans.
+  [[nodiscard]] auto stopping_reference(double start_distance,
+    int steps,
+    double dt,
+    const VehicleCondition& condition,
+    StopKind kind) const -> ReferenceTrajectory;
 
   // The first impasse on the rest of the course for a vehicle at rest at `start_distance` (see find_impasse), on the
   // ground that the vehicle learned: the ground of the map, within the learned grip, with the learned resistance added

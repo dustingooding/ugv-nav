@@ -144,7 +144,9 @@ public:
       plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
       link_{ std::move(link) },
       random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant }, guidance_{ config.guidance }
-  {}
+  {
+    guidance_.set_speed_profile(config.speed_profile);
+  }
 
   void step()
   {
@@ -187,6 +189,9 @@ public:
       mission_->update(plant_.state(), time());
     }
   }
+
+  // Park stops the vehicle and holds it. Drive follows the command again (see GuidanceRunner::set_gear).
+  void set_gear(control::Gear gear) { guidance_.set_gear(gear); }
 
   void command_heading_speed(const HeadingSpeedCommand& command)
   {

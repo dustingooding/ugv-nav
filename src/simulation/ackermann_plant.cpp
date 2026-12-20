@@ -90,8 +90,9 @@ void AckermannPlant::step(const ControlInput& command, double dt)
   imu_ = result.imu;
   axle_contact_modes_ = { .front = result.contact_modes[front], .rear = result.contact_modes[rear] };
 
-  // Anti-windup: a demand that the vehicle cannot act on (braking at rest, drive at top speed) does not accumulate.
-  if ((state_.speed <= 0.0 and drive_request_ < 0.0) or (state_.speed >= max_speed and drive_request_ > 0.0)) {
+  // Anti-windup: a drive that the vehicle cannot act on at top speed does not accumulate. Brakes at rest stay applied:
+  // they hold the vehicle where it stands, as far as they can.
+  if (state_.speed >= max_speed and drive_request_ > 0.0) {
     drive_request_ = 0.0;
   }
 }

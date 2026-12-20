@@ -14,6 +14,11 @@ namespace control {
 
 enum class GuidanceMode { heading_speed, waypoints };
 
+// Whether the vehicle may move. The mode tells what the vehicle follows. The gear tells whether it follows it.
+// - park: the vehicle stops as a comfortable stop brakes (see StopKind), and holds where it stopped. The command stays.
+// - drive: the vehicle follows the command.
+enum class Gear { park, drive };
+
 // Settings of the guidance. A vehicle profile sets them for the size and the speed of its vehicle.
 struct GuidanceParams
 {
@@ -64,6 +69,9 @@ struct ImpasseReport
 struct GuidanceStatus
 {
   GuidanceMode mode{ GuidanceMode::heading_speed };
+  Gear gear{ Gear::drive };
+  // In Park: the vehicle stayed slower than stopped_speed for arrival_dwell.
+  bool parked{ false };
   // On a route of waypoints, from the measured position:
   double progress{};// [m] distance along the path of the projection of the vehicle, wrapped on a closed path
   double traveled{};// [m] distance along the path that the vehicle covered since the start, not wrapped
@@ -88,11 +96,14 @@ public:
   {}
 
   void command_heading_speed(const HeadingSpeedCommand& command);
+  // Park stops the vehicle and holds it. Drive follows the command again: on a route, from the vehicle's projection.
+  void set_gear(Gear gear);
   // Throws std::invalid_argument when there are fewer than two distinct waypoints.
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile);
   // Starts the route again from its beginning, with the same course. Keeps the command.
   void reset();
   void set_params(const GuidanceParams& params);
+  // The profile of the route, and the braking limits of a stop in Park.
   void set_speed_profile(const SpeedProfileParams& profile);
 
   // The reference for a controller with `steps` steps of `dt` [s].
@@ -107,6 +118,9 @@ public:
 private:
   void report_progress();
   void watch_for_arrival(const GuidanceObservation& observation);
+  void watch_for_parked(const GuidanceObservation& observation);
+  [[nodiscard]] auto park_reference(const GuidanceObservation& observation, int steps, double dt)
+    -> ReferenceTrajectory;
   [[nodiscard]] auto waypoint_reference(const GuidanceObservation& observation, int steps, double dt)
     -> ReferenceTrajectory;
   [[nodiscard]] auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) const -> bool;
@@ -123,6 +137,9 @@ private:
   RecoveryGovernor recovery_;
   ImpasseMonitor impasse_;
   std::optional<double> stopped_since_;// [s] when the vehicle last stopped within the tolerance of the end
+  SpeedProfileParams profile_{};// the braking limits of a stop in Park
+  std::optional<double> held_yaw_;// [rad] in Park: the heading at which the vehicle stopped
+  std::optional<double> parked_since_;// [s] in Park: when the vehicle last became slower than stopped_speed
 };
 
 }// namespace control

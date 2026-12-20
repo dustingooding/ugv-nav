@@ -895,6 +895,7 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   const auto turn_limits = model_.turn_limits();
   const auto measured = clamp_speed(request.state, config_.longitudinal);
   observe(measured, request);
+  if (request.reference.tracking == TrackingMode::hold) { return hold(measured, request, compute_start_ms); }
   // Plan with the load and the turn response that the controller observed: the dynamics predict them and the
   // references feed them forward.
   const WithTurnResponse turned{ .model = model_, .response = turn_response_.estimate() };
@@ -978,6 +979,24 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   return ControllerOutput{ .command = nominal_inputs.front(),
     .predicted_states = rollout(predictor, measured, nominal_inputs, config_.step_dt),
     .predicted_inputs = nominal_inputs,
+    .diagnostics = diagnostics };
+}
+
+// A hold of the vehicle at rest: the full service brake, and the safe turn input of the model. Brakes hold a vehicle
+// at rest in both directions as far as they can. A linear model of the speed cannot show that, so the hold solves no
+// QP. The next plan starts cold.
+template<MotionModel Model>
+auto MpcController<Model>::hold(const VehicleState& measured, const ControlRequest& request, double compute_start_ms)
+  -> ControllerOutput
+{
+  forget_plan();
+  const ControlInput brake{ .acceleration = -config_.longitudinal.max_deceleration,
+    .turn = model_.fallback_turn(clamp_to_limits(request.previous_command).turn) };
+  const SolverDiagnostics diagnostics{ .status = QpStatus::solved,
+    .assembly_time_ms = thread_cpu_ms() - compute_start_ms };
+  return ControllerOutput{ .command = brake,
+    .predicted_states = std::vector<VehicleState>(static_cast<std::size_t>(config_.horizon_steps) + 1, measured),
+    .predicted_inputs = std::vector<ControlInput>(static_cast<std::size_t>(config_.horizon_steps), brake),
     .diagnostics = diagnostics };
 }
 

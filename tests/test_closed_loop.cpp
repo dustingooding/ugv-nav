@@ -746,3 +746,95 @@ TEST_CASE("Skid-steer closed loop: reports no impasse evidence on a path that it
 
   CHECK(simulation.impasse_reports().empty());
 }
+
+namespace {
+// The hardest braking of the true vehicle [m/s²], from its speed change over each `window` [s] while `run` steps it.
+template<typename Simulation> auto hardest_braking_over(Simulation& simulation, double seconds, double window = 0.2)
+  -> double
+{
+  double hardest = 0.0;
+  double window_start = simulation.time();
+  double window_speed = simulation.plant().state().speed;
+  run_for(simulation, seconds, [&](const Simulation& sim) {
+    if (sim.time() - window_start < window) { return; }
+    hardest = std::max(hardest, (window_speed - sim.plant().state().speed) / (sim.time() - window_start));
+    window_start = sim.time();
+    window_speed = sim.plant().state().speed;
+  });
+  return hardest;
+}
+}// namespace
+
+TEST_CASE("Ackermann closed loop: Park while driving stops within the comfort deceleration, holds, and Drive resumes "
+          "the route to its end",
+  "[closed_loop][gear]")
+{
+  auto simulation = make_ackermann_simulation();
+  const double comfort = simulation.config().speed_profile.max_deceleration;
+  simulation.follow_waypoints({ { 0, 0 }, { 60, 0 }, { 120, 0 } }, control::PathClosure::open);
+  run_for(simulation, 8.0);
+  REQUIRE(simulation.plant().state().speed > 4.0);
+
+  simulation.set_gear(control::Gear::park);
+  const double braking = hardest_braking_over(simulation, 12.0);
+
+  // The truck follows planned braking within 20%: its braking for the end of this route reaches 1.17 times the comfort
+  // limit too.
+  CHECK(braking <= comfort * 1.2);
+  CHECK(simulation.guidance().status().parked);
+  const auto held_at = simulation.plant().state();
+  run_for(simulation, 5.0);
+  CHECK(std::hypot(simulation.plant().state().x - held_at.x, simulation.plant().state().y - held_at.y) < 0.05);
+  CHECK(simulation.impasse_reports().empty());
+
+  simulation.set_gear(control::Gear::drive);
+  run_for(simulation, 40.0);
+
+  CHECK(simulation.guidance().status().arrived);
+  require_all_waypoints_achieved(simulation, 3);
+}
+
+TEST_CASE("Ackermann closed loop: parked on a slope, it holds where it stands and reports no impasse",
+  "[closed_loop][gear]")
+{
+  auto simulation = make_ackermann_simulation();
+  set_terrain(simulation, { .grade_east = 0.15 });
+  simulation.follow_waypoints({ { 0, 0 }, { 60, 0 } }, control::PathClosure::open);
+  simulation.set_gear(control::Gear::park);
+
+  run_for(simulation, 10.0);
+
+  CHECK(simulation.guidance().status().parked);
+  CHECK(std::abs(simulation.plant().state().x) < 0.05);
+  CHECK(simulation.impasse_reports().empty());
+}
+
+TEST_CASE("Ackermann closed loop: parked facing down a slope, it holds where it stands", "[closed_loop][gear]")
+{
+  auto simulation = make_ackermann_simulation();
+  set_terrain(simulation, { .grade_east = -0.15 });
+  simulation.follow_waypoints({ { 0, 0 }, { 60, 0 } }, control::PathClosure::open);
+  simulation.set_gear(control::Gear::park);
+
+  run_for(simulation, 10.0);
+
+  CHECK(simulation.guidance().status().parked);
+  CHECK(std::abs(simulation.plant().state().x) < 0.05);
+}
+
+TEST_CASE("Skid-steer closed loop: parked on a slope, it holds where it stands, on its heading, and reports no impasse",
+  "[closed_loop][gear][skid_steer]")
+{
+  auto simulation = make_skid_steer_simulation();
+  set_terrain(simulation, { .grade_north = 0.15 });
+  simulation.reset({ .x = 0.0, .y = 0.0, .yaw = 0.3, .speed = 0.0 });
+  simulation.follow_waypoints({ { 0, 0 }, { 60, 0 } }, control::PathClosure::open);
+  simulation.set_gear(control::Gear::park);
+
+  run_for(simulation, 10.0);
+
+  CHECK(simulation.guidance().status().parked);
+  CHECK(std::hypot(simulation.plant().state().x, simulation.plant().state().y) < 0.05);
+  CHECK(heading_error(simulation.plant().state(), 0.3) < two_degrees);
+  CHECK(simulation.impasse_reports().empty());
+}

@@ -21,10 +21,21 @@ void GuidanceRunner::command_heading_speed(const HeadingSpeedCommand& command)
   mission_.reset();
 }
 
+void GuidanceRunner::set_gear(Gear gear)
+{
+  if (gear == status_.gear) { return; }
+  status_.gear = gear;
+  status_.parked = false;
+  held_yaw_.reset();
+  parked_since_.reset();
+  recovery_.reset();
+}
+
 void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
   PathClosure closure,
   const SpeedProfileParams& profile)
 {
+  profile_ = profile;
   mission_.emplace(Course{ waypoints, closure, profile }, mission_params(params_));
   status_.mode = GuidanceMode::waypoints;
   restart_reports();
@@ -50,6 +61,7 @@ void GuidanceRunner::set_params(const GuidanceParams& params)
 
 void GuidanceRunner::set_speed_profile(const SpeedProfileParams& profile)
 {
+  profile_ = profile;
   if (mission_) { mission_->set_speed_profile(profile); }
 }
 
@@ -59,12 +71,49 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
     mission_->update(observation.measured, observation.measured_at);
     report_progress();
     watch_for_arrival(observation);
-    auto reference = waypoint_reference(observation, steps, dt);
+    auto reference = status_.gear == Gear::park ? park_reference(observation, steps, dt)
+                                                : waypoint_reference(observation, steps, dt);
     watch_for_impasse(observation, reference);
     return reference;
   }
   recovery_.reset();
+  if (status_.gear == Gear::park) { return park_reference(observation, steps, dt); }
   return make_heading_reference(observation.measured, heading_command_, steps, dt);
+}
+
+void GuidanceRunner::watch_for_parked(const GuidanceObservation& observation)
+{
+  if (std::abs(observation.measured.speed) >= params_.stopped_speed) {
+    parked_since_.reset();
+    status_.parked = false;
+    return;
+  }
+  if (not parked_since_) { parked_since_ = observation.measured_at; }
+  status_.parked = observation.measured_at - *parked_since_ >= params_.arrival_dwell - 1e-9;
+}
+
+// In Park: a comfortable stop, then a hold at the heading where the vehicle stopped. On a route the stop follows the
+// path. A vehicle that faces away from its path, and a vehicle on a heading command, stop on their heading.
+auto GuidanceRunner::park_reference(const GuidanceObservation& observation, int steps, double dt)
+  -> ReferenceTrajectory
+{
+  watch_for_parked(observation);
+  recovery_.reset();
+  const auto& measured = observation.measured;
+  if (not held_yaw_ and std::abs(measured.speed) < params_.stopped_speed) { held_yaw_ = measured.yaw; }
+  if (held_yaw_) { return make_hold_reference(measured, *held_yaw_, steps); }
+
+  const VehicleCondition condition{ .measured_speed = measured.speed, .learned_grip = observation.learned.grip };
+  if (status_.mode == GuidanceMode::waypoints and mission_) {
+    const auto& course = mission_->course();
+    const double start = mission_->progress();
+    if (not facing_away_from_path(measured, course.path().sample(start))) {
+      return course.stopping_reference(start, steps, dt, condition, StopKind::comfortable);
+    }
+    return make_heading_stop_reference(measured, measured.yaw, profile_, condition, StopKind::comfortable, steps, dt);
+  }
+  return make_heading_stop_reference(
+    measured, heading_command_.heading, profile_, condition, StopKind::comfortable, steps, dt);
 }
 
 void GuidanceRunner::report_progress()
@@ -141,7 +190,7 @@ void GuidanceRunner::watch_for_impasse(const GuidanceObservation& observation, c
     .grade = grade,
     .learned_grip = observation.learned.grip,
     .learned_resistance = observation.learned.resistance,
-    .route_goes_on = not at_route_end(measured) });
+    .route_goes_on = status_.gear == Gear::drive and not at_route_end(measured) });
   if (evidence) { status_.impasse_reports.push_back(judge_route(*evidence)); }
 }
 

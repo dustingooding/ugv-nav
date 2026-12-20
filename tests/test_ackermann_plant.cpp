@@ -69,6 +69,21 @@ TEST_CASE("Ackermann plant: braking at rest does not roll the vehicle backwards"
   CHECK(vehicle.state().speed == Approx(0.0));
 }
 
+TEST_CASE("Ackermann plant: brakes applied at rest hold the vehicle on a descent that they can hold",
+  "[ackermann_plant]")
+{
+  // Down a 15% grade gravity pulls with about 1.5 m/s². Brakes of 3 m/s² hold the vehicle where it stands.
+  auto vehicle = stationary_vehicle(default_params());
+  vehicle.set_terrain(control::Terrain{ .grade_east = -0.15 });
+  for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = -3.0, .turn = 0.0 }, 0.01); }
+  const double held_at = vehicle.state().x;
+
+  for (int i = 0; i < 500; ++i) { vehicle.step({ .acceleration = -3.0, .turn = 0.0 }, 0.01); }
+
+  CHECK(vehicle.state().x - held_at < 0.005);
+  CHECK(vehicle.state().speed < 0.01);
+}
+
 TEST_CASE(
   "Ackermann plant: excessive acceleration is limited and speed "
   "saturates at top speed",

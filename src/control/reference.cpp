@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,82 @@ auto make_heading_reference(const VehicleState& state, const HeadingSpeedCommand
       .yaw = command.heading,
       .speed = command.speed,
       .curvature = 0.0 });
+  }
+  return reference;
+}
+
+namespace {
+  // The braking limits of a stop of `kind`, within the learned grip.
+  auto stop_limits(SpeedProfileParams profile, StopKind kind, std::optional<double> learned_grip) -> SpeedProfileParams
+  {
+    if (not profile.ground) { return profile; }
+    auto& ground = *profile.ground;
+    if (learned_grip) { ground.grip_ceiling = *learned_grip; }
+    if (kind == StopKind::urgent) {
+      profile.max_deceleration = std::numeric_limits<double>::infinity();
+      ground.brake_margin = 1.0;
+      ground.grip_margin = ground.drive_grip_margin;
+    }
+    return profile;
+  }
+
+  // A reference that slows from `start_speed` at the deceleration that `limits` allow at each point, and stands when it
+  // reaches zero. `ceiling` caps the speed at each distance along the way, where the brakes can hold the vehicle.
+  // Where they cannot, the speed increases as gravity forces it.
+  auto walk_stop(const std::function<PathPoint(double)>& point_at,
+    const std::function<double(double)>& ceiling,
+    const SpeedProfileParams& limits,
+    double start_speed,
+    TrackingMode tracking,
+    int steps,
+    double dt) -> ReferenceTrajectory
+  {
+    ReferenceTrajectory reference{ .points = {}, .tracking = tracking };
+    double distance = 0.0;
+    double previous_yaw = 0.0;
+    double speed = std::max(0.0, start_speed);
+    for (int k = 0; k <= steps; ++k) {
+      const auto point = point_at(distance);
+      const double yaw = k == 0 ? point.yaw : unwrap_near(point.yaw, previous_yaw);
+      previous_yaw = yaw;
+      if (available_deceleration(limits, point, speed) >= 0.0) { speed = std::min(speed, ceiling(distance)); }
+      reference.points.push_back(
+        { .x = point.x, .y = point.y, .yaw = yaw, .speed = speed, .curvature = point.curvature });
+      distance += speed * dt;
+      speed = std::max(0.0, speed - available_deceleration(limits, point, speed) * dt);
+    }
+    return reference;
+  }
+}// namespace
+
+auto make_heading_stop_reference(const VehicleState& state,
+  double heading,
+  const SpeedProfileParams& profile,
+  const VehicleCondition& condition,
+  StopKind kind,
+  int steps,
+  double dt) -> ReferenceTrajectory
+{
+  const auto point_at = [&](double distance) {
+    return PathPoint{ .x = state.x + distance * std::cos(heading),
+      .y = state.y + distance * std::sin(heading),
+      .yaw = heading,
+      .distance = distance };
+  };
+  return walk_stop(point_at,
+    [](double) { return std::numeric_limits<double>::infinity(); },
+    stop_limits(profile, kind, condition.learned_grip),
+    condition.measured_speed.value_or(state.speed),
+    TrackingMode::heading_speed,
+    steps,
+    dt);
+}
+
+auto make_hold_reference(const VehicleState& state, double yaw, int steps) -> ReferenceTrajectory
+{
+  ReferenceTrajectory reference{ .points = {}, .tracking = TrackingMode::hold };
+  for (int k = 0; k <= steps; ++k) {
+    reference.points.push_back({ .x = state.x, .y = state.y, .yaw = yaw, .speed = 0.0, .curvature = 0.0 });
   }
   return reference;
 }
@@ -183,6 +260,26 @@ auto Course::rejoining_reference(const Pose& pose,
     profile_,
     params,
     condition.measured_speed,
+    steps,
+    dt);
+}
+
+auto Course::stopping_reference(double start_distance,
+  int steps,
+  double dt,
+  const VehicleCondition& condition,
+  StopKind kind) const -> ReferenceTrajectory
+{
+  const auto along_path = [this, start_distance](double traveled) {
+    const double distance = start_distance + traveled;
+    return path_.is_closed() ? distance : std::min(distance, path_.length());
+  };
+  const auto planned_speed = planned_speed_from(start_distance, condition);
+  return walk_stop([&](double traveled) { return path_.sample(along_path(traveled)); },
+    [&](double traveled) { return planned_speed(along_path(traveled)); },
+    stop_limits(profile_, kind, condition.learned_grip),
+    condition.measured_speed.value_or(speed_at(start_distance)),
+    TrackingMode::position,
     steps,
     dt);
 }

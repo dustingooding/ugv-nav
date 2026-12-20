@@ -472,3 +472,123 @@ TEST_CASE("A course reference does not speed up down a descent that the brakes h
 
   for (const auto& point : reference.points) { CHECK(point.speed <= Approx(4.0)); }
 }
+
+namespace {
+// The largest drop of speed from one reference point to the next, as a deceleration [m/s²].
+auto hardest_braking(const control::ReferenceTrajectory& reference, double dt) -> double
+{
+  double hardest = 0.0;
+  for (std::size_t k = 0; k + 1 < reference.points.size(); ++k) {
+    hardest = std::max(hardest, (reference.points[k].speed - reference.points[k + 1].speed) / dt);
+  }
+  return hardest;
+}
+}// namespace
+
+TEST_CASE("A comfortable stop along a course slows at the comfort deceleration until it stands", "[reference][stop]")
+{
+  const auto course = straight_course();
+
+  const auto reference = course.stopping_reference(
+    10.0, 40, 0.1, { .measured_speed = 4.0 }, control::StopKind::comfortable);
+
+  REQUIRE(reference.tracking == control::TrackingMode::position);
+  CHECK(reference.points.front().speed == Approx(4.0));
+  CHECK(reference.points.front().x == Approx(10.0).margin(0.01));
+  CHECK(hardest_braking(reference, 0.1) == Approx(profile.max_deceleration).epsilon(0.01));
+  CHECK(reference.points.back().speed == Approx(0.0));
+  CHECK(reference.points.back().x == Approx(10.0 + 4.0 * 4.0 / (2.0 * profile.max_deceleration)).margin(0.25));
+  for (const auto& point : reference.points) { CHECK(point.y == Approx(0.0).margin(1e-6)); }
+}
+
+TEST_CASE("A stop along a course never asks for more speed than the plan", "[reference][stop]")
+{
+  // 5 m from the end of the path, the plan already brakes below the measured speed.
+  const auto course = straight_course();
+
+  const auto planned = course.reference_from(45.0, 30, 0.1);
+  const auto stop = course.stopping_reference(45.0, 30, 0.1, { .measured_speed = 5.0 }, control::StopKind::comfortable);
+
+  CHECK(stop.points.front().speed <= Approx(planned.points.front().speed));
+  CHECK(stop.points.back().x <= Approx(50.0));
+}
+
+TEST_CASE("An urgent stop brakes within the drive grip margin of the learned grip, harder than a comfortable stop",
+  "[reference][stop]")
+{
+  // Flat ground with no road load, brakes of 6 m/s² and a learned grip of 4 m/s². A comfortable stop keeps the grip
+  // margin of the plan; an urgent stop uses the drive grip margin and all of the brakes.
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 100, 0 } }, control::PathClosure::open, ground_profile() };
+  constexpr double learned_grip = 4.0;
+  const auto& ground = *course.profile().ground;
+  const control::VehicleCondition condition{ .measured_speed = 8.0, .learned_grip = learned_grip };
+
+  const auto comfortable = course.stopping_reference(10.0, 20, 0.1, condition, control::StopKind::comfortable);
+  const auto urgent = course.stopping_reference(10.0, 20, 0.1, condition, control::StopKind::urgent);
+
+  CHECK(hardest_braking(comfortable, 0.1) == Approx(ground.grip_margin * learned_grip).epsilon(0.01));
+  CHECK(hardest_braking(urgent, 0.1) == Approx(ground.drive_grip_margin * learned_grip).epsilon(0.01));
+}
+
+TEST_CASE("An urgent stop brakes with all of the brakes when the grip allows it", "[reference][stop]")
+{
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 100, 0 } }, control::PathClosure::open, ground_profile() };
+  const double brakes = course.profile().ground->limits.max_deceleration;
+
+  const auto urgent = course.stopping_reference(10.0, 20, 0.1, { .measured_speed = 8.0 }, control::StopKind::urgent);
+
+  CHECK(hardest_braking(urgent, 0.1) == Approx(brakes).epsilon(0.01));
+}
+
+TEST_CASE("An urgent stop with no map of the ground slows at the comfort deceleration", "[reference][stop]")
+{
+  const auto course = straight_course();
+
+  const auto urgent = course.stopping_reference(10.0, 20, 0.1, { .measured_speed = 4.0 }, control::StopKind::urgent);
+
+  CHECK(hardest_braking(urgent, 0.1) == Approx(profile.max_deceleration).epsilon(0.01));
+}
+
+TEST_CASE("A stop on a descent too steep for the brakes gains speed as gravity forces it", "[reference][stop]")
+{
+  auto steep = ground_profile();
+  steep.ground->terrain = control::Terrain{ .grade_east = -0.8 };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 200, 0 } }, control::PathClosure::open, steep };
+
+  const auto stop = course.stopping_reference(50.0, 20, 0.1, { .measured_speed = 3.0 }, control::StopKind::urgent);
+
+  CHECK(stop.points.back().speed > stop.points.front().speed);
+}
+
+TEST_CASE("A comfortable stop on a heading slows at the comfort deceleration along that heading", "[reference][stop]")
+{
+  const double heading = std::numbers::pi / 2.0;
+  const control::VehicleState state{ .x = 3.0, .y = 1.0, .yaw = heading, .speed = 4.0 };
+
+  const auto reference = control::make_heading_stop_reference(
+    state, heading, profile, { .measured_speed = state.speed }, control::StopKind::comfortable, 40, 0.1);
+
+  REQUIRE(reference.tracking == control::TrackingMode::heading_speed);
+  CHECK(reference.points.front().speed == Approx(4.0));
+  CHECK(hardest_braking(reference, 0.1) == Approx(profile.max_deceleration).epsilon(0.01));
+  CHECK(reference.points.back().speed == Approx(0.0));
+  CHECK(reference.points.back().x == Approx(3.0).margin(1e-6));
+  CHECK(reference.points.back().y == Approx(1.0 + 4.0).margin(0.25));
+  for (const auto& point : reference.points) { CHECK(point.yaw == Approx(heading)); }
+}
+
+TEST_CASE("A hold reference asks the controller to hold the vehicle at zero speed where it stands", "[reference][stop]")
+{
+  const control::VehicleState state{ .x = 3.0, .y = 1.0, .yaw = 0.4, .speed = 0.05 };
+
+  const auto reference = control::make_hold_reference(state, 0.3, 10);
+
+  REQUIRE(reference.tracking == control::TrackingMode::hold);
+  REQUIRE(reference.points.size() == 11);
+  for (const auto& point : reference.points) {
+    CHECK(point.x == Approx(3.0));
+    CHECK(point.y == Approx(1.0));
+    CHECK(point.yaw == Approx(0.3));
+    CHECK(point.speed == 0.0);
+  }
+}

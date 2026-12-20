@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -257,4 +258,173 @@ TEST_CASE("A vehicle that stays stopped at the end of its open route gives no im
   observe_over(runner, 0.0, 10.0, 99.8, 0.0, 0.0);
 
   CHECK(runner.status().impasse_reports.empty());
+}
+
+TEST_CASE("The guidance starts in Drive and not parked", "[guidance][gear]")
+{
+  const control::GuidanceRunner runner{ control::GuidanceParams{} };
+
+  CHECK(runner.status().gear == control::Gear::drive);
+  CHECK_FALSE(runner.status().parked);
+}
+
+namespace {
+// The largest drop of speed from one reference point to the next, as a deceleration [m/s²].
+auto hardest_braking(const control::ReferenceTrajectory& reference) -> double
+{
+  double hardest = 0.0;
+  for (std::size_t k = 0; k + 1 < reference.points.size(); ++k) {
+    hardest = std::max(hardest, (reference.points[k].speed - reference.points[k + 1].speed) / dt);
+  }
+  return hardest;
+}
+
+auto at_time(double time, double x, double y, double yaw, double speed) -> control::GuidanceObservation
+{
+  return { .measured_at = time, .measured = { .x = x, .y = y, .yaw = yaw, .speed = speed } };
+}
+}// namespace
+
+TEST_CASE("In Park, a vehicle at rest on its route gets a zero-speed reference at its position", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  runner.set_gear(control::Gear::park);
+
+  const auto reference = runner.update(at(10.0, 0.3, 0.1), steps, dt);
+
+  CHECK(runner.status().gear == control::Gear::park);
+  CHECK(reference.tracking == control::TrackingMode::hold);
+  for (const auto& point : reference.points) {
+    CHECK(point.speed == 0.0);
+    CHECK(point.x == Approx(10.0));
+    CHECK(point.y == Approx(0.3));
+    CHECK(point.yaw == Approx(0.1));
+  }
+}
+
+TEST_CASE("In Park, the hold keeps the heading at which the vehicle stopped", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  runner.set_gear(control::Gear::park);
+
+  (void)runner.update(at_time(0.0, 10.0, 0.0, 0.1, 0.0), steps, dt);
+  const auto reference = runner.update(at_time(0.1, 10.0, 0.0, 0.25, 0.0), steps, dt);
+
+  for (const auto& point : reference.points) { CHECK(point.yaw == Approx(0.1)); }
+}
+
+TEST_CASE("Park while moving on a route slows within the comfort deceleration along the path", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  constexpr int long_steps = 50;
+  const double comfort = control::SpeedProfileParams{}.max_deceleration;
+
+  (void)runner.update(at(10.0, 0.0, 0.0, 6.0), long_steps, dt);
+  runner.set_gear(control::Gear::park);
+  const auto reference = runner.update(at(10.5, 0.0, 0.0, 6.0), long_steps, dt);
+
+  REQUIRE(reference.tracking == control::TrackingMode::position);
+  CHECK(reference.points.front().speed == Approx(6.0));
+  CHECK(hardest_braking(reference) <= Approx(comfort).epsilon(0.01));
+  CHECK(reference.points.back().speed == Approx(0.0));
+  CHECK_FALSE(runner.status().parked);
+}
+
+TEST_CASE("A vehicle in Park that stays stopped for the dwell is parked", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .arrival_dwell = 1.0 } };
+  follow_straight_route(runner);
+  runner.set_gear(control::Gear::park);
+
+  observe_over(runner, 0.0, 0.8, 10.0, 0.0, 0.0);
+  CHECK_FALSE(runner.status().parked);
+
+  observe_over(runner, 0.9, 1.2, 10.0, 0.0, 0.0);
+  CHECK(runner.status().parked);
+}
+
+TEST_CASE("A vehicle in Park that still moves is not parked", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .arrival_dwell = 1.0 } };
+  follow_straight_route(runner);
+  runner.set_gear(control::Gear::park);
+
+  observe_over(runner, 0.0, 2.0, 10.0, 0.0, 1.0);
+
+  CHECK_FALSE(runner.status().parked);
+}
+
+TEST_CASE("Drive after Park resumes the route from the projection of the vehicle", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  runner.set_gear(control::Gear::park);
+  observe_over(runner, 0.0, 2.0, 10.0, 0.4, 0.0);
+  REQUIRE(runner.status().parked);
+
+  runner.set_gear(control::Gear::drive);
+  const auto reference = runner.update(at_time(2.1, 10.0, 0.4, 0.0, 0.0), steps, dt);
+
+  CHECK(runner.status().gear == control::Gear::drive);
+  CHECK_FALSE(runner.status().parked);
+  REQUIRE(reference.tracking == control::TrackingMode::position);
+  CHECK(reference.points.front().y == Approx(0.0).margin(0.05));
+  CHECK(reference.points.front().speed == Approx(0.0));
+  CHECK(reference.points.back().speed > 0.0);
+}
+
+TEST_CASE("A vehicle that its plan would hold gives no impasse report while it is in Park", "[guidance][gear][impasse]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .impasse = { .stall_time = 5.0 } } };
+  // A 30% climb that the drive cannot make: in Drive, the plan holds the vehicle at its foot and it reports held.
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 100.0, 0.0 } },
+    control::PathClosure::open,
+    { .cruise_speed = 8.0,
+      .ground = control::GroundCapability{ .terrain = control::Terrain{ .grade_east = 0.3 },
+        .body = { .rolling_resistance = 0.0, .drag_area = 0.0 },
+        .limits = { .max_acceleration = 1.0, .max_deceleration = 6.0, .max_speed = 20.0 } } });
+  runner.set_gear(control::Gear::park);
+
+  observe_over(runner, 0.0, 6.0, 10.0, 0.0, 0.0);
+
+  CHECK(runner.status().impasse_reports.empty());
+}
+
+TEST_CASE("In Park, a heading command stops on its heading, and Drive resumes the command", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  const double heading = std::numbers::pi / 2.0;
+  runner.command_heading_speed({ .heading = heading, .speed = 3.0 });
+  constexpr int long_steps = 40;
+  const double comfort = control::SpeedProfileParams{}.max_deceleration;
+
+  runner.set_gear(control::Gear::park);
+  const auto stopping = runner.update(at(0.0, 0.0, heading, 3.0), long_steps, dt);
+
+  CHECK(stopping.tracking == control::TrackingMode::heading_speed);
+  CHECK(hardest_braking(stopping) <= Approx(comfort).epsilon(0.01));
+  CHECK(stopping.points.back().speed == Approx(0.0));
+  for (const auto& point : stopping.points) { CHECK(point.yaw == Approx(heading)); }
+
+  runner.set_gear(control::Gear::drive);
+  const auto driving = runner.update(at(0.0, 2.0, heading, 0.0), long_steps, dt);
+
+  CHECK(driving.points.back().speed == Approx(3.0));
+}
+
+TEST_CASE("Park while off the path and facing away from it stops on the vehicle's heading", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  const double away = std::numbers::pi / 2.0;
+  runner.set_gear(control::Gear::park);
+
+  const auto reference = runner.update(at(10.0, 3.0, away, 3.0), steps, dt);
+
+  CHECK(reference.tracking == control::TrackingMode::heading_speed);
+  CHECK(reference.points.front().y == Approx(3.0));
+  for (const auto& point : reference.points) { CHECK(point.yaw == Approx(away)); }
 }

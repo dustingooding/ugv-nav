@@ -133,6 +133,8 @@ private:
   [[nodiscard]] auto demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double;
   [[nodiscard]] auto wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool;
   [[nodiscard]] auto at_rest(const VehicleState& measured, const ControlRequest& request) const -> bool;
+  [[nodiscard]] auto hold(const VehicleState& measured, const ControlRequest& request, double compute_start_ms)
+    -> ControllerOutput;
   [[nodiscard]] auto slip_reading(const VehicleState& measured,
     const ImuReading& imu,
     const ControlRequest& request,

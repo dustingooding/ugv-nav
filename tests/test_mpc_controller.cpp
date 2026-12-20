@@ -1054,3 +1054,34 @@ TEST_CASE("MPC reads the grip from the wheel slip while the steered axle drives 
 {
   CHECK(grip_after_slip_while_yaw_slows(control::DrivenAxles::all, -0.1) == Approx(7.0).epsilon(0.02));
 }
+
+namespace {
+auto hold_reference(int steps) -> control::ReferenceTrajectory
+{
+  return control::make_hold_reference({ .x = 2.0, .y = 1.0, .yaw = 0.3 }, 0.3, steps);
+}
+}// namespace
+
+TEST_CASE("MPC answers a hold reference with the full service brake and keeps the steering", "[mpc][hold]")
+{
+  auto controller = make_ackermann_mpc();
+  auto request = request_for({ .x = 2.0, .y = 1.0, .yaw = 0.3 }, hold_reference(controller.horizon_steps()));
+  request.previous_command = { .acceleration = -1.0, .turn = 0.1 };
+
+  const auto output = controller.compute(request);
+
+  CHECK(output.command.acceleration == Approx(-controller.config().longitudinal.max_deceleration));
+  CHECK(output.command.turn == Approx(0.1));
+}
+
+TEST_CASE("MPC answers a hold reference for a skid-steer with the full service brake and no turn", "[mpc][hold]")
+{
+  auto controller = make_skid_steer_mpc();
+  auto request = request_for({ .x = 2.0, .y = 1.0, .yaw = 0.3 }, hold_reference(controller.horizon_steps()));
+  request.previous_command = { .acceleration = 0.0, .turn = 0.4 };
+
+  const auto output = controller.compute(request);
+
+  CHECK(output.command.acceleration == Approx(-controller.config().longitudinal.max_deceleration));
+  CHECK(output.command.turn == Approx(0.0));
+}
