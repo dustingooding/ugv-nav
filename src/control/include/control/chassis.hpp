@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include <Eigen/Dense>
 #include <Eigen/Geometry>
 
@@ -30,16 +32,22 @@ struct Chassis
   // Ahead of the rear axle and above it, with the axes of base_link. The measurement path takes the reading to
   // base_link (see to_base_link).
   Eigen::Isometry3d imu{ pose_at(1.2, 0.0, 0.8) };
+  // The body's outline on the ground: a polygon in the x-y plane of base_link, in order around it [m].
+  std::vector<Eigen::Vector2d> outline{ { -1.0, -0.95 }, { 3.7, -0.95 }, { 3.7, 0.95 }, { -1.0, 0.95 } };
 };
 
 // [kg·m²] Moment of inertia about the z axis of `base_link` through the center of mass.
 auto yaw_inertia(const Chassis& chassis) -> double;
 
-// The points where the tires of each axle touch the ground, at the middle of the axle.
+// The points where the tires of each axle touch the ground: at the middle of each axle, and under each wheel.
 struct Axles
 {
   Eigen::Isometry3d front{ pose_at(2.7, 0.0, 0.0) };
   Eigen::Isometry3d rear{ Eigen::Isometry3d::Identity() };
+  Eigen::Isometry3d front_left{ pose_at(2.7, 0.8, 0.0) };
+  Eigen::Isometry3d front_right{ pose_at(2.7, -0.8, 0.0) };
+  Eigen::Isometry3d rear_left{ pose_at(0.0, 0.8, 0.0) };
+  Eigen::Isometry3d rear_right{ pose_at(0.0, -0.8, 0.0) };
 };
 
 // Distance between the axle contacts along the x axis of `base_link`.

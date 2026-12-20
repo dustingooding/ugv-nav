@@ -1,0 +1,172 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <cmath>
+#include <memory>
+#include <numbers>
+
+#include "control/ground_costmap.hpp"
+
+using Catch::Approx;
+using control::GroundCapability;
+using control::GroundCostParams;
+using control::SpeedProfileParams;
+using costmap::Estimate;
+using costmap::GroundEstimate;
+
+namespace {
+// A vehicle with the default body (μ 0.9) and limits, on the ground of the map.
+auto default_vehicle() -> SpeedProfileParams
+{
+  return { .ground = GroundCapability{ .terrain = {}, .body = {}, .limits = {} } };
+}
+
+// A vehicle whose drive delivers at most 1 m/s²: it cannot climb a 20% grade.
+auto weak_drive_vehicle() -> SpeedProfileParams
+{
+  auto vehicle = default_vehicle();
+  vehicle.ground->limits.max_acceleration = 1.0;
+  return vehicle;
+}
+
+// Ground known with certainty: a plane rising `grade` to the east, with the given grip and drag multipliers.
+auto certain_ground(double grade, double grip = 1.0, double drag = 1.0) -> GroundEstimate
+{
+  return { .grade_east = { .value = grade, .confidence = 1.0 },
+    .grade_north = { .value = 0.0, .confidence = 1.0 },
+    .grip = { .value = grip, .confidence = 1.0 },
+    .drag = { .value = drag, .confidence = 1.0 } };
+}
+
+auto assess(const GroundEstimate& ground, const SpeedProfileParams& vehicle = default_vehicle())
+{
+  return control::assess_ground(vehicle, ground, GroundCostParams{});
+}
+}// namespace
+
+TEST_CASE("Ground costmap: the terrain source gives the gradient with its confidence", "[ground_costmap]")
+{
+  const control::Terrain terrain{ .grade_east = 0.1, .grade_north = -0.05 };
+  const auto sample = control::terrain_source(terrain, 0.6)(3.0, 4.0);
+  REQUIRE(sample.grade_east.has_value());
+  CHECK(sample.grade_east->value == Approx(0.1));
+  CHECK(sample.grade_north->value == Approx(-0.05));
+  CHECK(sample.grade_east->confidence == Approx(0.6));
+  CHECK_FALSE(sample.grip.has_value());
+}
+
+TEST_CASE("Ground costmap: the surface source gives grip and drag with its confidence", "[ground_costmap]")
+{
+  const control::SurfaceField mud{ .grip = 0.5, .drag = 6.0 };
+  const auto sample = control::surface_source(mud, 0.6)(0.0, 0.0);
+  REQUIRE(sample.grip.has_value());
+  CHECK(sample.grip->value == Approx(0.5));
+  CHECK(sample.drag->value == Approx(6.0));
+  CHECK(sample.drag->confidence == Approx(0.6));
+  CHECK_FALSE(sample.grade_east.has_value());
+}
+
+TEST_CASE("Ground costmap: flat dry ground is cheap and passable", "[ground_costmap]")
+{
+  const auto assessment = assess(certain_ground(0.0));
+  CHECK_FALSE(assessment.lethal);
+  CHECK(assessment.graded < 0.1);
+}
+
+TEST_CASE("Ground costmap: a slope that no heading can hold is lethal", "[ground_costmap]")
+{
+  CHECK(assess(certain_ground(1.5)).lethal);
+}
+
+TEST_CASE("Ground costmap: a modest slope on ice that no heading can hold is lethal", "[ground_costmap]")
+{
+  CHECK(assess(certain_ground(0.3, 0.1)).lethal);
+}
+
+TEST_CASE("Ground costmap: a grade too steep to climb is passable when another heading holds it", "[ground_costmap]")
+{
+  CHECK_FALSE(assess(certain_ground(0.2), weak_drive_vehicle()).lethal);
+}
+
+TEST_CASE("Ground costmap: mud that the drive cannot push through on the level is lethal", "[ground_costmap]")
+{
+  auto vehicle = default_vehicle();
+  vehicle.ground->limits.max_acceleration = 0.5;
+  CHECK(assess(certain_ground(0.0, 1.0, 5.0), vehicle).lethal);
+}
+
+TEST_CASE("Ground costmap: a slope costs more than flat ground", "[ground_costmap]")
+{
+  CHECK(assess(certain_ground(0.2)).graded > assess(certain_ground(0.0)).graded);
+}
+
+TEST_CASE("Ground costmap: slick ground costs more than dry ground", "[ground_costmap]")
+{
+  CHECK(assess(certain_ground(0.0, 0.3)).graded > assess(certain_ground(0.0)).graded);
+}
+
+TEST_CASE("Ground costmap: sticky ground costs more than dry ground", "[ground_costmap]")
+{
+  CHECK(assess(certain_ground(0.0, 1.0, 4.0)).graded > assess(certain_ground(0.0)).graded);
+}
+
+TEST_CASE("Ground costmap: a slope past 45 degrees is as expensive as a passable cell gets", "[ground_costmap]")
+{
+  auto vehicle = default_vehicle();
+  vehicle.ground->body.traction_coefficient = 3.0;
+  vehicle.ground->limits.max_acceleration = 30.0;
+  const auto assessment = assess(certain_ground(1.1), vehicle);
+  CHECK_FALSE(assessment.lethal);
+  CHECK(assessment.graded == Approx(1.0));
+}
+
+TEST_CASE("Ground costmap: the layer gives a lethal cell the lethal cost with its confidence", "[ground_costmap]")
+{
+  auto map = std::make_shared<costmap::GroundMap>();
+  map->set_source("terrain", control::terrain_source(control::Terrain{ .grade_east = 1.5 }, 1.0));
+  map->set_source("surface", control::surface_source(control::SurfaceField{}, 1.0));
+  const auto cost = control::ground_cost_layer(map, default_vehicle(), GroundCostParams{})({ .x = 0.0, .y = 0.0 });
+  CHECK(cost.value == Approx(costmap::lethal));
+  CHECK(cost.confidence == Approx(1.0));
+}
+
+TEST_CASE("Ground costmap: the layer's confidence is the least of the properties it uses", "[ground_costmap]")
+{
+  auto map = std::make_shared<costmap::GroundMap>();
+  map->set_source("terrain", control::terrain_source(control::Terrain{}, 0.6));
+  map->set_source("surface", control::surface_source(control::SurfaceField{}, 0.9));
+  const auto cost = control::ground_cost_layer(map, default_vehicle(), GroundCostParams{})({ .x = 0.0, .y = 0.0 });
+  CHECK(cost.confidence == Approx(0.6));
+}
+
+TEST_CASE("Ground costmap: the layer reads the map as it is when sampled", "[ground_costmap]")
+{
+  auto map = std::make_shared<costmap::GroundMap>();
+  map->set_source("terrain", control::terrain_source(control::Terrain{}, 1.0));
+  map->set_source("surface", control::surface_source(control::SurfaceField{}, 1.0));
+  const auto layer = control::ground_cost_layer(map, default_vehicle(), GroundCostParams{});
+  map->set_source("terrain", control::terrain_source(control::Terrain{ .grade_east = 1.5 }, 1.0));
+  CHECK(layer({ .x = 0.0, .y = 0.0 }).value == Approx(costmap::lethal));
+}
+
+TEST_CASE("Ground costmap: the footprint is the chassis outline", "[ground_costmap]")
+{
+  const control::Chassis chassis;
+  const auto footprint = control::footprint_of(chassis);
+  REQUIRE(footprint.outline.size() == chassis.outline.size());
+  CHECK(footprint.outline[1].x == Approx(chassis.outline[1].x()));
+  CHECK(footprint.outline[1].y == Approx(chassis.outline[1].y()));
+}
+
+TEST_CASE("Ground costmap: a slope past every tipping limit is lethal although the grip holds it", "[ground_costmap]")
+{
+  auto vehicle = default_vehicle();
+  vehicle.ground->body.traction_coefficient = 4.0;
+  vehicle.ground->limits.max_acceleration = 30.0;
+  vehicle.ground->limits.max_deceleration = 30.0;
+  const auto seventy_degrees = certain_ground(std::tan(70.0 * std::numbers::pi / 180.0));
+  REQUIRE_FALSE(assess(seventy_degrees, vehicle).lethal);
+
+  vehicle.ground->tipping = control::tipping_geometry(control::Chassis{}, control::support_polygon(control::Axles{}));
+  CHECK(assess(seventy_degrees, vehicle).lethal);
+}

@@ -3,6 +3,7 @@
 #include <optional>
 #include <vector>
 
+#include "app/planner_map.hpp"
 #include "control/reference.hpp"
 #include "control/speed_profile.hpp"
 
@@ -26,7 +27,8 @@ struct RoutePreview
   RouteRequest request;
   control::Course course;
   bool ground_known{ false };// the planner has a map of the ground, so it judges climbs, descents and side slopes
-  std::optional<control::Impasse> impasse;// where the vehicle stops on the course, when it does
+  std::optional<control::Impasse> impasse;// the first place where the vehicle stops on the course or meets lethal ground
+  std::optional<costmap::PathCost> cost;// on the planner's traversability map, when the planner has one
   double length{};// [m] of the path
   std::optional<double> time;// [s] to drive the course from rest; empty when the vehicle stops before the end
 
@@ -34,8 +36,13 @@ struct RoutePreview
 };
 
 // The preview of `request`, which the vehicle drives as `course`. The planner judges the course from its start (the
-// vehicle) on its map, within the ground that the vehicle learned. It checks turns without a map.
-auto preview_route(RouteRequest request, control::Course course, const control::LearnedGround& learned) -> RoutePreview;
+// vehicle) on its map, within the ground that the vehicle learned. It checks turns without a map. With `map`, the
+// verdict of the traversability map on the course, the preview gives the route cost, and its impasse is the first of
+// the impasse on the course and the lethal ground.
+auto preview_route(RouteRequest request,
+  control::Course course,
+  const control::LearnedGround& learned,
+  const std::optional<MapVerdict>& map = std::nullopt) -> RoutePreview;
 
 // The waypoints of a course that takes the place of the vehicle's course. An open route starts at the vehicle, so
 // the vehicle does not miss its first waypoint at once. A route whose first waypoint is at the vehicle starts there.

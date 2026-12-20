@@ -43,22 +43,25 @@ public:
   // Drops the pending route, for example when the vehicle moves to the start of another course.
   void clear_pending() { (void)gate_.reject(); }
   void set_auto_approve(bool auto_approve) { gate_.set_auto_approve(auto_approve); }
+  // The traversability map that judges each route. Empty: the planner judges routes without one.
+  void set_map(std::optional<PlannerMap> map) { map_ = std::move(map); }
 
   [[nodiscard]] auto gate() const -> const RouteGate& { return gate_; }
   // The preview of the last route sent, approved or not.
   [[nodiscard]] auto last_preview() const -> const std::optional<RoutePreview>& { return last_preview_; }
 
 private:
-  template<typename Simulation> static auto preview(const Simulation& simulation, RouteRequest request) -> RoutePreview
+  template<typename Simulation> auto preview(const Simulation& simulation, RouteRequest request) const -> RoutePreview
   {
     const auto learned = simulation.learned_ground();
-    if (request.mode == RouteMode::append) {
-      auto course = simulation.guidance().append_course(request.waypoints);
-      return preview_route(std::move(request), std::move(course), learned);
-    }
-    const auto waypoints = replacement_waypoints(request.waypoints, request.closure, vehicle_of(simulation).state());
-    control::Course course{ waypoints, request.closure, simulation.config().speed_profile };
-    return preview_route(std::move(request), std::move(course), learned);
+    auto course = request.mode == RouteMode::append ? simulation.guidance().append_course(request.waypoints)
+                                                    : control::Course{ replacement_waypoints(request.waypoints,
+                                                                         request.closure,
+                                                                         vehicle_of(simulation).state()),
+                                                        request.closure,
+                                                        simulation.config().speed_profile };
+    auto verdict = map_.transform([&](const PlannerMap& map) { return map.judge(course.path()); });
+    return preview_route(std::move(request), std::move(course), learned, verdict);
   }
 
   template<typename Simulation> static void apply(Simulation& simulation, const RoutePreview& released)
@@ -72,6 +75,7 @@ private:
   }
 
   RouteGate gate_;
+  std::optional<PlannerMap> map_;
   std::optional<RoutePreview> last_preview_;
 };
 

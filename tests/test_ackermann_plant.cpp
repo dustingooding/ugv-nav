@@ -6,6 +6,7 @@
 #include <numbers>
 
 #include "control/imu_mount.hpp"
+#include "shipped_vehicles.hpp"
 #include "sim/ackermann_plant.hpp"
 
 using Catch::Approx;
@@ -67,6 +68,27 @@ TEST_CASE("Ackermann plant: braking at rest does not roll the vehicle backwards"
   for (int i = 0; i < 100; ++i) { vehicle.step({ .acceleration = -3.0, .turn = 0.0 }, 0.01); }
 
   CHECK(vehicle.state().speed == Approx(0.0));
+}
+
+TEST_CASE("Ackermann plant: a vehicle braked to rest with its wheels steered holds a steady brake force",
+  "[ackermann_plant]")
+{
+  constexpr double dt = 0.0025;// [s] the physics step of the simulation
+  constexpr double steer = 0.06;// [rad]
+  constexpr double full_brakes = -7.0;// [m/s²]
+  auto vehicle = sim::AckermannPlant{ shipped::f150().plant, { .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 5.0 } };
+  for (int i = 0; i < 2000; ++i) { vehicle.step({ .acceleration = full_brakes, .turn = steer }, dt); }
+  REQUIRE(vehicle.state().speed == Approx(0.0));
+
+  double lowest = vehicle.actuators().acceleration;
+  double highest = lowest;
+  for (int i = 0; i < 800; ++i) {
+    vehicle.step({ .acceleration = full_brakes, .turn = steer }, dt);
+    lowest = std::min(lowest, vehicle.actuators().acceleration);
+    highest = std::max(highest, vehicle.actuators().acceleration);
+  }
+
+  CHECK(highest - lowest < 0.05);
 }
 
 TEST_CASE("Ackermann plant: brakes applied at rest hold the vehicle on a descent that they can hold",
@@ -450,3 +472,4 @@ TEST_CASE("Ackermann plant: its IMU ahead of the rear axle reads the centripetal
   CHECK(vehicle.imu().acceleration.x() == Approx(-yaw_rate * yaw_rate * 1.2).epsilon(0.05));
   CHECK(vehicle.imu().acceleration.y() == Approx(vehicle.state().speed * yaw_rate).epsilon(0.02));
 }
+

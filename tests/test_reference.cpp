@@ -331,13 +331,14 @@ TEST_CASE("A course reference replanned within the learned grip never slows fast
 }
 
 namespace {
-// A descent of 60% to the east up to x = 60 m, then of 120% up to x = 70 m, then level ground. The full brakes (6 m/s²)
+// A descent of 60% to the east up to x = 60 m, then of 120% up to x = 66 m, then level ground. The full brakes (6 m/s²)
 // hold the first, which pulls with 5.0 m/s², but their planned share (80%) does not. On the second, gravity pulls with
-// 7.5 m/s² and the grip holds about 4.5 m/s²: the vehicle gains about 60 m²/s² of v² over it at any braking.
+// 7.5 m/s² and the grip holds about 4.5 m/s². Over its 9.4 m along the slope, the vehicle gains about 56 m²/s² of v²
+// at any braking.
 auto held_then_unheld_descent() -> control::Terrain
 {
   constexpr double steeper_start = 60.0;
-  constexpr double level_start = 70.0;
+  constexpr double level_start = 66.0;
   control::HeightGrid grid{ .origin_x = 0.0, .origin_y = -5.0, .spacing = 1.0, .columns = 201, .rows = 11, .heights = {} };
   for (int row = 0; row < grid.rows; ++row) {
     for (int column = 0; column < grid.columns; ++column) {

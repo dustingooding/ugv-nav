@@ -91,6 +91,18 @@ namespace {
     return knob;
   }
 
+  // The wheelbase moves the front axle's middle and its wheels together.
+  auto bind_wheelbase() -> Knob
+  {
+    auto knob = bind({ "plant_wheelbase", group::plant, "True wheelbase", "m", 0.2, 5.0 },
+      [](auto& s) -> auto& { return position_coordinate(active_ackermann_setup(s).plant.axles.front, 0); });
+    knob.set = [](AppSettings& settings, double value) {
+      auto& axles = active_ackermann_setup(settings).plant.axles;
+      for (auto* pose : { &axles.front, &axles.front_left, &axles.front_right }) { position_coordinate(*pose, 0) = value; }
+    };
+    return knob;
+  }
+
   auto shared_horizon_knobs() -> std::vector<Knob>
   {
     return {
@@ -234,8 +246,7 @@ namespace {
         { "max_steering_rate", group::limits, "Max steering rate", "deg/s", 0.1, 8.0, degrees },
         [](auto& s) -> auto& { return active_ackermann_setup(s).controller_model.max_steering_rate; },
         [](auto& s) -> auto& { return active_ackermann_setup(s).plant.steering.max_steering_rate; }),
-      bind({ "plant_wheelbase", group::plant, "True wheelbase", "m", 0.2, 5.0 },
-        [](auto& s) -> auto& { return position_coordinate(active_ackermann_setup(s).plant.axles.front, 0); }),
+      bind_wheelbase(),
       bind({ "center_of_mass_x", group::plant, "Center of mass ahead of rear axle", "m", 0.0, 5.0 },
         [](auto& s) -> auto& {
           return position_coordinate(active_ackermann_setup(s).plant.chassis.center_of_mass, 0);

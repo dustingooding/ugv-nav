@@ -1,0 +1,14 @@
+// Terrain: a height field over the shared course footprint. Heights and positions in m, grades rise over run.
+{
+  "description": "4 m cliff south of the courses along y = -25 m, from x = 20 to 70 m, with ramps at both ends",
+  // The confidence of this map in the traversability map: 0 (nothing known) to 1 (certain). 0.6 is a GIS map.
+  "confidence": 0.6,
+  "grade_east": 0,
+  "grade_north": 0,
+  "hills": [],
+  // Each escarpment is a straight cliff edge, raised on its left. Here the edge runs west, so the south side is raised.
+  // The wall is 1.5 m wide (about 76 degrees at its steepest), and each ramp is 25 m long (at most 24% steep).
+  "escarpments": [
+    {"from_x": 70, "from_y": -25, "to_x": 20, "to_y": -25, "height": 4, "wall": 1.5, "ramp": 25}
+  ]
+}

@@ -15,6 +15,7 @@
 #include "app/surfaces.hpp"
 #include "app/terrains.hpp"
 #include "control/geodesy.hpp"
+#include "control/ground_costmap.hpp"
 #include "control/guided_drive.hpp"
 #include "control/surface.hpp"
 #include "control/terrain_aware_model.hpp"
@@ -102,6 +103,18 @@ struct HeadlessCriteria
   double speed_tolerance{ 0.2 };// [m/s]
 };
 
+// The planner's traversability map: the area of `map` that it covers, its cells and its costs.
+struct CostmapSettings
+{
+  double min_x{ -50.0 };// [m]
+  double min_y{ -50.0 };
+  double max_x{ 160.0 };
+  double max_y{ 100.0 };
+  double resolution{ 0.5 };// [m] the side of a cell
+  costmap::CostmapParams params{};
+  control::GroundCostParams ground{};
+};
+
 // The settings of a session. load_settings (configuration.hpp) fills them from the configuration files.
 struct AppSettings
 {
@@ -111,6 +124,7 @@ struct AppSettings
   std::vector<SurfacePreset> surfaces;
   std::vector<Scenario> scenarios;
   HeadlessCriteria headless{};
+  CostmapSettings costmap{};
   // Shared timing and noise. The speed_profile and the guidance come from the active setup.
   SimulationConfig simulation{};
   double time_scale{ 1.0 };
@@ -188,6 +202,16 @@ template<typename Simulation> auto setup_for(const AppSettings& settings) -> con
   }
 }
 
+// Where the center of mass of the plant sits over its wheels or its tracks.
+template<typename Plant> auto tipping_geometry(const Plant& plant) -> control::TippingGeometry
+{
+  if constexpr (requires { plant.axles; }) {
+    return control::tipping_geometry(plant.chassis, control::support_polygon(plant.axles));
+  } else {
+    return control::tipping_geometry(plant.chassis, control::support_polygon(plant.tracks));
+  }
+}
+
 template<typename Setup> auto simulation_config(const AppSettings& settings, const Setup& setup) -> SimulationConfig
 {
   auto config = settings.simulation;
@@ -204,7 +228,8 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
       .surface = active_surface(settings),
       .drive_grip_margin = setup.mpc.grip_margin,
       .axles = setup.mpc.axle_grip,
-      .tracks = setup.mpc.track_grip };
+      .tracks = setup.mpc.track_grip,
+      .tipping = tipping_geometry(setup.plant) };
   }
   return config;
 }

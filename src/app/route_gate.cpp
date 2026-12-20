@@ -6,16 +6,20 @@
 
 namespace app {
 
-auto preview_route(RouteRequest request, control::Course course, const control::LearnedGround& learned) -> RoutePreview
+auto preview_route(RouteRequest request,
+  control::Course course,
+  const control::LearnedGround& learned,
+  const std::optional<MapVerdict>& map) -> RoutePreview
 {
   const bool ground_known = course.profile().ground.has_value();
-  auto impasse = course.impasse_from(0.0, learned);
+  auto impasse = first_impasse(course.impasse_from(0.0, learned), map);
   const double length = course.path().length();
   auto time = drive_time(course);
   return { .request = std::move(request),
     .course = std::move(course),
     .ground_known = ground_known,
     .impasse = impasse,
+    .cost = map.transform([](const MapVerdict& verdict) { return verdict.cost; }),
     .length = length,
     .time = time };
 }

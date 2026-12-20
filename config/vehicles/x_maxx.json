@@ -9,7 +9,15 @@
 
   "plant": {
     "steering": { "max_steering_angle": 0.45, "max_steering_rate": 4.0 },
-    "axles": { "front": { "xyz": [0.48, 0.0, 0.0] }, "rear": { "xyz": [0.0, 0.0, 0.0] } },
+    // The middle of each axle, and each wheel's contact at the published track (0.540 m).
+    "axles": {
+      "front": { "xyz": [0.48, 0.0, 0.0] },
+      "rear": { "xyz": [0.0, 0.0, 0.0] },
+      "front_left": { "xyz": [0.48, 0.27, 0.0] },
+      "front_right": { "xyz": [0.48, -0.27, 0.0] },
+      "rear_left": { "xyz": [0.0, 0.27, 0.0] },
+      "rear_right": { "xyz": [0.0, -0.27, 0.0] }
+    },
     "chassis": {
       // The payload on the top deck lifts the center of mass.
       "center_of_mass": { "xyz": [0.24, 0.0, 0.19] },
@@ -17,7 +25,10 @@
       // m·(w² + h²)/12, m·(l² + h²)/12, m·(l² + w²)/12.
       "inertia": { "diagonal": [0.4044002083333334, 0.7096585766666667, 0.8699903683333335] },
       // The IMU of the autopilot sits on the top deck.
-      "imu": { "xyz": [0.28, 0.0, 0.30] }
+      "imu": { "xyz": [0.28, 0.0, 0.30] },
+      // The body on the ground: the length and width of the truck (0.779 m by 0.540 m), with equal overhangs past the
+      // axles.
+      "outline": [[-0.1495, -0.27], [0.6295, -0.27], [0.6295, 0.27], [-0.1495, 0.27]]
     },
     "steering_time_constant": 0.08,
     "acceleration_time_constant": 0.08,

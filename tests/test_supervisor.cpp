@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "app/app_settings.hpp"
+#include "app/planner_map.hpp"
 #include "app/supervisor.hpp"
 #include "shipped_vehicles.hpp"
 
@@ -149,4 +150,25 @@ TEST_CASE("An appended route on a closed course is refused", "[supervisor]")
     { .waypoints = { { 0, 0 }, { 30, 0 }, { 30, 30 } }, .closure = control::PathClosure::closed, .mode = app::RouteMode::replace });
 
   CHECK_THROWS_AS(supervisor.send(simulation, open_route({ { 50, 50 } }, app::RouteMode::append)), std::invalid_argument);
+}
+
+TEST_CASE("The preview of a route across a cliff on the planner's map names the lethal ground", "[supervisor]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.terrain = "cliffs";
+  for (auto& terrain : settings.terrains) { terrain.confidence = 1.0; }
+  for (auto& surface : settings.surfaces) { surface.confidence = 1.0; }
+  auto simulation =
+    std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 45.0, .y = 0.0, .yaw = -M_PI / 2.0 }));
+  app::Supervisor supervisor{ false };
+  supervisor.set_map(app::PlannerMap::build(settings));
+
+  (void)supervisor.send(simulation, open_route({ { 45, 0 }, { 45, -40 } }));
+
+  REQUIRE(supervisor.last_preview().has_value());
+  const auto& preview = *supervisor.last_preview();
+  REQUIRE(preview.impasse.has_value());
+  CHECK(preview.impasse->kind == control::ImpasseKind::lethal_ground);
+  CHECK(preview.cost.has_value());
 }

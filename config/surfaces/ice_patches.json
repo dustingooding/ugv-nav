@@ -2,6 +2,8 @@
 // (> 1 sticky). Patches are disks [m] with their own grip and drag.
 {
   "description": "Dry with slick ice patches on the course",
+  // The confidence of this map in the traversability map: 0 (nothing known) to 1 (certain). 0.6 is a GIS map.
+  "confidence": 0.6,
   "grip": 1,
   "drag": 1,
   "patches": [

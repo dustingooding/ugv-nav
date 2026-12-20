@@ -158,7 +158,15 @@ void SimulationServer::apply_settings()
 {
   ++terrain_version_;
   std::visit([&](auto& simulation) { app::apply_settings(simulation, settings_); }, simulation_);
+  planner_map_stale_ = true;
   ++course_version_;
+}
+
+void SimulationServer::refresh_planner_map()
+{
+  if (not planner_map_stale_) { return; }
+  supervisor_.set_map(PlannerMap::build(settings_));
+  planner_map_stale_ = false;
 }
 
 auto SimulationServer::vehicle_pose() const -> VehicleState
@@ -201,6 +209,7 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
     simulation_);
 
   settings_.vehicle = vehicle;
+  planner_map_stale_ = true;
   simulation_ = make_simulation(settings_, pose);
   std::visit(
     [&](auto& simulation) {
@@ -266,6 +275,7 @@ void SimulationServer::send_route(const WaypointRequest& request, RouteMode mode
     return;
   }
   const RouteRequest route{ .waypoints = std::move(resolved.points), .closure = request.closure, .mode = mode };
+  refresh_planner_map();
   const bool applied = std::visit([&](auto& simulation) { return supervisor_.send(simulation, route); }, simulation_);
   ++pending_version_;
   if (applied) { after_route_applied(); }

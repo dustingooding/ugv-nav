@@ -7,6 +7,7 @@
 
 #include "app/app_settings.hpp"
 #include "app/operator_mission.hpp"
+#include "app/planner_map.hpp"
 #include "shipped_vehicles.hpp"
 
 using nlohmann::json;
@@ -211,4 +212,30 @@ TEST_CASE("A mission emergency stop step takes true or false", "[operator_missio
   CHECK(std::get<app::EmergencyStopStep>(steps[0]).engage);
   CHECK_FALSE(std::get<app::EmergencyStopStep>(steps[1]).engage);
   CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "emergency_stop": "now" } ] })")).has_value());
+}
+
+TEST_CASE("A mission with the planner's map finds a route across a cliff impassable", "[operator_mission]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.terrain = "cliffs";
+  for (auto& terrain : settings.terrains) { terrain.confidence = 1.0; }
+  for (auto& surface : settings.surfaces) { surface.confidence = 1.0; }
+  auto simulation =
+    std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 45.0, .y = 0.0, .yaw = -M_PI / 2.0 }));
+  simulation.set_gear(control::Gear::park);
+  auto runner = runner_for(R"({ "steps": [
+    { "auto_approve": false },
+    { "waypoints": [[45, 0], [45, -40]] },
+    { "wait": "pending" },
+    { "expect_verdict": "impassable" } ] })");
+  runner.set_map(app::PlannerMap::build(settings));
+
+  run_mission(runner, simulation, 1.0);
+
+  CHECK(runner.passed());
+  const auto& preview = runner.supervisor().last_preview();
+  REQUIRE(preview.has_value());
+  REQUIRE(preview->impasse.has_value());
+  CHECK(preview->impasse->kind == control::ImpasseKind::lethal_ground);
 }

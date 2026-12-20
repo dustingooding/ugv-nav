@@ -182,3 +182,60 @@ TEST_CASE("A route where the plan never leaves rest has no time from rest", "[ro
 
   CHECK_FALSE(app::drive_time(course).has_value());
 }
+
+namespace {
+auto map_verdict(std::optional<double> lethal_at) -> app::MapVerdict
+{
+  app::MapVerdict verdict{ .cost = { .length = 100.0, .highest = 40.0, .mean = 12.0, .first_lethal = lethal_at },
+    .impasse = std::nullopt };
+  if (lethal_at) {
+    verdict.impasse = control::Impasse{ .distance = *lethal_at, .grade = 0.0, .kind = control::ImpasseKind::lethal_ground };
+  }
+  return verdict;
+}
+
+auto preview_on_map(const app::RouteRequest& route,
+  const app::MapVerdict& verdict,
+  const control::SpeedProfileParams& params = profile) -> app::RoutePreview
+{
+  return app::preview_route(route, control::Course{ route.waypoints, route.closure, params }, {}, verdict);
+}
+}// namespace
+
+TEST_CASE("The preview of a route across lethal ground on the planner's map is impassable there", "[route_gate]")
+{
+  const auto preview = preview_on_map(request(straight), map_verdict(40.0));
+
+  REQUIRE(preview.impasse.has_value());
+  CHECK(preview.impasse->kind == control::ImpasseKind::lethal_ground);
+  CHECK(preview.impasse->distance == Approx(40.0));
+  CHECK_FALSE(preview.traversable());
+}
+
+TEST_CASE("The preview gives the route cost from the planner's map", "[route_gate]")
+{
+  const auto preview = preview_on_map(request(straight), map_verdict(std::nullopt));
+
+  REQUIRE(preview.cost.has_value());
+  CHECK(preview.cost->mean == Approx(12.0));
+  CHECK(preview.cost->highest == Approx(40.0));
+  CHECK(preview.traversable());
+}
+
+TEST_CASE("The preview names the impasse on the course when it comes before the lethal ground", "[route_gate]")
+{
+  auto tight = profile;
+  tight.min_turning_radius = 10.0;
+  tight.turn_tolerance = 1.0;
+  const auto route = request({ { 0, 0 }, { 30, 0 }, { 32, 2 }, { 30, 4 }, { 0, 4 } });
+
+  const auto preview = preview_on_map(route, map_verdict(60.0), tight);
+
+  REQUIRE(preview.impasse.has_value());
+  CHECK(preview.impasse->kind == control::ImpasseKind::turn);
+}
+
+TEST_CASE("The preview without a planner's map has no route cost", "[route_gate]")
+{
+  CHECK_FALSE(preview_of(request(straight)).cost.has_value());
+}

@@ -76,7 +76,8 @@ Frames:
 All numeric work occurs in `map`. `control::MapFrame` is the only translation between `map` and `wgs84`.
 
 Vehicle geometry is a set of poses (`Eigen::Isometry3d`) in `base_link`, not loose distances: the center of mass with
-its inertia tensor, the IMU mount and the axle contacts (`chassis.hpp`). Lever arms, the wheelbase, the static weight
+its inertia tensor, the IMU mount, the axle and wheel contacts and the body outline (`chassis.hpp`). The outline is a polygon in
+the x-y plane of `base_link`. The costmap uses it as the footprint. Lever arms, the wheelbase, the static weight
 split and the height of the center of mass all come from these poses. A payload can later add a mass at its own pose.
 
 ### 3a. Closed-loop data flow (with interface types on the edges)
@@ -116,6 +117,9 @@ Three libraries, each with its headers in `include/<namespace>/`:
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
   depends on `control`.
 - `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner.
+- `src/costmap/` (`costmap::costmap`, namespace `costmap`): the traversability map. It holds the ground properties
+  fused by confidence and a layered costmap with the nav2 cost values. It has no vehicle physics and does not depend on
+  `control`. The control library depends on it and builds the vehicle's cost layers.
 
 The control library does not see the simulation headers. `guidance_tests` links only the control library, and the
 CTest case "build: the control library has no simulation symbols" fails if the control library defines one.
@@ -261,7 +265,10 @@ the desired acceleration unchanged, because the model has no road load. The terr
 The main principle: **grip limits the vehicle only when something demands force.** The model treats the two
 consequences separately.
 
-**Height field** (`terrain.hpp`): `h(x,y)` is a constant grade plus a sum of Gaussian hills and hollows. It provides:
+**Height field** (`terrain.hpp`): `h(x,y)` is a constant grade plus a sum of Gaussian hills and hollows and of
+escarpments. An escarpment is a straight cliff edge, raised on its left. Across the edge, the height changes over the
+wall width with a smoothstep, so the wall is steepest (1.5 · height / wall) at the edge line. Past each end, a ramp
+takes the raised side back to the base. The `cliffs` terrain has a 4 m cliff south of the courses. It provides:
 
 - `height`
 - `gradient` (∇h)
@@ -344,6 +351,12 @@ skid-steer plant has two contacts for each track, at the middles of the front an
 - **Held at rest:** where `base_link` would roll back, the brakes or the drive hold it. With all wheels gripping,
   nothing else can move, so the body is at rest. The anti-windup at rest applies to the drive only: a brake request
   stays applied, so the brakes hold a vehicle on a descent.
+- **Brakes at rest** (`hold_with_brake`): a braked wheel at rest is a held contact at speed 0, like a track. The brake
+  is its motor, with the brake force as the limit both ways. The brake thus applies only the force that holds the
+  wheel. On level ground the tire force is zero. Where the hold needs more than the brake force, the wheel gets the
+  full brake force, as a track motor at its limit. A wheel is at rest when it does not slip and has no wheel speed. Its
+  ground speed must also be one that the brake stops in one step. A fixed brake force at rest pushes a steered wheel
+  sideways. The rear axle then slides and grips in turn, and the tire force cycles at standstill.
 - Left and right are one lumped wheel per axle, so an open and a locked axle differential act the same. Per-wheel
   contacts come later (§16).
 - **Tracks** (`WheelInput::track_speed`): a track contact is held at the track speed, so its drive is a constraint
@@ -722,7 +735,8 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
   forward (acceleration) pass and a backward (braking) pass then limit it.
   - **Grade:** with a `GroundCapability` (terrain, body and limits), the passes use the *available* net acceleration
     (`min(comfort cap, drive limit − road load)`) and deceleration. The plan holds speeds that the drive can reach
-    uphill and that the brakes can shed downhill. Before an impassable slope, the plan goes to zero.
+    uphill and that the brakes can shed downhill. Before an impassable slope, the plan goes to zero. The passes count
+    the distance along the slope, so a climb needs the energy of its height.
   - **Cornering:** on known ground, the plan keeps its cornering within `grip_margin` of the remaining grip. The
     remaining grip is what the road load and the pull of the side slope leave. The margin is for the uncertainty of
     the cornering, so it applies after the side slope. A slope that the tires hold at a crawl does not stop the plan.
@@ -744,10 +758,17 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     can hold a descent, the plan holds speed. Where even the full brakes cannot hold it, the plan speeds up by the
     amount that gravity exceeds them. The margin thus keeps a passable descent passable.
 - **Impasse check** (`find_impasse`): it drives the profile from rest within `drive_grip_margin` (the grip margin of the
-  controller), from the start of the path or from a given distance along it. It reports the first place where the
-  vehicle stops, and the cause:
+  controller), from the start of the path or from a given distance along it, over the distance along the slope. It
+  reports the first place where the vehicle stops, and the cause. When the plan comes to rest before the place that
+  stops it (the drive swing before a cliff), the report gives that place. The causes are:
+  - **tipping**: with a tipping geometry (`GroundCapability::tipping`), the vehicle tips over its rear edge (a climb),
+    its front edge (a descent) or its side (a side slope). Momentum does not carry the vehicle past it. The geometry
+    (`tipping.hpp`) comes from the frames: the center of mass over the support polygon of the wheel contacts or the
+    track patches. The line of gravity through the center of mass must meet the slope plane inside the polygon. The
+    static limits (uphill, downhill, across) are 69°, 63° and 47° for the F-150. They are 45°, 45° and 51° for the
+    Warthog, and 52°, 52° and 55° for the X-Maxx.
   - a **climb**: the load along the path (grade, rolling resistance and drag) needs more than the drive grip margin of
-    the grip, with the momentum that the vehicle has,
+    the grip or more than the drive, with the momentum that the vehicle has,
   - a **descent**: the brakes cannot hold it within the grip margin,
   - a **side slope**: the load along the path fits the grip, but the grip across the path, for the side slope and any
     turn, takes what the drive needs. The report gives the slope across the path.
@@ -760,6 +781,49 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     This check needs no ground map, and it runs before the drive check reaches that waypoint.
 
   The headless runner prints the result for the course from its start.
+- **Traversability map** (`costmap/`, `ground_costmap.hpp`): a layered costmap, as nav2 costmap_2d, with a confidence
+  for each value. Route previews and the headless route verdict use it (see **Planner map**). Execution checks do
+  not use it.
+  - **Confidence:** each value carries a confidence from 0 (nothing known) to 1 (certain). `fuse` takes the mean of
+    the sources of one property, weighted by the odds c / (1 − c). A confident source thus dominates, and a source of
+    confidence 1 overrules the others. The fused confidence is 1 − Π(1 − cᵢ).
+  - **Ground map** (`GroundMap`): the ground properties (grade east, grade north, grip, drag) from named sources. The
+    sources are fields, sampled on demand. `terrain_source` and `surface_source` give the `Terrain` and the
+    `SurfaceField`, each with its confidence.
+  - **Costmap** (`Costmap`): a grid of square cells over `map`. Each cost layer gives a cost and a confidence for each
+    cell. The layers fuse by confidence. A cell that no layer knows has the unknown cost (64). Each layer moves the
+    cost from it in proportion to its confidence. A cell is lethal (254) only when a layer says lethal with confidence
+    1. A lethal cost of less confidence makes the cell very expensive (at most 252), not lethal. `rebuild` samples the
+    layers again in all cells or in a window. The export gives the nav2 values: 0 free, 1-252 graded, 253 inscribed,
+    254 lethal, 255 no information.
+  - **Inflation:** around each lethal cell, inflation gives the inscribed cost (253) to the cells within the
+    footprint's inscribed radius about `base_link`. Out to the circumscribed radius plus a margin (0.5 m), the cost
+    falls as 252 · exp(−3 · (d − r)).
+  - **Footprint cost:** `footprint_cost` gives the highest cost under the outline at a pose. `path_cost` gives the
+    highest and the mean cost along a sequence of poses, and the distance to the first lethal cell under the outline.
+  - **Ground cost layer** (`ground_cost_layer`, `assess_ground`): the cost of a cell for one vehicle. The cell is a
+    plane with uniform grip and drag. The check tries 16 headings at the crawl speed of `find_impasse`, with the
+    tipping geometry, `available_acceleration` and `available_deceleration`. The cell is lethal when no heading holds. The cost thus
+    does not depend on the direction of travel. A flank that the vehicle cannot climb is not lethal when the vehicle
+    can cross it. `find_impasse` stays the check of the direction. Below lethal, the graded cost is a weighted sum of
+    four terms. Each term is from 0 to 1:
+    - the slope angle over 45 degrees,
+    - the share of the capability that the best heading needs,
+    - 1 − the grip multiplier,
+    - the rolling resistance over the drive limit.
+
+    A slope of 45 degrees or more has the highest graded cost (252) for any vehicle. The confidence of the cell is the
+    least confidence of its ground properties.
+  - **Planner map** (`app/planner_map.*`, `PlannerMap`): the map of the active vehicle on the session's ground. The
+    ground map has two sources: the active terrain (with the DEM) and the active surface. Each source has the
+    `confidence` of its preset file (default 0.6). The costmap covers the area of the `costmap` settings section
+    (default x −50 to 160 m, y −50 to 100 m, 0.5 m cells). It has the vehicle's ground cost layer and outline. A
+    terrain-unaware planner has no planner map. `judge` gives the path cost of a path, with poses about half a cell
+    apart. Where the outline first covers a lethal cell, it gives an impasse of kind `lethal_ground`. A build of the
+    default area takes about 0.5 s.
+  - **Lethal needs certainty:** at the default confidence 0.6, no cell is lethal. A cliff is then very expensive
+    (above 150), and the drive check (`find_impasse`) still finds it as a climb. A preset with confidence 1 makes
+    its lethal cells lethal on the map.
 - **Reference** (`reference.hpp`, `Course::reference_from`): the points start at the projection of the measured
   position. They advance along the arc at the profiled speed. These features shape the reference:
   - **Reachable-speed ramp:** the reference speed starts at the measured speed. It ramps toward the profile at the
@@ -959,10 +1023,13 @@ These open items lower the mean or improve determinism:
     once. A pending route does not change the vehicle's course.
   - `preview_route` gives the course that the vehicle will drive, the planner's verdict from the start of that course
     within the learned ground (`Course::impasse_from`), its length, and its time from rest (`drive_time`, empty where
-    the vehicle cannot start). A route that replaces the course starts at the vehicle (`replacement_waypoints`, when
-    the vehicle is more than 1 m from its first point). An appended route is previewed as `append_course` gives it.
+    the vehicle cannot start). With the verdict of the planner map, the preview also gives the route cost (mean and
+    highest). Its impasse is then the first of the course impasse and the lethal ground (`first_impasse`). A route
+    that replaces the course starts at the vehicle (`replacement_waypoints`, when the vehicle is more than 1 m from
+    its first point). An appended route is previewed as `append_course` gives it.
   - `Supervisor` sends a route to a simulation through the gate, and applies the released route: the previewed course
-    for a replacement, `append_waypoints` for an append.
+    for a replacement, `append_waypoints` for an append. Its owner gives it the planner map (`set_map`), which judges
+    each route.
   - `parse_operator_mission` reads a mission file (a list of steps), and `OperatorMissionRunner` runs it on a
     simulation through a `Supervisor`, before each simulation step. A step that does not wait ends when it starts. A
     wait ends when its event comes (arrived, parked, pending, or a time). A step can engage or release the emergency
@@ -979,11 +1046,14 @@ These open items lower the mean or improve determinism:
     `GET /api/course`, `GET /api/stream` (SSE). Drive during an emergency stop gives 409.
   - It starts with the circuit loaded, in Park, with approval required. Each route goes through its `Supervisor`. A
     change of vehicle keeps the gear and the emergency stop.
+  - A change of vehicle, terrain, surface, DEM or knobs makes the planner map stale. The next route builds it again,
+    so a knob change does not wait for the build.
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
 - **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints
   --mission --terrain[-unaware] --surface --datum`. A scenario or waypoint run starts in Drive with auto-approve. It
-  prints the result for each waypoint, the error and solve-time statistics, and the controller CPU-time breakdown with
+  prints the route verdict and the route cost on the planner map. Then it prints the result for each waypoint, the
+  error and solve-time statistics, and the controller CPU-time breakdown with
   the deadline misses. A mission run (`--mission`) starts parked at the start of the first route, with auto-approve
   until a step sets it off. It prints each step with its time and result, and the scored waypoints of every route. It
   passes when every step did what it states and every required waypoint is within tolerance.
@@ -991,14 +1061,15 @@ These open items lower the mean or improve determinism:
   - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its tracks and
     its slip.
   - A driver HUD (`hud.js`, SVG): steering wheel, brake and gas bars, speedometer and warning lamps. It shows the
-    actuators, with the command as ghost marks.
+    actuators, with the command as ghost marks. The pedals show the drive or brake that the actuators apply
+    (`applied_drive` in the frame), not the tire force on the ground.
   - Strip charts with a shared hover, a coordinate-entry panel, and live knobs.
   - The operator controls. Actions are raised buttons with verb labels; states are flat upper-case badges with
     adjective labels, so the two do not look alike. Actions: E-STOP (red, key Esc from anywhere), Release E-STOP (a
     separate button, shown only while latched, so a second click on E-STOP never releases it), Park (key P), Drive
     (key G; disabled while latched). The vehicle state badge reads e-stopped, stopping, parked, driving, holding or
     arrived, with the route number. Replace or append for each route sent, auto-approve, and an approval panel with
-    the verdict, length and time from rest (Approve, key A; Edit; Reject).
+    the verdict, length, time from rest and route cost (Approve, key A; Edit; Reject).
     The pending route shows dashed, with a cross at an impasse. Suggested waypoints show as small hollow marks;
     shift-click toggles the kind of a drawn point, and a typed line takes `suggested` after the point. The HUD shows
     the gear, an ARRIVED lamp and an E-STOPPED lamp.
@@ -1208,6 +1279,11 @@ This section records why the design is as it is, and which approaches it replace
 - **More emergency stop triggers:** the operator and failed solves engage the latch. A lost operator link (a
   heartbeat with a timeout) and a lost autopilot heartbeat are to use it too. Geofences are planned as the lethal
   layer of a traversability map, for planning and execution (keep-in and keep-out zones).
+- **Bumper strike and tipping in motion:** the tipping check is static, on a plane. At a sharp change of slope, the
+  bumper or the belly can strike the ground before the wheels reach it. The approach, departure and breakover angles
+  set this.
+  The check needs the heights of the body, which the outline does not hold. A turn on a side slope tips the vehicle
+  sooner (the rollover item of the fidelity plan).
 - **Turn-around onto a route behind the vehicle:** the rejoin within the deadband turns the vehicle around, but the
   reference changes between the rejoining path and the course as the heading crosses 90 degrees, so the turn wanders
   before it settles. During it, the impasse monitor gives a false slide-off report (report only).

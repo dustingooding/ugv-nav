@@ -9,6 +9,8 @@ add_library(
   scenarios.cpp
   configuration.cpp
   route_gate.cpp
+  planner_map.cpp
+  telemetry.cpp
   operator_mission.cpp)
 add_library(app::support ALIAS app_support)
 target_include_directories(app_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -19,7 +21,6 @@ target_compile_options(app_support PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
 add_executable(
   vehicle_sim
   main.cpp
-  telemetry.cpp
   headless_runner.cpp
   simulation_server.cpp)
 target_link_libraries(vehicle_sim PRIVATE control::control sim::simulation app::support nlohmann_json::nlohmann_json httplib::httplib)

@@ -15,6 +15,59 @@ namespace {
     return hill.height * std::exp(-(dx * dx + dy * dy) / (2.0 * hill.radius * hill.radius));
   }
 
+  // A smoothstep from 0 at `t` ≤ 0 to 1 at `t` ≥ 1, and its derivative.
+  struct Step
+  {
+    double value{};
+    double slope{};
+  };
+
+  auto smoothstep(double t) -> Step
+  {
+    if (t <= 0.0) { return { .value = 0.0, .slope = 0.0 }; }
+    if (t >= 1.0) { return { .value = 1.0, .slope = 0.0 }; }
+    return { .value = t * t * (3.0 - 2.0 * t), .slope = 6.0 * t * (1.0 - t) };
+  }
+
+  // The height of an escarpment at (x, y), and its gradient. The height is height · across · along:
+  // - across: the smoothstep over the wall, from the low side to the left side of the edge,
+  // - along: 1 between the ends, and the smoothstep of each ramp past them.
+  struct Elevation
+  {
+    double height{};
+    SurfaceGradient gradient{};
+  };
+
+  auto escarpment_elevation(const Escarpment& escarpment, double x, double y) -> Elevation
+  {
+    const double edge_x = escarpment.to_x - escarpment.from_x;
+    const double edge_y = escarpment.to_y - escarpment.from_y;
+    const double length = std::hypot(edge_x, edge_y);
+    if (length <= 0.0) { return {}; }
+    const double unit_x = edge_x / length;
+    const double unit_y = edge_y / length;
+    const double offset_x = x - escarpment.from_x;
+    const double offset_y = y - escarpment.from_y;
+    const double along_edge = offset_x * unit_x + offset_y * unit_y;
+    const double left_of_edge = -offset_x * unit_y + offset_y * unit_x;
+
+    const auto across = smoothstep(left_of_edge / escarpment.wall + 0.5);
+    const double across_slope = across.slope / escarpment.wall;
+    Step along{ .value = 1.0, .slope = 0.0 };
+    if (along_edge < 0.0) {
+      const auto ramp = smoothstep((along_edge + escarpment.ramp) / escarpment.ramp);
+      along = { .value = ramp.value, .slope = ramp.slope / escarpment.ramp };
+    } else if (along_edge > length) {
+      const auto ramp = smoothstep((length + escarpment.ramp - along_edge) / escarpment.ramp);
+      along = { .value = ramp.value, .slope = -ramp.slope / escarpment.ramp };
+    }
+    // d/d(left) along the left normal (−unit_y, unit_x), and d/d(along) along the edge (unit_x, unit_y).
+    const double rate_left = escarpment.height * across_slope * along.value;
+    const double rate_along = escarpment.height * across.value * along.slope;
+    return { .height = escarpment.height * across.value * along.value,
+      .gradient = { .east = -rate_left * unit_y + rate_along * unit_x, .north = rate_left * unit_x + rate_along * unit_y } };
+  }
+
   // The cell the clamped coordinate falls in: lower node index and the fractional offset in [0, 1].
   struct Cell
   {
@@ -60,6 +113,7 @@ auto Terrain::height(double x, double y) const -> double
 {
   double total = grade_east * x + grade_north * y;
   for (const auto& hill : hills) { total += hill_height(hill, x, y); }
+  for (const auto& escarpment : escarpments) { total += escarpment_elevation(escarpment, x, y).height; }
   if (samples) { total += samples->height(x, y); }
   return total;
 }
@@ -71,6 +125,11 @@ auto Terrain::gradient(double x, double y) const -> SurfaceGradient
     const double scale = -hill_height(hill, x, y) / (hill.radius * hill.radius);
     total.east += scale * (x - hill.x);
     total.north += scale * (y - hill.y);
+  }
+  for (const auto& escarpment : escarpments) {
+    const auto elevation = escarpment_elevation(escarpment, x, y);
+    total.east += elevation.gradient.east;
+    total.north += elevation.gradient.north;
   }
   if (samples) {
     const auto sampled = samples->gradient(x, y);

@@ -1,6 +1,8 @@
 // Terrain: a height field over the shared course footprint. Heights and positions in m, grades rise over run.
 {
   "description": "North-south ridge across the middle at x = 50 m, ~18% flanks",
+  // The confidence of this map in the traversability map: 0 (nothing known) to 1 (certain). 0.6 is a GIS map.
+  "confidence": 0.6,
   "grade_east": 0,
   "grade_north": 0,
   // Each hill is a smooth bump (or a hollow, with a negative height) of the given radius.

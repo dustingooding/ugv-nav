@@ -62,6 +62,18 @@ template<typename Visitor> void describe(Visitor& visitor, app::HeadlessCriteria
   visitor.field("speed_tolerance", criteria.speed_tolerance);
 }
 
+// The cost layers flatten into the costmap section: its area and cells, the costmap's own parameters, and "ground".
+template<typename Visitor> void describe(Visitor& visitor, app::CostmapSettings& settings)
+{
+  visitor.field("min_x", settings.min_x);
+  visitor.field("min_y", settings.min_y);
+  visitor.field("max_x", settings.max_x);
+  visitor.field("max_y", settings.max_y);
+  visitor.field("resolution", settings.resolution);
+  describe(visitor, settings.params);
+  visitor.field("ground", settings.ground);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, app::ScenarioDocument& scenario)
 {
   visitor.field("description", scenario.description);
@@ -110,11 +122,25 @@ namespace {
     if (found != document.end()) { config::read_onto(*found, value, member_path(path, key)); }
   }
 
-  // The document without its description.
-  auto without_description(Json document) -> Json
+  // The document of a terrain or surface preset without the members of the preset itself.
+  auto without_preset_members(Json document) -> Json
   {
-    if (document.is_object()) { document.erase("description"); }
+    if (document.is_object()) {
+      document.erase("description");
+      document.erase("confidence");
+    }
     return document;
+  }
+
+  // The confidence of a preset's map, from 0 to 1.
+  auto read_confidence(const Json& document, const std::string& path) -> double
+  {
+    double confidence = 0.6;
+    read_member(document, "confidence", confidence, path);
+    if (confidence < 0.0 or confidence > 1.0) {
+      throw ConfigError(member_path(path, "confidence") + ": expected a value from 0 to 1, found " + std::to_string(confidence));
+    }
+    return confidence;
   }
 
   auto derived_model(const AckermannPlantParams& plant) -> AckermannModel
@@ -291,6 +317,7 @@ auto settings_from_document(const Json& document) -> AppSettings
       "surface",
       "surface_grip_scale",
       "headless",
+      "costmap",
       "simulation",
       "vehicles",
       "terrains",
@@ -307,6 +334,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   read_member(document, "surface", settings.surface, "");
   read_member(document, "surface_grip_scale", settings.surface_grip_scale, "");
   read_member(document, "headless", settings.headless, "");
+  read_member(document, "costmap", settings.costmap, "");
   read_member(document, "simulation", settings.simulation, "");
 
   if (const auto vehicles = document.find("vehicles"); vehicles != document.end()) {
@@ -345,6 +373,7 @@ auto settings_to_document(const AppSettings& settings) -> Json
     { "surface", settings.surface },
     { "surface_grip_scale", settings.surface_grip_scale },
     { "headless", config::to_json(settings.headless) },
+    { "costmap", config::to_json(settings.costmap) },
     { "simulation", config::to_json(settings.simulation) } };
   Json& vehicles = document["vehicles"] = Json::object();
   for (const auto& [name, vehicle] : settings.vehicles) {
@@ -357,11 +386,13 @@ auto settings_to_document(const AppSettings& settings) -> Json
   for (const auto& preset : settings.terrains) {
     terrains[preset.name] = config::to_json(preset.terrain);
     terrains[preset.name]["description"] = preset.description;
+    terrains[preset.name]["confidence"] = preset.confidence;
   }
   Json& surfaces = document["surfaces"] = Json::object();
   for (const auto& preset : settings.surfaces) {
     surfaces[preset.name] = config::to_json(preset.surface);
     surfaces[preset.name]["description"] = preset.description;
+    surfaces[preset.name]["confidence"] = preset.confidence;
   }
   Json& scenarios = document["scenarios"] = Json::object();
   for (const auto& scenario : settings.scenarios) {
@@ -375,18 +406,18 @@ auto settings_to_document(const AppSettings& settings) -> Json
 auto resolve_terrain(const std::string& name, const Json& document, const std::string& path) -> TerrainPreset
 {
   require_object(document, path);
-  TerrainPreset preset{ .name = name, .description = {}, .terrain = {} };
+  TerrainPreset preset{ .name = name, .description = {}, .terrain = {}, .confidence = read_confidence(document, path) };
   read_member(document, "description", preset.description, path);
-  config::read_onto(without_description(document), preset.terrain, path);
+  config::read_onto(without_preset_members(document), preset.terrain, path);
   return preset;
 }
 
 auto resolve_surface(const std::string& name, const Json& document, const std::string& path) -> SurfacePreset
 {
   require_object(document, path);
-  SurfacePreset preset{ .name = name, .description = {}, .surface = {} };
+  SurfacePreset preset{ .name = name, .description = {}, .surface = {}, .confidence = read_confidence(document, path) };
   read_member(document, "description", preset.description, path);
-  config::read_onto(without_description(document), preset.surface, path);
+  config::read_onto(without_preset_members(document), preset.surface, path);
   return preset;
 }
 

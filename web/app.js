@@ -80,7 +80,7 @@ async function api(path, body) {
 function connect() {
   const source = new EventSource("/api/stream");
   source.onopen = () => setChip("chip-connection", "live", "good");
-  source.onerror = () => setChip("chip-connection", "disconnected — retrying", "bad");
+  source.onerror = () => setChip("chip-connection", "reconnecting…", "bad");
   source.onmessage = (event) => handleFrame(JSON.parse(event.data));
 }
 
@@ -228,8 +228,9 @@ function formatDuration(seconds) {
 function impasseText(impasse) {
   const at = `at ${impasse.distance.toFixed(1)} m`;
   if (impasse.kind === "turn") return `a turn the vehicle cannot make ${at} (misses by ${impasse.miss.toFixed(1)} m)`;
+  if (impasse.kind === "lethal_ground") return `lethal ground on the traversability map ${at}`;
   const name = { climb: "a climb", descent: "a descent", side_slope: "a side slope" }[impasse.kind] || impasse.kind;
-  return `${name} of ${impasse.grade.toFixed(1)}% ${at}`;
+  return `${name} of ${Math.abs(100 * impasse.grade).toFixed(1)}% ${at}`;
 }
 
 function updateApproval() {
@@ -250,8 +251,9 @@ function updateApproval() {
     element.className = "approval-verdict good";
   }
   const shape = preview.closed ? "closed loop" : "open route";
+  const cost = preview.cost ? ` · cost ${preview.cost.mean.toFixed(0)} mean, ${preview.cost.highest.toFixed(0)} highest` : "";
   $("approval-figures").textContent =
-    `${preview.waypoints.length} waypoints · ${shape} · ${preview.length.toFixed(1)} m · from rest ${formatDuration(preview.time)}`;
+    `${preview.waypoints.length} waypoints · ${shape} · ${preview.length.toFixed(1)} m · from rest ${formatDuration(preview.time)}${cost}`;
 }
 
 function recordRow(r) {

@@ -9,6 +9,7 @@
 #include "control/path.hpp"
 #include "control/surface.hpp"
 #include "control/terrain.hpp"
+#include "control/tipping.hpp"
 #include "control/vehicle_body.hpp"
 #include "control/vehicle_state.hpp"
 
@@ -45,6 +46,9 @@ struct GroundCapability
   // forces that starts a turn where the curvature changes. The scrub of a turn depends on its curvature and not on the
   // speed, so the plan cannot slow for it. The controller keeps the scrub within the grip of the outer track.
   std::optional<TrackGripLayout> tracks{};
+  // Where the center of mass sits over the wheels or tracks. With it, find_impasse and the costmap judge where the
+  // vehicle tips on a slope, whatever its momentum.
+  std::optional<TippingGeometry> tipping{};
 
   auto operator==(const GroundCapability&) const -> bool = default;
 };
@@ -98,7 +102,9 @@ void allow_for_drive_swing(const SpeedProfileParams& params,
 auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, double next_speed, double distance)
   -> double;
 
-enum class ImpasseKind { climb, descent, side_slope, turn };
+// lethal_ground: the footprint covers a lethal cell of the traversability map (the planner's map check, not
+// find_impasse).
+enum class ImpasseKind { climb, descent, side_slope, turn, lethal_ground };
 
 struct Impasse
 {
@@ -110,7 +116,8 @@ struct Impasse
 };
 
 // Returns the first place on `path` where a vehicle stops before the end. The vehicle starts from rest at
-// `start_distance` and drives the speed profile on known ground. It stops at:
+// `start_distance` and drives the speed profile on known ground, with the distance along the slope. It stops at:
+// - a slope where the vehicle tips over (with a tipping geometry), whatever its momentum: a cliff,
 // - a climb that the drive cannot carry it up within the drive grip margin, with the momentum that it has,
 // - a descent that the brakes cannot hold within the grip margin, at any entry speed, or
 // - a side slope that, with any turn, takes the grip that the drive needs, or
@@ -122,7 +129,8 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params, double sta
   -> std::optional<Impasse>;
 
 // Speed at each path sample. The cruise speed and the lateral acceleration limit set the first values. A forward pass
-// (acceleration) and a backward pass (braking) then smooth them with the available acceleration and deceleration. An
+// (acceleration) and a backward pass (braking) then smooth them with the available acceleration and deceleration, over
+// the distance along the slope. An
 // open path ends at rest.
 auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -> std::vector<double>;
 

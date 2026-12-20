@@ -17,6 +17,7 @@ auto scaled(Terrain terrain, double scale) -> Terrain
   terrain.grade_east *= scale;
   terrain.grade_north *= scale;
   for (auto& hill : terrain.hills) { hill.height *= scale; }
+  for (auto& escarpment : terrain.escarpments) { escarpment.height *= scale; }
   return terrain;
 }
 

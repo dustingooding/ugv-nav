@@ -23,7 +23,15 @@
     // wheelbase and a 68.1 in track: 35°. [rad/s] The steering rate is an estimate.
     "steering": { "max_steering_angle": 0.6129, "max_steering_rate": 0.7 },
     // Poses in base_link: on the ground below the middle of the rear axle, x forward, y left, z up.
-    "axles": { "front": { "xyz": [3.6932, 0.0, 0.0] }, "rear": { "xyz": [0.0, 0.0, 0.0] } },
+    // The middle of each axle, and each wheel's contact at the published tracks (67.9 in front, 68.3 in rear).
+    "axles": {
+      "front": { "xyz": [3.6932, 0.0, 0.0] },
+      "rear": { "xyz": [0.0, 0.0, 0.0] },
+      "front_left": { "xyz": [3.6932, 0.86233, 0.0] },
+      "front_right": { "xyz": [3.6932, -0.86233, 0.0] },
+      "rear_left": { "xyz": [0.0, 0.86741, 0.0] },
+      "rear_right": { "xyz": [0.0, -0.86741, 0.0] }
+    },
     "chassis": {
       // 57% of the weight on the front axle, 0.8 m above the ground: estimates for a 4x4 pickup with an empty box.
       "center_of_mass": { "xyz": [2.105, 0.0, 0.8] },
@@ -31,7 +39,10 @@
       // m·(w² + h²)/12, m·(l² + h²)/12, m·(l² + w²)/12 [kg·m²].
       "inertia": { "diagonal": [1552.2, 7505.6, 7561.3] },
       // On the center console of the cab.
-      "imu": { "xyz": [1.9, 0.0, 0.9] }
+      "imu": { "xyz": [1.9, 0.0, 0.9] },
+      // The body on the ground: the overall length (231.7 in) and width (about 2.03 m), with an estimated front overhang
+      // of 0.965 m ahead of the front axle.
+      "outline": [[-1.227, -1.015], [4.658, -1.015], [4.658, 1.015], [-1.227, 1.015]]
     },
     "steering_time_constant": 0.15,// [s]
     "acceleration_time_constant": 0.3,// [s]

@@ -256,7 +256,8 @@ namespace {
       { "speed", state.speed },
       { "wgs84", geodetic_to_json(map_frame.to_geodetic({ .x = state.x, .y = state.y })) },
       { "turn", actuators.turn * radians_to_degrees },
-      { "acceleration", actuators.acceleration } });
+      { "acceleration", actuators.acceleration },
+      { "applied_drive", vehicle_of(simulation).applied_drive() } });
     if constexpr (requires { simulation.drive_command().speed; }) {
       vehicle["speed_setpoint"] = simulation.drive_command().speed;
     }
@@ -323,13 +324,21 @@ auto course_to_json(const AnySimulation& simulation, const MapFrame& map_frame, 
     [&](const auto& active) { return simulation_course(active, map_frame, course_version); }, simulation);
 }
 
+namespace {
+  auto route_cost_to_json(const std::optional<costmap::PathCost>& cost) -> json
+  {
+    if (not cost) { return nullptr; }
+    return { { "mean", cost->mean }, { "highest", cost->highest } };
+  }
+}// namespace
+
 auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> json
 {
   const auto& course = preview.course;
   json verdict = { { "traversable", preview.traversable() }, { "ground_known", preview.ground_known } };
   if (preview.impasse) {
     const auto& impasse = *preview.impasse;
-    constexpr std::array kind_names{ "climb", "descent", "side_slope", "turn" };
+    constexpr std::array kind_names{ "climb", "descent", "side_slope", "turn", "lethal_ground" };
     const auto place = course.path().sample(impasse.distance);
     verdict["impasse"] = { { "kind", kind_names.at(static_cast<std::size_t>(impasse.kind)) },
       { "distance", impasse.distance },
@@ -345,7 +354,8 @@ auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> 
     { "path", path_to_json(course) },
     { "verdict", verdict },
     { "length", preview.length },
-    { "time", preview.time ? json(*preview.time) : json(nullptr) } });
+    { "time", preview.time ? json(*preview.time) : json(nullptr) },
+    { "cost", route_cost_to_json(preview.cost) } });
   return result;
 }
 

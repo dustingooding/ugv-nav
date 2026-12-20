@@ -13,6 +13,7 @@
 #include <variant>
 
 #include "app/operator_mission.hpp"
+#include "app/planner_map.hpp"
 #include "app/scenarios.hpp"
 #include "app/waypoint_input.hpp"
 
@@ -169,6 +170,9 @@ namespace {
   auto describe_route(const std::optional<Impasse>& impasse) -> std::string
   {
     if (not impasse) { return "traversable"; }
+    if (impasse->kind == ImpasseKind::lethal_ground) {
+      return std::format("impassable, lethal ground on the traversability map at {:.1f} m", impasse->distance);
+    }
     if (impasse->kind == ImpasseKind::turn) {
       return std::format("impassable, a turn of {:.2f} m radius: passes the waypoint at {:.1f} m by {:.2f} m",
         1.0 / std::abs(impasse->curvature),
@@ -181,10 +185,19 @@ namespace {
     return std::format("impassable, a {} of {:.1f}% at {:.1f} m", kind, 100.0 * std::abs(impasse->grade), impasse->distance);
   }
 
-  // Whether the planner judges the course traversable on the ground that it knows. If not, where and why.
-  void report_route(const Course& course)
+  // Whether the planner judges the course traversable on the ground that it knows and on its traversability map. If
+  // not, where and why. With the map: the route cost.
+  void report_route(const Course& course, const std::optional<PlannerMap>& map)
   {
-    std::cout << "route: " << describe_route(find_impasse(course.path(), course.profile())) << "\n";
+    const auto verdict = map.transform([&](const PlannerMap& built) { return built.judge(course.path()); });
+    std::cout << "route: " << describe_route(first_impasse(find_impasse(course.path(), course.profile()), verdict))
+              << "\n";
+    if (verdict) {
+      std::cout << std::format("route cost: mean {:.0f}, highest {:.0f} of {} (lethal)\n",
+        verdict->cost.mean,
+        verdict->cost.highest,
+        static_cast<int>(costmap::lethal));
+    }
   }
 
   // What the drive showed of an impasse, and the planner's verdict on the rest of the route from there. It is a report
@@ -426,7 +439,7 @@ namespace {
       simulation.reset(start_pose(*scenario));
       simulation.follow_waypoints(scenario->waypoints, scenario->closure);
       std::cout << std::format("scenario: {} ({})\n", scenario->name, scenario->description);
-      report_route(simulation.mission()->course());
+      report_route(simulation.mission()->course(), PlannerMap::build(settings));
     }
 
     std::ofstream csv;
@@ -528,6 +541,7 @@ namespace {
     simulation.reset(mission_start_pose(steps, map_frame));
     simulation.set_gear(control::Gear::park);
     OperatorMissionRunner runner{ std::move(steps), map_frame };
+    runner.set_map(PlannerMap::build(settings));
 
     std::ofstream csv;
     if (options.csv_path) {

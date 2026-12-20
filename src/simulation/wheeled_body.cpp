@@ -350,6 +350,18 @@ namespace {
     return { .speed = ground_speed + track_slip(force, force.drive, track.grip, scale).slip, .slipping = false };
   }
 
+  // A braked wheel at rest is held at speed 0 like a track, with the brake as its motor: the brake applies only the
+  // force that holds the wheel, up to the brake force. A wheel at rest is one that is not slipping, with no wheel speed
+  // and a ground speed that the brake stops in one step.
+  void hold_with_brake(Contact& wheel, const WheelState& state, double dt)
+  {
+    const double brake = -wheel.torque;
+    if (wheel.track_speed or brake <= 0.0 or state.slipping or state.speed > 0.0) { return; }
+    if (std::abs(wheel.ground_speed) > brake * dt) { return; }
+    wheel.track_speed = 0.0;
+    wheel.motor = MotorLimits{ .forward = brake, .backward = brake };
+  }
+
   // A track motor that cannot apply the force that holds its track speed applies its limit. The motor of a track on
   // ground with less grip than its limit always can: the track slides first, with less force than the grip. Returns
   // true when a motor reached its limit.
@@ -431,7 +443,8 @@ auto step_wheeled_body(WheeledBodyState& state,
   other.add(Vector2::Zero(), -0.5 * air_density * body.drag_area * now.velocity.norm() * now.velocity / body.mass);
   std::vector<Contact> contacts;
   contacts.reserve(wheels.size());
-  for (const auto& wheel : wheels) {
+  for (std::size_t index = 0; index < wheels.size(); ++index) {
+    const auto& wheel = wheels[index];
     Contact contact;
     contact.offset = wheel.position - center;
     contact.along = { std::cos(wheel.steer), std::sin(wheel.steer) };
@@ -448,6 +461,7 @@ auto step_wheeled_body(WheeledBodyState& state,
     contact.rolling =
       wheel.rolling_resistance * wheel.load * std::tanh(contact.ground_speed / rolling_onset_speed);
     other.add(contact.offset, -contact.rolling * contact.along);
+    hold_with_brake(contact, state.wheels[index], dt);
     contacts.push_back(contact);
   }
 

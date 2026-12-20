@@ -19,6 +19,24 @@ struct Hill
   auto operator==(const Hill&) const -> bool = default;
 };
 
+// A straight cliff edge from (from_x, from_y) to (to_x, to_y), raised by `height` on its left (a negative height lowers
+// the left side). Across the edge, the height changes over the `wall` width [m] with a smoothstep: the wall is steepest
+// at the edge line, with slope 1.5 · height / wall. Past each end, a ramp takes the raised side back to the base over
+// `ramp` [m], with the same smoothstep. The raised side reaches to infinity on the left, within the edge and its ramps.
+// For the costmap, a wall of at least two cells keeps its steep middle in a sampled cell.
+struct Escarpment
+{
+  double from_x{};
+  double from_y{};
+  double to_x{};
+  double to_y{};
+  double height{};
+  double wall{ 1.0 };
+  double ramp{ 10.0 };
+
+  auto operator==(const Escarpment&) const -> bool = default;
+};
+
 // dh/dx (east) and dh/dy (north): rise over run.
 struct SurfaceGradient
 {
@@ -44,10 +62,10 @@ struct HeightGrid
   auto operator==(const HeightGrid&) const -> bool = default;
 };
 
-// Height field h(x, y) over the map frame: a constant grade, a sum of hills, and an optional sampled height grid (a
-// DEM) added on top.
-// - It is smooth everywhere. The grade and hills have analytic gradients. The grid gives continuous bilinear height and
-//   gradient.
+// Height field h(x, y) over the map frame: a constant grade, a sum of hills and escarpments, and an optional sampled
+// height grid (a DEM) added on top.
+// - It is smooth everywhere. The grade, hills and escarpments have analytic gradients. The grid gives continuous
+//   bilinear height and gradient.
 // - The plant and the linearization of the MPC both use the sum.
 // - It does not model overhangs or contact geometry.
 struct Terrain
@@ -55,6 +73,7 @@ struct Terrain
   double grade_east{};// dh/dx of the base plane
   double grade_north{};// dh/dy of the base plane
   std::vector<Hill> hills;
+  std::vector<Escarpment> escarpments{};
   std::shared_ptr<const HeightGrid> samples{};// optional sampled terrain, added to the analytic field
 
   [[nodiscard]] auto height(double x, double y) const -> double;

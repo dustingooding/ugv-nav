@@ -164,6 +164,17 @@ auto Codec<Eigen::Isometry3d>::write(const Eigen::Isometry3d& value) -> Json
   return pose;
 }
 
+void Codec<Eigen::Vector2d>::read(const Json& document, Eigen::Vector2d& value, const std::string& path)
+{
+  if (not document.is_array() or document.size() != 2) {
+    throw ConfigError(display_path(path) + ": expected a list of 2 numbers, found " + document.dump());
+  }
+  Codec<double>::read(document[0], value.x(), element_path(path, 0));
+  Codec<double>::read(document[1], value.y(), element_path(path, 1));
+}
+
+auto Codec<Eigen::Vector2d>::write(const Eigen::Vector2d& value) -> Json { return Json::array({ value.x(), value.y() }); }
+
 void Codec<Eigen::Matrix3d>::read(const Json& document, Eigen::Matrix3d& value, const std::string& path)
 {
   require_object(document, path);

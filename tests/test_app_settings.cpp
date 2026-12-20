@@ -1,6 +1,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
+
 #include <variant>
 
 #include "app/app_settings.hpp"
@@ -129,4 +131,30 @@ TEST_CASE("The Ackermann knobs of the X-Maxx set the X-Maxx setup only")
 
   CHECK(ackermann_of(settings, "x_maxx").controller_model.wheelbase == Approx(0.5));
   CHECK(ackermann_of(settings, "f150").controller_model.wheelbase == Approx(car_wheelbase));
+}
+
+TEST_CASE("The plant_wheelbase knob moves the front axle and its wheels together")
+{
+  auto settings = settings_with("f150");
+  const KnobRegistry registry;
+
+  REQUIRE(registry.apply(settings, "plant_wheelbase", 3.2));
+
+  const auto& axles = ackermann_of(settings, "f150").plant.axles;
+  CHECK(axles.front.translation().x() == Approx(3.2));
+  CHECK(axles.front_left.translation().x() == Approx(3.2));
+  CHECK(axles.front_right.translation().x() == Approx(3.2));
+}
+
+TEST_CASE("The planner's ground carries the tipping geometry of the vehicle's frames")
+{
+  auto settings = settings_with("f150");
+  settings.terrain_aware_prediction = true;
+  const auto config = app::simulation_config(settings, ackermann_of(settings, "f150"));
+
+  REQUIRE(config.speed_profile.ground.has_value());
+  REQUIRE(config.speed_profile.ground->tipping.has_value());
+  const auto limits = config.speed_profile.ground->tipping->limits();
+  CHECK(limits.downhill == Approx(std::atan((3.6932 - 2.105) / 0.8)));
+  CHECK(limits.sideways == Approx(std::atan(0.86233 / 0.8)).epsilon(0.01));
 }

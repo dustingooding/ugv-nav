@@ -1,0 +1,63 @@
+#include "costmap/grid.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace costmap {
+
+namespace {
+  // The index along one axis of the cell that holds `offset` from the origin. Not clipped to the grid.
+  auto unclipped_index(double offset, double resolution) -> int
+  {
+    return static_cast<int>(std::floor(offset / resolution));
+  }
+}// namespace
+
+auto GridGeometry::covering(Point lower_left, Point upper_right, double resolution) -> GridGeometry
+{
+  const auto cells_over = [resolution](double length) {
+    return std::max(1, static_cast<int>(std::ceil(length / resolution - 1e-9)));
+  };
+  return { .origin_x = lower_left.x,
+    .origin_y = lower_left.y,
+    .resolution = resolution,
+    .columns = cells_over(upper_right.x - lower_left.x),
+    .rows = cells_over(upper_right.y - lower_left.y) };
+}
+
+auto GridGeometry::cell_at(double x, double y) const -> std::optional<Cell>
+{
+  const Cell cell{ .column = unclipped_index(x - origin_x, resolution), .row = unclipped_index(y - origin_y, resolution) };
+  if (cell.column < 0 or cell.column >= columns or cell.row < 0 or cell.row >= rows) { return std::nullopt; }
+  return cell;
+}
+
+auto GridGeometry::center(Cell cell) const -> Point
+{
+  return { .x = origin_x + (cell.column + 0.5) * resolution, .y = origin_y + (cell.row + 0.5) * resolution };
+}
+
+auto GridGeometry::index(Cell cell) const -> std::size_t
+{
+  return static_cast<std::size_t>(cell.row) * static_cast<std::size_t>(columns) + static_cast<std::size_t>(cell.column);
+}
+
+auto GridGeometry::cell_count() const -> std::size_t
+{
+  return static_cast<std::size_t>(columns) * static_cast<std::size_t>(rows);
+}
+
+auto GridGeometry::cells_touching(Point lower_left, Point upper_right) const -> CellWindow
+{
+  return { .first = { .column = std::max(0, unclipped_index(lower_left.x - origin_x, resolution)),
+             .row = std::max(0, unclipped_index(lower_left.y - origin_y, resolution)) },
+    .last = { .column = std::min(columns - 1, unclipped_index(upper_right.x - origin_x, resolution)),
+      .row = std::min(rows - 1, unclipped_index(upper_right.y - origin_y, resolution)) } };
+}
+
+auto GridGeometry::all_cells() const -> CellWindow
+{
+  return { .first = { .column = 0, .row = 0 }, .last = { .column = columns - 1, .row = rows - 1 } };
+}
+
+}// namespace costmap

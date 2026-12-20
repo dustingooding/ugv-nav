@@ -809,3 +809,79 @@ TEST_CASE("A turn that misses only suggested waypoints leaves the route traversa
 {
   CHECK_FALSE(control::find_impasse(hairpin(control::WaypointKind::suggested), ten_meter_turns()).has_value());
 }
+
+TEST_CASE("The speed profile brakes over the distance along the slope", "[speed_profile]")
+{
+  constexpr double grade = 0.75;
+  // Grip and drive that climb the grade, so the comfort limit of 2 m/s² sets the braking.
+  auto climbing = ground_on({ .grade_east = grade }, 3.0);
+  climbing.ground->limits.max_acceleration = 20.0;
+  const auto path = east_path();
+  const auto speeds = control::compute_speed_profile(path, climbing);
+  const auto points = path.points();
+  const auto four_meters_before_end = static_cast<std::size_t>(std::lround((path.length() - 4.0) / path.spacing()));
+  const double braking_distance = (path.length() - points[four_meters_before_end].distance) * std::sqrt(1.0 + grade * grade);
+  CHECK(speeds[four_meters_before_end] == Approx(std::sqrt(2.0 * climbing.max_deceleration * braking_distance)).epsilon(0.02));
+}
+
+namespace {
+// Wheels at x = 0 and x = 2.7, y = ±0.8, and the center of mass 1.35 m ahead of the rear axle and 0.6 m up: it tips at
+// 66 degrees facing up or down a slope, and at 53 degrees across one.
+auto tipping_geometry() -> control::TippingGeometry
+{
+  return control::tipping_geometry(control::Chassis{ .center_of_mass = control::pose_at(1.35, 0.0, 0.6) },
+    control::support_polygon(control::Axles{}));
+}
+
+auto tipping_ground(control::Terrain terrain) -> control::SpeedProfileParams
+{
+  auto profile = ground_on(std::move(terrain), 0.9);
+  profile.ground->tipping = tipping_geometry();
+  return profile;
+}
+
+// A 3 m drop at x = 30 over a 1 m wall: about 78 degrees at its steepest.
+auto drop_at_30() -> control::Terrain
+{
+  control::Terrain drop;
+  drop.escarpments = { control::Escarpment{
+    .from_x = 30.0, .from_y = -10.0, .to_x = 30.0, .to_y = 10.0, .height = 3.0, .wall = 1.0, .ramp = 10.0 } };
+  return drop;
+}
+}// namespace
+
+TEST_CASE("A drop past the tipping limit is an impasse whatever the momentum", "[speed_profile][impasse]")
+{
+  const auto impasse = control::find_impasse(east_path(), tipping_ground(drop_at_30()));
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::descent);
+  CHECK(impasse->distance == Approx(30.0).margin(0.5));
+}
+
+TEST_CASE("Without a tipping geometry the momentum carries the vehicle down a drop", "[speed_profile][impasse]")
+{
+  CHECK_FALSE(control::find_impasse(east_path(), ground_on(drop_at_30(), 0.9)).has_value());
+}
+
+TEST_CASE("A side slope past the sideways tipping limit is a side-slope impasse", "[speed_profile][impasse]")
+{
+  // A wall along the path, 3 m over 2 m: about 66 degrees across the path at its middle.
+  control::Terrain wall;
+  wall.escarpments = { control::Escarpment{
+    .from_x = -20.0, .from_y = 0.0, .to_x = 80.0, .to_y = 0.0, .height = 3.0, .wall = 2.0, .ramp = 10.0 } };
+  auto profile = tipping_ground(wall);
+  profile.ground->body.traction_coefficient = 5.0;
+  const auto impasse = control::find_impasse(east_path(), profile);
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::side_slope);
+  CHECK(impasse->distance < 1.0);
+}
+
+TEST_CASE("A climb beyond the drive limit, within the grip, is reported as a climb", "[speed_profile][impasse]")
+{
+  auto weak_drive = ground_on({ .grade_east = 0.2 }, 0.9);
+  weak_drive.ground->limits.max_acceleration = 1.0;
+  const auto impasse = control::find_impasse(east_path(), weak_drive);
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::climb);
+}

@@ -208,3 +208,33 @@ TEST_CASE("Every control-side structure round-trips through its document")
   CHECK(round_trips(mpc));
   CHECK(round_trips(control::TrackSpeedDriveParams{ .slip_lead = 0.5 }));
 }
+
+TEST_CASE("An outline is read as a list of points in base_link and written the same way")
+{
+  control::Chassis chassis;
+  config::read_onto(Json::parse(R"({ "outline": [[-1.0, -0.9], [4.0, -0.9], [4.0, 0.9], [-1.0, 0.9]] })"), chassis);
+
+  REQUIRE(chassis.outline.size() == 4);
+  CHECK(chassis.outline[1].isApprox(Eigen::Vector2d{ 4.0, -0.9 }));
+  CHECK(config::to_json(chassis).at("outline")[3] == Json::array({ -1.0, 0.9 }));
+}
+
+TEST_CASE("An outline point that is not two numbers is refused with its path")
+{
+  control::Chassis chassis;
+  CHECK_THROWS_WITH(config::read_onto(Json::parse(R"({ "outline": [[1.0, 2.0, 3.0]] })"), chassis, "chassis"),
+    ContainsSubstring("chassis.outline[0]") and ContainsSubstring("2 numbers"));
+}
+
+TEST_CASE("A terrain reads its escarpments")
+{
+  control::Terrain terrain;
+  config::read_onto(Json::parse(R"({ "escarpments": [
+    { "from_x": 70, "from_y": -25, "to_x": 20, "to_y": -25, "height": 4, "wall": 1.5, "ramp": 25 } ] })"),
+    terrain);
+
+  REQUIRE(terrain.escarpments.size() == 1);
+  CHECK(terrain.escarpments[0].to_x == 20.0);
+  CHECK(terrain.escarpments[0].wall == 1.5);
+  CHECK(config::to_json(terrain).at("escarpments")[0].at("ramp") == 25.0);
+}

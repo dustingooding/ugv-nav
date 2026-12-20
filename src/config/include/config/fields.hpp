@@ -150,6 +150,13 @@ template<> struct Codec<Eigen::Isometry3d>
   static auto write(const Eigen::Isometry3d& value) -> Json;
 };
 
+// A point in the x-y plane of its frame: [x, y] [m].
+template<> struct Codec<Eigen::Vector2d>
+{
+  static void read(const Json& document, Eigen::Vector2d& value, const std::string& path);
+  static auto write(const Eigen::Vector2d& value) -> Json;
+};
+
 // An inertia tensor: { "diagonal": [ixx, iyy, izz] } or { "matrix": [[...], [...], [...]] } [kg·m²].
 template<> struct Codec<Eigen::Matrix3d>
 {

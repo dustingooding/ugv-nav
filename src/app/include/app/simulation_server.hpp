@@ -45,6 +45,7 @@ private:
   void apply_settings();
   void load_scenario(const Scenario& scenario);
   void send_route(const WaypointRequest& request, RouteMode mode);
+  void refresh_planner_map();
   void after_route_applied();
   void set_gear(control::Gear gear);
   [[nodiscard]] auto gear() const -> control::Gear;
@@ -68,6 +69,9 @@ private:
   int terrain_version_{ 0 };
   // The operator's routes pass the approval gate. The visualizer asks for approval; a checkbox sets auto-approve.
   Supervisor supervisor_{ false };
+  // The supervisor's traversability map is stale after a change of vehicle, terrain, surface, DEM or knobs. The next
+  // route builds it again, so a knob change does not wait for the build.
+  bool planner_map_stale_{ true };
   int pending_version_{ 0 };// changes when a route starts or stops waiting for approval
 
   std::mutex frame_mutex_;

@@ -1,0 +1,46 @@
+#pragma once
+
+#include <memory>
+#include <optional>
+
+#include "app/app_settings.hpp"
+#include "control/path.hpp"
+#include "control/speed_profile.hpp"
+#include "costmap/costmap.hpp"
+#include "costmap/ground_map.hpp"
+
+namespace app {
+
+// The planner's verdict on a path from its traversability map.
+struct MapVerdict
+{
+  costmap::PathCost cost;// under the footprint along the path
+  std::optional<control::Impasse> impasse;// lethal_ground, where the footprint first covers a lethal cell
+};
+
+// The first of the impasse on a course and the lethal ground in the map's verdict on it.
+auto first_impasse(const std::optional<control::Impasse>& course, const std::optional<MapVerdict>& map)
+  -> std::optional<control::Impasse>;
+
+// The planner's traversability map for the active vehicle on the session's ground: the ground map (terrain and surface,
+// each with the confidence of its preset) and a costmap over the area of the costmap settings, with the vehicle's
+// ground cost layer and footprint.
+class PlannerMap
+{
+public:
+  // Empty when the planner has no ground map (terrain-unaware prediction).
+  static auto build(const AppSettings& settings) -> std::optional<PlannerMap>;
+
+  [[nodiscard]] auto judge(const control::Path& path) const -> MapVerdict;
+
+  [[nodiscard]] auto costmap() const -> const costmap::Costmap& { return *costmap_; }
+  [[nodiscard]] auto ground() const -> const costmap::GroundMap& { return *ground_; }
+
+private:
+  PlannerMap(std::shared_ptr<costmap::GroundMap> ground, std::shared_ptr<costmap::Costmap> costmap);
+
+  std::shared_ptr<costmap::GroundMap> ground_;
+  std::shared_ptr<costmap::Costmap> costmap_;
+};
+
+}// namespace app

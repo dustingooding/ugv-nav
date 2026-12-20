@@ -174,6 +174,14 @@ namespace {
     return force;
   }
 
+  // The distance along the ground of a step of `map_distance` [m] in the map plane from `point`, along the path.
+  auto along_slope(const SpeedProfileParams& params, const PathPoint& point, double map_distance) -> double
+  {
+    if (not params.ground) { return map_distance; }
+    const double slope = slope_at(*params.ground, point);
+    return map_distance * std::sqrt(1.0 + slope * slope);
+  }
+
   // Speed after `distance` at constant `acceleration` (which can be negative). The minimum is zero.
   auto reachable_speed(double from_speed, double acceleration, double distance) -> double
   {
@@ -184,7 +192,8 @@ namespace {
   auto accelerable_speed(const SpeedProfileParams& params, const PathPoint& previous, double previous_speed, double distance)
     -> double
   {
-    return reachable_speed(previous_speed, available_acceleration(params, previous, previous_speed), distance);
+    return reachable_speed(
+    previous_speed, available_acceleration(params, previous, previous_speed), along_slope(params, previous, distance));
   }
 }// namespace
 
@@ -216,9 +225,10 @@ auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, do
   // The available braking depends on the speed at `here` (cornering and road load). Start from the next speed and
   // refine.
   constexpr int refinements = 3;
-  double speed = reachable_speed(next_speed, available_deceleration(params, here, next_speed), distance);
+  const double ground_distance = along_slope(params, here, distance);
+  double speed = reachable_speed(next_speed, available_deceleration(params, here, next_speed), ground_distance);
   for (int i = 0; i < refinements; ++i) {
-    speed = std::min(speed, reachable_speed(next_speed, available_deceleration(params, here, speed), distance));
+    speed = std::min(speed, reachable_speed(next_speed, available_deceleration(params, here, speed), ground_distance));
   }
   return speed;
 }
@@ -344,7 +354,7 @@ void allow_for_drive_swing(const SpeedProfileParams& params,
 namespace {
   // What stops a vehicle at rest at `point`, where it moves at no more than `crawl_speed`:
   // - a descent, where the brakes cannot hold the vehicle within the grip margin,
-  // - a climb, where the load along the path needs more than the drive grip margin of the grip,
+  // - a climb, where the load along the path needs more than the drive grip margin of the grip, or more than the drive,
   // - a side slope otherwise: the grip across the path, for the side slope and any turn, takes what the drive needs.
   auto impasse_at(const SpeedProfileParams& params, const PathPoint& point, double crawl_speed) -> Impasse
   {
@@ -353,8 +363,10 @@ namespace {
     if (available_deceleration(params, point, crawl_speed) < 0.0) {
       return { .distance = point.distance, .grade = along, .kind = ImpasseKind::descent };
     }
-    const double load = road_load(body_at(ground, point), crawl_speed, along);
-    if (load > ground.drive_grip_margin * grip_at(ground, point)) {
+    const auto body = body_at(ground, point);
+    const double load = road_load(body, crawl_speed, along);
+    const double drive = std::min(drive_limits(body, crawl_speed, along).max_drive, ground.limits.max_acceleration);
+    if (load > ground.drive_grip_margin * grip_at(ground, point) or load > drive) {
       return { .distance = point.distance, .grade = along, .kind = ImpasseKind::climb };
     }
     const double across = ground.terrain.slope_along(point.x, point.y, point.yaw + std::numbers::pi / 2.0);
@@ -363,6 +375,34 @@ namespace {
 }// namespace
 
 namespace {
+  // Where the vehicle tips on the slope, at its heading along the path: over its rear edge on a climb, its front edge
+  // on a descent, or its side on a side slope. Momentum does not carry the vehicle past it.
+  auto tip_at(const SpeedProfileParams& params, const PathPoint& point) -> std::optional<Impasse>
+  {
+    const auto& ground = *params.ground;
+    if (not ground.tipping) { return std::nullopt; }
+    const auto tip = tips_over(*ground.tipping, ground.terrain.gradient(point.x, point.y), point.yaw);
+    if (not tip) { return std::nullopt; }
+    if (*tip == Tip::sideways) {
+      const double across = ground.terrain.slope_along(point.x, point.y, point.yaw + std::numbers::pi / 2.0);
+      return Impasse{ .distance = point.distance, .grade = across, .kind = ImpasseKind::side_slope };
+    }
+    return Impasse{ .distance = point.distance,
+      .grade = slope_at(ground, point),
+      .kind = *tip == Tip::backward ? ImpasseKind::climb : ImpasseKind::descent };
+  }
+
+  // What stops a vehicle at `point` by itself: it tips, the drive cannot carry it up within the drive grip margin, or
+  // the brakes cannot hold it.
+  auto local_impasse(const SpeedProfileParams& params, const PathPoint& point, double crawl_speed) -> std::optional<Impasse>
+  {
+    if (auto tip = tip_at(params, point)) { return tip; }
+    const bool stalls = available_acceleration(params, point, crawl_speed, params.ground->drive_grip_margin) < 0.0
+                        or available_deceleration(params, point, crawl_speed) < 0.0;
+    if (stalls) { return impasse_at(params, point, crawl_speed); }
+    return std::nullopt;
+  }
+
   struct TurnMiss
   {
     double progress{};// [m] from the start of the check, along the path, not wrapped
@@ -452,11 +492,17 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params, double sta
     const auto& previous = points[(step - 1) % unique];
     // Judge the load at rolling speed. At rest the load excludes rolling resistance, but a moving vehicle always has
     // it.
+    if (const auto tip = tip_at(params, points[i])) { return tip; }
     const double rolling_speed = std::max(speed, crawl_speed);
     const double drive = available_acceleration(params, previous, rolling_speed, params.ground->drive_grip_margin);
-    speed = std::min(planned[i], reachable_speed(speed, drive, ds));
+    speed = std::min(planned[i], reachable_speed(speed, drive, along_slope(params, previous, ds)));
     const bool at_end = not path.is_closed() and i == unique - 1;
     if (speed > at_rest or at_end) { continue; }
+    // The plan can rest before the place that stops it (the drive swing before a cliff). Report that place.
+    for (std::size_t ahead = step; ahead <= start + steps; ++ahead) {
+      if (turn and static_cast<double>(ahead - start) * ds >= turn->progress) { return turn->impasse; }
+      if (const auto cause = local_impasse(params, points[ahead % unique], crawl_speed)) { return cause; }
+    }
     return impasse_at(params, points[i], crawl_speed);
   }
   return turn ? std::optional{ turn->impasse } : std::nullopt;

@@ -59,8 +59,9 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
 - **Replace or append.** A route replaces the course, from the vehicle's position. An appended route adds its points
   after the end of the open route: the vehicle drives on through the join, or starts a new leg after it arrives. A
   closed route takes no append.
-- **Approval.** A route waits as the pending route, with a preview: the course the vehicle will drive, the planner's
-  verdict on the ground the vehicle knows, its length and its time from rest. The operator approves or rejects it.
+- **Approval.** A route waits as the pending route, with a preview. The preview gives the course the vehicle will
+  drive, the planner's verdict on the ground the vehicle knows, its length and its time from rest. It also gives the
+  route cost on the traversability map (see below). The operator approves or rejects it.
   With auto-approve, a route goes to the vehicle at once. Headless runs use auto-approve.
 - **Required and suggested waypoints.** The path passes through both, and the vehicle drives for both. A suggested
   waypoint (a breadcrumb that shapes the path) is recorded but not scored, and a turn that misses it does not make the
@@ -152,9 +153,22 @@ ends after one lap and the first two waypoints of the next (`--laps N` for more,
 a wheeled skid-steer UGV) and `x_maxx` (a Traxxas X-Maxx 8S, a 1/5-scale RC monster truck with an autonomy payload,
 also driven behind an ArduRover autopilot with `--drive guided`).
 
-**Terrains:** `flat` (default), `rolling_hills`, `ridge`, `incline`, `crater`, `steep_hill`. Each terrain lies over
-the shared footprint, so a course runs through the terrain. `steep_hill` is steeper than the drive can climb on most
-courses. The impasse check then reports the route as impassable, and the vehicle stops at the foot of the climb.
+**Terrains:** `flat` (default), `rolling_hills`, `ridge`, `incline`, `crater`, `steep_hill`, `cliffs`. Each terrain
+lies over the shared footprint, so a course runs through the terrain. `steep_hill` is steeper than the drive can climb
+on most courses. The impasse check then reports the route as impassable, and the vehicle stops at the foot of the
+climb. `cliffs` has a 4 m cliff south of the courses (an escarpment, with ramps at its ends). A route up or down the
+cliff is impassable: the climb needs more energy than the vehicle has, and the drop tips it over.
+
+**Traversability map:** the planner builds a costmap of the ground for the active vehicle. It uses the nav2 cost
+values: 0 free to 252 very expensive, 254 lethal. The `costmap` section of `settings.json` sets its area, cell size, inflation
+and cost weights. Each terrain and surface file has a `confidence` from 0 to 1 (default 0.6): how well the planner
+knows that ground. Only ground known with confidence 1 can be lethal. Below 1, ground that the vehicle cannot cross is
+very expensive, not lethal. A route across lethal ground is impassable there. The route preview and the headless
+report give the route cost (mean and highest). To set the confidence for one run:
+
+```sh
+vehicle_sim --headless --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1
+```
 
 ## Coordinate frames and lat/lon waypoints
 

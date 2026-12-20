@@ -9,6 +9,7 @@
 #include "control/axle_grip.hpp"
 #include "control/chassis.hpp"
 #include "control/drivetrain.hpp"
+#include "control/ground_costmap.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/mpc_controller.hpp"
 #include "control/path.hpp"
@@ -64,12 +65,17 @@ template<typename Visitor> void describe(Visitor& visitor, control::Chassis& cha
   visitor.field("center_of_mass", chassis.center_of_mass);
   visitor.field("inertia", chassis.inertia);
   visitor.field("imu", chassis.imu);
+  visitor.field("outline", chassis.outline);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::Axles& axles)
 {
   visitor.field("front", axles.front);
   visitor.field("rear", axles.rear);
+  visitor.field("front_left", axles.front_left);
+  visitor.field("front_right", axles.front_right);
+  visitor.field("rear_left", axles.rear_left);
+  visitor.field("rear_right", axles.rear_right);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::Tracks& tracks)
@@ -231,6 +237,29 @@ template<typename Visitor> void describe(Visitor& visitor, control::TrackSpeedDr
   visitor.field("slip_lead", drive.slip_lead);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, costmap::CostmapParams& params)
+{
+  visitor.field("unknown_cost", params.unknown_cost);
+  visitor.field("inflation_margin", params.inflation_margin);
+  visitor.field("cost_scaling_factor", params.cost_scaling_factor);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::GroundCostWeights& weights)
+{
+  visitor.field("slope", weights.slope);
+  visitor.field("capability", weights.capability);
+  visitor.field("grip", weights.grip);
+  visitor.field("resistance", weights.resistance);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, control::GroundCostParams& params)
+{
+  visitor.field("weights", params.weights);
+  visitor.field("headings", params.headings);
+  visitor.field("crawl_speed", params.crawl_speed);
+  visitor.field("very_steep_angle", params.very_steep_angle);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, control::Hill& hill)
 {
   visitor.field("x", hill.x);
@@ -239,12 +268,24 @@ template<typename Visitor> void describe(Visitor& visitor, control::Hill& hill)
   visitor.field("radius", hill.radius);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, control::Escarpment& escarpment)
+{
+  visitor.field("from_x", escarpment.from_x);
+  visitor.field("from_y", escarpment.from_y);
+  visitor.field("to_x", escarpment.to_x);
+  visitor.field("to_y", escarpment.to_y);
+  visitor.field("height", escarpment.height);
+  visitor.field("wall", escarpment.wall);
+  visitor.field("ramp", escarpment.ramp);
+}
+
 // Sampled elevation (a DEM) comes from its own input, not from configuration.
 template<typename Visitor> void describe(Visitor& visitor, control::Terrain& terrain)
 {
   visitor.field("grade_east", terrain.grade_east);
   visitor.field("grade_north", terrain.grade_north);
   visitor.field("hills", terrain.hills);
+  visitor.field("escarpments", terrain.escarpments);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::SurfacePatch& patch)

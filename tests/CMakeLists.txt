@@ -5,6 +5,7 @@ add_executable(
   test_angles.cpp
   test_geodesy.cpp
   test_terrain.cpp
+  test_escarpment.cpp
   test_height_grid.cpp
   test_terrain_gravity.cpp
   test_surface.cpp
@@ -23,6 +24,8 @@ add_executable(
   test_ackermann_plant.cpp
   test_autopilot_plant.cpp
   test_x_maxx_defaults.cpp
+  test_vehicle_outlines.cpp
+  test_planner_map.cpp
   test_mavlink_codec.cpp
   test_mavlink_telemetry.cpp
   test_skid_steer_plant.cpp
@@ -43,6 +46,7 @@ add_executable(
   test_waypoint_mission.cpp
   test_waypoint_input.cpp
   test_route_gate.cpp
+  test_preview_json.cpp
   test_supervisor.cpp
   test_operator_mission.cpp
   test_elevation_input.cpp
@@ -53,9 +57,17 @@ target_link_libraries(controller_tests PRIVATE control::control sim::simulation 
 catch_discover_tests(controller_tests)
 
 # Guidance runs on the vehicle: its tests link only the control library, with no simulation.
-add_executable(guidance_tests test_guidance_runner.cpp)
+add_executable(guidance_tests test_guidance_runner.cpp test_ground_costmap.cpp test_tipping.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
+# The traversability map: its tests link only the costmap library.
+add_executable(costmap_tests test_costmap_grid.cpp test_costmap_estimate.cpp test_costmap_ground_map.cpp
+  test_costmap_costmap.cpp
+  test_costmap_footprint.cpp
+  test_costmap_inflation.cpp
+  test_costmap_footprint_cost.cpp)
+target_link_libraries(costmap_tests PRIVATE costmap::costmap Catch2::Catch2WithMain)
+catch_discover_tests(costmap_tests)
 # Configuration documents for the controller: their tests link only the control and configuration libraries.
 add_executable(config_tests test_config_fields.cpp)
 target_link_libraries(config_tests PRIVATE control::control config::config Catch2::Catch2WithMain)
@@ -91,6 +103,11 @@ set_tests_properties("headless: drives the X-Maxx behind an autopilot in guided 
   PASS_REGULAR_EXPRESSION "vehicle: x_maxx_guided")
 add_test(NAME "headless: refuses a control rate that is not positive" COMMAND vehicle_sim --headless --control-rate 0)
 set_tests_properties("headless: refuses a control rate that is not positive" PROPERTIES WILL_FAIL TRUE)
+
+# The report gives the route cost on the planner's traversability map, and names lethal ground on it as an impasse.
+add_test(NAME "headless: reports the route cost on the planner's map" COMMAND vehicle_sim --headless --duration 1)
+set_tests_properties("headless: reports the route cost on the planner's map" PROPERTIES
+  PASS_REGULAR_EXPRESSION "route cost: mean [0-9]+, highest [0-9]+ of 254")
 
 # A closed course ends after its laps (--laps, default 1) and the first waypoints of the next lap; --laps 0 drives the
 # whole duration.

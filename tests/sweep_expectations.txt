@@ -28,6 +28,7 @@
 #   on the ridge), and it does not rise while the plan holds the truck. On that grip the route ahead is impassable (a
 #   10% side slope, a 12% climb), so the plan holds the truck and reports it. See the learned grip while the plan holds
 #   the vehicle (DESIGN §16).
+f150 circuit cliffs dry pass
 f150 circuit crater dry pass
 f150 circuit crater ice pass
 f150 circuit crater ice_patches pass
@@ -208,6 +209,7 @@ f150 slalom steep_hill ice_patches pass
 f150 slalom steep_hill mud impassable
 f150 slalom steep_hill mud_patches pass
 f150 slalom steep_hill wet impassable
+warthog circuit cliffs dry pass
 warthog circuit crater dry pass
 warthog circuit crater ice marginal
 warthog circuit crater ice_patches pass
@@ -388,6 +390,7 @@ warthog slalom steep_hill ice_patches pass
 warthog slalom steep_hill mud impassable
 warthog slalom steep_hill mud_patches pass
 warthog slalom steep_hill wet impassable
+x_maxx circuit cliffs dry pass
 x_maxx circuit crater dry pass
 x_maxx circuit crater ice marginal
 x_maxx circuit crater ice_patches pass

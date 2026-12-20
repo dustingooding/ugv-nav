@@ -145,6 +145,8 @@ public:
     return finished() and std::ranges::all_of(outcomes_, &StepOutcome::met);
   }
   [[nodiscard]] auto supervisor() const -> const Supervisor& { return supervisor_; }
+  // The traversability map that judges each route of the mission.
+  void set_map(std::optional<PlannerMap> map) { supervisor_.set_map(std::move(map)); }
 
 private:
   struct Result

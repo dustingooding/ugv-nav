@@ -282,3 +282,55 @@ TEST_CASE("The heavy-payload overlay gives the X-Maxx controller a mass that dif
   CHECK(x_maxx.plant.body.mass == Approx(13.12));
   CHECK(x_maxx.mpc.axle_grip->mass == Approx(11.62));
 }
+
+TEST_CASE("A terrain or surface preset states the confidence of its map, 0.6 unless stated")
+{
+  const auto terrain = app::resolve_terrain("hill", Json::parse(R"({ "confidence": 0.9, "hills": [] })"), "terrains.hill");
+  CHECK(terrain.confidence == Approx(0.9));
+  const auto surface = app::resolve_surface("dry", Json::parse(R"({ "grip": 1.0 })"), "surfaces.dry");
+  CHECK(surface.confidence == Approx(0.6));
+}
+
+TEST_CASE("A preset confidence outside 0 to 1 is refused with its path")
+{
+  CHECK_THROWS_WITH(app::resolve_surface("ice", Json::parse(R"({ "confidence": 1.5 })"), "surfaces.ice"),
+    ContainsSubstring("surfaces.ice.confidence"));
+}
+
+TEST_CASE("Every shipped terrain and surface file states its confidence")
+{
+  for (const auto* directory : { "terrains", "surfaces" }) {
+    for (const auto& entry : std::filesystem::directory_iterator{ app::shipped_config_root() / directory }) {
+      std::ifstream file{ entry.path() };
+      const auto document = Json::parse(file, nullptr, true, true);
+      INFO(entry.path().string());
+      CHECK(document.contains("confidence"));
+    }
+  }
+}
+
+TEST_CASE("The settings read the area, resolution and costs of the traversability map")
+{
+  auto document = app::settings_to_document(
+    app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} }));
+  document["costmap"] = Json::parse(R"({ "min_x": -10, "max_y": 40, "resolution": 1.0, "unknown_cost": 80,
+    "ground": { "headings": 8, "weights": { "slope": 0.5 } } })");
+  const auto settings = app::settings_from_document(document);
+
+  CHECK(settings.costmap.min_x == -10.0);
+  CHECK(settings.costmap.max_y == 40.0);
+  CHECK(settings.costmap.resolution == 1.0);
+  CHECK(settings.costmap.params.unknown_cost == 80.0);
+  CHECK(settings.costmap.ground.headings == 8);
+  CHECK(settings.costmap.ground.weights.slope == 0.5);
+  CHECK(settings.costmap.ground.weights.grip == Approx(control::GroundCostWeights{}.grip));
+}
+
+TEST_CASE("The shipped settings state the traversability map")
+{
+  const auto document = app::settings_to_document(
+    app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} }));
+  std::ifstream file{ app::shipped_config_root() / "settings.json" };
+  CHECK(Json::parse(file, nullptr, true, true).contains("costmap"));
+  CHECK(document.at("costmap").contains("resolution"));
+}

@@ -2,6 +2,8 @@
 // (> 1 sticky). Patches are disks [m] with their own grip and drag.
 {
   "description": "Mud: grip ~45%, high rolling resistance (sticky)",
+  // The confidence of this map in the traversability map: 0 (nothing known) to 1 (certain). 0.6 is a GIS map.
+  "confidence": 0.6,
   "grip": 0.45,
   "drag": 5,
   "patches": []

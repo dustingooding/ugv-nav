@@ -15,6 +15,7 @@ struct SurfacePreset
   std::string name;
   std::string description;
   SurfaceField surface;
+  double confidence{ 0.6 };// of the map in the traversability map: 0 (nothing known) to 1 (certain)
 };
 
 // The preset of that name, or null.

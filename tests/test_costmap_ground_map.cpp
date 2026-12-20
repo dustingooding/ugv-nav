@@ -1,0 +1,74 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "costmap/ground_map.hpp"
+
+using Catch::Approx;
+using costmap::Estimate;
+using costmap::GroundMap;
+using costmap::GroundSample;
+
+namespace {
+auto east_slope(double grade, double confidence) -> costmap::GroundSource
+{
+  return [=](double, double) {
+    return GroundSample{ .grade_east = Estimate{ .value = grade, .confidence = confidence },
+      .grade_north = Estimate{ .value = 0.0, .confidence = confidence } };
+  };
+}
+
+auto uniform_grip(double grip, double confidence) -> costmap::GroundSource
+{
+  return [=](double, double) { return GroundSample{ .grip = Estimate{ .value = grip, .confidence = confidence } }; };
+}
+}// namespace
+
+TEST_CASE("GroundMap: with no source it knows nothing and gives neutral ground", "[costmap][ground_map]")
+{
+  const auto ground = GroundMap{}.at(3.0, 4.0);
+  CHECK(ground.grade_east.confidence == 0.0);
+  CHECK(ground.grip.confidence == 0.0);
+  CHECK(ground.grade_east.value == 0.0);
+  CHECK(ground.grade_north.value == 0.0);
+  CHECK(ground.grip.value == 1.0);
+  CHECK(ground.drag.value == 1.0);
+}
+
+TEST_CASE("GroundMap: each property fuses only the sources that give it", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("terrain", east_slope(0.2, 0.6));
+  map.set_source("surface", uniform_grip(0.5, 0.6));
+  const auto ground = map.at(0.0, 0.0);
+  CHECK(ground.grade_east.value == Approx(0.2));
+  CHECK(ground.grade_east.confidence == Approx(0.6));
+  CHECK(ground.grip.value == Approx(0.5));
+  CHECK(ground.grip.confidence == Approx(0.6));
+  CHECK(ground.drag.confidence == 0.0);
+}
+
+TEST_CASE("GroundMap: sources of one property fuse by confidence", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("surface", uniform_grip(1.0, 0.2));
+  map.set_source("learned", uniform_grip(0.3, 0.9));
+  const auto grip = map.at(0.0, 0.0).grip;
+  CHECK(grip.value < 0.35);
+  CHECK(grip.confidence == Approx(0.92));
+}
+
+TEST_CASE("GroundMap: a source set again under its name replaces the old one", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("surface", uniform_grip(1.0, 0.6));
+  map.set_source("surface", uniform_grip(0.4, 0.6));
+  CHECK(map.at(0.0, 0.0).grip.value == Approx(0.4));
+}
+
+TEST_CASE("GroundMap: a removed source no longer counts", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("surface", uniform_grip(0.4, 0.6));
+  map.remove_source("surface");
+  CHECK(map.at(0.0, 0.0).grip.confidence == 0.0);
+}

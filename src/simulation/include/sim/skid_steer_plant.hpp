@@ -64,7 +64,8 @@ struct SkidSteerPlantParams
   // base_link lies on the ground at the middle of the two track patches. A box of 1.6 m by 1.2 m by 0.6 m.
   Chassis chassis{ .center_of_mass = pose_at(0.0, 0.0, 0.45),
     .inertia = Eigen::Vector3d{ 90.0, 146.0, 200.0 }.asDiagonal(),
-    .imu = pose_at(0.3, 0.0, 0.7) };
+    .imu = pose_at(0.3, 0.0, 0.7),
+    .outline = { { -0.8, -0.6 }, { 0.8, -0.6 }, { 0.8, 0.6 }, { -0.8, 0.6 } } };
   Tracks tracks{};
 };
 

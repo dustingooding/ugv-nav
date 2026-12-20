@@ -1,0 +1,69 @@
+#pragma once
+
+#include <memory>
+#include <numbers>
+
+#include "control/chassis.hpp"
+#include "control/speed_profile.hpp"
+#include "control/surface.hpp"
+#include "control/terrain.hpp"
+#include "costmap/costmap.hpp"
+#include "costmap/ground_map.hpp"
+
+namespace control {
+
+// A source for the ground map: the gradient of `terrain`, with `confidence`.
+auto terrain_source(Terrain terrain, double confidence) -> costmap::GroundSource;
+// A source for the ground map: the grip and drag multipliers of `surface`, with `confidence`.
+auto surface_source(SurfaceField surface, double confidence) -> costmap::GroundSource;
+
+// The weights of the graded cost terms. Each term is 0 to 1:
+// - slope: the slope angle over very_steep_angle,
+// - capability: the share of the usable grip, drive or brakes that the best heading needs at a crawl,
+// - grip: 1 − the grip multiplier,
+// - resistance: the rolling resistance on the level over the drive limit.
+// The graded cost is the weighted sum, at most 1.
+struct GroundCostWeights
+{
+  double slope{ 0.3 };
+  double capability{ 0.4 };
+  double grip{ 0.2 };
+  double resistance{ 0.1 };
+
+  auto operator==(const GroundCostWeights&) const -> bool = default;
+};
+
+struct GroundCostParams
+{
+  GroundCostWeights weights{};
+  int headings{ 16 };// the headings that the passability check tries, evenly spaced
+  double crawl_speed{ 0.5 };// [m/s] the speed of the passability check, as in find_impasse
+  // [rad] A slope at least this steep has the highest graded cost, for any vehicle.
+  double very_steep_angle{ std::numbers::pi / 4.0 };
+
+  auto operator==(const GroundCostParams&) const -> bool = default;
+};
+
+// The cost of a cell of ground for one vehicle, before its confidence.
+struct GroundAssessment
+{
+  bool lethal{};// no heading passes at a crawl
+  double graded{};// 0 (free) to 1 (the most expensive passable ground)
+};
+
+// Judges a cell of `ground` (a plane with uniform grip and drag) for the vehicle of `vehicle.ground`. The cell is
+// lethal when the vehicle cannot hold any heading at the crawl speed: on each heading it tips (with a tipping geometry),
+// or the climb, the descent or the side slope takes more than the drive, the brakes or the drive grip margin allow
+// (available_acceleration and available_deceleration, as find_impasse judges a stop).
+auto assess_ground(const SpeedProfileParams& vehicle, const costmap::GroundEstimate& ground, const GroundCostParams& params)
+  -> GroundAssessment;
+
+// The cost layer of the ground for one vehicle. It reads `map` each time it is sampled. Its confidence at a cell is the
+// least confidence of the cell's ground properties.
+auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map, SpeedProfileParams vehicle, GroundCostParams params)
+  -> costmap::CostLayer;
+
+// The costmap footprint of the chassis outline.
+auto footprint_of(const Chassis& chassis) -> costmap::Footprint;
+
+}// namespace control

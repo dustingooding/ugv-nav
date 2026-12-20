@@ -1,6 +1,8 @@
 // Terrain: a height field over the shared course footprint. Heights and positions in m, grades rise over run.
 {
   "description": "Constant 6% grade rising to the east, 3% to the north",
+  // The confidence of this map in the traversability map: 0 (nothing known) to 1 (certain). 0.6 is a GIS map.
+  "confidence": 0.6,
   "grade_east": 0.06,
   "grade_north": 0.03,
   "hills": []

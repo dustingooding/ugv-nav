@@ -112,8 +112,9 @@ function createHud(root) {
     parts.steerValue.textContent = `${Math.abs(vehicle.turn).toFixed(vehicle.turn_unit === "deg" ? 1 : 0)}${unit}${side}`;
   }
 
+  // The pedals show the drive or brake that the actuators apply, not the tire force on the ground.
   function updatePedals(frame) {
-    const drive = frame.vehicle.acceleration;
+    const drive = frame.vehicle.applied_drive;
     const commanded = frame.command.acceleration;
     const gasLimit = frame.limits.acceleration > 0 ? frame.limits.acceleration : 1;
     const brakeLimit = frame.limits.deceleration > 0 ? frame.limits.deceleration : 1;

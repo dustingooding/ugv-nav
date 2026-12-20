@@ -25,8 +25,10 @@ add_library(
   grip_estimator.cpp
   mpc_controller.cpp
   waypoint_mission.cpp
-  guidance_runner.cpp)
+  guidance_runner.cpp
+  ground_costmap.cpp
+  tipping.cpp)
 add_library(control::control ALIAS vehicle_control)
 target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen PRIVATE osqpstatic)
+target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap PRIVATE osqpstatic)
 target_compile_options(vehicle_control PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)

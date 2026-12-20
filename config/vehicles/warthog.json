@@ -44,7 +44,9 @@
     "chassis": {
       "center_of_mass": { "xyz": [0.0, 0.0, 0.45] },
       "inertia": { "diagonal": [69.15, 79.98, 112.39] },
-      "imu": { "xyz": [0.2, 0.0, 0.85] }
+      "imu": { "xyz": [0.2, 0.0, 0.85] },
+      // The body on the ground: the published length and width (1.52 m by 1.38 m), centered on base_link.
+      "outline": [[-0.76, -0.69], [0.76, -0.69], [0.76, 0.69], [-0.76, 0.69]]
     },
     // Track width 1.10 m (the width less one 24 in Argo tire), patch length 0.9 m (the length less one tire diameter).
     "tracks": { "left": { "xyz": [0.0, 0.55, 0.0] }, "right": { "xyz": [0.0, -0.55, 0.0] }, "contact_length": 0.9 }

@@ -17,6 +17,28 @@
   // A headless heading and speed command (--heading) passes when its final errors are within these values.
   "headless": { "heading_tolerance": 0.03490658503988659, "speed_tolerance": 0.2 },// [rad] (2°), [m/s]
 
+  // The planner's traversability map (a nav2-style costmap) for the active vehicle.
+  "costmap": {
+    // [m] The area of the map frame that it covers, and the side of a cell.
+    "min_x": -50, "min_y": -50, "max_x": 160, "max_y": 100,
+    "resolution": 0.5,
+    // The cost of a cell that no source knows (0 free to 252 most expensive). Each source moves a cell's cost from it
+    // in proportion to its confidence.
+    "unknown_cost": 64,
+    // [m] Inflation reaches this far past the circumscribed radius of the footprint. [1/m] The inflated cost falls
+    // as 252 · exp(-factor · distance past the inscribed radius).
+    "inflation_margin": 0.5,
+    "cost_scaling_factor": 3.0,
+    "ground": {
+      // Weights of the graded terms, each 0 to 1: the slope over very_steep_angle, the share of its capability that the
+      // best heading needs, 1 - the grip multiplier, and the rolling resistance over the drive limit.
+      "weights": { "slope": 0.3, "capability": 0.4, "grip": 0.2, "resistance": 0.1 },
+      "headings": 16,// that the passability check tries
+      "crawl_speed": 0.5,// [m/s] of the passability check
+      "very_steep_angle": 0.7853981633974483// [rad] (45°) a slope this steep has the highest graded cost
+    }
+  },
+
   "simulation": {
     // [s] The longest physics step. The simulation uses the longest step that is not longer than this and that divides
     // the control period and each delay into whole steps.

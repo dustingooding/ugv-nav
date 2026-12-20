@@ -1,0 +1,134 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "costmap/costmap.hpp"
+
+using Catch::Approx;
+using costmap::Costmap;
+using costmap::CostmapParams;
+using costmap::Estimate;
+using costmap::GridGeometry;
+using costmap::Point;
+
+namespace {
+// 10 m by 10 m of 1 m cells from the origin.
+const GridGeometry ten_by_ten{ .origin_x = 0.0, .origin_y = 0.0, .resolution = 1.0, .columns = 10, .rows = 10 };
+
+auto uniform(double cost, double confidence) -> costmap::CostLayer
+{
+  return [=](Point) { return Estimate{ .value = cost, .confidence = confidence }; };
+}
+
+auto params_with_prior(double unknown_cost) -> CostmapParams
+{
+  return { .unknown_cost = unknown_cost, .inflation_margin = 0.0 };
+}
+
+auto built(Costmap costmap) -> Costmap
+{
+  costmap.rebuild();
+  return costmap;
+}
+}// namespace
+
+TEST_CASE("Costmap: with no layer every cell is unknown at the prior cost", "[costmap][master]")
+{
+  const auto costmap = built(Costmap{ ten_by_ten, params_with_prior(64.0) });
+  CHECK(costmap.at(5.0, 5.0)->value == Approx(64.0));
+  CHECK(costmap.at(5.0, 5.0)->confidence == 0.0);
+  CHECK(costmap.nav2_value(5.0, 5.0) == costmap::no_information);
+}
+
+TEST_CASE("Costmap: a certain free layer makes the cells free", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(0.0, 1.0));
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) == costmap::free_space);
+}
+
+TEST_CASE("Costmap: a layer moves a cell from the prior in proportion to its confidence", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(0.0, 0.6));
+  costmap.rebuild();
+  CHECK(costmap.at(5.0, 5.0)->value == Approx(0.4 * 64.0));
+  CHECK(costmap.nav2_value(5.0, 5.0) == 26);
+}
+
+TEST_CASE("Costmap: a certain lethal layer makes the cells lethal", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(costmap::lethal, 1.0));
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) == costmap::lethal);
+}
+
+TEST_CASE("Costmap: a lethal layer of low confidence is very expensive, not lethal", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(costmap::lethal, 0.6));
+  costmap.rebuild();
+  const auto value = costmap.nav2_value(5.0, 5.0);
+  CHECK(value > 150);
+  CHECK(value <= costmap::max_graded);
+}
+
+TEST_CASE("Costmap: layers fuse by confidence, so a certain layer overrules a moderate one", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(0.0, 0.6));
+  costmap.set_layer("keep_out", uniform(costmap::lethal, 1.0));
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) == costmap::lethal);
+}
+
+TEST_CASE("Costmap: a layer of no confidence at a cell leaves the other layers", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(0.0, 1.0));
+  costmap.set_layer("keep_out", uniform(costmap::lethal, 0.0));
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) == costmap::free_space);
+}
+
+TEST_CASE("Costmap: a point outside the grid has no cost", "[costmap][master]")
+{
+  const auto costmap = built(Costmap{ ten_by_ten, params_with_prior(64.0) });
+  CHECK_FALSE(costmap.at(-1.0, 5.0).has_value());
+  CHECK(costmap.nav2_value(-1.0, 5.0) == costmap::no_information);
+}
+
+TEST_CASE("Costmap: a window rebuild changes only the cells in the window", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(0.0, 1.0));
+  costmap.rebuild();
+  costmap.set_layer("ground", uniform(100.0, 1.0));
+  costmap.rebuild({ .x = 0.0, .y = 0.0 }, { .x = 2.5, .y = 2.5 });
+  CHECK(costmap.nav2_value(1.5, 1.5) == 100);
+  CHECK(costmap.nav2_value(7.5, 7.5) == costmap::free_space);
+}
+
+TEST_CASE("Costmap: exports nav2 values row by row", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", [](Point center) {
+    return Estimate{ .value = center.x < 1.0 ? 0.0 : 100.0, .confidence = 1.0 };
+  });
+  costmap.rebuild();
+  const auto values = costmap.nav2_values();
+  REQUIRE(values.size() == 100);
+  CHECK(values[0] == costmap::free_space);
+  CHECK(values[1] == 100);
+  CHECK(values[10] == costmap::free_space);
+}
+
+TEST_CASE("Costmap: a certain lethal layer overrules a certain free layer", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(0.0, 1.0));
+  costmap.set_layer("keep_out", uniform(costmap::lethal, 1.0));
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) == costmap::lethal);
+}

@@ -56,7 +56,13 @@ button.active { border-color: var(--series-1); }
   background: var(--surface-1);
 }
 .topbar h1 { font-size: 15px; margin: 0; font-weight: 600; }
-.status { display: flex; gap: 6px; flex: 1; flex-wrap: wrap; }
+.status { display: flex; gap: 6px; flex: 1; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+/* Fixed widths keep the top bar from reflowing as the values change. */
+#chip-connection { width: 14ch; }
+#chip-time { width: 15ch; }
+#chip-mode { width: 18ch; }
+#chip-solver { width: 36ch; }
+#chip-connection, #chip-time, #chip-mode, #chip-solver { text-align: center; overflow: hidden; text-overflow: ellipsis; flex: none; }
 .vehicle-select { display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
 .actions { display: flex; gap: 6px; }
 
@@ -140,7 +146,7 @@ button.active { border-color: var(--series-1); }
   border-radius: 6px;
   font-variant-numeric: tabular-nums;
   line-height: 1.55;
-  min-width: 210px;
+  width: 300px;
 }
 .coords-panel {
   position: absolute;
@@ -194,7 +200,9 @@ button.estop:active { transform: translateY(2px); box-shadow: none; }
 .vehicle-state { display: flex; align-items: center; gap: 6px; }
 .state-label { color: var(--text-secondary); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
 .state-badge {
-  min-width: 90px;
+  width: 19ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
   text-align: center;
   padding: 3px 8px;
   border-radius: 3px;
@@ -230,7 +238,7 @@ button.estop:active { transform: translateY(2px); box-shadow: none; }
 .hud {
   position: absolute;
   left: 10px;
-  bottom: 44px;
+  top: 8px;
   display: flex;
   align-items: flex-end;
   gap: 6px;
@@ -287,7 +295,7 @@ button.estop:active { transform: translateY(2px); box-shadow: none; }
 .hud-gear b.lit[data-gear="drive"] { color: var(--good); text-shadow: 0 0 6px var(--good); }
 .hud-grade { color: var(--text-secondary); font-weight: 600; }
 
-.readout .row { display: flex; justify-content: space-between; gap: 14px; }
+.readout .row { display: flex; justify-content: space-between; gap: 14px; white-space: nowrap; }
 .readout .row span:first-child { color: var(--text-secondary); }
 
 .charts {

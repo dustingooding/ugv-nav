@@ -1,0 +1,214 @@
+#include "costmap/costmap.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <ranges>
+#include <utility>
+
+namespace costmap {
+
+namespace {
+  auto is_certain_lethal(const Estimate& estimate) -> bool
+  {
+    return estimate.value >= lethal and estimate.confidence >= 1.0;
+  }
+
+  // The cost of a cell from the estimates of its layers. A certain lethal layer makes the cell lethal whatever the other
+  // layers say.
+  auto cell_cost(const std::vector<Estimate>& estimates, double unknown_cost) -> Estimate
+  {
+    if (std::ranges::any_of(estimates, is_certain_lethal)) { return { .value = lethal, .confidence = 1.0 }; }
+    const auto fused = fuse(estimates);
+    if (fused.confidence <= 0.0) { return { .value = unknown_cost, .confidence = 0.0 }; }
+    const double pulled = unknown_cost + fused.confidence * (fused.value - unknown_cost);
+    return { .value = std::clamp(pulled, 0.0, static_cast<double>(max_graded)), .confidence = fused.confidence };
+  }
+
+  // The window grown by `cells` on each side, clipped to the grid.
+  auto grown(CellWindow window, int cells, const GridGeometry& geometry) -> CellWindow
+  {
+    return { .first = { .column = std::max(0, window.first.column - cells), .row = std::max(0, window.first.row - cells) },
+      .last = { .column = std::min(geometry.columns - 1, window.last.column + cells),
+        .row = std::min(geometry.rows - 1, window.last.row + cells) } };
+  }
+
+  template<typename Visit> void for_each_cell(CellWindow window, Visit&& visit)
+  {
+    for (int row = window.first.row; row <= window.last.row; ++row) {
+      for (int column = window.first.column; column <= window.last.column; ++column) {
+        visit(Cell{ .column = column, .row = row });
+      }
+    }
+  }
+}// namespace
+
+Costmap::Costmap(GridGeometry geometry, CostmapParams params, Footprint footprint)
+  : geometry_{ geometry }, params_{ params }, footprint_{ std::move(footprint) },
+    base_(geometry.cell_count(), Estimate{ .value = params.unknown_cost, .confidence = 0.0 }), inflated_{ base_ }
+{}
+
+void Costmap::set_layer(const std::string& name, CostLayer layer) { layers_[name] = std::move(layer); }
+
+void Costmap::remove_layer(const std::string& name) { layers_.erase(name); }
+
+void Costmap::rebuild()
+{
+  sample_layers(geometry_.all_cells());
+  inflate(geometry_.all_cells());
+}
+
+void Costmap::rebuild(Point lower_left, Point upper_right)
+{
+  const auto window = geometry_.cells_touching(lower_left, upper_right);
+  if (window.empty()) { return; }
+  sample_layers(window);
+  inflate(grown(window, static_cast<int>(std::ceil(inflation_radius() / geometry_.resolution)), geometry_));
+}
+
+auto Costmap::at(double x, double y) const -> std::optional<Estimate>
+{
+  const auto cell = geometry_.cell_at(x, y);
+  if (not cell) { return std::nullopt; }
+  return inflated_[geometry_.index(*cell)];
+}
+
+auto Costmap::nav2_value(double x, double y) const -> std::uint8_t
+{
+  const auto cell = geometry_.cell_at(x, y);
+  return cell ? nav2_value(geometry_.index(*cell)) : no_information;
+}
+
+auto Costmap::footprint_cost(const Pose& pose) const -> Estimate
+{
+  const double cos_yaw = std::cos(pose.yaw);
+  const double sin_yaw = std::sin(pose.yaw);
+  const auto to_map = [&](Point local) {
+    return Point{ .x = pose.x + cos_yaw * local.x - sin_yaw * local.y, .y = pose.y + sin_yaw * local.x + cos_yaw * local.y };
+  };
+  const auto to_local = [&](Point point) {
+    const double dx = point.x - pose.x;
+    const double dy = point.y - pose.y;
+    return Point{ .x = cos_yaw * dx + sin_yaw * dy, .y = -sin_yaw * dx + cos_yaw * dy };
+  };
+  auto worst = cost_or_unknown({ .x = pose.x, .y = pose.y });
+  const auto consider = [&](Point point) {
+    const auto cost = cost_or_unknown(point);
+    if (cost.value > worst.value) { worst = cost; }
+  };
+  const auto& outline = footprint_.outline;
+  if (outline.empty()) { return worst; }
+  // Along the outline, at half the cell size.
+  Point lower_left = to_map(outline.front());
+  Point upper_right = lower_left;
+  for (std::size_t i = 0; i < outline.size(); ++i) {
+    const auto from = to_map(outline[i]);
+    const auto to = to_map(outline[(i + 1) % outline.size()]);
+    const double length = std::hypot(to.x - from.x, to.y - from.y);
+    const int steps = std::max(1, static_cast<int>(std::ceil(2.0 * length / geometry_.resolution)));
+    for (int step = 0; step <= steps; ++step) {
+      const double along = static_cast<double>(step) / steps;
+      consider({ .x = from.x + along * (to.x - from.x), .y = from.y + along * (to.y - from.y) });
+    }
+    lower_left = { .x = std::min(lower_left.x, from.x), .y = std::min(lower_left.y, from.y) };
+    upper_right = { .x = std::max(upper_right.x, from.x), .y = std::max(upper_right.y, from.y) };
+  }
+  // The cells with their centers inside the outline.
+  const auto window = geometry_.cells_touching(lower_left, upper_right);
+  if (not window.empty()) {
+    for_each_cell(window, [&](Cell cell) {
+      const auto center = geometry_.center(cell);
+      if (footprint_.contains(to_local(center))) { consider(center); }
+    });
+  }
+  return worst;
+}
+
+auto Costmap::path_cost(std::span<const Pose> poses) const -> PathCost
+{
+  PathCost result;
+  if (poses.empty()) { return result; }
+  double weighted_sum = 0.0;
+  double previous_cost = 0.0;
+  for (std::size_t i = 0; i < poses.size(); ++i) {
+    const double cost = footprint_cost(poses[i]).value;
+    if (i > 0) {
+      const double segment = std::hypot(poses[i].x - poses[i - 1].x, poses[i].y - poses[i - 1].y);
+      result.length += segment;
+      weighted_sum += 0.5 * (cost + previous_cost) * segment;
+    }
+    previous_cost = cost;
+    result.highest = std::max(result.highest, cost);
+    if (cost >= lethal and not result.first_lethal) { result.first_lethal = result.length; }
+  }
+  result.mean = result.length > 0.0 ? weighted_sum / result.length : result.highest;
+  return result;
+}
+
+auto Costmap::cost_or_unknown(Point point) const -> Estimate
+{
+  return at(point.x, point.y).value_or(Estimate{ .value = params_.unknown_cost, .confidence = 0.0 });
+}
+
+auto Costmap::nav2_values() const -> std::vector<std::uint8_t>
+{
+  std::vector<std::uint8_t> values;
+  values.reserve(inflated_.size());
+  for (std::size_t index = 0; index < inflated_.size(); ++index) { values.push_back(nav2_value(index)); }
+  return values;
+}
+
+auto Costmap::inflation_radius() const -> double
+{
+  return footprint_.circumscribed_radius() + params_.inflation_margin;
+}
+
+void Costmap::sample_layers(CellWindow window)
+{
+  std::vector<Estimate> estimates;
+  for_each_cell(window, [&](Cell cell) {
+    estimates.clear();
+    const auto center = geometry_.center(cell);
+    for (const auto& layer : layers_ | std::views::values) { estimates.push_back(layer(center)); }
+    base_[geometry_.index(cell)] = cell_cost(estimates, params_.unknown_cost);
+  });
+}
+
+void Costmap::inflate(CellWindow window)
+{
+  for_each_cell(window, [&](Cell cell) { inflated_[geometry_.index(cell)] = base_[geometry_.index(cell)]; });
+  const double radius = inflation_radius();
+  const int reach = static_cast<int>(std::floor(radius / geometry_.resolution));
+  if (reach <= 0) { return; }
+  const double inscribed_radius = footprint_.inscribed_radius();
+  const auto inflated_cost = [&](double distance) {
+    if (distance <= inscribed_radius + 1e-9) { return static_cast<double>(inscribed); }
+    return max_graded * std::exp(-params_.cost_scaling_factor * (distance - inscribed_radius));
+  };
+  // The lethal cells that can reach the window are within `reach` of it.
+  for_each_cell(grown(window, reach, geometry_), [&](Cell source) {
+    if (not is_certain_lethal(base_[geometry_.index(source)])) { return; }
+    for (int row = -reach; row <= reach; ++row) {
+      for (int column = -reach; column <= reach; ++column) {
+        const Cell target{ .column = source.column + column, .row = source.row + row };
+        const bool in_window = target.column >= window.first.column and target.column <= window.last.column
+                               and target.row >= window.first.row and target.row <= window.last.row;
+        const double distance = geometry_.resolution * std::hypot(column, row);
+        if (not in_window or distance > radius) { continue; }
+        auto& cost = inflated_[geometry_.index(target)];
+        const double value = inflated_cost(distance);
+        if (value > cost.value) { cost = { .value = value, .confidence = 1.0 }; }
+      }
+    }
+  });
+}
+
+auto Costmap::nav2_value(std::size_t index) const -> std::uint8_t
+{
+  const auto& cost = inflated_[index];
+  if (cost.confidence <= 0.0) { return no_information; }
+  if (cost.value >= lethal) { return lethal; }
+  if (cost.value >= inscribed) { return inscribed; }
+  return static_cast<std::uint8_t>(std::clamp(std::round(cost.value), 0.0, static_cast<double>(max_graded)));
+}
+
+}// namespace costmap
