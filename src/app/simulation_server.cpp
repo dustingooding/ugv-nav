@@ -187,6 +187,7 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
   supervisor_.clear_pending();
   ++pending_version_;
   const auto gear_before = gear();
+  const bool stopped_before = emergency_stopped();
   auto pose = vehicle_pose();
   pose.speed = 0.0;
   auto guidance = std::visit(
@@ -213,6 +214,7 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
     },
     simulation_);
   set_gear(gear_before);
+  if (stopped_before) { emergency_stop(); }
   ++course_version_;
 }
 
@@ -224,6 +226,16 @@ void SimulationServer::set_gear(control::Gear gear)
 auto SimulationServer::gear() const -> control::Gear
 {
   return std::visit([](const auto& simulation) { return simulation.guidance().status().gear; }, simulation_);
+}
+
+void SimulationServer::emergency_stop()
+{
+  std::visit([](auto& simulation) { simulation.emergency_stop(); }, simulation_);
+}
+
+auto SimulationServer::emergency_stopped() const -> bool
+{
+  return std::visit([](const auto& simulation) { return simulation.guidance().status().emergency_stopped; }, simulation_);
 }
 
 // The vehicle starts again at the start of its course on a reset.
@@ -340,8 +352,26 @@ void SimulationServer::register_routes()
     const auto name = body.at("gear").get<std::string>();
     if (name != "park" and name != "drive") { return respond_error(response, 400, "gear must be 'park' or 'drive'"); }
     const std::scoped_lock lock{ simulation_mutex_ };
-    set_gear(name == "park" ? control::Gear::park : control::Gear::drive);
+    try {
+      set_gear(name == "park" ? control::Gear::park : control::Gear::drive);
+    } catch (const std::logic_error& refused) {
+      return respond_error(response, 409, refused.what());
+    }
     respond_json(response, { { "gear", name } });
+  }));
+
+  // Stops the vehicle as an urgent stop brakes and latches it in Park (see GuidanceRunner::emergency_stop).
+  http_.Post("/api/estop", json_endpoint([this](const json&, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    emergency_stop();
+    respond_json(response, { { "emergency_stopped", true } });
+  }));
+
+  // Ends the emergency stop. The vehicle stays in Park.
+  http_.Post("/api/estop/release", json_endpoint([this](const json&, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    std::visit([](auto& simulation) { simulation.release_emergency_stop(); }, simulation_);
+    respond_json(response, { { "emergency_stopped", false } });
   }));
 
   http_.Get("/api/pending", [this](const httplib::Request&, httplib::Response& response) {

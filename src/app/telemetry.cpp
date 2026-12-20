@@ -181,6 +181,7 @@ namespace {
         { "suggested", entry.record.kind == control::WaypointKind::suggested } });
     }
     return { { "gear", gear_name(status.gear) },
+      { "emergency_stopped", status.emergency_stopped },
       { "parked", status.parked },
       { "arrived", status.arrived },
       { "route", status.route },

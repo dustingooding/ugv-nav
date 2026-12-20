@@ -1,0 +1,12 @@
+{ "steps": [
+  { "gear": "drive" },
+  { "waypoints": [[0, 0], [100, 0]] },
+  { "wait_s": 8 },
+  { "emergency_stop": true },
+  { "wait": "parked" },
+  { "wait_s": 3 },
+  { "emergency_stop": false },
+  { "gear": "drive" },
+  { "wait": "arrived" },
+  { "gear": "park" },
+  { "wait": "parked" } ] }

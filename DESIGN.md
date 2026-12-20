@@ -682,8 +682,12 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
       decelerates at the least of the cap, the brakes within the margin and the drive grip margin of the learned grip.
       `StopKind::comfortable` caps the deceleration at the profile's `max_deceleration` and keeps the planned brake
       margin. `StopKind::urgent` has no cap and uses all the brakes (`brake_margin` 1.0), within the learned grip; with
-      no ground map it brakes at the comfortable deceleration. Park uses the comfortable stop. Nothing uses the urgent
-      stop yet (§16).
+      no ground map it brakes at the comfortable deceleration. Park uses the comfortable stop.
+    - **Emergency stop** (`emergency_stop`, `release_emergency_stop`, `GuidanceStatus::emergency_stopped`): the gear
+      goes to Park with the urgent stop, and it latches. Drive is refused (`std::logic_error`) until the release; the
+      release leaves the gear in Park, so the vehicle moves only after an explicit Drive. Routes and heading commands
+      are still taken while it is latched, and the vehicle stays stopped. A reset keeps the latch. From 8 m/s on flat
+      dry ground the F-150 stops in about 9 m, against 25 m in Park.
     - Below `stopped_speed` the reference becomes the hold (`make_hold_reference`, `TrackingMode::hold`): the pose and
       yaw where the vehicle stopped, at zero speed. The MPC answers it with the full service brake (§7).
     - Drive resumes the route from the vehicle's projection. In Drive, before any command and after an open route
@@ -955,7 +959,8 @@ These open items lower the mean or improve determinism:
     for a replacement, `append_waypoints` for an append.
   - `parse_operator_mission` reads a mission file (a list of steps), and `OperatorMissionRunner` runs it on a
     simulation through a `Supervisor`, before each simulation step. A step that does not wait ends when it starts. A
-    wait ends when its event comes (arrived, parked, pending, or a time). A wait that has not ended when the run stops
+    wait ends when its event comes (arrived, parked, pending, or a time). A step can engage or release the emergency
+  stop. A wait that has not ended when the run stops
     fails.
 - **`telemetry.*`:** JSON for frame, course, knobs, terrain and surface. It includes grade, grip, slip, lat/lon,
   solver timing and, for a speed drive, the speed setpoint. The frame carries the guidance state (gear, parked,
@@ -964,9 +969,10 @@ These open items lower the mean or improve determinism:
 - **`simulation_server.*`:** a jthread simulation loop and cpp-httplib.
   - Endpoints: `GET /api/config`, `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (with `mode` replace or
     append; and `/api/datum`), `/api/gear`, `GET /api/pending`, `/api/approve`, `/api/reject`, `/api/auto_approve`,
-    `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`, `GET /api/course`, `GET /api/stream`
-    (SSE).
-  - It starts with the circuit loaded, in Park, with approval required. Each route goes through its `Supervisor`.
+    `/api/estop`, `/api/estop/release`, `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`,
+    `GET /api/course`, `GET /api/stream` (SSE). Drive during an emergency stop gives 409.
+  - It starts with the circuit loaded, in Park, with approval required. Each route goes through its `Supervisor`. A
+    change of vehicle keeps the gear and the emergency stop.
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
 - **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints
@@ -981,11 +987,15 @@ These open items lower the mean or improve determinism:
   - A driver HUD (`hud.js`, SVG): steering wheel, brake and gas bars, speedometer and warning lamps. It shows the
     actuators, with the command as ghost marks.
   - Strip charts with a shared hover, a coordinate-entry panel, and live knobs.
-  - The operator controls: a P/D gear selector (keys P and G), a route chip, replace or append for each route sent,
-    auto-approve, and an approval panel with the verdict, length and time from rest (Approve, key A; Edit; Reject).
+  - The operator controls. Actions are raised buttons with verb labels; states are flat upper-case badges with
+    adjective labels, so the two do not look alike. Actions: E-STOP (red, key Esc from anywhere), Release E-STOP (a
+    separate button, shown only while latched, so a second click on E-STOP never releases it), Park (key P), Drive
+    (key G; disabled while latched). The vehicle state badge reads e-stopped, stopping, parked, driving, holding or
+    arrived, with the route number. Replace or append for each route sent, auto-approve, and an approval panel with
+    the verdict, length and time from rest (Approve, key A; Edit; Reject).
     The pending route shows dashed, with a cross at an impasse. Suggested waypoints show as small hollow marks;
     shift-click toggles the kind of a drawn point, and a typed line takes `suggested` after the point. The HUD shows
-    the gear and an ARRIVED lamp.
+    the gear, an ARRIVED lamp and an E-STOPPED lamp.
   - Palette: #338ced actual, #e76624 target, #00a888 command. Status colors are good, warning and critical. Surfaces
     are dark.
 
@@ -1015,8 +1025,8 @@ and before a push. Each combination has one of these expectations:
 
 The **operator missions** (label `mission`, in the default test preset) run the files in `tests/missions/` headless
 with `--mission`: two routes in turn, a route that starts behind the vehicle, an append before arrival, Park while
-moving and then Drive, the gate (a route rejected, then a corrected one approved), and breadcrumbs (suggested points,
-one of them too tight to pass near). Each runs for the F-150, the Warthog and the X-Maxx on flat, dry ground. The holds
+moving and then Drive, the gate (a route rejected, then a corrected one approved), breadcrumbs (suggested points,
+one of them too tight to pass near), and the emergency stop (at speed, then released and driven to arrival). Each runs for the F-150, the Warthog and the X-Maxx on flat, dry ground. The holds
 in Park on a climb and a descent run on the incline. The impassable verdict in the gate runs for the F-150 only: the
 Warthog pivots and the X-Maxx turns tightly enough for that route. A mission passes on `-> PASS`.
 
@@ -1189,8 +1199,8 @@ This section records why the design is as it is, and which approaches it replace
 
 ## 16. Roadmap and deferred work
 
-- **Urgent stop:** `StopKind::urgent` is built and tested, but no command uses it. An emergency stop from the operator
-  or a safety monitor is its first user.
+- **Emergency stop from a safety monitor:** only the operator engages the emergency stop. A monitor on the vehicle
+  (a lost link, a failed solve, a geofence) is to use the same latch.
 - **Turn-around onto a route behind the vehicle:** the rejoin within the deadband turns the vehicle around, but the
   reference changes between the rejoining path and the course as the heading crosses 90 degrees, so the turn wanders
   before it settles. During it, the impasse monitor gives a false slide-off report (report only).

@@ -54,6 +54,7 @@ function createHud(root) {
     slipLamp: element("lamp-slip"),
     gripLamp: element("lamp-grip"),
     arrivedLamp: element("lamp-arrived"),
+    estoppedLamp: element("lamp-estopped"),
     gearLetters: [...element("gear").querySelectorAll("b")],
     grade: element("grade"),
   };
@@ -142,6 +143,7 @@ function createHud(root) {
 
   function updateGuidance(guidance) {
     parts.arrivedLamp.classList.toggle("lit", guidance.arrived);
+    parts.estoppedLamp.classList.toggle("lit", guidance.emergency_stopped);
     for (const letter of parts.gearLetters) letter.classList.toggle("lit", letter.dataset.gear === guidance.gear);
   }
 

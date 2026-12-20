@@ -627,3 +627,97 @@ TEST_CASE("The course that an append would follow is the course that the append 
   }
   CHECK(preview.path().length() == Approx(followed.path().length()));
 }
+
+namespace {
+// A straight open route on flat known ground with brakes of 6 m/s², and an observation with a learned grip of 4 m/s².
+void follow_known_ground_route(control::GuidanceRunner& runner)
+{
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 100.0, 0.0 } },
+    control::PathClosure::open,
+    { .cruise_speed = 8.0,
+      .max_deceleration = 2.0,
+      .ground = control::GroundCapability{ .terrain = control::Terrain{},
+        .body = { .rolling_resistance = 0.0, .drag_area = 0.0 },
+        .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } } });
+}
+
+auto moving_on_known_ground(double x, double speed) -> control::GuidanceObservation
+{
+  return { .measured_at = 0.0, .measured = { .x = x, .y = 0.0, .yaw = 0.0, .speed = speed }, .learned = { .grip = 4.0 } };
+}
+}// namespace
+
+TEST_CASE("An emergency stop while moving on a route brakes harder than Park, along the path", "[guidance][estop]")
+{
+  control::GuidanceRunner parked{ control::GuidanceParams{} };
+  control::GuidanceRunner stopped{ control::GuidanceParams{} };
+  follow_known_ground_route(parked);
+  follow_known_ground_route(stopped);
+  constexpr int long_steps = 50;
+
+  parked.set_gear(control::Gear::park);
+  stopped.emergency_stop();
+  const auto comfortable = parked.update(moving_on_known_ground(10.0, 8.0), long_steps, dt);
+  const auto urgent = stopped.update(moving_on_known_ground(10.0, 8.0), long_steps, dt);
+
+  REQUIRE(urgent.tracking == control::TrackingMode::position);
+  CHECK(hardest_braking(urgent) > 1.5 * hardest_braking(comfortable));
+  for (const auto& point : urgent.points) { CHECK(point.y == Approx(0.0).margin(1e-6)); }
+  CHECK(urgent.points.back().speed == Approx(0.0));
+}
+
+TEST_CASE("An emergency stop latches in Park, and Drive is refused until the stop is released", "[guidance][estop]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+
+  runner.emergency_stop();
+
+  CHECK(runner.status().emergency_stopped);
+  CHECK(runner.status().gear == control::Gear::park);
+  CHECK_THROWS_AS(runner.set_gear(control::Gear::drive), std::logic_error);
+  CHECK(runner.status().gear == control::Gear::park);
+}
+
+TEST_CASE("Release of an emergency stop leaves the vehicle in Park, and Drive then follows the route",
+  "[guidance][estop]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  runner.emergency_stop();
+
+  runner.release_emergency_stop();
+
+  CHECK_FALSE(runner.status().emergency_stopped);
+  CHECK(runner.status().gear == control::Gear::park);
+  runner.set_gear(control::Gear::drive);
+  CHECK(runner.status().gear == control::Gear::drive);
+}
+
+TEST_CASE("A route sent during an emergency stop is taken, and the vehicle stays stopped", "[guidance][estop]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  runner.emergency_stop();
+
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 0.0, 50.0 } },
+    control::PathClosure::open,
+    control::SpeedProfileParams{ .cruise_speed = 8.0, .turning_radius = 3.0 });
+  const auto reference = runner.update(at(0.0, 0.0, std::numbers::pi / 2.0), steps, dt);
+
+  CHECK(runner.status().route == 2);
+  CHECK(runner.status().emergency_stopped);
+  CHECK(reference.tracking == control::TrackingMode::hold);
+}
+
+TEST_CASE("A reset of the route keeps the emergency stop latched", "[guidance][estop]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  runner.emergency_stop();
+
+  runner.reset();
+
+  CHECK(runner.status().emergency_stopped);
+  CHECK(runner.status().gear == control::Gear::park);
+}

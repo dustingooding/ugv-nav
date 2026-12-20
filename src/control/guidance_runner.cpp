@@ -26,6 +26,9 @@ void GuidanceRunner::command_heading_speed(const HeadingSpeedCommand& command)
 
 void GuidanceRunner::set_gear(Gear gear)
 {
+  if (status_.emergency_stopped and gear == Gear::drive) {
+    throw std::logic_error("the emergency stop is latched: release it before Drive");
+  }
   if (gear == status_.gear) { return; }
   status_.gear = gear;
   status_.parked = false;
@@ -33,6 +36,14 @@ void GuidanceRunner::set_gear(Gear gear)
   parked_since_.reset();
   recovery_.reset();
 }
+
+void GuidanceRunner::emergency_stop()
+{
+  set_gear(Gear::park);
+  status_.emergency_stopped = true;
+}
+
+void GuidanceRunner::release_emergency_stop() { status_.emergency_stopped = false; }
 
 void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
   PathClosure closure,
@@ -208,16 +219,16 @@ auto GuidanceRunner::park_reference(const GuidanceObservation& observation, int 
   if (held_yaw_ or std::abs(measured.speed) < params_.stopped_speed) { return hold_reference(measured, steps); }
 
   const VehicleCondition condition{ .measured_speed = measured.speed, .learned_grip = observation.learned.grip };
+  const auto kind = status_.emergency_stopped ? StopKind::urgent : StopKind::comfortable;
   if (status_.mode == GuidanceMode::waypoints and mission_) {
     const auto& course = mission_->course();
     const double start = mission_->progress();
     if (not facing_away_from_path(measured, course.path().sample(start))) {
-      return course.stopping_reference(start, steps, dt, condition, StopKind::comfortable);
+      return course.stopping_reference(start, steps, dt, condition, kind);
     }
-    return make_heading_stop_reference(measured, measured.yaw, profile_, condition, StopKind::comfortable, steps, dt);
+    return make_heading_stop_reference(measured, measured.yaw, profile_, condition, kind, steps, dt);
   }
-  return make_heading_stop_reference(
-    measured, heading_command_.heading, profile_, condition, StopKind::comfortable, steps, dt);
+  return make_heading_stop_reference(measured, heading_command_.heading, profile_, condition, kind, steps, dt);
 }
 
 void GuidanceRunner::report_progress()

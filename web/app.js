@@ -197,13 +197,25 @@ function updateStatus(frame) {
 
 function updateGuidance(frame) {
   const guidance = frame.guidance;
-  document.querySelectorAll("#gear button").forEach((button) =>
-    button.classList.toggle("active", button.dataset.gear === guidance.gear));
   if (document.activeElement !== $("auto-approve")) $("auto-approve").checked = frame.auto_approve;
-  if (guidance.gear === "park") setChip("chip-route", guidance.parked ? "parked" : "stopping", guidance.parked ? "" : "warn");
-  else if (guidance.arrived) setChip("chip-route", `route ${guidance.route} · arrived`, "good");
-  else if (guidance.hold) setChip("chip-route", "holding", "");
-  else setChip("chip-route", `route ${guidance.route}`, "");
+  $("btn-estop-release").hidden = !guidance.emergency_stopped;
+  const drive = document.querySelector('#gear button[data-gear="drive"]');
+  drive.disabled = guidance.emergency_stopped;
+  drive.title = guidance.emergency_stopped ? "Release the emergency stop first" : "G: follow the route";
+  const [text, tone] = vehicleState(frame);
+  const badge = $("vehicle-state");
+  badge.textContent = text;
+  badge.className = "state-badge" + (tone ? ` ${tone}` : "");
+}
+
+// What the vehicle does now, as a state word and its tone.
+function vehicleState(frame) {
+  const guidance = frame.guidance;
+  if (guidance.emergency_stopped) return ["e-stopped", "bad"];
+  if (guidance.gear === "park") return guidance.parked ? ["parked", ""] : ["stopping", "warn"];
+  if (guidance.arrived) return [`arrived · route ${guidance.route}`, "good"];
+  if (guidance.hold) return ["holding", ""];
+  return [frame.mode === "waypoints" ? `driving · route ${guidance.route}` : "driving", "good"];
 }
 
 function formatDuration(seconds) {
@@ -1234,6 +1246,9 @@ $("btn-datum").addEventListener("click", async () => {
 // ---------------------------------------------------------------- gear and route approval
 
 const setGear = (gear) => api("/api/gear", { gear }).catch((error) => alert(error.message));
+const emergencyStop = () => api("/api/estop", {}).catch((error) => alert(error.message));
+$("btn-estop").addEventListener("click", emergencyStop);
+$("btn-estop-release").addEventListener("click", () => api("/api/estop/release", {}).catch((error) => alert(error.message)));
 document.querySelectorAll("#gear button").forEach((button) =>
   button.addEventListener("click", () => setGear(button.dataset.gear)));
 $("auto-approve").addEventListener("change", (event) =>
@@ -1275,6 +1290,8 @@ $("btn-reset").addEventListener("click", () => { state.samples = []; state.trail
 $("btn-disturb").addEventListener("click", () => action("disturb"));
 
 window.addEventListener("keydown", (event) => {
+  // Esc engages the emergency stop from anywhere, also from a text field. Only the release button releases it.
+  if (event.key === "Escape") { event.preventDefault(); emergencyStop(); return; }
   if (["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) return;
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const headingMode = !$("heading-controls").hidden;

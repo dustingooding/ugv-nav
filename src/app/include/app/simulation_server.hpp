@@ -48,6 +48,8 @@ private:
   void after_route_applied();
   void set_gear(control::Gear gear);
   [[nodiscard]] auto gear() const -> control::Gear;
+  void emergency_stop();
+  [[nodiscard]] auto emergency_stopped() const -> bool;
   void perform_action(const std::string& action);
   void switch_vehicle(const std::string& vehicle);
   [[nodiscard]] auto vehicle_pose() const -> VehicleState;

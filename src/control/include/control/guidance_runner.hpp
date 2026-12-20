@@ -16,6 +16,7 @@ enum class GuidanceMode { heading_speed, waypoints };
 
 // Whether the vehicle may move. The mode tells what the vehicle follows. The gear tells whether it follows it.
 // - park: the vehicle stops as a comfortable stop brakes (see StopKind), and holds where it stopped. The command stays.
+//   During an emergency stop, it stops as an urgent stop brakes.
 // - drive: the vehicle follows the command.
 enum class Gear { park, drive };
 
@@ -82,6 +83,8 @@ struct GuidanceStatus
   bool path_end_reached{ false };
   // On an open route: the vehicle stopped within the tolerance of the final waypoint and stayed there for the dwell.
   bool arrived{ false };
+  // An emergency stop is latched: the gear is Park, the stop is urgent, and Drive is refused until the release.
+  bool emergency_stopped{ false };
   // The number of the last route sent (follow_waypoints or append_waypoints), from 1. Zero before the first route.
   int route{};
   // The waypoints passed on all routes since the start, with the route and the index that each came from.
@@ -101,7 +104,14 @@ public:
 
   void command_heading_speed(const HeadingSpeedCommand& command);
   // Park stops the vehicle and holds it. Drive follows the command again: on a route, from the vehicle's projection.
+  // Throws std::logic_error for Drive during an emergency stop.
   void set_gear(Gear gear);
+  // Stops the vehicle as an urgent stop brakes, along its path (on its heading when it faces away from the path, or in
+  // heading mode), holds it, and latches: the gear is Park until release_emergency_stop. Routes and heading commands
+  // are still taken, and the vehicle stays stopped.
+  void emergency_stop();
+  // Ends the emergency stop. The gear stays Park.
+  void release_emergency_stop();
   // Throws std::invalid_argument when there are fewer than two distinct waypoints.
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile);
   // Adds `waypoints` after the last waypoint of the open route, as a new route. The course starts again at the

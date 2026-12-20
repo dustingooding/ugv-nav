@@ -106,7 +106,7 @@ set_tests_properties("headless: with no lap count, a closed course runs the whol
 # Operator missions (label "mission"): scripted gear changes, routes, approvals and waits (see tests/missions/), run
 # headless on flat, dry ground for each vehicle, and the holds in Park on the incline. The turn impasse in the gate
 # needs a vehicle that cannot turn tightly: the F-150.
-set(operator_missions two_routes route_behind append park_resume gate breadcrumbs)
+set(operator_missions two_routes route_behind append park_resume gate breadcrumbs estop)
 foreach(vehicle IN ITEMS f150 warthog x_maxx)
   foreach(mission IN LISTS operator_missions)
     add_test(NAME "mission: ${vehicle} ${mission}"

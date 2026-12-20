@@ -10,7 +10,9 @@ namespace {
   using nlohmann::json;
   using StepResult = std::expected<MissionStep, std::string>;
 
-  constexpr std::array step_names{ "gear", "waypoints", "wait", "wait_s", "auto_approve", "approve", "expect_verdict" };
+  constexpr std::array step_names{
+    "gear", "waypoints", "wait", "wait_s", "auto_approve", "approve", "expect_verdict", "emergency_stop"
+  };
 
   auto parse_gear(const json& value) -> StepResult
   {
@@ -71,7 +73,10 @@ namespace {
       if (not found.empty()) { return std::unexpected(std::format("a step has both '{}' and '{}'", found, name)); }
       found = name;
     }
-    if (found.empty()) { return std::unexpected("a step names none of: gear, waypoints, wait, wait_s, auto_approve, approve, expect_verdict"); }
+    if (found.empty()) {
+      return std::unexpected(
+        "a step names none of: gear, waypoints, wait, wait_s, auto_approve, approve, expect_verdict, emergency_stop");
+    }
     return found;
   }
 
@@ -89,6 +94,9 @@ namespace {
       }
       if (name == "approve") {
         return parse_flag(value, name).transform([](bool on) -> MissionStep { return ApproveStep{ on }; });
+      }
+      if (name == "emergency_stop") {
+        return parse_flag(value, name).transform([](bool on) -> MissionStep { return EmergencyStopStep{ on }; });
       }
       return parse_verdict(value);
     });
@@ -135,6 +143,8 @@ auto describe_step(const MissionStep& step) -> std::string
         return std::format("auto-approve {}", item.auto_approve ? "on" : "off");
       } else if constexpr (std::is_same_v<Step, ApproveStep>) {
         return item.approve ? "approve" : "reject";
+      } else if constexpr (std::is_same_v<Step, EmergencyStopStep>) {
+        return item.engage ? "emergency stop" : "release emergency stop";
       } else {
         return std::format("expect {}", item.traversable ? "traversable" : "impassable");
       }

@@ -56,20 +56,32 @@ struct ApproveStep
   bool approve{};
 };
 
+// Engages the emergency stop, or releases it (see GuidanceRunner::emergency_stop).
+struct EmergencyStopStep
+{
+  bool engage{};
+};
+
 // Checks the planner's verdict in the preview of the last route sent.
 struct ExpectVerdictStep
 {
   bool traversable{};
 };
 
-using MissionStep =
-  std::variant<GearStep, RouteStep, WaitStep, WaitSecondsStep, AutoApproveStep, ApproveStep, ExpectVerdictStep>;
+using MissionStep = std::variant<GearStep,
+  RouteStep,
+  WaitStep,
+  WaitSecondsStep,
+  AutoApproveStep,
+  ApproveStep,
+  ExpectVerdictStep,
+  EmergencyStopStep>;
 
 // Reads an operator mission: an object with "steps", a list of objects with one key each that names the step:
 // "gear" ("park" or "drive"), "waypoints" (points as /api/waypoints takes them, with optional "frame", "closed" and
 // "mode" ("replace" or "append")), "wait" ("arrived", "parked" or "pending"), "wait_s" (seconds), "auto_approve" (a
-// boolean), "approve" (true approves the pending route, false rejects it) and "expect_verdict" ("traversable" or
-// "impassable").
+// boolean), "approve" (true approves the pending route, false rejects it), "expect_verdict" ("traversable" or
+// "impassable") and "emergency_stop" (true engages the emergency stop, false releases it).
 auto parse_operator_mission(const nlohmann::json& mission) -> std::expected<std::vector<MissionStep>, std::string>;
 
 // The step as one line for the report.
@@ -174,7 +186,18 @@ private:
       [&](const auto& item) -> Result {
         using Step = std::decay_t<decltype(item)>;
         if constexpr (std::is_same_v<Step, GearStep>) {
-          simulation.set_gear(item.gear);
+          try {
+            simulation.set_gear(item.gear);
+          } catch (const std::logic_error& refused) {
+            return { false, refused.what() };
+          }
+          return { true, {} };
+        } else if constexpr (std::is_same_v<Step, EmergencyStopStep>) {
+          if (item.engage) {
+            simulation.emergency_stop();
+          } else {
+            simulation.release_emergency_stop();
+          }
           return { true, {} };
         } else if constexpr (std::is_same_v<Step, RouteStep>) {
           return send(simulation, item);

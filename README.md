@@ -71,9 +71,13 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
   { "frame": "map", "points": [[0, 0], { "point": [30, 6], "kind": "suggested" }, [60, 0]] }
   ```
 
+- **Emergency stop.** *E-STOP* (or `Esc`, from anywhere) brakes as hard as the learned grip and all of the brakes
+  allow, along the path, then holds, and latches in Park. Drive is refused while it is latched; routes can still be
+  sent and approved. *Release E-STOP* ends it and leaves the vehicle in Park, so it moves only after *Drive*.
 - **Endpoints.** `POST /api/waypoints` takes `"mode": "replace"` (the default) or `"append"`. `POST /api/gear
-  {"gear": "park" | "drive"}`, `GET /api/pending` (the preview), `POST /api/approve`, `POST /api/reject` (gives the
-  route back), and `POST /api/auto_approve {"auto_approve": true | false}`.
+  {"gear": "park" | "drive"}` (409 for Drive during an emergency stop), `POST /api/estop`, `POST /api/estop/release`,
+  `GET /api/pending` (the preview), `POST /api/approve`, `POST /api/reject` (gives the route back), and
+  `POST /api/auto_approve {"auto_approve": true | false}`.
 - **Scripted missions** (`--mission FILE`): a list of steps, run in order from a parked start at the first route's
   start. A wait has the rest of `--duration` to end.
 
@@ -95,7 +99,8 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
 
   A `waypoints` step takes the keys of a `/api/waypoints` body (`frame`, `closed`, `datum`) and `mode`. `wait` is
   `arrived`, `parked` or `pending`. `approve: false` rejects the pending route. `expect_verdict` is `traversable` or
-  `impassable`. The report gives each step with its time, and the waypoints of every route. The run passes when every
+  `impassable`. `emergency_stop: true` engages the emergency stop and `false` releases it. The report gives each step
+  with its time, and the waypoints of every route. The run passes when every
   step did what it states and every required waypoint is within tolerance.
 
 ## Configuration files
@@ -269,8 +274,11 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
 
 ## Visualizer
 
-- **Gear selector** (top bar, keys `P` and `G`): Park or Drive. The route chip beside it shows the route number,
-  *arrived*, *holding*, *stopping* or *parked*.
+- **Operator controls** (top bar). Buttons are actions and say what they do; badges are states and say what is so.
+  - *E-STOP* (red, `Esc`) and *Release E-STOP* (shown only while the stop is latched).
+  - *Park* (`P`) and *Drive* (`G`). *Drive* is disabled while the emergency stop is latched.
+  - The *vehicle* state badge: *e-stopped*, *stopping*, *parked*, *driving*, *holding* or *arrived*, with the route
+    number.
 - **Vehicle selector** (top bar): changes the vehicle type in place. The current pose and guidance stay (heading
   command or waypoint course), and each type keeps its own tuning.
 - **World view**:
@@ -288,7 +296,7 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
   - Brake and gas bars: the drive as a fraction of the brake and drive limits, with a dashed mark for the command.
   - A speedometer with the target speed as an orange tick. The scale grows to fit and does not shrink.
   - Lamps: *SLIP* when the tires slide sideways more than 0.3 m/s, *GRIP* on slick ground, *ARRIVED* at the end of
-    an open route, and the grade. The gear shows under the wheel.
+    an open route, *E-STOPPED* while the emergency stop is latched, and the grade. The gear shows under the wheel.
 - **Charts** (rolling 20 s, with a shared crosshair when you hover over a chart):
   - speed and target
   - turn input and command, with ±limit: steering angle for the Ackermann, yaw rate for the skid-steer

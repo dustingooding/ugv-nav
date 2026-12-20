@@ -179,3 +179,36 @@ TEST_CASE("An append to a closed route fails its step, and the mission goes on",
   CHECK_FALSE(runner.outcomes()[1].met);
   CHECK(runner.outcomes()[2].met);
 }
+
+TEST_CASE("A mission emergency stop step stops and latches, Drive fails while latched, and release allows Drive",
+  "[operator_mission][estop]")
+{
+  auto simulation = f150_simulation();
+  auto runner = runner_for(R"({ "steps": [
+    { "gear": "drive" },
+    { "waypoints": [[0, 0], [100, 0]] },
+    { "wait_s": 6 },
+    { "emergency_stop": true },
+    { "wait": "parked" },
+    { "gear": "drive" },
+    { "emergency_stop": false },
+    { "gear": "drive" } ] })");
+
+  run_mission(runner, simulation, 30.0);
+
+  REQUIRE(runner.outcomes().size() == 8);
+  CHECK(runner.outcomes()[4].met);
+  CHECK_FALSE(runner.outcomes()[5].met);
+  CHECK(runner.outcomes()[6].met);
+  CHECK(runner.outcomes()[7].met);
+  CHECK(simulation.guidance().status().gear == control::Gear::drive);
+}
+
+TEST_CASE("A mission emergency stop step takes true or false", "[operator_mission][estop]")
+{
+  const auto steps = steps_of(R"({ "steps": [ { "emergency_stop": true }, { "emergency_stop": false } ] })");
+
+  CHECK(std::get<app::EmergencyStopStep>(steps[0]).engage);
+  CHECK_FALSE(std::get<app::EmergencyStopStep>(steps[1]).engage);
+  CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "emergency_stop": "now" } ] })")).has_value());
+}

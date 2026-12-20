@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <numbers>
 #include <vector>
@@ -911,4 +912,30 @@ TEST_CASE("Skid-steer closed loop: parked while it climbs a slope, it stops and 
   run_for(simulation, 10.0);
 
   CHECK(std::hypot(simulation.plant().state().x - stopped.x, simulation.plant().state().y - stopped.y) < 0.05);
+}
+
+namespace {
+// The distance that the F-150 covers from 8 m/s cruise to rest after `stop` on a straight route, with a planner that
+// knows the flat ground.
+auto stopping_distance(const std::function<void(AckermannSimulation&)>& stop) -> double
+{
+  auto simulation = make_ackermann_simulation();
+  set_terrain(simulation, control::Terrain{});
+  simulation.follow_waypoints({ { 0, 0 }, { 300, 0 } }, control::PathClosure::open);
+  while (simulation.plant().state().speed < 7.5) { simulation.step(); }
+  const double start = simulation.plant().state().x;
+  stop(simulation);
+  run_for(simulation, 15.0);
+  REQUIRE(simulation.guidance().status().parked);
+  return simulation.plant().state().x - start;
+}
+}// namespace
+
+TEST_CASE("Ackermann closed loop: an emergency stop at speed stops in a shorter distance than Park and holds",
+  "[closed_loop][estop]")
+{
+  const double parked = stopping_distance([](AckermannSimulation& simulation) { simulation.set_gear(control::Gear::park); });
+  const double stopped = stopping_distance([](AckermannSimulation& simulation) { simulation.emergency_stop(); });
+
+  CHECK(stopped < 0.75 * parked);
 }

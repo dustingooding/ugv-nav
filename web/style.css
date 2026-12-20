@@ -175,10 +175,43 @@ button.active { border-color: var(--series-1); }
 .approval-verdict.unknown { color: var(--warning); }
 .approval-actions { display: flex; gap: 6px; justify-content: flex-end; }
 
-.gear-select { display: flex; gap: 2px; }
-.gear-select button { min-width: 30px; font-weight: 700; }
-.gear-select button.active[data-gear="park"] { background: var(--critical); border-color: var(--critical); color: #fff; }
-.gear-select button.active[data-gear="drive"] { background: var(--good); border-color: var(--good); color: #fff; }
+/* Operator controls. Actions are raised buttons with verb labels; states are flat upper-case badges. */
+.operator { display: flex; align-items: center; gap: 10px; }
+.gear-actions { display: flex; gap: 4px; }
+button:disabled { opacity: 0.4; cursor: not-allowed; }
+button:disabled:hover { border-color: var(--border); }
+button.estop {
+  background: var(--critical);
+  border: 2px solid #ff8a80;
+  color: #fff;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 6px 16px;
+  box-shadow: 0 2px 0 #7a1712;
+}
+button.estop:hover { background: #e8504f; border-color: #fff; }
+button.estop:active { transform: translateY(2px); box-shadow: none; }
+.vehicle-state { display: flex; align-items: center; gap: 6px; }
+.state-label { color: var(--text-secondary); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+.state-badge {
+  min-width: 90px;
+  text-align: center;
+  padding: 3px 8px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+.state-badge.good { background: rgba(10, 172, 35, 0.18); color: var(--good); }
+.state-badge.warn { background: rgba(251, 179, 21, 0.18); color: var(--warning); }
+.state-badge.bad { background: var(--critical); color: #fff; animation: state-pulse 1s ease-in-out infinite alternate; }
+@keyframes state-pulse { from { opacity: 1; } to { opacity: 0.7; } }
 .coords-head, .coords-actions, .coords-datum { display: flex; align-items: center; gap: 8px; }
 .coords-head select { flex: 1; }
 .coords-actions { justify-content: flex-end; }
@@ -247,6 +280,7 @@ button.active { border-color: var(--series-1); }
 }
 .hud-lamp.lit { color: #111; background: var(--warning); border-color: var(--warning); box-shadow: 0 0 8px var(--warning); }
 .hud-lamp.arrived.lit { background: var(--good); border-color: var(--good); box-shadow: 0 0 8px var(--good); }
+.hud-lamp.estopped.lit { color: #fff; background: var(--critical); border-color: var(--critical); box-shadow: 0 0 8px var(--critical); }
 .hud-gear { display: flex; justify-content: center; gap: 6px; font-size: 13px; letter-spacing: 0.05em; }
 .hud-gear b { color: rgba(255, 255, 255, 0.2); }
 .hud-gear b.lit[data-gear="park"] { color: var(--critical); text-shadow: 0 0 6px var(--critical); }

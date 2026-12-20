@@ -18,15 +18,21 @@
     <label class="vehicle-select">Surface
       <select id="surface"></select>
     </label>
-    <div class="gear-select" id="gear" role="radiogroup" aria-label="Gear">
-      <button data-gear="park" title="Park (P): stop and hold">P</button>
-      <button data-gear="drive" title="Drive (G): follow the route">D</button>
+    <div class="operator">
+      <button id="btn-estop" class="estop" title="Esc: brake hard to rest, hold, and latch in Park">E-STOP</button>
+      <button id="btn-estop-release" hidden title="End the emergency stop. The vehicle stays in Park.">Release E-STOP</button>
+      <div class="gear-actions" id="gear">
+        <button data-gear="park" title="P: stop and hold">Park</button>
+        <button data-gear="drive" title="G: follow the route">Drive</button>
+      </div>
+      <div class="vehicle-state" title="What the vehicle does now">
+        <span class="state-label">vehicle</span><span class="state-badge" id="vehicle-state">—</span>
+      </div>
     </div>
     <div class="status" id="status">
       <span class="chip" id="chip-connection">connecting…</span>
       <span class="chip" id="chip-time">t = 0.0 s</span>
       <span class="chip" id="chip-mode">mode</span>
-      <span class="chip" id="chip-route">route</span>
       <span class="chip" id="chip-solver">QP</span>
     </div>
     <div class="actions">
@@ -144,6 +150,7 @@
               <span class="hud-lamp" data-hud="lamp-slip" title="the tires slide sideways">SLIP</span>
               <span class="hud-lamp" data-hud="lamp-grip" title="slick ground under the vehicle">GRIP</span>
               <span class="hud-lamp arrived" data-hud="lamp-arrived" title="the vehicle arrived at the end of its route">ARRIVED</span>
+              <span class="hud-lamp estopped" data-hud="lamp-estopped" title="the emergency stop is latched">E-STOPPED</span>
               <span class="hud-grade" data-hud="grade" title="grade along the heading">▬ 0.0%</span>
             </figcaption>
           </figure>
