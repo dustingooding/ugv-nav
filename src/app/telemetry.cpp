@@ -97,9 +97,12 @@ namespace {
         { "lap", record.lap },
         { "closest", record.closest_approach },
         { "time", record.time },
-        { "ok", record.within_tolerance } });
+        { "ok", record.within_tolerance },
+        { "suggested", record.kind == control::WaypointKind::suggested } });
     }
-    const auto achieved = std::ranges::count_if(records, &WaypointRecord::within_tolerance);
+    const auto achieved = std::ranges::count_if(records, [](const WaypointRecord& record) {
+      return record.within_tolerance and record.kind == control::WaypointKind::required;
+    });
     mission.update({ { "next", active.next_waypoint() },
       { "laps", active.laps() },
       { "completed", active.completed() },

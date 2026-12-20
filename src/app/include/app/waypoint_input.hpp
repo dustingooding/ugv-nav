@@ -28,6 +28,7 @@ struct WaypointRequest
   WaypointFrame frame{ WaypointFrame::map };
   std::vector<Waypoint> map_points;
   std::vector<GeodeticPosition> geodetic_points;
+  std::vector<control::WaypointKind> kinds;// one per point, in either frame
   PathClosure closure{ PathClosure::open };
   std::optional<GeodeticPosition> datum;
 };

@@ -52,18 +52,41 @@ namespace {
     }
   };
 
-  auto remove_consecutive_duplicates(std::span<const Waypoint> waypoints, PathClosure closure) -> std::vector<Point2>
+  struct DistinctWaypoints
+  {
+    std::vector<Point2> points;
+    std::vector<WaypointKind> kinds;
+  };
+
+  auto merged_kind(WaypointKind first, WaypointKind second) -> WaypointKind
+  {
+    return first == WaypointKind::required or second == WaypointKind::required ? WaypointKind::required
+                                                                                : WaypointKind::suggested;
+  }
+
+  // Consecutive waypoints closer than the separation merge into the first of them. The merged waypoint is required
+  // when any of them is.
+  auto remove_consecutive_duplicates(std::span<const Waypoint> waypoints, PathClosure closure) -> DistinctWaypoints
   {
     constexpr double min_separation = 1e-3;
-    std::vector<Point2> points;
+    DistinctWaypoints distinct;
+    auto& points = distinct.points;
+    auto& kinds = distinct.kinds;
     for (const auto& waypoint : waypoints) {
       const Point2 point{ waypoint.x, waypoint.y };
-      if (points.empty() or norm(point - points.back()) > min_separation) { points.push_back(point); }
+      if (points.empty() or norm(point - points.back()) > min_separation) {
+        points.push_back(point);
+        kinds.push_back(waypoint.kind);
+      } else {
+        kinds.back() = merged_kind(kinds.back(), waypoint.kind);
+      }
     }
     if (is_closed(closure) and points.size() > 2 and norm(points.front() - points.back()) <= min_separation) {
+      kinds.front() = merged_kind(kinds.front(), kinds.back());
       points.pop_back();
+      kinds.pop_back();
     }
-    return points;
+    return distinct;
   }
 
   auto build_segments(const std::vector<Point2>& points, PathClosure closure) -> std::vector<CatmullRomSegment>
@@ -129,13 +152,18 @@ namespace {
     return { uniform, uniform_spacing };
   }
 
-  auto extract_knots(const DenseCurve& curve, PathClosure closure) -> std::vector<PathKnot>
+  // The knots of the curve, with the kinds of the waypoints. The last waypoint of an open path is required: the
+  // arrival at the end of the route uses it.
+  auto extract_knots(const DenseCurve& curve, PathClosure closure, const std::vector<WaypointKind>& kinds)
+    -> std::vector<PathKnot>
   {
     std::vector<PathKnot> knots;
     std::ranges::transform(curve.knot_indices, std::back_inserter(knots), [&](std::size_t index) {
       return PathKnot{ .x = curve.points[index].x, .y = curve.points[index].y, .distance = curve.cumulative_length[index] };
     });
     if (is_closed(closure)) { knots.pop_back(); }// the closing knot is the same as the first
+    for (std::size_t i = 0; i < knots.size(); ++i) { knots[i].kind = kinds[i]; }
+    if (not is_closed(closure)) { knots.back().kind = WaypointKind::required; }
     return knots;
   }
 
@@ -203,7 +231,7 @@ namespace {
 
 auto Path::through_waypoints(std::span<const Waypoint> waypoints, PathClosure closure, double spacing) -> Path
 {
-  const auto points = remove_consecutive_duplicates(waypoints, closure);
+  const auto [points, kinds] = remove_consecutive_duplicates(waypoints, closure);
   if (points.size() < 2) { throw std::invalid_argument("a path needs at least two distinct waypoints"); }
   // A loop needs three distinct points. With fewer, the path is open.
   const auto loop = control::is_closed(closure) and points.size() >= 3 ? PathClosure::closed : PathClosure::open;
@@ -211,7 +239,7 @@ auto Path::through_waypoints(std::span<const Waypoint> waypoints, PathClosure cl
   constexpr double dense_fraction = 0.05;
   const auto dense = densely_sample(build_segments(points, loop), spacing * dense_fraction);
   const auto [uniform, uniform_spacing] = resample_uniformly(dense, spacing);
-  return Path{ annotate_geometry(uniform, uniform_spacing, loop), extract_knots(dense, loop), uniform_spacing, loop };
+  return Path{ annotate_geometry(uniform, uniform_spacing, loop), extract_knots(dense, loop, kinds), uniform_spacing, loop };
 }
 
 Path::Path(std::vector<PathPoint> points, std::vector<PathKnot> knots, double spacing, PathClosure closure)
@@ -362,7 +390,7 @@ auto Path::within_turning_radius(double radius) const -> Path
     const double passed = seam              ? 0.0
                           : knot_passes[i] ? unplaced.project(knot.x, knot.y, *knot_passes[i] - start_shift, radius)
                                            : unplaced.project(knot.x, knot.y);
-    driven_knots.push_back({ .x = knot.x, .y = knot.y, .distance = passed });
+    driven_knots.push_back({ .x = knot.x, .y = knot.y, .distance = passed, .kind = knot.kind });
   }
   return Path{ std::move(driven_points), std::move(driven_knots), uniform_spacing, closure_ };
 }

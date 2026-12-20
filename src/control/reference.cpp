@@ -108,7 +108,7 @@ namespace {
   {
     std::vector<Waypoint> waypoints;
     std::ranges::transform(path.knots(), std::back_inserter(waypoints), [](const auto& knot) {
-      return Waypoint{ .x = knot.x, .y = knot.y };
+      return Waypoint{ .x = knot.x, .y = knot.y, .kind = knot.kind };
     });
     return waypoints;
   }

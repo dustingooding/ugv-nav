@@ -68,7 +68,8 @@ void WaypointMission::record_passed_waypoints(const VehicleState& state, double 
       .lap = static_cast<int>(next_target_ / count),
       .closest_approach = closest_to_target_,
       .time = time,
-      .within_tolerance = closest_to_target_ <= params_.tolerance });
+      .within_tolerance = closest_to_target_ <= params_.tolerance,
+      .kind = waypoint.kind });
     completed_ = is_final_target(next_target_);
     ++next_target_;
     closest_to_target_ = std::numeric_limits<double>::infinity();
@@ -83,6 +84,13 @@ void WaypointMission::update(const VehicleState& state, double time)
     advance_progress(state);
   }
   record_passed_waypoints(state, time);
+}
+
+auto mission_passed(const std::vector<WaypointRecord>& history) -> bool
+{
+  return std::ranges::all_of(history, [](const WaypointRecord& record) {
+    return record.within_tolerance or record.kind == WaypointKind::suggested;
+  });
 }
 
 void WaypointLog::start_course(std::vector<std::optional<WaypointOrigin>> origins)

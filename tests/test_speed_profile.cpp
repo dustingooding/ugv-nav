@@ -767,3 +767,30 @@ TEST_CASE("The turn check needs no ground map", "[speed_profile][impasse]")
   REQUIRE(impasse.has_value());
   CHECK(impasse->kind == control::ImpasseKind::turn);
 }
+
+namespace {
+// A hairpin 4 m wide, which a vehicle that turns no tighter than 10 m passes wide of.
+auto hairpin(control::WaypointKind tip) -> control::Path
+{
+  const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { 30, 0 }, { 32, 2, tip }, { 30, 4, tip }, { -10, 4 } };
+  return control::Path::through_waypoints(waypoints, control::PathClosure::open);
+}
+
+auto ten_meter_turns() -> control::SpeedProfileParams
+{
+  return { .cruise_speed = 5.0, .min_turning_radius = 10.0, .turn_tolerance = 1.0 };
+}
+}// namespace
+
+TEST_CASE("A turn that misses a required waypoint makes the route impassable", "[impasse][kind]")
+{
+  const auto impasse = control::find_impasse(hairpin(control::WaypointKind::required), ten_meter_turns());
+
+  REQUIRE(impasse.has_value());
+  CHECK(impasse->kind == control::ImpasseKind::turn);
+}
+
+TEST_CASE("A turn that misses only suggested waypoints leaves the route traversable", "[impasse][kind]")
+{
+  CHECK_FALSE(control::find_impasse(hairpin(control::WaypointKind::suggested), ten_meter_turns()).has_value());
+}

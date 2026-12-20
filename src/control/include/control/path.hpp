@@ -6,10 +6,17 @@
 
 namespace control {
 
+// How a waypoint counts. The path passes through both kinds, and the vehicle drives for both.
+// - required: the vehicle must pass it within the waypoint tolerance. A turn that misses it makes the route impassable.
+// - suggested: a breadcrumb that shapes the path. Its closest approach is recorded but not scored, and a turn that
+//   misses it does not make the route impassable.
+enum class WaypointKind { required, suggested };
+
 struct Waypoint
 {
   double x{};
   double y{};
+  WaypointKind kind{ WaypointKind::required };
 };
 
 // Whether a waypoint list is an open path or a closed loop that returns to its start.
@@ -38,6 +45,7 @@ struct PathKnot
   double x{};
   double y{};
   double distance{};
+  WaypointKind kind{ WaypointKind::required };
 };
 
 // Arc-length parameterized centripetal Catmull-Rom spline through waypoints, stored as uniform samples.

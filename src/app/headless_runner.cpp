@@ -217,6 +217,13 @@ namespace {
     }
   }
 
+  // A suggested waypoint is not scored: its result shows only how close the vehicle came.
+  auto waypoint_result(const WaypointRecord& record) -> const char*
+  {
+    if (record.kind == control::WaypointKind::suggested) { return record.within_tolerance ? "near" : "wide"; }
+    return record.within_tolerance ? "ok" : "MISSED";
+  }
+
   template<typename Simulation> auto report_mission(const Simulation& simulation) -> bool
   {
     const auto& mission = *simulation.mission();
@@ -227,9 +234,9 @@ namespace {
         record.time,
         record.lap,
         record.closest_approach,
-        record.within_tolerance ? "ok" : "MISSED");
+        waypoint_result(record));
     }
-    const bool all_achieved = std::ranges::all_of(mission.history(), &WaypointRecord::within_tolerance);
+    const bool all_achieved = control::mission_passed(mission.history());
     const bool finished = mission.course().path().is_closed() ? mission.laps() >= 1 : mission.completed();
     std::cout << std::format("\nwaypoints passed: {}, laps: {}, completed: {}\n",
       mission.history().size(),

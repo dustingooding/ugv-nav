@@ -37,16 +37,30 @@ namespace {
     return std::unexpected("frame must be 'map' or 'wgs84'");
   }
 
-  // Adds each parsed point to `destination`. Stops at the first point that does not parse.
+  auto parse_kind(const std::string& text) -> std::expected<control::WaypointKind, std::string>
+  {
+    if (text == "required") { return control::WaypointKind::required; }
+    if (text == "suggested") { return control::WaypointKind::suggested; }
+    return std::unexpected("waypoint kind must be 'required' or 'suggested'");
+  }
+
+  // Adds each parsed point to `destination` and its kind to `kinds`. A point is a coordinate pair (a required
+  // waypoint), or an object with the pair as "point" and an optional "kind". Stops at the first point that does not
+  // parse.
   template<typename Point>
   auto collect_points(const nlohmann::json& points,
     std::vector<Point>& destination,
+    std::vector<control::WaypointKind>& kinds,
     auto parse_point) -> std::expected<void, std::string>
   {
-    for (const auto& pair : points) {
-      auto point = parse_point(pair);
+    for (const auto& entry : points) {
+      const bool with_kind = entry.is_object();
+      auto point = parse_point(with_kind ? entry.at("point") : entry);
       if (not point) { return std::unexpected(std::move(point).error()); }
+      auto kind = parse_kind(with_kind ? entry.value("kind", std::string{ "required" }) : std::string{ "required" });
+      if (not kind) { return std::unexpected(std::move(kind).error()); }
       destination.push_back(*std::move(point));
+      kinds.push_back(*kind);
     }
     return {};
   }
@@ -66,9 +80,10 @@ auto parse_waypoint_request(const nlohmann::json& body) -> std::expected<Waypoin
       request.frame = frame;
       request.closure = path_closure(body.value("closed", false));
 
-      const auto points = frame == WaypointFrame::map
-                            ? collect_points(body.at("points"), request.map_points, parse_map_point)
-                            : collect_points(body.at("points"), request.geodetic_points, parse_geodetic_position);
+      const auto points =
+        frame == WaypointFrame::map
+          ? collect_points(body.at("points"), request.map_points, request.kinds, parse_map_point)
+          : collect_points(body.at("points"), request.geodetic_points, request.kinds, parse_geodetic_position);
       if (not points) { return std::unexpected(points.error()); }
 
       return parse_optional_datum(body).transform([&](std::optional<GeodeticPosition> datum) {
@@ -78,10 +93,20 @@ auto parse_waypoint_request(const nlohmann::json& body) -> std::expected<Waypoin
     });
 }
 
+namespace {
+  // Gives each point its kind from the request. A point with no kind in the request is required.
+  void apply_kinds(std::vector<Waypoint>& points, const std::vector<control::WaypointKind>& kinds)
+  {
+    for (std::size_t i = 0; i < points.size() and i < kinds.size(); ++i) { points[i].kind = kinds[i]; }
+  }
+}// namespace
+
 auto resolve_waypoints(const WaypointRequest& request, const MapFrame& current) -> ResolvedWaypoints
 {
   if (request.frame == WaypointFrame::map) {
-    return { .points = request.map_points, .map_frame = current, .datum_changed = false };
+    ResolvedWaypoints resolved{ .points = request.map_points, .map_frame = current, .datum_changed = false };
+    apply_kinds(resolved.points, request.kinds);
+    return resolved;
   }
 
   const auto map_frame = request.datum ? MapFrame{ *request.datum }
@@ -91,6 +116,7 @@ auto resolve_waypoints(const WaypointRequest& request, const MapFrame& current) 
     .datum_changed = map_frame.origin().latitude_deg != current.origin().latitude_deg
                      or map_frame.origin().longitude_deg != current.origin().longitude_deg };
   for (const auto& position : request.geodetic_points) { resolved.points.push_back(map_frame.to_map(position)); }
+  apply_kinds(resolved.points, request.kinds);
   return resolved;
 }
 

@@ -104,3 +104,54 @@ TEST_CASE("An open course completes near its last waypoint only below the stoppe
   CHECK_FALSE(stop_short_of_the_end({ .tolerance = 1.0, .stopped_speed = 0.1 }, 0.6, 0.15));
   CHECK_FALSE(stop_short_of_the_end({ .tolerance = 0.5, .stopped_speed = 0.2 }, 0.6, 0.0));
 }
+
+namespace {
+auto mission_with_middle(control::WaypointKind kind) -> control::WaypointMission
+{
+  const std::vector<control::Waypoint> route{ { 0, 0 }, { 20, 0 }, { 40, 10, kind }, { 60, 10 } };
+  return control::WaypointMission{ control::Course{ route, control::PathClosure::open, control::SpeedProfileParams{} },
+    control::WaypointMissionParams{ .tolerance = 1.0 } };
+}
+
+// Drives along the path, 3 m to its left near the third waypoint and on it elsewhere, and stops at the end.
+void drive_wide_of_third(control::WaypointMission& mission)
+{
+  const auto& path = mission.course().path();
+  const double third = mission.course().waypoint_distances()[2];
+  double time = 0.0;
+  for (double s = 0.0; s <= path.length(); s += 0.05) {
+    const auto point = path.sample(s);
+    const double offset = std::abs(s - third) < 5.0 ? 3.0 : 0.0;
+    mission.update({ .x = point.x - offset * std::sin(point.yaw),
+                     .y = point.y + offset * std::cos(point.yaw),
+                     .yaw = point.yaw,
+                     .speed = s + 0.05 > path.length() ? 0.0 : 5.0 },
+      time);
+    time += 0.01;
+  }
+}
+}// namespace
+
+TEST_CASE("A suggested waypoint missed by more than the tolerance does not fail the mission", "[mission][kind]")
+{
+  auto mission = mission_with_middle(control::WaypointKind::suggested);
+
+  drive_wide_of_third(mission);
+
+  REQUIRE(mission.completed());
+  REQUIRE(mission.history().size() == 4);
+  CHECK(mission.history()[2].kind == control::WaypointKind::suggested);
+  CHECK_FALSE(mission.history()[2].within_tolerance);
+  CHECK(control::mission_passed(mission.history()));
+}
+
+TEST_CASE("A required waypoint missed by more than the tolerance fails the mission", "[mission][kind]")
+{
+  auto mission = mission_with_middle(control::WaypointKind::required);
+
+  drive_wide_of_third(mission);
+
+  REQUIRE(mission.completed());
+  CHECK(mission.history()[2].kind == control::WaypointKind::required);
+  CHECK_FALSE(control::mission_passed(mission.history()));
+}

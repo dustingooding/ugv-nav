@@ -17,7 +17,12 @@ struct WaypointRecord
   double closest_approach{};
   double time{};
   bool within_tolerance{};
+  WaypointKind kind{ WaypointKind::required };
 };
+
+// True when the vehicle passed every required waypoint of `history` within the tolerance. A suggested waypoint does not
+// count.
+auto mission_passed(const std::vector<WaypointRecord>& history) -> bool;
 
 struct WaypointMissionParams
 {

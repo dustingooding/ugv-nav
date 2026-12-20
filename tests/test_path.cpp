@@ -278,3 +278,56 @@ TEST_CASE("A closed path driven within a turning radius starts where it passes i
   }
   CHECK(std::ranges::is_sorted(driven.knots(), std::ranges::less{}, &control::PathKnot::distance));
 }
+
+namespace {
+constexpr auto suggested = control::WaypointKind::suggested;
+constexpr auto required = control::WaypointKind::required;
+}// namespace
+
+TEST_CASE("Path knots keep the kinds of their waypoints", "[path][kind]")
+{
+  const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { 10, 0, suggested }, { 20, 5 } };
+
+  const auto path = control::Path::through_waypoints(waypoints, control::PathClosure::open);
+
+  REQUIRE(path.knots().size() == 3);
+  CHECK(path.knots()[0].kind == required);
+  CHECK(path.knots()[1].kind == suggested);
+}
+
+TEST_CASE("The last waypoint of an open path is required", "[path][kind]")
+{
+  const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { 10, 0 }, { 20, 5, suggested } };
+
+  const auto path = control::Path::through_waypoints(waypoints, control::PathClosure::open);
+
+  CHECK(path.knots().back().kind == required);
+}
+
+TEST_CASE("The last waypoint of a closed path keeps its kind", "[path][kind]")
+{
+  const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { 20, 0 }, { 20, 20 }, { 0, 20, suggested } };
+
+  const auto path = control::Path::through_waypoints(waypoints, control::PathClosure::closed);
+
+  CHECK(path.knots().back().kind == suggested);
+}
+
+TEST_CASE("Consecutive duplicate waypoints merge into a required waypoint when either is required", "[path][kind]")
+{
+  const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { 10, 0, suggested }, { 10, 0 }, { 20, 5 } };
+
+  const auto path = control::Path::through_waypoints(waypoints, control::PathClosure::open);
+
+  REQUIRE(path.knots().size() == 3);
+  CHECK(path.knots()[1].kind == required);
+}
+
+TEST_CASE("The path within the turning radius keeps the kinds of the waypoints", "[path][kind]")
+{
+  const std::vector<control::Waypoint> waypoints{ { 0, 0 }, { 20, 0, suggested }, { 20, 20 } };
+
+  const auto driven = control::Path::through_waypoints(waypoints, control::PathClosure::open).within_turning_radius(8.0);
+
+  CHECK(driven.knots()[1].kind == suggested);
+}
