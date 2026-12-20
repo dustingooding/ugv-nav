@@ -82,6 +82,10 @@ struct GuidanceStatus
   bool path_end_reached{ false };
   // On an open route: the vehicle stopped within the tolerance of the final waypoint and stayed there for the dwell.
   bool arrived{ false };
+  // The number of the last route sent (follow_waypoints or append_waypoints), from 1. Zero before the first route.
+  int route{};
+  // The waypoints passed on all routes since the start, with the route and the index that each came from.
+  std::vector<LoggedWaypoint> waypoint_log;
   std::vector<ImpasseReport> impasse_reports;
 };
 
@@ -100,7 +104,13 @@ public:
   void set_gear(Gear gear);
   // Throws std::invalid_argument when there are fewer than two distinct waypoints.
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile);
-  // Starts the route again from its beginning, with the same course. Keeps the command.
+  // Adds `waypoints` after the last waypoint of the open route, as a new route. The course starts again at the
+  // vehicle's position and goes through the waypoints not yet passed, then the new ones. Thus the path stays smooth
+  // across the join, and the vehicle does not stop at the old end. After arrival, the new course starts from rest.
+  // With no route, the new waypoints become the route, from the vehicle's position. Throws std::invalid_argument on a
+  // closed route, and when the course has fewer than two distinct waypoints.
+  void append_waypoints(const std::vector<Waypoint>& waypoints);
+  // Starts the route again from its beginning, with the same course. Keeps the command. Clears the waypoint log.
   void reset();
   void set_params(const GuidanceParams& params);
   // The profile of the route, and the braking limits of a stop in Park.
@@ -116,6 +126,15 @@ public:
   [[nodiscard]] auto mission() const -> const std::optional<WaypointMission>& { return mission_; }
 
 private:
+  struct RoutePoint
+  {
+    Waypoint waypoint;
+    std::optional<WaypointOrigin> origin;
+  };
+
+  void start_course(const std::vector<RoutePoint>& points, PathClosure closure, const SpeedProfileParams& profile, int route);
+  void log_passed_waypoints();
+  [[nodiscard]] auto hold_reference(const VehicleState& measured, int steps) -> ReferenceTrajectory;
   void report_progress();
   void watch_for_arrival(const GuidanceObservation& observation);
   void watch_for_parked(const GuidanceObservation& observation);
@@ -138,8 +157,11 @@ private:
   ImpasseMonitor impasse_;
   std::optional<double> stopped_since_;// [s] when the vehicle last stopped within the tolerance of the end
   SpeedProfileParams profile_{};// the braking limits of a stop in Park
-  std::optional<double> held_yaw_;// [rad] in Park: the heading at which the vehicle stopped
+  std::optional<double> held_yaw_;// [rad] in a hold: the heading at which the vehicle stopped
   std::optional<double> parked_since_;// [s] in Park: when the vehicle last became slower than stopped_speed
+  WaypointLog log_;
+  std::optional<VehicleState> last_measured_;
+  bool commanded_{ false };// a command (a heading and a speed, or a route) arrived
 };
 
 }// namespace control

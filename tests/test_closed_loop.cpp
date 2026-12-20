@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <vector>
 
@@ -837,4 +838,28 @@ TEST_CASE("Skid-steer closed loop: parked on a slope, it holds where it stands, 
   CHECK(std::hypot(simulation.plant().state().x, simulation.plant().state().y) < 0.05);
   CHECK(heading_error(simulation.plant().state(), 0.3) < two_degrees);
   CHECK(simulation.impasse_reports().empty());
+}
+
+TEST_CASE("Ackermann closed loop: a route appended before the end drives on through the join and arrives at the new "
+          "end",
+  "[closed_loop][append]")
+{
+  auto simulation = make_ackermann_simulation();
+  simulation.follow_waypoints({ { 0, 0 }, { 60, 0 } }, control::PathClosure::open);
+  while (simulation.plant().state().x < 35.0) { simulation.step(); }
+
+  simulation.append_waypoints({ { 100, 15 }, { 140, 15 } });
+  double slowest_at_join = std::numeric_limits<double>::infinity();
+  run_for(simulation, 60.0, [&](const AckermannSimulation& sim) {
+    if (std::abs(sim.plant().state().x - 60.0) < 5.0) {
+      slowest_at_join = std::min(slowest_at_join, sim.plant().state().speed);
+    }
+  });
+
+  CHECK(slowest_at_join > 2.0);
+  CHECK(simulation.guidance().status().arrived);
+  const auto& log = simulation.guidance().status().waypoint_log;
+  REQUIRE(log.size() == 4);
+  for (const auto& entry : log) { CHECK(entry.record.within_tolerance); }
+  CHECK((log.back().route == 2 and log.back().index == 1));
 }

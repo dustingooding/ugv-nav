@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <stdexcept>
 
 #include "control/guidance_runner.hpp"
 
@@ -427,4 +428,166 @@ TEST_CASE("Park while off the path and facing away from it stops on the vehicle'
   CHECK(reference.tracking == control::TrackingMode::heading_speed);
   CHECK(reference.points.front().y == Approx(3.0));
   for (const auto& point : reference.points) { CHECK(point.yaw == Approx(away)); }
+}
+
+namespace {
+// A straight open route of three waypoints along the x axis: (0, 0), (50, 0), (100, 0).
+void follow_three_waypoints(control::GuidanceRunner& runner)
+{
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 50.0, 0.0 }, { 100.0, 0.0 } },
+    control::PathClosure::open,
+    control::SpeedProfileParams{ .cruise_speed = 8.0, .turning_radius = 3.0 });
+}
+
+// Drives the runner along the x axis from `from_x` to `to_x` at `speed`, one control step at a time, from `start` [s].
+// Returns the time at the end.
+auto drive_along_x(control::GuidanceRunner& runner, double start, double from_x, double to_x, double speed) -> double
+{
+  double time = start;
+  for (double x = from_x; x <= to_x + 1e-9; x += speed * dt) {
+    (void)runner.update(at_time(time, x, 0.0, 0.0, speed), steps, dt);
+    time += dt;
+  }
+  return time;
+}
+
+auto fastest_near_x(const control::ReferenceTrajectory& reference, double x, double window) -> double
+{
+  double fastest = 0.0;
+  for (const auto& point : reference.points) {
+    if (std::abs(point.x - x) <= window) { fastest = std::max(fastest, point.speed); }
+  }
+  return fastest;
+}
+}// namespace
+
+TEST_CASE("A route appended before the end of an open route takes the vehicle past the old end without a stop",
+  "[guidance][append]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  constexpr int long_steps = 50;
+  (void)runner.update(at_time(0.0, 90.0, 0.0, 0.0, 6.0), long_steps, dt);
+
+  runner.append_waypoints({ { 140.0, 20.0 } });
+  const auto reference = runner.update(at_time(0.1, 90.6, 0.0, 0.0, 6.0), long_steps, dt);
+
+  CHECK(fastest_near_x(reference, 100.0, 1.0) > 3.0);
+  CHECK(runner.status().route == 2);
+}
+
+TEST_CASE("A route appended after arrival starts a new leg from rest at the vehicle", "[guidance][append]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .arrival_dwell = 1.0 } };
+  follow_straight_route(runner);
+  observe_over(runner, 0.0, 1.5, 99.8, 0.0, 0.0);
+  REQUIRE(runner.status().arrived);
+
+  runner.append_waypoints({ { 100.0, 50.0 } });
+  const auto reference = runner.update(at_time(1.6, 99.8, 0.0, 0.0, 0.0), steps, dt);
+
+  CHECK_FALSE(runner.status().arrived);
+  REQUIRE(runner.mission().has_value());
+  const auto& waypoints = runner.mission()->course().waypoints();
+  REQUIRE(waypoints.size() == 2);
+  CHECK(waypoints.front().x == Approx(99.8));
+  CHECK(waypoints.back().y == Approx(50.0));
+  CHECK(reference.tracking == control::TrackingMode::position);
+  CHECK(reference.points.front().speed == Approx(0.0));
+  CHECK(reference.points.back().speed > 0.0);
+}
+
+TEST_CASE("Appending to a closed route is refused", "[guidance][append]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 30.0, 0.0 }, { 30.0, 30.0 } }, control::PathClosure::closed, {});
+
+  CHECK_THROWS_AS(runner.append_waypoints({ { 50.0, 50.0 } }), std::invalid_argument);
+}
+
+TEST_CASE("A route appended with no route to follow becomes the route, from the vehicle", "[guidance][append]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  (void)runner.update(at(5.0, 5.0, 0.0), steps, dt);
+
+  runner.append_waypoints({ { 40.0, 5.0 } });
+
+  CHECK(runner.status().mode == control::GuidanceMode::waypoints);
+  REQUIRE(runner.mission().has_value());
+  CHECK(runner.mission()->course().waypoints().front().x == Approx(5.0));
+  CHECK(runner.status().route == 1);
+}
+
+TEST_CASE("The waypoint log keeps the records of earlier routes", "[guidance][log]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .arrival_dwell = 1.0 } };
+  follow_three_waypoints(runner);
+  const double time = drive_along_x(runner, 0.0, 0.0, 100.0, 5.0);
+  observe_over(runner, time, time + 1.5, 100.0, 0.0, 0.0);
+  REQUIRE(runner.status().waypoint_log.size() == 3);
+
+  runner.follow_waypoints({ { 100.0, 0.0 }, { 100.0, 50.0 } }, control::PathClosure::open, {});
+
+  const auto& log = runner.status().waypoint_log;
+  REQUIRE(log.size() >= 3);
+  for (std::size_t i = 0; i < 3; ++i) {
+    CHECK(log[i].route == 1);
+    CHECK(log[i].index == i);
+    CHECK(log[i].record.within_tolerance);
+  }
+  CHECK(runner.status().route == 2);
+}
+
+TEST_CASE("Appended waypoints are logged under a new route, with their own indices", "[guidance][log]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_three_waypoints(runner);
+  double time = drive_along_x(runner, 0.0, 0.0, 60.0, 5.0);
+
+  runner.append_waypoints({ { 150.0, 0.0 }, { 200.0, 0.0 } });
+  time = drive_along_x(runner, time, 60.5, 175.0, 5.0);
+
+  const auto& log = runner.status().waypoint_log;
+  REQUIRE(log.size() == 4);
+  CHECK((log[0].route == 1 and log[0].index == 0));
+  CHECK((log[1].route == 1 and log[1].index == 1));
+  CHECK((log[2].route == 1 and log[2].index == 2));
+  CHECK((log[3].route == 2 and log[3].index == 0));
+  CHECK(log[2].record.closest_approach == Approx(0.0).margin(0.05));
+}
+
+TEST_CASE("After arrival in Drive, the vehicle holds with the brakes and is not parked", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .arrival_dwell = 1.0 } };
+  follow_straight_route(runner);
+  observe_over(runner, 0.0, 1.5, 99.8, 0.0, 0.0);
+  REQUIRE(runner.status().arrived);
+
+  const auto reference = runner.update(at_time(1.6, 99.8, 0.0, 0.0, 0.0), steps, dt);
+
+  CHECK(reference.tracking == control::TrackingMode::hold);
+  CHECK(runner.status().gear == control::Gear::drive);
+  CHECK_FALSE(runner.status().parked);
+}
+
+TEST_CASE("With no command, the guidance holds the vehicle where it stands", "[guidance][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+
+  const auto reference = runner.update(at(5.0, 5.0, 0.7), steps, dt);
+
+  CHECK(reference.tracking == control::TrackingMode::hold);
+  CHECK(reference.points.front().yaw == Approx(0.7));
+}
+
+TEST_CASE("A reset of the route clears the waypoint log", "[guidance][log]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_three_waypoints(runner);
+  (void)drive_along_x(runner, 0.0, 0.0, 60.0, 5.0);
+  REQUIRE_FALSE(runner.status().waypoint_log.empty());
+
+  runner.reset();
+
+  CHECK(runner.status().waypoint_log.empty());
 }

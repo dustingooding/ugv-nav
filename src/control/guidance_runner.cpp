@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <stdexcept>
 #include <utility>
 
 namespace control {
@@ -16,6 +18,7 @@ auto mission_params(const GuidanceParams& params) -> WaypointMissionParams
 
 void GuidanceRunner::command_heading_speed(const HeadingSpeedCommand& command)
 {
+  commanded_ = true;
   heading_command_ = command;
   status_.mode = GuidanceMode::heading_speed;
   mission_.reset();
@@ -35,10 +38,77 @@ void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
   PathClosure closure,
   const SpeedProfileParams& profile)
 {
+  const int route = status_.route + 1;
+  std::vector<RoutePoint> points;
+  for (std::size_t index = 0; index < waypoints.size(); ++index) {
+    points.push_back({ .waypoint = waypoints[index], .origin = WaypointOrigin{ .route = route, .index = index } });
+  }
+  start_course(points, closure, profile, route);
+}
+
+void GuidanceRunner::append_waypoints(const std::vector<Waypoint>& waypoints)
+{
+  if (mission_ and mission_->course().path().is_closed()) {
+    throw std::invalid_argument("a closed route takes no appended waypoints");
+  }
+  const int route = status_.route + 1;
+  std::vector<RoutePoint> points;
+  if (mission_ and not mission_->completed()) {
+    const auto& course_waypoints = mission_->course().waypoints();
+    const auto& origins = log_.origins();
+    for (std::size_t index = mission_->next_waypoint(); index < course_waypoints.size(); ++index) {
+      points.push_back({ .waypoint = course_waypoints[index], .origin = origins[index] });
+    }
+  }
+  for (std::size_t index = 0; index < waypoints.size(); ++index) {
+    points.push_back({ .waypoint = waypoints[index], .origin = WaypointOrigin{ .route = route, .index = index } });
+  }
+  // The course starts at the vehicle, unless its first waypoint is there already.
+  constexpr double start_gap = 1.0;// [m]
+  if (last_measured_
+      and (points.empty()
+           or std::hypot(points.front().waypoint.x - last_measured_->x, points.front().waypoint.y - last_measured_->y)
+                > start_gap)) {
+    points.insert(points.begin(), { .waypoint = { .x = last_measured_->x, .y = last_measured_->y }, .origin = {} });
+  }
+  start_course(points, PathClosure::open, profile_, route);
+}
+
+// Each waypoint of the course takes the origin of the route point at its position. The course merges consecutive
+// duplicates into the first of them, and keeps the positions of the points within rounding.
+void GuidanceRunner::start_course(const std::vector<RoutePoint>& points,
+  PathClosure closure,
+  const SpeedProfileParams& profile,
+  int route)
+{
+  std::vector<Waypoint> waypoints;
+  std::ranges::transform(points, std::back_inserter(waypoints), &RoutePoint::waypoint);
+  Course course{ waypoints, closure, profile };
+  std::vector<std::optional<WaypointOrigin>> origins;
+  constexpr double same_position = 1e-6;// [m]
+  const auto at = [&](const RoutePoint& point, const Waypoint& waypoint) {
+    return std::hypot(point.waypoint.x - waypoint.x, point.waypoint.y - waypoint.y) <= same_position;
+  };
+  auto point = points.begin();
+  for (const auto& waypoint : course.waypoints()) {
+    while (point != points.end() and not at(*point, waypoint)) { ++point; }
+    origins.push_back(point != points.end() ? point->origin : std::nullopt);
+    if (point != points.end()) { ++point; }
+  }
+
+  if (mission_) { log_passed_waypoints(); }
+  commanded_ = true;
   profile_ = profile;
-  mission_.emplace(Course{ waypoints, closure, profile }, mission_params(params_));
+  status_.route = route;
+  mission_.emplace(std::move(course), mission_params(params_));
+  log_.start_course(std::move(origins));
   status_.mode = GuidanceMode::waypoints;
   restart_reports();
+}
+
+void GuidanceRunner::log_passed_waypoints()
+{
+  if (log_.record(mission_->history())) { status_.waypoint_log = log_.entries(); }
 }
 
 void GuidanceRunner::reset()
@@ -48,6 +118,10 @@ void GuidanceRunner::reset()
     auto course = mission_->course();
     mission_.emplace(std::move(course), mission_params(params_));
   }
+  auto origins = log_.origins();
+  log_ = WaypointLog{};
+  log_.start_course(std::move(origins));
+  status_.waypoint_log.clear();
   restart_reports();
 }
 
@@ -67,18 +141,34 @@ void GuidanceRunner::set_speed_profile(const SpeedProfileParams& profile)
 
 auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, double dt) -> ReferenceTrajectory
 {
+  last_measured_ = observation.measured;
   if (status_.mode == GuidanceMode::waypoints and mission_) {
     mission_->update(observation.measured, observation.measured_at);
     report_progress();
     watch_for_arrival(observation);
-    auto reference = status_.gear == Gear::park ? park_reference(observation, steps, dt)
-                                                : waypoint_reference(observation, steps, dt);
+    ReferenceTrajectory reference;
+    if (status_.gear == Gear::park) {
+      reference = park_reference(observation, steps, dt);
+    } else if (status_.arrived) {
+      recovery_.reset();
+      reference = hold_reference(observation.measured, steps);
+    } else {
+      reference = waypoint_reference(observation, steps, dt);
+    }
     watch_for_impasse(observation, reference);
     return reference;
   }
   recovery_.reset();
   if (status_.gear == Gear::park) { return park_reference(observation, steps, dt); }
+  if (not commanded_) { return hold_reference(observation.measured, steps); }
   return make_heading_reference(observation.measured, heading_command_, steps, dt);
+}
+
+// A hold of the vehicle with the brakes, at the heading where the hold started.
+auto GuidanceRunner::hold_reference(const VehicleState& measured, int steps) -> ReferenceTrajectory
+{
+  if (not held_yaw_) { held_yaw_ = measured.yaw; }
+  return make_hold_reference(measured, *held_yaw_, steps);
 }
 
 void GuidanceRunner::watch_for_parked(const GuidanceObservation& observation)
@@ -100,8 +190,7 @@ auto GuidanceRunner::park_reference(const GuidanceObservation& observation, int 
   watch_for_parked(observation);
   recovery_.reset();
   const auto& measured = observation.measured;
-  if (not held_yaw_ and std::abs(measured.speed) < params_.stopped_speed) { held_yaw_ = measured.yaw; }
-  if (held_yaw_) { return make_hold_reference(measured, *held_yaw_, steps); }
+  if (held_yaw_ or std::abs(measured.speed) < params_.stopped_speed) { return hold_reference(measured, steps); }
 
   const VehicleCondition condition{ .measured_speed = measured.speed, .learned_grip = observation.learned.grip };
   if (status_.mode == GuidanceMode::waypoints and mission_) {
@@ -123,6 +212,7 @@ void GuidanceRunner::report_progress()
   status_.lateral_error = mission_->lateral_error();
   status_.next_waypoint = mission_->next_waypoint();
   status_.laps = mission_->laps();
+  log_passed_waypoints();
 }
 
 void GuidanceRunner::watch_for_arrival(const GuidanceObservation& observation)
@@ -217,6 +307,7 @@ auto GuidanceRunner::judge_route(const ImpasseEvidence& evidence) const -> Impas
 
 void GuidanceRunner::restart_reports()
 {
+  if (status_.gear == Gear::drive) { held_yaw_.reset(); }
   status_.path_end_reached = false;
   status_.arrived = false;
   stopped_since_.reset();

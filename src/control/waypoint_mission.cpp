@@ -85,4 +85,22 @@ void WaypointMission::update(const VehicleState& state, double time)
   record_passed_waypoints(state, time);
 }
 
+void WaypointLog::start_course(std::vector<std::optional<WaypointOrigin>> origins)
+{
+  origins_ = std::move(origins);
+  logged_ = 0;
+}
+
+auto WaypointLog::record(const std::vector<WaypointRecord>& history) -> bool
+{
+  const bool changed = logged_ < history.size();
+  for (; logged_ < history.size(); ++logged_) {
+    const auto& record = history[logged_];
+    if (record.index >= origins_.size() or not origins_[record.index]) { continue; }
+    const auto& origin = *origins_[record.index];
+    entries_.push_back({ .route = origin.route, .index = origin.index, .record = record });
+  }
+  return changed;
+}
+
 }// namespace control

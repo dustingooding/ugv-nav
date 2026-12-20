@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <limits>
+#include <optional>
 #include <vector>
 
 #include "control/reference.hpp"
@@ -67,6 +68,43 @@ private:
   std::size_t next_target_{ 0 };
   double closest_to_target_{ std::numeric_limits<double>::infinity() };
   std::vector<WaypointRecord> history_;
+};
+
+// Where a waypoint of a course comes from: the route that the operator sent (numbered from 1) and its index there.
+struct WaypointOrigin
+{
+  int route{};
+  std::size_t index{};
+
+  auto operator==(const WaypointOrigin&) const -> bool = default;
+};
+
+// The record of a waypoint that the vehicle passed, with its origin.
+struct LoggedWaypoint
+{
+  int route{};
+  std::size_t index{};
+  WaypointRecord record;
+};
+
+// The records of the waypoints passed on all courses, in the order that the vehicle passed them. A course can join the
+// waypoints of more than one route. Each waypoint of a course has an origin, or none: the position of the vehicle at
+// the start of a course is not a waypoint of a route, and the log leaves it out.
+class WaypointLog
+{
+public:
+  // A new course, with the origin of each of its waypoints.
+  void start_course(std::vector<std::optional<WaypointOrigin>> origins);
+  // Logs the records of the course's mission history that are not in the log yet. True when the log changed.
+  auto record(const std::vector<WaypointRecord>& history) -> bool;
+
+  [[nodiscard]] auto entries() const -> const std::vector<LoggedWaypoint>& { return entries_; }
+  [[nodiscard]] auto origins() const -> const std::vector<std::optional<WaypointOrigin>>& { return origins_; }
+
+private:
+  std::vector<std::optional<WaypointOrigin>> origins_;
+  std::size_t logged_{ 0 };// records of the course's history that the log took
+  std::vector<LoggedWaypoint> entries_;
 };
 
 }// namespace control

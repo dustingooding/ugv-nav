@@ -209,6 +209,15 @@ public:
     controller_.reset();
   }
 
+  // Adds waypoints after the end of the open route (see GuidanceRunner::append_waypoints). The controller keeps its
+  // plan, so the vehicle drives on through the join. The waypoint score starts again on the new course.
+  void append_waypoints(const std::vector<Waypoint>& waypoints)
+  {
+    guidance_.append_waypoints(waypoints);
+    mission_.emplace(guidance_.mission()->course(), control::mission_params(config_.guidance));
+    mission_->update(plant_.state(), time());
+  }
+
   void disturb(double lateral_offset, double yaw_offset) { plant_.displace(lateral_offset, yaw_offset); }
 
   void set_config(const SimulationConfig& config)
