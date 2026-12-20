@@ -688,6 +688,11 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
       release leaves the gear in Park, so the vehicle moves only after an explicit Drive. Routes and heading commands
       are still taken while it is latched, and the vehicle stays stopped. A reset keeps the latch. From 8 m/s on flat
       dry ground the F-150 stops in about 9 m, against 25 m in Park.
+    - The operator engages it, or the controller's solves do (`emergency_stop_cause`): the runtime tells the guidance
+      after each solve whether the command was usable (`report_solve`), and solves that fail without a usable one
+      between them for `solver_failure_time` (0.5 s) engage it. While they fail, each cycle's fallback command already
+      brakes at half the deceleration limit. Once at rest, the hold needs no solve. In the sweeps no solve fails, so
+      the trigger changes no run.
     - Below `stopped_speed` the reference becomes the hold (`make_hold_reference`, `TrackingMode::hold`): the pose and
       yaw where the vehicle stopped, at zero speed. The MPC answers it with the full service brake (§7).
     - Drive resumes the route from the vehicle's projection. In Drive, before any command and after an open route
@@ -846,6 +851,7 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
 - A `GuidanceRunner` (§8) gives the reference at each control cycle, from the measured state. The guidance modes are
   `heading_speed` and `waypoints`, in the gear Park or Drive (`set_gear`). `follow_waypoints` replaces the route and
   resets the controller. `append_waypoints` adds to it and keeps the controller's plan.
+- After each solve, the harness tells the guidance whether the command was usable (`report_solve`, §8).
 - The waypoint score (`mission()`) is a second `WaypointMission` on the same course. It follows the true state of the
   plant every physics step, and it gives the closest approach to each waypoint and pass or fail. The guidance does not
   read it. It starts again on each new course; `score_log()` keeps the scored waypoints of every route since the
@@ -1199,8 +1205,9 @@ This section records why the design is as it is, and which approaches it replace
 
 ## 16. Roadmap and deferred work
 
-- **Emergency stop from a safety monitor:** only the operator engages the emergency stop. A monitor on the vehicle
-  (a lost link, a failed solve, a geofence) is to use the same latch.
+- **More emergency stop triggers:** the operator and failed solves engage the latch. A lost operator link (a
+  heartbeat with a timeout) and a lost autopilot heartbeat are to use it too. Geofences are planned as the lethal
+  layer of a traversability map, for planning and execution (keep-in and keep-out zones).
 - **Turn-around onto a route behind the vehicle:** the rejoin within the deadband turns the vehicle around, but the
   reference changes between the rejoining path and the course as the heading crosses 90 degrees, so the turn wanders
   before it settles. During it, the impasse monitor gives a false slide-off report (report only).

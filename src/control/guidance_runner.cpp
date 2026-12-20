@@ -37,13 +37,31 @@ void GuidanceRunner::set_gear(Gear gear)
   recovery_.reset();
 }
 
-void GuidanceRunner::emergency_stop()
+void GuidanceRunner::emergency_stop(EmergencyStopCause cause)
 {
   set_gear(Gear::park);
+  if (not status_.emergency_stopped) { status_.emergency_stop_cause = cause; }
   status_.emergency_stopped = true;
 }
 
-void GuidanceRunner::release_emergency_stop() { status_.emergency_stopped = false; }
+void GuidanceRunner::release_emergency_stop()
+{
+  status_.emergency_stopped = false;
+  status_.emergency_stop_cause.reset();
+  failing_since_.reset();
+}
+
+void GuidanceRunner::report_solve(double measured_at, bool usable)
+{
+  if (usable) {
+    failing_since_.reset();
+    return;
+  }
+  if (not failing_since_) { failing_since_ = measured_at; }
+  if (not status_.emergency_stopped and measured_at - *failing_since_ >= params_.solver_failure_time - 1e-9) {
+    emergency_stop(EmergencyStopCause::solver_failures);
+  }
+}
 
 void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
   PathClosure closure,

@@ -20,6 +20,9 @@ enum class GuidanceMode { heading_speed, waypoints };
 // - drive: the vehicle follows the command.
 enum class Gear { park, drive };
 
+// What engaged the emergency stop: the operator, or solves of the controller that failed for the solver failure time.
+enum class EmergencyStopCause { operator_command, solver_failures };
+
 // Settings of the guidance. A vehicle profile sets them for the size and the speed of its vehicle.
 struct GuidanceParams
 {
@@ -40,6 +43,8 @@ struct GuidanceParams
   double pass_margin{ 0.5 };
   // What makes evidence that the vehicle cannot make its route (see ImpasseMonitor). The guidance only reports it.
   ImpasseMonitorParams impasse{};
+  // [s] Solves that fail without a usable solve between them for this time engage the emergency stop.
+  double solver_failure_time{ 0.5 };
 
   auto operator==(const GuidanceParams&) const -> bool = default;
 };
@@ -85,6 +90,7 @@ struct GuidanceStatus
   bool arrived{ false };
   // An emergency stop is latched: the gear is Park, the stop is urgent, and Drive is refused until the release.
   bool emergency_stopped{ false };
+  std::optional<EmergencyStopCause> emergency_stop_cause;// while emergency_stopped
   // The number of the last route sent (follow_waypoints or append_waypoints), from 1. Zero before the first route.
   int route{};
   // The waypoints passed on all routes since the start, with the route and the index that each came from.
@@ -109,9 +115,12 @@ public:
   // Stops the vehicle as an urgent stop brakes, along its path (on its heading when it faces away from the path, or in
   // heading mode), holds it, and latches: the gear is Park until release_emergency_stop. Routes and heading commands
   // are still taken, and the vehicle stays stopped.
-  void emergency_stop();
+  void emergency_stop(EmergencyStopCause cause = EmergencyStopCause::operator_command);
   // Ends the emergency stop. The gear stays Park.
   void release_emergency_stop();
+  // Tells the guidance whether the controller's solve of the cycle measured at `measured_at` gave a usable command.
+  // Solves that fail without a break for params().solver_failure_time engage the emergency stop.
+  void report_solve(double measured_at, bool usable);
   // Throws std::invalid_argument when there are fewer than two distinct waypoints.
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile);
   // Adds `waypoints` after the last waypoint of the open route, as a new route. The course starts again at the
@@ -177,7 +186,8 @@ private:
   std::optional<double> parked_since_;// [s] in Park: when the vehicle last became slower than stopped_speed
   WaypointLog log_;
   std::optional<VehicleState> last_measured_;
-  bool commanded_{ false };// a command (a heading and a speed, or a route) arrived
+  bool commanded_{ false };
+  std::optional<double> failing_since_;// [s] the measurement time of the first failed solve without a usable one since// a command (a heading and a speed, or a route) arrived
 };
 
 }// namespace control

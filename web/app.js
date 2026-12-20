@@ -211,7 +211,9 @@ function updateGuidance(frame) {
 // What the vehicle does now, as a state word and its tone.
 function vehicleState(frame) {
   const guidance = frame.guidance;
-  if (guidance.emergency_stopped) return ["e-stopped", "bad"];
+  if (guidance.emergency_stopped) {
+    return [guidance.emergency_stop_cause === "solver" ? "e-stopped · solver" : "e-stopped", "bad"];
+  }
   if (guidance.gear === "park") return guidance.parked ? ["parked", ""] : ["stopping", "warn"];
   if (guidance.arrived) return [`arrived · route ${guidance.route}`, "good"];
   if (guidance.hold) return ["holding", ""];

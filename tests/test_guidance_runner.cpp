@@ -721,3 +721,63 @@ TEST_CASE("A reset of the route keeps the emergency stop latched", "[guidance][e
   CHECK(runner.status().emergency_stopped);
   CHECK(runner.status().gear == control::Gear::park);
 }
+
+namespace {
+// Reports solves to `runner` every 0.05 s from `start` for `seconds`, all usable or all failed.
+void report_solves(control::GuidanceRunner& runner, double start, double seconds, bool usable)
+{
+  for (double time = start; time < start + seconds - 1e-9; time += 0.05) { runner.report_solve(time, usable); }
+}
+}// namespace
+
+TEST_CASE("Solves that fail without a break for the solver failure time engage the emergency stop", "[guidance][estop]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .solver_failure_time = 0.5 } };
+  follow_straight_route(runner);
+
+  report_solves(runner, 0.0, 0.6, false);
+
+  CHECK(runner.status().emergency_stopped);
+  REQUIRE(runner.status().emergency_stop_cause.has_value());
+  CHECK(*runner.status().emergency_stop_cause == control::EmergencyStopCause::solver_failures);
+  CHECK(runner.status().gear == control::Gear::park);
+}
+
+TEST_CASE("A usable solve between failures starts the failure time again", "[guidance][estop]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .solver_failure_time = 0.5 } };
+  follow_straight_route(runner);
+
+  report_solves(runner, 0.0, 0.4, false);
+  runner.report_solve(0.4, true);
+  report_solves(runner, 0.45, 0.4, false);
+
+  CHECK_FALSE(runner.status().emergency_stopped);
+}
+
+TEST_CASE("An operator emergency stop names the operator as its cause, and the release clears the cause",
+  "[guidance][estop]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+
+  runner.emergency_stop();
+  REQUIRE(runner.status().emergency_stop_cause.has_value());
+  CHECK(*runner.status().emergency_stop_cause == control::EmergencyStopCause::operator_command);
+
+  runner.release_emergency_stop();
+  CHECK_FALSE(runner.status().emergency_stop_cause.has_value());
+}
+
+TEST_CASE("After the release of a solver emergency stop, a new run of failures is needed to stop again",
+  "[guidance][estop]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .solver_failure_time = 0.5 } };
+  follow_straight_route(runner);
+  report_solves(runner, 0.0, 0.6, false);
+  runner.release_emergency_stop();
+
+  report_solves(runner, 0.6, 0.3, false);
+
+  CHECK_FALSE(runner.status().emergency_stopped);
+}

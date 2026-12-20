@@ -939,3 +939,25 @@ TEST_CASE("Ackermann closed loop: an emergency stop at speed stops in a shorter 
 
   CHECK(stopped < 0.75 * parked);
 }
+
+TEST_CASE("Closed loop: solves that keep failing engage the emergency stop, which then holds the vehicle",
+  "[closed_loop][estop]")
+{
+  auto simulation = make_ackermann_simulation();
+  simulation.follow_waypoints({ { 0, 0 }, { 300, 0 } }, control::PathClosure::open);
+  run_for(simulation, 6.0);
+  // From now on, the acceleration limit is below the deceleration limit: no input fits, and every solve fails.
+  simulation.set_control_hook([](AckermannController& controller, const sim::AckermannPlant&, const control::VehicleState&) {
+    auto config = controller.config();
+    config.longitudinal.max_acceleration = -2.0 * config.longitudinal.max_deceleration;
+    controller.set_config(config);
+  });
+
+  run_for(simulation, 20.0);
+
+  const auto& status = simulation.guidance().status();
+  CHECK(status.emergency_stopped);
+  REQUIRE(status.emergency_stop_cause.has_value());
+  CHECK(*status.emergency_stop_cause == control::EmergencyStopCause::solver_failures);
+  CHECK(status.parked);
+}

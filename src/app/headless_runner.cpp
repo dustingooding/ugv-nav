@@ -218,6 +218,16 @@ namespace {
     }
   }
 
+  // A latched emergency stop at the end of the run, with its cause.
+  template<typename Simulation> void report_emergency_stop(const Simulation& simulation)
+  {
+    const auto& status = simulation.guidance().status();
+    if (not status.emergency_stopped) { return; }
+    const bool solver = status.emergency_stop_cause == control::EmergencyStopCause::solver_failures;
+    std::cout << "emergency stop: latched, " << (solver ? "solves failed for the solver failure time" : "operator")
+              << "\n";
+  }
+
   // A suggested waypoint is not scored: its result shows only how close the vehicle came.
   auto waypoint_result(const WaypointRecord& record) -> const char*
   {
@@ -442,6 +452,7 @@ namespace {
     }
 
     const bool success = simulation.mission() ? report_mission(simulation) : report_heading(simulation, settings.headless);
+    report_emergency_stop(simulation);
     report_statistics(statistics, budget_ms);
     std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
     if (options.summary_path) { write_summary(*options.summary_path, simulation, settings, options, statistics, success); }
@@ -541,6 +552,7 @@ namespace {
     report_steps(runner);
     const bool routes_passed = report_routes(simulation);
     report_impasse_evidence(simulation.impasse_reports());
+    report_emergency_stop(simulation);
     report_statistics(statistics, budget_ms);
     const bool success = runner.passed() and routes_passed;
     std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");

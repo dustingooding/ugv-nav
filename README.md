@@ -73,7 +73,9 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
 
 - **Emergency stop.** *E-STOP* (or `Esc`, from anywhere) brakes as hard as the learned grip and all of the brakes
   allow, along the path, then holds, and latches in Park. Drive is refused while it is latched; routes can still be
-  sent and approved. *Release E-STOP* ends it and leaves the vehicle in Park, so it moves only after *Drive*.
+  sent and approved. *Release E-STOP* ends it and leaves the vehicle in Park, so it moves only after *Drive*. The
+  controller engages it too when its solves fail for `solver_failure_time` (0.5 s, in each vehicle's `guidance`
+  settings); the state badge then reads *e-stopped · solver*, and a headless report names the cause.
 - **Endpoints.** `POST /api/waypoints` takes `"mode": "replace"` (the default) or `"append"`. `POST /api/gear
   {"gear": "park" | "drive"}` (409 for Drive during an emergency stop), `POST /api/estop`, `POST /api/estop/release`,
   `GET /api/pending` (the preview), `POST /api/approve`, `POST /api/reject` (gives the route back), and

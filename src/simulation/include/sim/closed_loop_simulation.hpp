@@ -409,6 +409,7 @@ private:
       .wheel_speed = measurement->wheel_speed,
       .drive = measurement->drive });
     command_ = last_output_.command;
+    guidance_.report_solve(measurement->measured_at, control::is_usable(last_output_.diagnostics.status));
     CommandInFlight in_flight{ .arrival_step = step_count_ + actuation_delay_steps(),
       .command = drive_.command(
         { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed }) };

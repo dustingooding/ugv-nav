@@ -144,6 +144,9 @@ function createHud(root) {
   function updateGuidance(guidance) {
     parts.arrivedLamp.classList.toggle("lit", guidance.arrived);
     parts.estoppedLamp.classList.toggle("lit", guidance.emergency_stopped);
+    parts.estoppedLamp.title = guidance.emergency_stop_cause === "solver"
+      ? "the emergency stop is latched: the controller's solves failed"
+      : "the emergency stop is latched";
     for (const letter of parts.gearLetters) letter.classList.toggle("lit", letter.dataset.gear === guidance.gear);
   }
 

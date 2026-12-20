@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <iterator>
 #include <numbers>
+#include <optional>
 #include <ranges>
 #include <variant>
 #include <vector>
@@ -162,6 +163,12 @@ namespace {
 
   auto gear_name(control::Gear gear) -> const char* { return gear == control::Gear::park ? "park" : "drive"; }
 
+  auto emergency_stop_cause_name(const std::optional<control::EmergencyStopCause>& cause) -> json
+  {
+    if (not cause) { return nullptr; }
+    return *cause == control::EmergencyStopCause::operator_command ? "operator" : "solver";
+  }
+
   // The state of the guidance for the operator, and the waypoints passed on all routes (the last ones).
   template<typename Simulation> auto guidance_to_json(const Simulation& simulation) -> json
   {
@@ -182,6 +189,7 @@ namespace {
     }
     return { { "gear", gear_name(status.gear) },
       { "emergency_stopped", status.emergency_stopped },
+      { "emergency_stop_cause", emergency_stop_cause_name(status.emergency_stop_cause) },
       { "parked", status.parked },
       { "arrived", status.arrived },
       { "route", status.route },

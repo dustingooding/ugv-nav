@@ -223,6 +223,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::GuidancePara
   visitor.field("arrival_dwell", guidance.arrival_dwell);
   visitor.field("pass_margin", guidance.pass_margin);
   visitor.field("impasse", guidance.impasse);
+  visitor.field("solver_failure_time", guidance.solver_failure_time);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::TrackSpeedDriveParams& drive)
