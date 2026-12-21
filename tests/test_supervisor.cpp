@@ -367,3 +367,46 @@ TEST_CASE("When the vehicle holds again where a replan did not move it, the supe
   CHECK_FALSE(session.simulation.guidance().status().impasse_reports.empty());
   CHECK(session.supervisor.replans() == 1);
 }
+
+TEST_CASE("A replan on a closed course starts at the vehicle, and the vehicle drives the whole loop", "[supervisor]")
+{
+  // Only the vehicle senses the cliff. The long leg of the loop is a lane so near the wall that the outline covers it.
+  // The block comes when the vehicle is on that leg, past its first waypoint.
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.terrain = "cliffs";
+  settings.costmap.local_confidence = 1.0;
+  const control::VehicleState start{ .x = -44.0, .y = -24.0, .yaw = 0.0 };
+  auto simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, start));
+  app::Supervisor supervisor{ true };
+  supervisor.set_map(app::PlannerMap::build(settings));
+  // Three waypoints at each end of the lane keep the spline straight along it.
+  const std::vector<control::Waypoint> loop{ { -44, -24 }, { -40, -24 }, { -36, -24 }, { 96, -24 }, { 100, -24 },
+    { 104, -24 }, { 114, -12 }, { 104, 0 }, { -40, 0 }, { -49, -12 } };
+  simulation.follow_waypoints(loop, control::PathClosure::closed);
+  simulation.set_gear(control::Gear::drive);
+
+  bool replanned = false;
+  while (not replanned and simulation.time() < 60.0) {
+    simulation.step();
+    replanned = supervisor.replan(simulation);
+  }
+  REQUIRE(replanned);
+  CHECK(supervisor.last_preview()->traversable());
+  const auto& course = simulation.guidance().mission()->course();
+  const auto vehicle = app::vehicle_of(simulation).state();
+  REQUIRE(vehicle.x > -30.0);
+  CHECK(course.path().is_closed());
+  CHECK(std::hypot(course.waypoints().front().x - vehicle.x, course.waypoints().front().y - vehicle.y) < 0.1);
+  CHECK(std::abs(std::remainder(course.path().sample(0.0).yaw - vehicle.yaw, 2.0 * std::numbers::pi)) < 0.15);
+
+  while (simulation.guidance().status().laps < 1 and simulation.time() < 200.0) {
+    simulation.step();
+    (void)supervisor.replan(simulation);
+  }
+  CHECK(simulation.guidance().status().laps == 1);
+  CHECK(supervisor.replans() == 1);
+  // The place where the vehicle joined the loop is not a waypoint of the operator.
+  const auto& log = simulation.guidance().status().waypoint_log;
+  CHECK(std::ranges::none_of(log, [](const auto& entry) { return entry.route == 2 and entry.index >= 10; }));
+}

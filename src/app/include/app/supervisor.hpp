@@ -96,7 +96,7 @@ private:
     if (const auto* local = simulation.guidance().local_costmap()) { map_->add_sensed(*local); }
     auto request = rest_of_route(simulation);
     if (not request) { return false; }
-    (void)send(simulation, std::move(*request));
+    (void)submit(simulation, preview(simulation, std::move(*request), LoopStart::vehicle));
     return true;
   }
 
@@ -113,14 +113,21 @@ private:
     if (gate_.pending() or tried_here) { return false; }
     auto request = rest_of_route(simulation);
     if (not request) { return false; }
-    auto searched = preview(simulation, std::move(*request));
+    auto searched = preview(simulation, std::move(*request), LoopStart::vehicle);
     if (searched.shaped_legs.empty() or not searched.traversable()) { return false; }
     last_hold_replan_ = costmap::Point{ .x = vehicle.x, .y = vehicle.y };
     (void)submit(simulation, std::move(searched));
     return true;
   }
 
-  template<typename Simulation> auto preview(const Simulation& simulation, RouteRequest request) const -> RoutePreview
+  // Where a closed route starts: at its first waypoint as sent, or at the vehicle. From the vehicle, the loop goes
+  // through the vehicle's position, so that search of the leg that the vehicle is on starts there.
+  enum class LoopStart { first_waypoint, vehicle };
+
+  template<typename Simulation>
+  auto preview(const Simulation& simulation,
+    RouteRequest request,
+    LoopStart loop_start = LoopStart::first_waypoint) const -> RoutePreview
   {
     // The planner judges what the vehicle can pass on the grip of its map, as its costmap does. The learned grip starts
     // cautious. It sets the speed of the vehicle, not the ground that the planner calls passable. The learned
@@ -136,6 +143,12 @@ private:
                                              simulation.config().speed_profile };
     const auto& profile = drawn.profile();
     auto waypoints = drawn.waypoints();
+    const bool joins_loop = loop_start == LoopStart::vehicle and control::is_closed(closure);
+    if (joins_loop) {
+      const auto& vehicle = vehicle_of(simulation).state();
+      waypoints.insert(
+        waypoints.begin(), { .x = vehicle.x, .y = vehicle.y, .kind = control::WaypointKind::suggested });
+    }
     // An append adds its waypoints after the ones that the course keeps. Search starts at the leg that joins them.
     const auto appended_from = append ? waypoints.size() - std::min(waypoints.size(), request.waypoints.size()) : 0;
     std::vector<ShapedLeg> shaped_legs;
@@ -149,6 +162,8 @@ private:
       waypoints = std::move(shaped.waypoints);
       shaped_legs = std::move(shaped.legs);
     }
+    // The place where the vehicle joins the loop is not a waypoint of the operator. The next replan leaves it out.
+    if (joins_loop) { waypoints.front().kind = control::WaypointKind::searched; }
     control::Course course{ waypoints, closure, profile };
     auto verdict = map_.transform([&](const PlannerMap& map) { return map.judge(course.path()); });
     auto preview = preview_route(std::move(request), std::move(course), learned, verdict);
@@ -158,7 +173,7 @@ private:
   }
 
   // The waypoints of the course that the vehicle has not passed, without the searched ones. On a closed course: all of
-  // them, from the next one. Empty when none is left.
+  // them, from the next one, and the loop then starts at the vehicle (see LoopStart). Empty when none is left.
   template<typename Simulation> static auto rest_of_route(const Simulation& simulation) -> std::optional<RouteRequest>
   {
     const auto& mission = simulation.guidance().mission();

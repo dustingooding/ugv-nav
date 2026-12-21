@@ -886,6 +886,9 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     held at its stop is often too close to turn away, because the vehicles drive only forward. Until a new route
     comes, the vehicle stops short and holds. The server and the mission runner call it; the headless report counts
     the replans.
+  - **Replan on a closed course:** the loop goes through the position of the vehicle, and starts there. Search of the
+    leg that the vehicle is on thus starts at the vehicle, on its heading. That place is a searched waypoint: it is
+    not scored, the log leaves it out, and the next replan does not keep it.
   - **Replan after a hold:** ground of low confidence gives no block. The speed plan then holds the vehicle at rest
     before the impasse, and the impasse monitor reports it as held after 5 s. `Supervisor::replan` then searches the
     rest of the route from the vehicle. It sends the route only when search changed a leg and the route is
