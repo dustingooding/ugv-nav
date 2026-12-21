@@ -217,7 +217,7 @@ function updateGuidance(frame) {
 
 // What the planner does while no route waits for approval.
 function updatePlanner(frame) {
-  const text = frame.planning ? "The planner searches a route…" : frame.planner_error && `The planner failed: ${frame.planner_error}`;
+  const text = frame.planning ? "The planner searches a route…" : frame.planner_error && `The planner ${frame.planner_error}`;
   $("planner-panel").hidden = !text || frame.pending;
   $("planner-text").textContent = text || "";
 }
@@ -271,6 +271,7 @@ function updateApproval() {
   const preview = state.pending.preview;
   $("approval-panel").hidden = !preview;
   if (!preview) return;
+  $("approval-title").textContent = preview.leaves_zone ? "Way out of the zone waiting for approval" : "Route waiting for approval";
   $("approval-mode").textContent = preview.mode;
   const verdict = preview.verdict;
   const element = $("approval-verdict");

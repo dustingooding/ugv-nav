@@ -3,14 +3,28 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <string>
 #include <utility>
 
 #include "app/route_shaping.hpp"
 
 namespace app {
 
+void RoutePlanner::set_map(std::optional<PlannerMap> map)
+{
+  map_ = std::move(map);
+  sensed_.clear();
+}
+
+void RoutePlanner::change_zones(std::optional<PlannerMap> map)
+{
+  map_ = std::move(map);
+  if (map_ and not sensed_.empty()) { map_->add_sensed(sensed_); }
+}
+
 void RoutePlanner::add_sensed(const std::vector<costmap::Point>& lethal_cells)
 {
+  sensed_.insert(sensed_.end(), lethal_cells.begin(), lethal_cells.end());
   if (map_) { map_->add_sensed(lethal_cells); }
 }
 
@@ -19,12 +33,34 @@ auto RoutePlanner::plan(PlanRequest request, const std::function<bool()>& cancel
   PlanResult result{ .request = std::move(request), .preview = std::nullopt, .error = {} };
   if (not map_ and result.request.reason != PlanReason::operator_route) { return result; }
   try {
+    if (result.request.reason == PlanReason::zone_breach) {
+      result.preview = way_out(result.request, cancelled);
+      if (not result.preview) { result.error = "found no way out of the zone"; }
+      return result;
+    }
     auto proposed = preview(result.request, cancelled);
     const bool way_around = proposed.traversable() and not proposed.shaped_legs.empty();
     if (result.request.reason != PlanReason::hold or way_around) { result.preview = std::move(proposed); }
   } catch (const std::exception& failure) {
-    result.error = failure.what();
+    result.error = std::string{ "failed: " } + failure.what();
   }
+  return result;
+}
+
+auto RoutePlanner::way_out(const PlanRequest& request, const std::function<bool()>& cancelled) const
+  -> std::optional<RoutePreview>
+{
+  const control::LearnedGround learned{ .grip = std::nullopt, .resistance = request.learned.resistance };
+  const auto& vehicle = request.vehicle;
+  const auto waypoints = way_out_of_zones(
+    { .x = vehicle.x, .y = vehicle.y, .yaw = vehicle.yaw }, request.profile, learned, *map_, cancelled);
+  if (not waypoints) { return std::nullopt; }
+  control::Course course{ *waypoints, control::PathClosure::open, request.profile };
+  const auto verdict = map_->judge(course.path());
+  RouteRequest route{ .waypoints = { waypoints->back() } };
+  auto result = preview_route(std::move(route), std::move(course), learned, verdict);
+  result.leaves_zone = true;
+  if (not result.traversable()) { return std::nullopt; }
   return result;
 }
 

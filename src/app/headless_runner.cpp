@@ -578,7 +578,7 @@ namespace {
     simulation.reset(mission_start_pose(steps, map_frame));
     simulation.set_gear(control::Gear::park);
     OperatorMissionRunner runner{ std::move(steps), map_frame };
-    runner.set_map(PlannerMap::build(settings));
+    runner.set_world(settings);
 
     std::ofstream csv;
     if (options.csv_path) {

@@ -1,0 +1,6 @@
+{ "steps": [
+  { "gear": "drive" },
+  { "waypoints": [[0, 0], [80, 0]] },
+  { "wait_s": 4 },
+  { "zones": [{ "name": "spill", "kind": "keep_out", "boundary": [[45, -5], [55, -5], [55, 5], [45, 5]] }] },
+  { "wait": "arrived" } ] }

@@ -11,7 +11,7 @@ namespace {
   using StepResult = std::expected<MissionStep, std::string>;
 
   constexpr std::array step_names{
-    "gear", "waypoints", "wait", "wait_s", "auto_approve", "approve", "expect_verdict", "emergency_stop"
+    "gear", "waypoints", "wait", "wait_s", "auto_approve", "approve", "expect_verdict", "emergency_stop", "zones"
   };
 
   auto parse_gear(const json& value) -> StepResult
@@ -42,7 +42,9 @@ namespace {
     if (name == "parked") { return WaitStep{ MissionEvent::parked }; }
     if (name == "pending") { return WaitStep{ MissionEvent::pending }; }
     if (name == "blocked") { return WaitStep{ MissionEvent::blocked }; }
-    return std::unexpected("wait must be 'arrived', 'parked', 'pending' or 'blocked'");
+    if (name == "breach") { return WaitStep{ MissionEvent::breach }; }
+    if (name == "clear") { return WaitStep{ MissionEvent::clear }; }
+    return std::unexpected("wait must be 'arrived', 'parked', 'pending', 'blocked', 'breach' or 'clear'");
   }
 
   auto parse_seconds(const json& value) -> StepResult
@@ -76,7 +78,7 @@ namespace {
     }
     if (found.empty()) {
       return std::unexpected(
-        "a step names none of: gear, waypoints, wait, wait_s, auto_approve, approve, expect_verdict, emergency_stop");
+        "a step names none of: gear, waypoints, wait, wait_s, auto_approve, approve, expect_verdict, emergency_stop, zones");
     }
     return found;
   }
@@ -88,6 +90,10 @@ namespace {
       const auto& value = step.at(name);
       if (name == "gear") { return parse_gear(value); }
       if (name == "waypoints") { return parse_route(step); }
+      if (name == "zones") {
+        return parse_zone_request(step).transform(
+          [](ZoneRequest request) -> MissionStep { return ZonesStep{ .request = std::move(request) }; });
+      }
       if (name == "wait") { return parse_wait(value); }
       if (name == "wait_s") { return parse_seconds(value); }
       if (name == "auto_approve") {
@@ -136,7 +142,7 @@ auto describe_step(const MissionStep& step) -> std::string
           point_count(item.request),
           control::is_closed(item.request.closure) ? ", closed" : "");
       } else if constexpr (std::is_same_v<Step, WaitStep>) {
-        constexpr std::array names{ "arrived", "parked", "pending", "blocked" };
+        constexpr std::array names{ "arrived", "parked", "pending", "blocked", "breach", "clear" };
         return std::format("wait for {}", names.at(static_cast<std::size_t>(item.event)));
       } else if constexpr (std::is_same_v<Step, WaitSecondsStep>) {
         return std::format("wait {:.1f} s", item.seconds);
@@ -146,6 +152,8 @@ auto describe_step(const MissionStep& step) -> std::string
         return item.approve ? "approve" : "reject";
       } else if constexpr (std::is_same_v<Step, EmergencyStopStep>) {
         return item.engage ? "emergency stop" : "release emergency stop";
+      } else if constexpr (std::is_same_v<Step, ZonesStep>) {
+        return std::format("set {} zones", item.request.zones.size());
       } else {
         return std::format("expect {}", item.traversable ? "traversable" : "impassable");
       }

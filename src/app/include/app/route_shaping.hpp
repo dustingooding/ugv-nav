@@ -54,4 +54,12 @@ auto shape_route(const std::vector<control::Waypoint>& waypoints,
   std::optional<double> start_yaw = std::nullopt,
   const std::function<bool()>& cancelled = {}) -> ShapedRoute;
 
+// The waypoints of the cheapest way for a vehicle in a zone to ground that is clear of all zones by the zone margin. The
+// last one is on that ground, and the vehicle can stop there. Empty when the vehicle cannot get there.
+auto way_out_of_zones(const costmap::Pose& start,
+  const control::SpeedProfileParams& profile,
+  const control::LearnedGround& learned,
+  const PlannerMap& map,
+  const std::function<bool()>& cancelled = {}) -> std::optional<std::vector<control::Waypoint>>;
+
 }// namespace app

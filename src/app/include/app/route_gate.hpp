@@ -34,6 +34,7 @@ struct RoutePreview
   std::optional<double> time;// [s] to drive the course from rest; empty when the vehicle stops before the end
   std::vector<ShapedLeg> shaped_legs;// the legs that route search changed
   std::size_t appended_from{};// of an append: the index of the first course waypoint that the append adds
+  bool leaves_zone{ false };// the planner's way out of the zone that the vehicle is in
 
   [[nodiscard]] auto traversable() const -> bool { return not impasse; }
 };

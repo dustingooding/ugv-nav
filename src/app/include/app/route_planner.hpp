@@ -17,7 +17,8 @@ namespace app {
 enum class PlanReason {
   operator_route,// the operator sent a route
   lethal_block,// the guidance found lethal ground on its course
-  hold// the vehicle holds at an impasse, or a zone blocks its course
+  hold,// the vehicle holds at an impasse, or a zone blocks its course
+  zone_breach// the vehicle stands in a keep-out zone or outside the keep-in zones
 };
 
 // What the control side of a vehicle tells the planner when it asks for a route. It is a message: plain data that the
@@ -51,11 +52,14 @@ struct PlanResult
 // - After a lethal block, the planner puts the sensed ground on its map and proposes the rest of the route.
 // - After a hold, it proposes the rest of the route only when search changed a leg and the route is traversable,
 //   because the same route holds the vehicle again.
+// - In a zone breach, it proposes the cheapest way to ground that is clear of the zones. The way ends there.
 class RoutePlanner
 {
 public:
   // The map that the planner judges each route on. Empty: it judges routes without one, and proposes none itself.
-  void set_map(std::optional<PlannerMap> map) { map_ = std::move(map); }
+  void set_map(std::optional<PlannerMap> map);
+  // A map of the same ground with other zones. The ground that the vehicle sensed goes onto it too.
+  void change_zones(std::optional<PlannerMap> map);
   [[nodiscard]] auto map() const -> const std::optional<PlannerMap>& { return map_; }
 
   // Puts ground that the vehicle sensed onto the map.
@@ -66,7 +70,11 @@ public:
 private:
   [[nodiscard]] auto preview(const PlanRequest& request, const std::function<bool()>& cancelled) const -> RoutePreview;
 
+  [[nodiscard]] auto way_out(const PlanRequest& request, const std::function<bool()>& cancelled) const
+    -> std::optional<RoutePreview>;
+
   std::optional<PlannerMap> map_;
+  std::vector<costmap::Point> sensed_;// the lethal cells on the map that the vehicle sensed
 };
 
 }// namespace app

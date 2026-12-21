@@ -39,4 +39,9 @@ auto search_path(const Costmap& map, const Pose& start, Point goal, const Search
 auto search_path_to_pose(const Costmap& map, const Pose& start, const Pose& goal, const SearchParams& params)
   -> std::optional<std::vector<Pose>>;
 
+// The cheapest path of base_link from `start`, on inscribed cells or on a pose that does not hold, to the first pose
+// off them. It drives as search_path does. Empty when the vehicle cannot get off them.
+auto search_path_out(const Costmap& map, const Pose& start, const SearchParams& params)
+  -> std::optional<std::vector<Pose>>;
+
 }// namespace costmap

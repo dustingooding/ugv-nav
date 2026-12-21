@@ -163,4 +163,29 @@ auto shape_route(const std::vector<control::Waypoint>& waypoints,
   return route.impasse ? *as_drawn : route;
 }
 
+auto way_out_of_zones(const costmap::Pose& start,
+  const control::SpeedProfileParams& profile,
+  const control::LearnedGround& learned,
+  const PlannerMap& map,
+  const std::function<bool()>& cancelled) -> std::optional<std::vector<control::Waypoint>>
+{
+  const auto ground_profile = control::within_learned(profile, learned);
+  const auto& settings = map.search();
+  const auto search_with = [&](double margin) {
+    return costmap::search_path_out(map.search_costmap(),
+      start,
+      { .turning_radius = profile.min_turning_radius,
+        .cost_penalty = settings.cost_penalty,
+        .holds = control::heading_check(ground_profile, margin),
+        .cancelled = cancelled });
+  };
+  auto poses = search_with(settings.margin);
+  if (not poses and settings.margin > 0.0) { poses = search_with(0.0); }
+  if (not poses) { return std::nullopt; }
+  auto waypoints = searched_waypoints(*poses, settings.waypoint_spacing);
+  waypoints.insert(waypoints.begin(), { .x = start.x, .y = start.y, .kind = control::WaypointKind::searched });
+  waypoints.push_back({ .x = poses->back().x, .y = poses->back().y });
+  return waypoints;
+}
+
 }// namespace app

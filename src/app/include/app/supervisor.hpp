@@ -35,6 +35,12 @@ public:
   auto reject() -> std::optional<RouteRequest> { return routes_.reject(); }
   void set_auto_approve(bool auto_approve) { routes_.set_auto_approve(auto_approve); }
   void set_map(std::optional<PlannerMap> map) { planner_.set_map(std::move(map)); }
+  // Plans on `map`, which has other zones, and plans the pending route again. Call it after the guidance has the zones.
+  template<typename Simulation> void change_zones(Simulation& simulation, std::optional<PlannerMap> map)
+  {
+    planner_.change_zones(std::move(map));
+    if (auto request = routes_.zones_changed(simulation)) { (void)answer(simulation, std::move(*request)); }
+  }
 
   [[nodiscard]] auto replans() const -> int { return routes_.replans(); }
   [[nodiscard]] auto gate() const -> const RouteGate& { return routes_.gate(); }

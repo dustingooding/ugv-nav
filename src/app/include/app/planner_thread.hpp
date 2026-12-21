@@ -18,7 +18,8 @@ namespace app {
 // submits a request, drives on, and takes the answer when it is there. The two sides share no object: they exchange
 // PlanRequest and PlanResult, which a link between two processes can carry too.
 // - The planner works on one request at a time. A new request ends the work on the one before.
-// - A change of the world (the settings that the map comes from) builds the map again and starts the request again.
+// - A change of the world (the settings that the map comes from) builds the map again and starts the request again, also when its answer
+//   waits to be taken.
 class PlannerThread
 {
 public:
@@ -30,6 +31,8 @@ public:
 
   // Builds the planner's map from `settings`.
   void set_world(AppSettings settings);
+  // Builds the map again for a change of the zones in `settings`. It keeps the ground that the vehicle sensed.
+  void change_zones(AppSettings settings);
   void submit(PlanRequest request);
   // Ends the work on the request, with no answer.
   void cancel();
@@ -47,7 +50,13 @@ public:
 
 private:
   void work(const std::stop_token& stop);
-  void build_map(const AppSettings& settings);
+  struct World
+  {
+    AppSettings settings;
+    bool same_ground{};// only the zones changed
+  };
+  void change_world(AppSettings settings, bool same_ground);
+  void build_map(const World& world);
   void answer(PlanRequest request, const std::stop_token& stop);
 
   // The planner's thread changes the map, under map_mutex_. It reads the map without the lock.
@@ -57,7 +66,7 @@ private:
 
   std::mutex mutex_;// guards the members below
   std::condition_variable_any wake_;
-  std::optional<AppSettings> world_;
+  std::optional<World> world_;
   std::optional<PlanRequest> request_;
   std::optional<PlanResult> result_;
   bool superseded_{ false };// the request in work is no longer wanted

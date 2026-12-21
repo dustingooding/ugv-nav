@@ -15,6 +15,7 @@
 #include "app/elevation_input.hpp"
 #include "app/surfaces.hpp"
 #include "app/telemetry.hpp"
+#include "app/zone_input.hpp"
 #include "app/terrains.hpp"
 
 namespace app {
@@ -143,6 +144,7 @@ void SimulationServer::publish_frame()
     const std::scoped_lock lock{ simulation_mutex_ };
     auto data = frame_to_json(simulation_, map_frame_, paused_, course_version_);
     data["terrain_version"] = terrain_version_;
+    data["zones_version"] = zones_version_;
     data["costmap_version"] = planner_.map_version();
     data["pending"] = supervisor_.gate().pending().has_value();
     data["pending_version"] = pending_version_;
@@ -165,6 +167,18 @@ void SimulationServer::apply_settings()
   std::visit([&](auto& simulation) { app::apply_settings(simulation, settings_); }, simulation_);
   planner_.set_world(settings_);
   ++course_version_;
+}
+
+// Gives the zones to the guidance at once, and to the planner, which plans the pending route again.
+void SimulationServer::change_zones(std::vector<costmap::Zone> zones)
+{
+  declare_zones(settings_, std::move(zones));
+  ++zones_version_;
+  std::visit([&](auto& simulation) { install_zones(simulation, settings_); }, simulation_);
+  planner_.change_zones(settings_);
+  auto request = std::visit([&](const auto& simulation) { return supervisor_.zones_changed(simulation); }, simulation_);
+  if (request) { planner_.submit(std::move(*request)); }
+  ++pending_version_;
 }
 
 // Drops the route that waits for approval and the request that the planner works on.
@@ -257,6 +271,7 @@ auto SimulationServer::emergency_stopped() const -> bool
 // Takes the planner's answer when there is one, and asks it for a way around what blocks or holds the vehicle.
 void SimulationServer::exchange_with_planner()
 {
+  const bool pending_before = supervisor_.gate().pending().has_value();
   if (auto result = planner_.take()) {
     planner_error_ = result->error;
     const auto taken =
@@ -269,6 +284,7 @@ void SimulationServer::exchange_with_planner()
   }
   auto request = std::visit([&](const auto& simulation) { return supervisor_.replan_request(simulation); }, simulation_);
   if (request) { planner_.submit(std::move(*request)); }
+  if (supervisor_.gate().pending().has_value() != pending_before) { ++pending_version_; }
 }
 
 // The vehicle starts again at the start of its course on a reset.
@@ -516,6 +532,22 @@ void SimulationServer::register_routes()
     const std::scoped_lock lock{ simulation_mutex_ };
     respond_json(response, surface_to_json(active_surface(settings_), settings_.surface, terrain_version_));
   });
+
+  http_.Get("/api/zones", [this](const httplib::Request&, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    respond_json(response, { { "version", zones_version_ }, { "zones", zones_to_json(active_zones(settings_)) } });
+  });
+
+  // The zones of the session, all of them: the list replaces the zones that are active.
+  http_.Post("/api/zones", json_endpoint([this](const json& body, httplib::Response& response) {
+    const auto request = parse_zone_request(body);
+    if (not request) { return respond_error(response, 400, request.error()); }
+    const std::scoped_lock lock{ simulation_mutex_ };
+    auto zones = resolve_zones(*request, map_frame_);
+    if (not zones) { return respond_error(response, 400, zones.error()); }
+    change_zones(std::move(*zones));
+    respond_json(response, { { "ok", true }, { "version", zones_version_ } });
+  }));
 
   http_.Get("/api/costmap", [this](const httplib::Request&, httplib::Response& response) {
     // Only the version when the planner has no ground map.

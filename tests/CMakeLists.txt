@@ -46,6 +46,7 @@ add_executable(
   test_mpc_controller.cpp
   test_waypoint_mission.cpp
   test_waypoint_input.cpp
+  test_zone_input.cpp
   test_route_gate.cpp
   test_preview_json.cpp
   test_supervisor.cpp
@@ -183,6 +184,17 @@ foreach(vehicle f150 x_maxx warthog)
     COMMAND vehicle_sim --headless --vehicle ${vehicle} --set zone_set=yard --heading 0 --speed 5 --duration 30)
   set_tests_properties("headless: ${vehicle} on a heading command stops short of a keep-out zone" PROPERTIES
     PASS_REGULAR_EXPRESSION "blocked: held short of a keep-out zone at [0-9.]+ m ahead" FAIL_REGULAR_EXPRESSION "zone breach")
+endforeach()
+# A keep-out zone that comes across the course of a vehicle that drives, and one that comes over the vehicle, which waits
+# until it is gone or takes the planner's way out.
+foreach(vehicle f150 x_maxx warthog)
+  foreach(mission zone_added zone_over_vehicle zone_exit)
+    add_test(NAME "mission: ${vehicle} ${mission}"
+      COMMAND vehicle_sim --headless --vehicle ${vehicle}
+              --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 120)
+    set_tests_properties("mission: ${vehicle} ${mission}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+  endforeach()
+  set_tests_properties("mission: ${vehicle} zone_added" PROPERTIES FAIL_REGULAR_EXPRESSION "zone breach")
 endforeach()
 # On ice, the turn onto the heading fails at speed, and the brakes have no grip to spare.
 foreach(vehicle f150 x_maxx warthog)

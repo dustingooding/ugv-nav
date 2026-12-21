@@ -1,0 +1,12 @@
+{ "steps": [
+  { "gear": "drive" },
+  { "waypoints": [[0, 0], [80, 0]] },
+  { "auto_approve": false },
+  { "wait_s": 3 },
+  { "zones": [{ "name": "blast", "kind": "keep_out", "boundary": [[-20, -25], [80, -25], [80, 12], [-20, 12]] }] },
+  { "wait": "breach" },
+  { "wait": "pending" },
+  { "expect_verdict": "traversable" },
+  { "approve": true },
+  { "wait": "arrived" },
+  { "wait": "clear" } ] }

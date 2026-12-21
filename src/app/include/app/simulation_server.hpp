@@ -50,6 +50,7 @@ private:
   void load_scenario(const Scenario& scenario);
   void send_route(const WaypointRequest& request, RouteMode mode);
   void drop_plans();
+  void change_zones(std::vector<costmap::Zone> zones);
   void after_route_applied();
   void exchange_with_planner();
   void set_gear(control::Gear gear);
@@ -72,6 +73,7 @@ private:
   bool paused_{ false };
   int course_version_{ 0 };
   int terrain_version_{ 0 };
+  int zones_version_{ 0 };
   // The operator's routes pass the approval gate. The visualizer asks for approval; a checkbox sets auto-approve.
   RouteSupervisor supervisor_{ false };
   std::string planner_error_;// why the planner failed on the last request, when it did

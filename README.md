@@ -85,7 +85,9 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
   {"gear": "park" | "drive"}` (409 for Drive during an emergency stop), `POST /api/estop`, `POST /api/estop/release`,
   `GET /api/pending` (the preview), `POST /api/approve`, `POST /api/reject` (gives the route back), and
   `POST /api/auto_approve {"auto_approve": true | false}`. `POST /api/clear` drops the route and the route that waits,
-  and the vehicle holds until the next one (409 while it moves).
+  and the vehicle holds until the next one (409 while it moves). `GET /api/zones` gives the zones, and
+  `POST /api/zones {"zones": [{"name", "kind": "keep_out" | "keep_in", "boundary": [[x, y], ...]}]}` replaces them all,
+  also while the vehicle drives; with `"frame": "wgs84"` the corners are latitude and longitude.
 - **Scripted missions** (`--mission FILE`): a list of steps, run in order from a parked start at the first route's
   start. A wait has the rest of `--duration` to end.
 
@@ -189,6 +191,13 @@ It ends when the zones change, or when the vehicle drives out on a route or a he
 the zone. A heading command drives it out from a stop, at `guidance.nudge_speed` (default 1 m/s) at most, and only when it
 leads out of the zone. The emergency stop is separate. The Warthog turns in place away from a zone in front of it. The
 F-150 and the X-Maxx have no reverse, so one that stopped nose-in short of a zone can lack the room to turn away.
+
+**Zone changes while the vehicle drives:** `POST /api/zones`, or a `zones` step of a mission, replaces the zones. The
+guidance obeys them at once: the vehicle stops short of a new zone on its course, and the planner searches a way around.
+A route that waits for approval gets a new verdict. When a zone comes over the vehicle, or a keep-in zone no longer holds
+it, the vehicle makes an urgent stop. The planner then proposes the cheapest way out, forward only, through the approval
+gate. That way ends on clear ground: send the next route from there. The zones of the session are in `GET /api/config`,
+as the zone set `session`. Waits for `breach` and `clear` follow the zone state in a mission.
 
 ```sh
 # Around the pond that lies across the route.

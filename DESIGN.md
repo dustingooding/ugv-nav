@@ -866,6 +866,16 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     is the operator's nudge: it starts when the vehicle is slow, it goes at `nudge_speed` (1 m/s) at most, and the vehicle
     holds when the turn and the heading do not lead out within 200 m. The breach is a state, not a latch and not a cause
     of the emergency stop.
+  - **Zone changes** (`zone_input.*`, `RouteSupervisor::zones_changed`): a new list of zones replaces the active one, as the
+    zone set `session`. The guidance gets it at once, in the control loop. The planner builds its map again and keeps the
+    lethal ground that the vehicle sensed (`RoutePlanner::change_zones`). What was planned with the old zones is planned
+    again: the request in work, an answer that waits to be taken, and the operator's route that waits for approval. A way
+    around is dropped, and the block asks for it again if it is still there.
+  - **Way out of a zone** (`way_out_of_zones`, `search_path_out`): a vehicle that stands in a breach asks the planner once
+    for each place where it stops. The search has no goal point. It ends at the first pose whose outline is clear of all
+    zones by the margin, and its heuristic is the cost to the nearest free cell. The way ends there, on ground where the
+    vehicle can stop, and it goes through the approval gate. It is dropped when the vehicle moves on (a nudge) or when the
+    zone goes away. A command that already drives the vehicle out gets no other way.
   - **Turning away from a zone at the nose:** a vehicle that pivots turns in place onto the heading. Until it is on the
     heading, it goes no nearer to a zone than its corners need for that turn, because on mud it turns much slower than
     it drives. An Ackermann vehicle needs room to roll through the turn. With less than that, it holds: it has no
@@ -1422,9 +1432,8 @@ This section records why the design is as it is, and which approaches it replace
 
 - **More emergency stop triggers:** the operator and failed solves engage the latch. A lost operator link (a
   heartbeat with a timeout) and a lost autopilot heartbeat are to use it too.
-- **Zone changes while the vehicle drives:** the guidance stops for a zone that is added, but nothing adds one yet: the
-  zones come from the configuration. To come: zone edits through the API, a replan on a change, a proposed route out of a
-  zone, and the zones in the visualizer.
+- **Zones in the visualizer:** the zones change through the API and missions. To come: the map shows them, and the
+  operator draws and edits them.
 - **Bumper strike and tipping in motion:** the tipping check is static, on a plane. At a sharp change of slope, the
   bumper or the belly can strike the ground before the wheels reach it. The approach, departure and breakover angles
   set this.

@@ -77,10 +77,12 @@ public:
   //   far ahead as its local map reaches, so the vehicle is still driving and has room to turn. Until a new route
   //   comes, it stops short of the lethal ground.
   // - A new route that is still blocked asks again, from where the vehicle is now.
+  // - A vehicle that stands in a zone breach asks for a way out.
   // - The planner knows the zones. So a zone on the course needs no sensed ground, but a way around, as a hold does.
   template<typename Simulation> auto replan_request(const Simulation& simulation) -> std::optional<PlanRequest>
   {
     if (planning() or way_) { return std::nullopt; }
+    if (auto way_out = way_out_request(simulation)) { return way_out; }
     const auto& status = simulation.guidance().status();
     const bool new_route = status.route != last_route_;
     last_route_ = status.route;
@@ -101,17 +103,38 @@ public:
     return std::nullopt;
   }
 
+  // Drops what was planned with the zones as they were. Call it when the guidance and the planner have the new zones.
+  // - A block on the course asks for a way around again: the change can open one.
+  // - The pending route of the operator needs a new verdict. This gives the request for it.
+  template<typename Simulation> auto zones_changed(const Simulation& simulation) -> std::optional<PlanRequest>
+  {
+    blocked_before_ = false;
+    last_replan_.reset();
+    const bool way_out_waits = gate_.pending() and gate_.pending()->leaves_zone;
+    if (not planning()) { way_out_from_.reset(); }
+    auto pending = gate_.reject();
+    if (way_out_waits) { return std::nullopt; }
+    if (place_) {
+      waiting_for_.reset();
+      drop_way();
+      return std::nullopt;
+    }
+    // The planner starts the request that it works on again by itself.
+    if (not pending or planning()) { return std::nullopt; }
+    return request(simulation, std::move(*pending));
+  }
+
   // Takes the planner's answer to the vehicle, through the gate.
   template<typename Simulation> auto take(Simulation& simulation, PlanResult result) -> Taken
   {
     if (not waiting_for_ or result.request.id != *waiting_for_) { return Taken::dropped; }
     waiting_for_.reset();
     if (not result.preview) { return Taken::dropped; }
-    if (result.request.reason != PlanReason::operator_route) {
+    const bool way_out = result.request.reason == PlanReason::zone_breach;
+    if (way_out and not stands_in_breach(simulation)) { return Taken::dropped; }
+    if (result.request.reason != PlanReason::operator_route and not way_out) {
       if (not drives(simulation, result.request.vehicle_route)) { return Taken::dropped; }
       ++replans_;
-    }
-    if (result.request.reason != PlanReason::operator_route) {
       last_replan_ = costmap::Point{ .x = result.request.vehicle.x, .y = result.request.vehicle.y };
     }
     last_preview_ = std::move(result.preview);
@@ -190,6 +213,41 @@ private:
     }
     apply(simulation, released);
     return true;
+  }
+
+  // The request for a way out of the zone that the vehicle stands in, once for each place where it stops. The operator
+  // can drive it out too, so a command that leads out needs no other way.
+  template<typename Simulation> auto way_out_request(const Simulation& simulation) -> std::optional<PlanRequest>
+  {
+    const auto& guidance = simulation.guidance();
+    if (way_out_from_ and not stands_in_breach(simulation)) {
+      way_out_from_.reset();
+      if (gate_.pending() and gate_.pending()->leaves_zone) { (void)gate_.reject(); }
+    }
+    const auto& status = guidance.status();
+    const auto vehicle = simulation.measured_state();
+    const bool drives_out = guidance.leaving_zone() and not status.held_short;
+    const bool at_rest = std::abs(vehicle.speed) < guidance.params().stopped_speed;
+    if (way_out_from_ or not status.zone_breach or drives_out or not at_rest or gate_.pending()) { return std::nullopt; }
+    way_out_from_ = vehicle;
+    return ask({ .id = 0,
+      .reason = PlanReason::zone_breach,
+      .route = {},
+      .drawn = {},
+      .profile = simulation.config().speed_profile,
+      .vehicle = vehicle,
+      .vehicle_route = status.route,
+      .learned = simulation.learned_ground(),
+      .sensed_lethal = {} });
+  }
+
+  // Whether the vehicle is still in the zone, at the place where it asked for a way out.
+  template<typename Simulation> [[nodiscard]] auto stands_in_breach(const Simulation& simulation) const -> bool
+  {
+    constexpr double same_place = 1.0;// [m]
+    const auto vehicle = simulation.measured_state();
+    return way_out_from_ and simulation.guidance().status().zone_breach
+           and std::hypot(vehicle.x - way_out_from_->x, vehicle.y - way_out_from_->y) < same_place;
   }
 
   void drop_way()
@@ -303,6 +361,7 @@ private:
   std::optional<RoutePreview> last_preview_;
   std::optional<Place> place_;// while a way around is planned, waits for approval, or waits for the vehicle
   std::optional<RoutePreview> way_;// a released way around, until the vehicle comes to place_
+  std::optional<control::VehicleState> way_out_from_;// where the vehicle stood in a zone when it asked for a way out
   std::uint64_t last_id_{ 0 };
   std::optional<std::uint64_t> waiting_for_;// the request that the planner works on
   bool blocked_before_{ false };

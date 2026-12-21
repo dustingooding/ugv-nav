@@ -10,6 +10,7 @@
 #include "app/planner_thread.hpp"
 #include "app/route_supervisor.hpp"
 #include "app/supervisor.hpp"
+#include "app/zone_input.hpp"
 #include "shipped_vehicles.hpp"
 
 using namespace std::chrono_literals;
@@ -305,4 +306,192 @@ TEST_CASE("The place where a way around starts is not scored as a waypoint", "[p
   }
   REQUIRE(simulation.guidance().status().route == 2);
   CHECK(simulation.guidance().mission()->course().waypoints().front().kind == control::WaypointKind::searched);
+}
+
+TEST_CASE("An answer that waits when the zones change is planned again with the new zones", "[planner_thread]")
+{
+  const auto open_ground = f150_on("flat");
+  const auto simulation = simulation_at(open_ground, {});
+  app::RouteSupervisor routes{ true };
+  app::PlannerThread planner;
+  planner.set_world(open_ground);
+  planner.submit(routes.request(simulation, open_route(through_the_pond)));
+  std::this_thread::sleep_for(2s);
+
+  planner.change_zones(with_pond(open_ground));
+
+  const auto result = answer_of(planner);
+  REQUIRE(result.has_value());
+  REQUIRE(result->preview.has_value());
+  CHECK_FALSE(result->preview->shaped_legs.empty());
+}
+
+TEST_CASE("The planner keeps the ground that the vehicle sensed when the zones change", "[planner_thread]")
+{
+  const auto settings = f150_on("flat");
+  const auto simulation = simulation_at(settings, {});
+  app::RouteSupervisor routes{ true };
+  app::RoutePlanner planner;
+  planner.set_map(app::PlannerMap::build(settings));
+  std::vector<costmap::Point> wall;
+  for (double y = -6.0; y <= 6.0; y += 0.1) { wall.push_back({ .x = 45.0, .y = y }); }
+  planner.add_sensed(wall);
+
+  planner.change_zones(app::PlannerMap::build(settings));
+  CHECK_FALSE(planner.plan(routes.request(simulation, open_route(through_the_pond))).preview->shaped_legs.empty());
+
+  planner.set_map(app::PlannerMap::build(settings));
+  CHECK(planner.plan(routes.request(simulation, open_route(through_the_pond))).preview->shaped_legs.empty());
+}
+
+TEST_CASE("A route that waits for approval gets a new verdict when the zones change", "[planner_thread]")
+{
+  auto settings = f150_on("flat");
+  auto simulation = simulation_at(settings, {});
+  app::Supervisor supervisor{ false };
+  supervisor.set_map(app::PlannerMap::build(settings));
+  (void)supervisor.send(simulation, open_route(through_the_pond));
+  REQUIRE(supervisor.gate().pending()->shaped_legs.empty());
+
+  settings = with_pond(settings);
+  app::install_zones(simulation, settings);
+  supervisor.change_zones(simulation, app::PlannerMap::build(settings));
+
+  REQUIRE(supervisor.gate().pending().has_value());
+  CHECK_FALSE(supervisor.gate().pending()->shaped_legs.empty());
+}
+
+namespace {
+// A vehicle at rest at `start` with the pond of with_pond around it or near it, and a supervisor that asks for approval.
+struct NearThePond
+{
+  app::AppSettings settings{ with_pond(f150_on("flat")) };
+  app::AckermannSimulation simulation;
+  app::Supervisor supervisor{ false };
+
+  explicit NearThePond(const control::VehicleState& start) : simulation{ simulation_at(settings, start) }
+  {
+    app::apply_settings(simulation, settings);
+    supervisor.set_map(app::PlannerMap::build(settings));
+    simulation.set_gear(control::Gear::drive);
+  }
+
+  void run(double seconds)
+  {
+    const double end = simulation.time() + seconds;
+    while (simulation.time() < end) {
+      simulation.step();
+      (void)supervisor.replan(simulation);
+    }
+  }
+
+  [[nodiscard]] auto way_out_waits() const -> bool
+  {
+    return supervisor.gate().pending() and supervisor.gate().pending()->leaves_zone;
+  }
+};
+}// namespace
+
+TEST_CASE("The planner proposes a way out to a vehicle that stands in a keep-out zone", "[way_out]")
+{
+  NearThePond session{ { .x = 45.0, .y = 0.0 } };
+  session.run(0.5);
+
+  REQUIRE(session.way_out_waits());
+  const auto& way = *session.supervisor.gate().pending();
+  CHECK(way.traversable());
+  const auto end = way.course.waypoints().back();
+  CHECK(costmap::clearance(app::active_zones(session.settings), { end.x, end.y }) > 1.0);
+
+  REQUIRE(session.supervisor.approve(session.simulation));
+  session.run(30.0);
+  CHECK(session.simulation.guidance().status().arrived);
+  CHECK_FALSE(session.simulation.guidance().status().zone_breach.has_value());
+}
+
+TEST_CASE("The planner proposes a way back to a vehicle that stands outside the keep-in zone", "[way_out]")
+{
+  NearThePond session{ { .x = -8.0, .y = 0.0 } };
+  app::declare_zones(session.settings, { { "yard", costmap::ZoneKind::keep_in, { { 0, -30 }, { 60, -30 }, { 60, 30 }, { 0, 30 } } } });
+  app::install_zones(session.simulation, session.settings);
+  session.supervisor.change_zones(session.simulation, app::PlannerMap::build(session.settings));
+  session.run(0.5);
+
+  REQUIRE(session.way_out_waits());
+  REQUIRE(session.supervisor.approve(session.simulation));
+  session.run(30.0);
+  CHECK(session.simulation.guidance().status().arrived);
+  CHECK_FALSE(session.simulation.guidance().status().zone_breach.has_value());
+}
+
+TEST_CASE("A way out that the operator rejects is not proposed again at the same place", "[way_out]")
+{
+  NearThePond session{ { .x = 45.0, .y = 0.0 } };
+  session.run(0.5);
+  REQUIRE(session.way_out_waits());
+
+  (void)session.supervisor.reject();
+  session.run(3.0);
+
+  CHECK_FALSE(session.supervisor.gate().pending().has_value());
+}
+
+TEST_CASE("The way out that waits is dropped when the operator nudges the vehicle out", "[way_out]")
+{
+  NearThePond session{ { .x = 45.0, .y = 0.0 } };
+  session.run(0.5);
+  REQUIRE(session.way_out_waits());
+
+  session.simulation.command_heading_speed({ .heading = 0.0, .speed = 1.0 });
+  session.run(12.0);
+
+  CHECK_FALSE(session.simulation.guidance().status().zone_breach.has_value());
+  CHECK_FALSE(session.supervisor.gate().pending().has_value());
+}
+
+TEST_CASE("A route of the operator that drives out of the zone gets no other way out", "[way_out]")
+{
+  NearThePond session{ { .x = 45.0, .y = 0.0 } };
+  session.supervisor.set_auto_approve(true);
+  (void)session.supervisor.send(session.simulation, open_route({ { 45, 0 }, { 80, 0 } }));
+  session.run(30.0);
+
+  CHECK(session.simulation.guidance().status().arrived);
+  CHECK(session.simulation.guidance().status().route == 1);
+}
+
+TEST_CASE("A vehicle that no way leads out of the zone gets no proposal but the reason", "[way_out]")
+{
+  auto settings = with_pond(f150_on("flat"));
+  const auto simulation = simulation_at(settings, { .x = 45.0, .y = 0.0 });
+  app::RoutePlanner planner;
+  planner.set_map(app::PlannerMap::build(settings));
+  std::vector<costmap::Point> wall;
+  for (double along = -4.0; along <= 4.0; along += 0.1) {
+    wall.insert(wall.end(), { { 45 + along, -4 }, { 45 + along, 4 }, { 41, along }, { 49, along } });
+  }
+  planner.add_sensed(wall);
+
+  const auto result = planner.plan({ .id = 1,
+    .reason = app::PlanReason::zone_breach,
+    .route = {},
+    .drawn = {},
+    .profile = simulation.config().speed_profile,
+    .vehicle = simulation.measured_state(),
+    .vehicle_route = 0,
+    .learned = {},
+    .sensed_lethal = {} });
+
+  CHECK_FALSE(result.preview.has_value());
+  CHECK_FALSE(result.error.empty());
+}
+
+TEST_CASE("The planner proposes a way out when the operator's route ends in the zone", "[way_out]")
+{
+  NearThePond session{ { .x = 45.0, .y = 0.0 } };
+  session.simulation.follow_waypoints({ { 45, 0 }, { 48, 0 } }, control::PathClosure::open);
+  session.run(1.0);
+
+  CHECK(session.simulation.guidance().status().held_short);
+  CHECK(session.way_out_waits());
 }

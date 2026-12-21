@@ -11,11 +11,20 @@ PlannerThread::~PlannerThread()
   wake_.notify_all();
 }
 
-void PlannerThread::set_world(AppSettings settings)
+void PlannerThread::set_world(AppSettings settings) { change_world(std::move(settings), false); }
+
+void PlannerThread::change_zones(AppSettings settings) { change_world(std::move(settings), true); }
+
+void PlannerThread::change_world(AppSettings settings, bool same_ground)
 {
   {
     const std::scoped_lock lock{ mutex_ };
-    world_ = std::move(settings);
+    if (world_) { same_ground = same_ground and world_->same_ground; }
+    world_ = World{ .settings = std::move(settings), .same_ground = same_ground };
+    if (result_) {
+      request_ = std::move(result_->request);
+      result_.reset();
+    }
     interrupted_ = true;
   }
   wake_.notify_all();
@@ -51,7 +60,7 @@ auto PlannerThread::take() -> std::optional<PlanResult>
 void PlannerThread::work(const std::stop_token& stop)
 {
   while (true) {
-    std::optional<AppSettings> world;
+    std::optional<World> world;
     std::optional<PlanRequest> request;
     {
       std::unique_lock lock{ mutex_ };
@@ -72,16 +81,20 @@ void PlannerThread::work(const std::stop_token& stop)
   }
 }
 
-void PlannerThread::build_map(const AppSettings& settings)
+void PlannerThread::build_map(const World& world)
 {
   std::optional<PlannerMap> map;
   try {
-    map = PlannerMap::build(settings);
+    map = PlannerMap::build(world.settings);
   } catch (const std::exception& failure) {
     std::cerr << "warning: the planner has no map: " << failure.what() << '\n';
   }
   const std::unique_lock lock{ map_mutex_ };
-  planner_.set_map(std::move(map));
+  if (world.same_ground) {
+    planner_.change_zones(std::move(map));
+  } else {
+    planner_.set_map(std::move(map));
+  }
   ++map_version_;
 }
 

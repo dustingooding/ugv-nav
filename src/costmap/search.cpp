@@ -97,22 +97,30 @@ namespace {
     return words;
   }
 
-  // The cost to reach the goal from each cell, 8-connected over the cell costs. Lethal cells are closed. A path may leave
+  // The cost to reach the goal, or the nearest free cell with no goal, from each cell, 8-connected over the cell costs. Lethal cells are closed. A path may leave
   // the cells of the inscribed cost but not enter them, so each of them has the cost of its way out. The footprint never costs less than the cell of base_link, so this does not overestimate the search
   // cost by more than the 8-connected detour.
   class CellHeuristic
   {
   public:
-    CellHeuristic(const Costmap& map, Point goal, const SearchParams& params)
+    CellHeuristic(const Costmap& map, std::optional<Point> goal, const SearchParams& params)
       : geometry_{ map.geometry() }, costs_(geometry_.cell_count(), infinite)
     {
-      const auto goal_cell = geometry_.cell_at(goal.x, goal.y);
-      if (not goal_cell or cost_of(map, *goal_cell) >= inscribed) { return; }
       using Entry = std::pair<double, Cell>;
       const auto later = [](const Entry& a, const Entry& b) { return a.first > b.first; };
       std::priority_queue<Entry, std::vector<Entry>, decltype(later)> queue{ later };
-      costs_[geometry_.index(*goal_cell)] = 0.0;
-      queue.push({ 0.0, *goal_cell });
+      const auto start_from = [&](Cell cell) {
+        if (cost_of(map, cell) >= inscribed) { return; }
+        costs_[geometry_.index(cell)] = 0.0;
+        queue.push({ 0.0, cell });
+      };
+      if (not goal) {
+        for (int row = 0; row < geometry_.rows; ++row) {
+          for (int column = 0; column < geometry_.columns; ++column) { start_from({ .column = column, .row = row }); }
+        }
+      } else if (const auto goal_cell = geometry_.cell_at(goal->x, goal->y)) {
+        start_from(*goal_cell);
+      }
       while (not queue.empty()) {
         const auto [cost, cell] = queue.top();
         queue.pop();
@@ -173,8 +181,12 @@ namespace {
   class HybridSearch
   {
   public:
-    HybridSearch(const Costmap& map, Point goal, std::optional<double> goal_yaw, const SearchParams& params)
-      : map_{ map }, goal_{ goal }, goal_yaw_{ goal_yaw }, params_{ params }, heuristic_{ map, goal, params },
+    // With no goal, the search ends at the first pose off the inscribed cells.
+    HybridSearch(const Costmap& map,
+      std::optional<Point> goal,
+      std::optional<double> goal_yaw,
+      const SearchParams& params)
+      : map_{ map }, goal_{ goal.value_or(Point{}) }, any_free_pose_{ not goal }, goal_yaw_{ goal_yaw }, params_{ params }, heuristic_{ map, goal, params },
         sub_step_{ 0.5 * map.geometry().resolution }
     {
       // An arc turns at least one heading bin and is at least a cell diagonal long, so that a move leaves its cell.
@@ -206,7 +218,7 @@ namespace {
         if (expansions % poses_between_cancel_checks == 0 and params_.cancelled and params_.cancelled()) {
           return std::nullopt;
         }
-        if (expansions == params_.proof_after and not may_reach_goal(start)) { return std::nullopt; }
+        if (expansions == params_.proof_after and not any_free_pose_ and not may_reach_goal(start)) { return std::nullopt; }
         expand(index);
       }
       return std::nullopt;
@@ -279,7 +291,11 @@ namespace {
       const double cost = nodes_[static_cast<std::size_t>(index)].cost;
       for (const auto& move : moves_from(pose)) {
         const auto& end = move.poses.back();
-        if (at_goal(end)) {
+        if (any_free_pose_ and footprint_cost(end) < inscribed) {
+          add_goal(index, cost + move.cost, move.poses);
+          continue;
+        }
+        if (not any_free_pose_ and at_goal(end)) {
           const Pose goal{ goal_.x, goal_.y, goal_yaw_.value_or(end.yaw) };
           add_goal(index, cost + move.cost + distance(end, goal_), { end, goal });
           continue;
@@ -290,7 +306,7 @@ namespace {
         if (known != best_.end() and nodes_[static_cast<std::size_t>(known->second)].cost <= end_cost) { continue; }
         add_node(end, end_cost, index, key);
       }
-      if (shot_due(pose)) {
+      if (not any_free_pose_ and shot_due(pose)) {
         if (auto shot = shot_from(pose)) { add_goal(index, cost + shot->cost, std::move(shot->poses)); }
       }
     }
@@ -558,6 +574,7 @@ namespace {
 
     const Costmap& map_;
     Point goal_;
+    bool any_free_pose_;
     std::optional<double> goal_yaw_;
     SearchParams params_;
     CellHeuristic heuristic_;
@@ -582,7 +599,13 @@ auto search_path(const Costmap& map, const Pose& start, Point goal, const Search
 auto search_path_to_pose(const Costmap& map, const Pose& start, const Pose& goal, const SearchParams& params)
   -> std::optional<std::vector<Pose>>
 {
-  return HybridSearch{ map, { .x = goal.x, .y = goal.y }, goal.yaw, params }.run(start);
+  return HybridSearch{ map, Point{ .x = goal.x, .y = goal.y }, goal.yaw, params }.run(start);
+}
+
+auto search_path_out(const Costmap& map, const Pose& start, const SearchParams& params)
+  -> std::optional<std::vector<Pose>>
+{
+  return HybridSearch{ map, std::nullopt, std::nullopt, params }.run(start);
 }
 
 }// namespace costmap

@@ -17,13 +17,14 @@
 #include "app/route_gate.hpp"
 #include "app/supervisor.hpp"
 #include "app/waypoint_input.hpp"
+#include "app/zone_input.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/geodesy.hpp"
 
 namespace app {
 
 // What a wait step waits for.
-enum class MissionEvent { arrived, parked, pending, blocked };
+enum class MissionEvent { arrived, parked, pending, blocked, breach, clear };
 
 struct GearStep
 {
@@ -63,6 +64,12 @@ struct EmergencyStopStep
   bool engage{};
 };
 
+// Replaces the zones, while the vehicle drives (see declare_zones).
+struct ZonesStep
+{
+  ZoneRequest request;
+};
+
 // Checks the planner's verdict in the preview of the last route sent.
 struct ExpectVerdictStep
 {
@@ -76,12 +83,13 @@ using MissionStep = std::variant<GearStep,
   AutoApproveStep,
   ApproveStep,
   ExpectVerdictStep,
-  EmergencyStopStep>;
+  EmergencyStopStep,
+  ZonesStep>;
 
 // Reads an operator mission: an object with "steps", a list of objects with one key each that names the step:
 // "gear" ("park" or "drive"), "waypoints" (points as /api/waypoints takes them, with optional "frame", "closed" and
-// "mode" ("replace" or "append")), "wait" ("arrived", "parked" or "pending"), "wait_s" (seconds), "auto_approve" (a
-// boolean), "approve" (true approves the pending route, false rejects it), "expect_verdict" ("traversable" or
+// "mode" ("replace" or "append")), "zones" (as /api/zones takes them, with an optional "frame"), "wait" ("arrived",
+// "parked", "pending", "blocked", "breach" or "clear" (of the zones)), "wait_s" (seconds), "auto_approve" (a boolean), "approve" (true approves the pending route, false rejects it), "expect_verdict" ("traversable" or
 // "impassable") and "emergency_stop" (true engages the emergency stop, false releases it).
 auto parse_operator_mission(const nlohmann::json& mission) -> std::expected<std::vector<MissionStep>, std::string>;
 
@@ -147,8 +155,12 @@ public:
     return finished() and std::ranges::all_of(outcomes_, &StepOutcome::met);
   }
   [[nodiscard]] auto supervisor() const -> const Supervisor& { return supervisor_; }
-  // The traversability map that judges each route of the mission.
-  void set_map(std::optional<PlannerMap> map) { supervisor_.set_map(std::move(map)); }
+  // The settings of the simulation. The planner judges each route of the mission on their traversability map.
+  void set_world(AppSettings settings)
+  {
+    supervisor_.set_map(PlannerMap::build(settings));
+    settings_ = std::move(settings);
+  }
 
 private:
   struct Result
@@ -182,6 +194,10 @@ private:
       return supervisor_.gate().pending().has_value();
     case MissionEvent::blocked:
       return status.held_short;
+    case MissionEvent::breach:
+      return status.zone_breach.has_value();
+    case MissionEvent::clear:
+      return not status.zone_breach.has_value();
     }
     return false;
   }
@@ -207,6 +223,8 @@ private:
           return { true, {} };
         } else if constexpr (std::is_same_v<Step, RouteStep>) {
           return send(simulation, item);
+        } else if constexpr (std::is_same_v<Step, ZonesStep>) {
+          return change_zones(simulation, item);
         } else if constexpr (std::is_same_v<Step, AutoApproveStep>) {
           supervisor_.set_auto_approve(item.auto_approve);
           return { true, {} };
@@ -237,6 +255,17 @@ private:
     }
   }
 
+  template<typename Simulation> auto change_zones(Simulation& simulation, const ZonesStep& step) -> Result
+  {
+    if (not settings_) { return { false, "the mission has no settings to change" }; }
+    auto zones = resolve_zones(step.request, map_frame_);
+    if (not zones) { return { false, zones.error() }; }
+    declare_zones(*settings_, std::move(*zones));
+    install_zones(simulation, *settings_);
+    supervisor_.change_zones(simulation, PlannerMap::build(*settings_));
+    return { true, {} };
+  }
+
   // The legs that route search changed in the last preview, with the length that it added. Empty when none.
   [[nodiscard]] auto search_note() const -> std::string
   {
@@ -258,6 +287,7 @@ private:
 
   std::vector<MissionStep> steps_;
   control::MapFrame map_frame_;
+  std::optional<AppSettings> settings_;
   Supervisor supervisor_{ true };
   std::size_t next_{ 0 };
   std::optional<double> started_;

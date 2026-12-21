@@ -189,6 +189,8 @@ public:
 
   [[nodiscard]] auto params() const -> const GuidanceParams& { return params_; }
   [[nodiscard]] auto status() const -> const GuidanceStatus& { return status_; }
+  // Whether the vehicle drives its command out of the zone that it was in when it took the command.
+  [[nodiscard]] auto leaving_zone() const -> bool { return commanded_ and leaving_zone_.value_or(false); }
   // The vehicle's state in the last update. Empty before the first one.
   [[nodiscard]] auto last_measured() const -> const std::optional<VehicleState>& { return last_measured_; }
   [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return heading_command_; }

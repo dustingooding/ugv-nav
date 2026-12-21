@@ -424,6 +424,7 @@ auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> 
     { "time", preview.time ? json(*preview.time) : json(nullptr) },
     { "cost", route_cost_to_json(preview.cost) },
     { "drawn", drawn_to_json(preview.request.waypoints) },
+    { "leaves_zone", preview.leaves_zone },
     { "shaped", shaped_legs_to_json(preview.shaped_legs) } });
   return result;
 }

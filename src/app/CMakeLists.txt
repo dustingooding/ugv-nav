@@ -1,6 +1,7 @@
 add_library(
   app_support
   waypoint_input.cpp
+  zone_input.cpp
   elevation_input.cpp
   app_settings.cpp
   knobs.cpp

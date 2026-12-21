@@ -229,7 +229,7 @@ TEST_CASE("A mission with the planner's map finds a route that ends on a cliff w
     { "waypoints": [[45, 0], [45, -25.5]] },
     { "wait": "pending" },
     { "expect_verdict": "impassable" } ] })");
-  runner.set_map(app::PlannerMap::build(settings));
+  runner.set_world(settings);
 
   run_mission(runner, simulation, 1.0);
 
@@ -250,7 +250,7 @@ TEST_CASE("A route step notes the legs that route search changed", "[operator_mi
   auto simulation =
     std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
   auto runner = runner_for(R"({ "steps": [ { "waypoints": [[0, 0], [30, -12], [36, -22], [65, -22]] } ] })");
-  runner.set_map(app::PlannerMap::build(settings));
+  runner.set_world(settings);
 
   run_mission(runner, simulation, 1.0);
 
