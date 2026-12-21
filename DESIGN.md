@@ -200,18 +200,26 @@ skid-steer equivalent with `SideSpeedDrive`. `AnySimulation` holds the two in a 
 ```mermaid
 flowchart LR
   B(["browser"])
-  S["SimulationServer<br/>jthread sim loop @ time_scale<br/>mutex-guarded state"]
+  S["SimulationServer<br/>jthread sim loop @ time_scale<br/>RouteSupervisor, mutex-guarded state"]
+  P["PlannerThread<br/>RoutePlanner, PlannerMap"]
   V["std::variant&lt;<br/>AckermannSimulation,<br/>SkidSteerSimulation&gt;"]
   H["headless_runner<br/>stats + CPU-time WCET + CSV"]
 
   B -->|"POST /api/… (knobs, heading, waypoints, vehicle,<br/>terrain, surface, preset, action, datum)"| S
   S -->|"GET /api/stream (SSE, 30 Hz frames)"| B
   S -->|"std::visit(step)"| V
+  S -->|"PlanRequest"| P
+  P -->|"PlanResult"| S
   H -->|"drives the same ClosedLoopSimulation"| V
 ```
 
-> A hard-real-time build replaces the server's mutex with a lock-free handoff. Then the control loop does not wait for
-> the planner or the telemetry.
+**The thread boundary is the one of a vehicle.** The control side is the guidance, the MPC and the `RouteSupervisor`.
+The planner is on the other side, with its map. Only messages cross: a `PlanRequest` holds all that the planner needs
+from the vehicle, as values, and a `PlanResult` holds its answer. The simulator is only the plant below the control side,
+so on a vehicle the boundary stays as it is.
+
+> A hard-real-time build replaces the server's mutex and the queue of the planner thread with a lock-free handoff. Then
+> the control loop does not wait for the telemetry or for a message to be written.
 
 ## 4. Core abstractions (the spine of the design)
 
@@ -691,8 +699,9 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     (0.2 m/s), for `arrival_dwell` (1 s). `parked`: in Park, the vehicle stayed slower than `stopped_speed` for
     `arrival_dwell`.
   - **Gear** (`Gear`, `set_gear`): Drive follows the command. Park stops the vehicle and holds it:
-    - It stops along the path with the stopping reference (`Course::stopping_reference`). In heading mode, or when the
-      vehicle faces away from its path, it stops on the vehicle's heading (`make_heading_stop_reference`). Each step
+    - It stops along the path with the stopping reference (`Course::stopping_reference`). In heading mode it stops on the
+      heading of the command. When the vehicle is beside its path (past `cross_track_deadband`) or faces away from it, it
+      stops on the heading that it has (`make_heading_stop_reference`): the MPC would speed up to reach a stop on the path. Each step
       decelerates at the least of the cap, the brakes within the margin and the drive grip margin of the learned grip.
       `StopKind::comfortable` caps the deceleration at the profile's `max_deceleration` and keeps the planned brake
       margin. `StopKind::urgent` has no cap and uses all the brakes (`brake_margin` 1.0), within the learned grip; with
@@ -861,6 +870,11 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     heading, it goes no nearer to a zone than its corners need for that turn, because on mud it turns much slower than
     it drives. An Ackermann vehicle needs room to roll through the turn. With less than that, it holds: it has no
     reverse.
+  - **Way back to the course** (`way_back_to_course`): the check of the course does not cover a vehicle that is off it,
+    for example at the start of a route beside the vehicle. Then the guidance looks along the heading that the vehicle
+    has, for zones and for lethal ground on the local costmap. It goes no faster than it can stop short of them. Near a
+    zone it goes back as an operator would nudge it: a heading command toward the course at a crawl, with the checks
+    above. Near lethal ground it stops short and holds.
   - **Proof that no way exists** (`SearchParams::proof_after`): after 50 000 poses, the search checks once whether any
     way is possible. It spreads from the goal through the cells where the vehicle passes on at least one heading, with no
     turning radius. When that does not reach the start, there is no path, and the search ends in about 1 s instead of at
@@ -917,19 +931,27 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     the leg that joins it to the course. The preview gives the operator's waypoints (`drawn`) and the changed legs
     (`shaped`, each with its waypoints and the added length). The visualizer draws the route as drawn faintly under
     the searched course, and the approval panel names the changed legs. A mission route step notes them.
-  - **Replan after a block** (`Supervisor::replan`): when the guidance first finds lethal ground on its course, the
-    supervisor puts the lethal cells of the local map onto the planner's map as sensed ground (`add_sensed`, a
-    layer of confidence 1 that stays until the map is built again). It then sends the rest of the route from the
-    vehicle (the waypoints not yet passed, without the searched ones) through the approval gate. The guidance finds
-    the block as far ahead as its local map reaches, so the vehicle is still driving and has room to turn. A vehicle
-    held at its stop is often too close to turn away, because the vehicles drive only forward. Until a new route
-    comes, the vehicle stops short and holds. The server and the mission runner call it; the headless report counts
-    the replans.
-  - **Replan on a closed course:** the loop goes through the position of the vehicle, and starts there. Search of the
-    leg that the vehicle is on thus starts at the vehicle, on its heading. That place is a searched waypoint: it is
-    not scored, the log leaves it out, and the next replan does not keep it.
+  - **Replan after a block** (`RouteSupervisor::replan_request`): when the guidance first finds lethal ground on its
+    course, the request to the planner carries the lethal cells of the local map. The planner puts them onto its map as
+    sensed ground (`add_sensed`, a layer of confidence 1 that stays until the map is built again). It then searches the
+    rest of the route from the waiting place (the waypoints not yet passed there, without the searched ones), and the
+    answer goes through the approval gate. The guidance finds the block as far ahead as its local map reaches, so the
+    vehicle is still driving and has room to turn. A vehicle held at its stop is often too close to turn away, because
+    the vehicles drive only forward. The headless report counts the replans.
+  - **Waiting place** (`GuidanceRunner::waiting_place`, `wait_at`): a search takes from a fraction of a second to
+    seconds, and an approval takes as long as the operator takes. A way around that starts where the vehicle was at the
+    request is then behind the vehicle, and the way back to it can cut through a zone. So the supervisor asks for a way
+    that starts at the nearest place on the course where the vehicle can stop in comfort, but not past its stop short of
+    the block. The vehicle drives on to the place and waits there for the answer and the approval. It takes the way
+    around when it is within 1.5 m of the place, so it need not stop when the answer is early. When the operator rejects
+    the way, or there is none, the vehicle goes on to its stop short of the block. An answer for a route that the vehicle
+    no longer drives is dropped. The place is a searched waypoint: it is not scored, the log leaves it out, and the next
+    replan does not keep it. When the way starts at a waypoint of the operator, the vehicle comes within the waypoint
+    tolerance of it first.
+  - **Replan on a closed course:** the loop goes through the waiting place, and starts there. Search of the leg that the
+    vehicle is on thus starts at the place, on the heading of the course.
   - **Replan after a hold:** ground of low confidence gives no block. The speed plan then holds the vehicle at rest
-    before the impasse, and the impasse monitor reports it as held after 5 s. `Supervisor::replan` then searches the
+    before the impasse, and the impasse monitor reports it as held after 5 s. The supervisor then asks for the
     rest of the route from the vehicle. It sends the route only when search changed a leg and the route is
     traversable, because the same route holds the vehicle again. It sends at most one route from each place
     (within 2 m), and it does not replace a route that waits for approval.
@@ -1136,9 +1158,15 @@ These open items lower the mean or improve determinism:
     highest). Its impasse is then the first of the course impasse and the lethal ground (`first_impasse`). A route
     that replaces the course starts at the vehicle (`replacement_waypoints`, when the vehicle is more than 1 m from
     its first point). An appended route is previewed as `append_course` gives it.
-  - `Supervisor` sends a route to a simulation through the gate, and applies the released route: the previewed course
-    for a replacement, `append_waypoints` for an append. Its owner gives it the planner map (`set_map`), which judges
-    each route.
+  - `RouteSupervisor` is the control side: it makes the requests to the planner, takes the answers through the gate, and
+    applies the released route: the previewed course for a replacement, `append_waypoints` for an append. It never waits
+    for the planner. It drops the answers to all requests but the last.
+  - `RoutePlanner` is the planner side: it holds the planner map, and makes a searched preview from a request. It reads
+    nothing of the vehicle but the request.
+  - `PlannerThread` runs a `RoutePlanner` in its own thread. The newest request replaces the one that it works on, which
+    ends early (`SearchParams::cancelled`). It builds its map again when the session changes (`set_world`).
+  - `Supervisor` is both sides in one thread. Headless runs and missions use it, so that they give the same result each
+    time.
   - `parse_operator_mission` reads a mission file (a list of steps), and `OperatorMissionRunner` runs it on a
     simulation through a `Supervisor`, before each simulation step. A step that does not wait ends when it starts. A
     wait ends when its event comes (arrived, parked, pending, or a time). A step can engage or release the emergency
@@ -1155,12 +1183,12 @@ These open items lower the mean or improve determinism:
     `/api/estop`, `/api/estop/release`, `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`,
     `GET /api/course`, `GET /api/costmap` (the planner map), `GET /api/stream` (SSE). Drive during an emergency stop
     gives 409.
-  - It starts with the circuit loaded, in Park, with approval required. Each route goes through its `Supervisor`. A
-    change of vehicle keeps the gear and the emergency stop.
-  - A change of vehicle, terrain, surface, DEM or knobs makes the planner map stale. The next route builds it again,
-    so a knob change does not wait for the build.
-  - The frame carries `costmap_version`. It changes when the planner map goes stale and when a block adds sensed
-    ground, so the UI gets the costmap again only then. `GET /api/costmap` builds a stale map first.
+  - It starts with the circuit loaded, in Park, with approval required. Each route goes through its `RouteSupervisor`
+    to the `PlannerThread`, and the loop takes the answer (`exchange_with_planner`), also while it is paused. A change of vehicle keeps the gear and the emergency stop.
+  - A change of vehicle, terrain, surface, DEM or knobs makes the planner thread build its map again. The control loop
+    does not wait for the build.
+  - The frame carries `costmap_version`. It changes when the planner has a new map and when a block adds sensed ground,
+    so the UI gets the costmap again only then. It also carries `planning` and `planner_error`.
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
 - **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints
@@ -1453,8 +1481,8 @@ This section records why the design is as it is, and which approaches it replace
   timestamps and the commands in flight make the prediction possible. A stale check goes with it.
 - **Receding-horizon replanner:** the control loop already replans from the pose each cycle where it must: the
   rejoining path (§8) starts at the vehicle, and the speeds ahead are replanned within the learned grip. The value
-  left in a separate planner is the split of planning from control, which makes the control step shorter and its
-  worst case more certain. A supervisor owns the waypoints and the goal, and plans at its own rate. A lock-free buffer
+  left in a separate planner is the split of the speed plan from control, which makes the control step shorter and its
+  worst case more certain. Route search already has its own thread (§3d). A lock-free buffer
   hands the plan to the controller, so the control loop does not wait. A triple buffer lets the planner publish and
   the controller read the latest plan with no lock and no copy in the control loop. This goes with the work for the
   deployment target (§18).

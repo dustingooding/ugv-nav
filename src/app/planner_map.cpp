@@ -120,25 +120,32 @@ auto PlannerMap::build(const AppSettings& settings) -> std::optional<PlannerMap>
   return PlannerMap{ std::move(ground), std::move(costmap), std::move(search_costmap), std::move(zones), area };
 }
 
-void PlannerMap::add_sensed(const costmap::Costmap& local)
+auto lethal_cells(const costmap::Costmap& map) -> std::vector<costmap::Point>
 {
-  const auto& from = local.geometry();
-  const auto& to = costmap_->geometry();
-  bool any = false;
-  for (int row = 0; row < from.rows; ++row) {
-    for (int column = 0; column < from.columns; ++column) {
-      const auto center = from.center({ .column = column, .row = row });
-      const auto cost = local.at(center.x, center.y);
-      const auto cell = to.cell_at(center.x, center.y);
-      if (not cost or cost->value < costmap::lethal or not cell) { continue; }
-      (*sensed_lethal_)[to.index(*cell)] = true;
-      any = true;
+  const auto& geometry = map.geometry();
+  std::vector<costmap::Point> cells;
+  for (int row = 0; row < geometry.rows; ++row) {
+    for (int column = 0; column < geometry.columns; ++column) {
+      const auto center = geometry.center({ .column = column, .row = row });
+      const auto cost = map.at(center.x, center.y);
+      if (cost and cost->value >= costmap::lethal) { cells.push_back(center); }
     }
   }
-  if (not any) { return; }
-  const costmap::Point lower_left{ .x = from.origin_x, .y = from.origin_y };
-  const costmap::Point upper_right{ .x = from.origin_x + from.resolution * from.columns,
-    .y = from.origin_y + from.resolution * from.rows };
+  return cells;
+}
+
+void PlannerMap::add_sensed(const std::vector<costmap::Point>& lethal_cells)
+{
+  if (lethal_cells.empty()) { return; }
+  const auto& geometry = costmap_->geometry();
+  auto lower_left = lethal_cells.front();
+  auto upper_right = lethal_cells.front();
+  for (const auto& center : lethal_cells) {
+    const auto cell = geometry.cell_at(center.x, center.y);
+    if (cell) { (*sensed_lethal_)[geometry.index(*cell)] = true; }
+    lower_left = { .x = std::min(lower_left.x, center.x), .y = std::min(lower_left.y, center.y) };
+    upper_right = { .x = std::max(upper_right.x, center.x), .y = std::max(upper_right.y, center.y) };
+  }
   costmap_->rebuild(lower_left, upper_right);
   search_costmap_->rebuild(lower_left, upper_right);
 }

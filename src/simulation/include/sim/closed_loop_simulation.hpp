@@ -197,6 +197,8 @@ public:
 
   // Park stops the vehicle and holds it. Drive follows the command again (see GuidanceRunner::set_gear).
   void set_gear(control::Gear gear) { guidance_.set_gear(gear); }
+  // See GuidanceRunner::wait_at.
+  void wait_at(std::optional<double> distance) { guidance_.wait_at(distance); }
   void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { guidance_.set_local_costmap(std::move(costmap)); }
   void set_zones(std::vector<costmap::Zone> zones, costmap::Footprint footprint)
   {
@@ -297,6 +299,12 @@ public:
   [[nodiscard]] auto learned_ground() const -> control::LearnedGround
   {
     return { .grip = learned_grip(), .resistance = learned_resistance() };
+  }
+  // The state of the vehicle as the control side knows it: the measurement of the last control cycle. Before the first
+  // cycle, it is the state at the start.
+  [[nodiscard]] auto measured_state() const -> VehicleState
+  {
+    return last_control_step_ ? guidance_.last_measured().value_or(plant_.state()) : plant_.state();
   }
   [[nodiscard]] auto impasse_reports() const -> const std::vector<ImpasseReport>&
   {

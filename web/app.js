@@ -177,6 +177,7 @@ function updateStatus(frame) {
   $("btn-clear-route").disabled = moving;
   $("btn-clear-route").title = moving ? "Stop the vehicle first (P: Park)" : "Drop the route and draw a new one on a clean view";
   updateGuidance(frame);
+  updatePlanner(frame);
 
   const v = frame.vehicle;
   const rows = [
@@ -212,6 +213,13 @@ function updateGuidance(frame) {
   const badge = $("vehicle-state");
   badge.textContent = text;
   badge.className = "state-badge" + (tone ? ` ${tone}` : "");
+}
+
+// What the planner does while no route waits for approval.
+function updatePlanner(frame) {
+  const text = frame.planning ? "The planner searches a route…" : frame.planner_error && `The planner failed: ${frame.planner_error}`;
+  $("planner-panel").hidden = !text || frame.pending;
+  $("planner-text").textContent = text || "";
 }
 
 function blockName(guidance) {
@@ -1281,11 +1289,8 @@ function toggleNearestKind(x, y) {
 // A point goes to the server as a pair when required, and as { point, kind } when suggested.
 const pointToRequest = ([x, y, kind]) => kind === "suggested" ? { point: [x, y], kind } : [x, y];
 
-async function sendRoute(body) {
-  const result = await api("/api/waypoints", body);
-  refreshPending(-1);
-  return result;
-}
+// The planner answers later: the preview or the course comes with a new version in the frames.
+const sendRoute = (body) => api("/api/waypoints", body);
 
 function setEditing(editing, draft = []) {
   state.editing = editing;
@@ -1368,8 +1373,6 @@ $("coords-panel").addEventListener("submit", async (event) => {
     await sendRoute({ frame: $("coords-frame").value, points: points.map(pointToRequest),
       closed: $("coords-closed").checked, mode: $("coords-mode").value });
     state.trail = [];
-    state.course = await api("/api/course");
-    fillCoordinates();
   } catch (error) {
     alert(error.message);
   }

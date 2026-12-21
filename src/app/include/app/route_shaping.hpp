@@ -43,7 +43,7 @@ struct ShapedRoute
 // - The searched leg gets searched waypoints about waypoint_spacing apart.
 // Search changes each leg at most once, and only from `first_leg`. It stops when the route is traversable, when search
 // finds no path, or when an impasse stays on a changed leg. A route that search does not make traversable stays as
-// drawn, with its own first impasse.
+// drawn, with its own first impasse. When `cancelled` becomes true, search stops soon and finds no path.
 auto shape_route(const std::vector<control::Waypoint>& waypoints,
   control::PathClosure closure,
   const control::SpeedProfileParams& profile,
@@ -51,6 +51,7 @@ auto shape_route(const std::vector<control::Waypoint>& waypoints,
   const PlannerMap& map,
   const RouteSearchSettings& settings,
   std::size_t first_leg = 0,
-  std::optional<double> start_yaw = std::nullopt) -> ShapedRoute;
+  std::optional<double> start_yaw = std::nullopt,
+  const std::function<bool()>& cancelled = {}) -> ShapedRoute;
 
 }// namespace app

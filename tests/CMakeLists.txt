@@ -49,6 +49,7 @@ add_executable(
   test_route_gate.cpp
   test_preview_json.cpp
   test_supervisor.cpp
+  test_planner_thread.cpp
   test_operator_mission.cpp
   test_elevation_input.cpp
   test_simulation_timing.cpp

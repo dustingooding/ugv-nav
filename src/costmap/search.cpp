@@ -21,6 +21,7 @@ namespace {
   // [m/rad] what a turn in place counts, as a length.
   constexpr double pivot_cost = 1.0;
   constexpr std::size_t shot_interval = 10;
+  constexpr std::size_t poses_between_cancel_checks = 1'000;
   constexpr double infinite = std::numeric_limits<double>::infinity();
 
   auto wrapped(double angle) -> double { return std::remainder(angle, 2.0 * std::numbers::pi); }
@@ -202,6 +203,9 @@ namespace {
         if (node.closed) { continue; }
         if (node.goal) { return path_to(index); }
         node.closed = true;
+        if (expansions % poses_between_cancel_checks == 0 and params_.cancelled and params_.cancelled()) {
+          return std::nullopt;
+        }
         if (expansions == params_.proof_after and not may_reach_goal(start)) { return std::nullopt; }
         expand(index);
       }

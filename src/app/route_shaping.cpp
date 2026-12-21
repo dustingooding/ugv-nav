@@ -100,7 +100,8 @@ auto shape_route(const std::vector<control::Waypoint>& waypoints,
   const PlannerMap& map,
   const RouteSearchSettings& settings,
   std::size_t first_leg,
-  std::optional<double> start_yaw) -> ShapedRoute
+  std::optional<double> start_yaw,
+  const std::function<bool()>& cancelled) -> ShapedRoute
 {
   ShapedRoute route{ .waypoints = waypoints, .legs = {}, .impasse = std::nullopt };
   std::optional<ShapedRoute> as_drawn;
@@ -139,7 +140,8 @@ auto shape_route(const std::vector<control::Waypoint>& waypoints,
       const costmap::SearchParams search{ .turning_radius = profile.min_turning_radius,
         .cost_penalty = settings.cost_penalty,
         .holds = holds,
-        .forbids = forbids };
+        .forbids = forbids,
+        .cancelled = cancelled };
       const auto goal_yaw =
         route_end ? std::nullopt : passable_heading(search_map, holds, goal, onward_bearing(route.waypoints, leg + 1));
       return goal_yaw ? costmap::search_path_to_pose(

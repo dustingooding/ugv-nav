@@ -406,3 +406,59 @@ TEST_CASE("A vehicle that pivots drives along a zone that is close to its side",
   const auto reference = runner.update(at(48.8, 0.0, 0.0, 0.5 * std::numbers::pi), steps, dt);
   CHECK(reference.points.back().speed == Approx(2.0));
 }
+
+namespace {
+// The vehicle stands or drives east toward the pond, and its route runs 8 m north of it, past the pond.
+auto beside_its_route(const control::SpeedProfileParams& params) -> control::GuidanceRunner
+{
+  auto runner = runner_with({ pond });
+  runner.follow_waypoints({ { 0.0, 8.0 }, { 100.0, 8.0 } }, control::PathClosure::open, params);
+  return runner;
+}
+}// namespace
+
+TEST_CASE("A vehicle off its course holds when a zone at its nose leaves no room to turn back", "[guidance][zones]")
+{
+  auto runner = beside_its_route(profile());
+  const auto reference = runner.update(at(48.0, 0.0), steps, dt);
+  CHECK(reference.tracking == control::TrackingMode::hold);
+  CHECK(runner.status().held_short);
+  REQUIRE(runner.status().blocked.has_value());
+  CHECK(runner.status().blocked->kind == control::ImpasseKind::keep_out);
+}
+
+TEST_CASE("A vehicle that pivots turns in place toward its course when a zone is at its nose", "[guidance][zones]")
+{
+  auto runner = beside_its_route(pivoting_profile());
+  const auto reference = runner.update(at(48.0, 0.0), steps, dt);
+  CHECK(reference.tracking == control::TrackingMode::heading_speed);
+  CHECK(reference.points.back().speed < 1.0);
+  CHECK(reference.points.back().yaw > 0.5);
+  CHECK_FALSE(runner.status().blocked.has_value());
+}
+
+TEST_CASE("A vehicle off its course drives back to it when no zone is near ahead", "[guidance][zones]")
+{
+  auto runner = beside_its_route(profile());
+  CHECK(runner.update(at(10.0, 0.0), steps, dt).tracking == control::TrackingMode::position);
+  CHECK_FALSE(runner.status().blocked.has_value());
+}
+
+TEST_CASE("A fast vehicle off its course brakes hard when a zone ahead is nearer than the planned braking",
+  "[guidance][zones]")
+{
+  auto runner = beside_its_route(profile());
+  const auto reference = runner.update(at(42.0, 8.0), steps, dt);
+  CHECK(runner.status().urgent_stop);
+  CHECK(comes_to_rest(reference));
+}
+
+TEST_CASE("A vehicle that must stop short of a zone at once stops on the heading that it has, not on the commanded one",
+  "[guidance][zones]")
+{
+  auto runner = runner_with({ pond });
+  runner.command_heading_speed({ .heading = std::numbers::pi / 2.0, .speed = 2.0 });
+  const auto reference = runner.update(at(47.8, 0.8), steps, dt);
+  for (const auto& point : reference.points) { CHECK(point.yaw == Approx(0.0)); }
+  CHECK(comes_to_rest(reference));
+}

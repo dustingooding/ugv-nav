@@ -74,6 +74,7 @@ SimulationServer::SimulationServer(AppSettings settings, std::filesystem::path w
   : settings_{ std::move(settings) }, web_root_{ std::move(web_root) }, simulation_{ make_simulation(settings_, {}) },
     map_frame_{ settings_.datum }
 {
+  planner_.set_world(settings_);
   if (const auto initial = find_scenario(settings_.scenarios, "circuit")) { load_scenario(*initial); }
   set_gear(control::Gear::park);
   register_routes();
@@ -122,10 +123,10 @@ void SimulationServer::simulation_loop(const std::stop_token& stop)
             }
           },
           simulation_);
-        replan_if_impeded();
       } else {
         pending_time = 0.0;
       }
+      exchange_with_planner();
     }
 
     if (now - last_frame >= frame_interval) {
@@ -142,9 +143,11 @@ void SimulationServer::publish_frame()
     const std::scoped_lock lock{ simulation_mutex_ };
     auto data = frame_to_json(simulation_, map_frame_, paused_, course_version_);
     data["terrain_version"] = terrain_version_;
-    data["costmap_version"] = costmap_version_;
+    data["costmap_version"] = planner_.map_version();
     data["pending"] = supervisor_.gate().pending().has_value();
     data["pending_version"] = pending_version_;
+    data["planning"] = supervisor_.planning();
+    data["planner_error"] = planner_error_;
     data["auto_approve"] = supervisor_.gate().auto_approve();
     frame = data.dump();
   }
@@ -160,21 +163,17 @@ void SimulationServer::apply_settings()
 {
   ++terrain_version_;
   std::visit([&](auto& simulation) { app::apply_settings(simulation, settings_); }, simulation_);
-  mark_planner_map_stale();
+  planner_.set_world(settings_);
   ++course_version_;
 }
 
-void SimulationServer::mark_planner_map_stale()
+// Drops the route that waits for approval and the request that the planner works on.
+void SimulationServer::drop_plans()
 {
-  planner_map_stale_ = true;
-  ++costmap_version_;
-}
-
-void SimulationServer::refresh_planner_map()
-{
-  if (not planner_map_stale_) { return; }
-  supervisor_.set_map(PlannerMap::build(settings_));
-  planner_map_stale_ = false;
+  supervisor_.clear_pending();
+  planner_.cancel();
+  planner_error_.clear();
+  ++pending_version_;
 }
 
 auto SimulationServer::vehicle_pose() const -> VehicleState
@@ -184,8 +183,7 @@ auto SimulationServer::vehicle_pose() const -> VehicleState
 
 void SimulationServer::load_scenario(const Scenario& scenario)
 {
-  supervisor_.clear_pending();
-  ++pending_version_;
+  drop_plans();
   start_pose_ = start_pose(scenario);
   std::visit(
     [&](auto& simulation) {
@@ -200,8 +198,7 @@ void SimulationServer::load_scenario(const Scenario& scenario)
 void SimulationServer::switch_vehicle(const std::string& vehicle)
 {
   if (vehicle == settings_.vehicle) { return; }
-  supervisor_.clear_pending();
-  ++pending_version_;
+  drop_plans();
   const auto gear_before = gear();
   const bool stopped_before = emergency_stopped();
   auto pose = vehicle_pose();
@@ -217,7 +214,7 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
     simulation_);
 
   settings_.vehicle = vehicle;
-  mark_planner_map_stale();
+  planner_.set_world(settings_);
   simulation_ = make_simulation(settings_, pose);
   std::visit(
     [&](auto& simulation) {
@@ -257,22 +254,21 @@ auto SimulationServer::emergency_stopped() const -> bool
   return std::visit([](const auto& simulation) { return simulation.guidance().status().emergency_stopped; }, simulation_);
 }
 
-// After a block or a hold at an impasse, the supervisor sends the rest of the route, searched around it, through the
-// approval gate (see Supervisor::replan). The planner's map is built first when the settings changed.
-void SimulationServer::replan_if_impeded()
+// Takes the planner's answer when there is one, and asks it for a way around what blocks or holds the vehicle.
+void SimulationServer::exchange_with_planner()
 {
-  const bool impeded = std::visit(
-    [](const auto& simulation) {
-      const auto& status = simulation.guidance().status();
-      return status.blocked.has_value() or not status.impasse_reports.empty();
-    },
-    simulation_);
-  if (impeded) { refresh_planner_map(); }
-  const bool sent = std::visit([&](auto& simulation) { return supervisor_.replan(simulation); }, simulation_);
-  if (not sent) { return; }
-  ++costmap_version_;
-  ++pending_version_;
-  if (not supervisor_.gate().pending()) { after_route_applied(); }
+  if (auto result = planner_.take()) {
+    planner_error_ = result->error;
+    const auto taken =
+      std::visit([&](auto& simulation) { return supervisor_.take(simulation, std::move(*result)); }, simulation_);
+    ++pending_version_;
+    if (taken == Taken::applied) { after_route_applied(); }
+  }
+  if (std::visit([&](auto& simulation) { return supervisor_.advance(simulation); }, simulation_)) {
+    after_route_applied();
+  }
+  auto request = std::visit([&](const auto& simulation) { return supervisor_.replan_request(simulation); }, simulation_);
+  if (request) { planner_.submit(std::move(*request)); }
 }
 
 // The vehicle starts again at the start of its course on a reset.
@@ -290,8 +286,9 @@ void SimulationServer::after_route_applied()
   ++course_version_;
 }
 
-// Sends the route through the approval gate. A new datum makes the map-frame pose of the vehicle invalid: the vehicle
-// then starts again at the start of the route, with no approval, and an append is refused.
+// Asks the planner for the route. Its answer goes through the approval gate (see exchange_with_planner). A new datum
+// makes the map-frame pose of the vehicle invalid: the vehicle then starts again at the start of the route, with no
+// approval, and an append is refused.
 void SimulationServer::send_route(const WaypointRequest& request, RouteMode mode)
 {
   auto resolved = resolve_waypoints(request, map_frame_);
@@ -303,10 +300,9 @@ void SimulationServer::send_route(const WaypointRequest& request, RouteMode mode
     return;
   }
   const RouteRequest route{ .waypoints = std::move(resolved.points), .closure = request.closure, .mode = mode };
-  refresh_planner_map();
-  const bool applied = std::visit([&](auto& simulation) { return supervisor_.send(simulation, route); }, simulation_);
-  ++pending_version_;
-  if (applied) { after_route_applied(); }
+  planner_error_.clear();
+  planner_.submit(
+    std::visit([&](const auto& simulation) { return supervisor_.request(simulation, route); }, simulation_));
 }
 
 void SimulationServer::perform_action(const std::string& action)
@@ -383,7 +379,7 @@ void SimulationServer::register_routes()
     respond_json(response,
       { { "ok", true },
         { "datum", geodetic_to_json(map_frame_.origin()) },
-        { "pending", supervisor_.gate().pending().has_value() } });
+        { "planning", supervisor_.planning() } });
   }));
 
   http_.Post("/api/gear", json_endpoint([this](const json& body, httplib::Response& response) {
@@ -420,10 +416,12 @@ void SimulationServer::register_routes()
 
   http_.Post("/api/approve", json_endpoint([this](const json&, httplib::Response& response) {
     const std::scoped_lock lock{ simulation_mutex_ };
-    const bool applied = std::visit([&](auto& simulation) { return supervisor_.approve(simulation); }, simulation_);
-    if (not applied) { return respond_error(response, 409, "no route waits for approval"); }
+    const auto route_of = [](const auto& simulation) { return simulation.guidance().status().route; };
+    const int route_before = std::visit(route_of, simulation_);
+    const bool released = std::visit([&](auto& simulation) { return supervisor_.approve(simulation); }, simulation_);
+    if (not released) { return respond_error(response, 409, "no route waits for approval"); }
     ++pending_version_;
-    after_route_applied();
+    if (std::visit(route_of, simulation_) != route_before) { after_route_applied(); }
     respond_json(response, { { "ok", true } });
   }));
 
@@ -447,8 +445,7 @@ void SimulationServer::register_routes()
     } catch (const std::logic_error& refused) {
       return respond_error(response, 409, refused.what());
     }
-    supervisor_.clear_pending();
-    ++pending_version_;
+    drop_plans();
     ++course_version_;
     respond_json(response, { { "ok", true } });
   }));
@@ -521,12 +518,10 @@ void SimulationServer::register_routes()
   });
 
   http_.Get("/api/costmap", [this](const httplib::Request&, httplib::Response& response) {
-    const std::scoped_lock lock{ simulation_mutex_ };
-    refresh_planner_map();
-    const auto& map = supervisor_.map();
     // Only the version when the planner has no ground map.
-    respond_json(
-      response, map ? costmap_to_json(map->costmap(), costmap_version_) : json{ { "version", costmap_version_ } });
+    respond_json(response, planner_.read_map([](const std::optional<PlannerMap>& map, int version) {
+      return map ? costmap_to_json(map->costmap(), version) : json{ { "version", version } };
+    }));
   });
 
   http_.Post("/api/preset", json_endpoint([this](const json& body, httplib::Response& response) {

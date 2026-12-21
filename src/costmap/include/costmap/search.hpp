@@ -21,6 +21,9 @@ struct SearchParams
   // The poses that the search expands before it checks, once, whether the cells leave any way at all. The check costs
   // more than an easy search, and it ends a search that would find nothing.
   std::size_t proof_after{ 50'000 };
+  // Whether the caller no longer wants the path. The search asks now and then, and then ends with no path. Empty: it
+  // runs to its end.
+  std::function<bool()> cancelled{};
 };
 
 // The cheapest path of base_link from `start` to `goal` on the map that keeps the footprint off lethal ground and off

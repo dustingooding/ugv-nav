@@ -12,7 +12,8 @@
 #include "app/app_settings.hpp"
 #include "app/knobs.hpp"
 #include "app/scenarios.hpp"
-#include "app/supervisor.hpp"
+#include "app/planner_thread.hpp"
+#include "app/route_supervisor.hpp"
 #include "app/waypoint_input.hpp"
 
 #include <httplib.h>
@@ -25,8 +26,11 @@ using control::PathClosure;
 using control::VehicleState;
 using control::Waypoint;
 
-// Runs the closed-loop simulation in real time on a background thread and serves the browser UI: static files, a
-// Server-Sent-Events telemetry stream, and JSON endpoints for knobs and commands.
+// Serves the browser UI (static files, a Server-Sent-Events telemetry stream, and JSON endpoints for knobs and commands)
+// and runs a simulated vehicle. The threads are those of a vehicle:
+// - the control side, with the guidance and the controller at the control rate. The simulated plant takes the place of
+//   the vehicle here, and steps with the control side.
+// - the planner, which gets requests and gives routes (see PlannerThread). The control side never waits for it.
 class SimulationServer
 {
 public:
@@ -45,10 +49,9 @@ private:
   void apply_settings();
   void load_scenario(const Scenario& scenario);
   void send_route(const WaypointRequest& request, RouteMode mode);
-  void mark_planner_map_stale();
-  void refresh_planner_map();
+  void drop_plans();
   void after_route_applied();
-  void replan_if_impeded();
+  void exchange_with_planner();
   void set_gear(control::Gear gear);
   [[nodiscard]] auto gear() const -> control::Gear;
   void emergency_stop();
@@ -69,12 +72,9 @@ private:
   bool paused_{ false };
   int course_version_{ 0 };
   int terrain_version_{ 0 };
-  int costmap_version_{ 0 };// changes when the planner's map is built again or takes sensed ground
   // The operator's routes pass the approval gate. The visualizer asks for approval; a checkbox sets auto-approve.
-  Supervisor supervisor_{ false };
-  // The supervisor's traversability map is stale after a change of vehicle, terrain, surface, DEM or knobs. The next
-  // route builds it again, so a knob change does not wait for the build.
-  bool planner_map_stale_{ true };
+  RouteSupervisor supervisor_{ false };
+  std::string planner_error_;// why the planner failed on the last request, when it did
   int pending_version_{ 0 };// changes when a route starts or stops waiting for approval
 
   std::mutex frame_mutex_;
@@ -83,6 +83,7 @@ private:
   std::uint64_t frame_id_{ 0 };
   bool stopping_{ false };
 
+  PlannerThread planner_;
   httplib::Server http_;
   std::jthread simulation_thread_;
 };

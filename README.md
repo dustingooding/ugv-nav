@@ -63,6 +63,9 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
   drive, the planner's verdict on the ground the vehicle knows, its length and its time from rest. It also gives the
   route cost on the traversability map (see below). The operator approves or rejects it.
   With auto-approve, a route goes to the vehicle at once. Headless runs use auto-approve.
+- **Planning.** In the visualizer, the planner works in its own thread, as on a vehicle: the control loop never waits
+  for it, and the vehicle drives, stops or holds while it works. A panel shows that it searches. A newer route takes the
+  place of the one that it works on.
 - **Required and suggested waypoints.** The path passes through both, and the vehicle drives for both. A suggested
   waypoint (a breadcrumb that shapes the path) is recorded but not scored, and a turn that misses it does not make the
   route impassable. The last waypoint of an open route is always required. In JSON, a point is a pair (required) or
@@ -77,7 +80,8 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
   sent and approved. *Release E-STOP* ends it and leaves the vehicle in Park, so it moves only after *Drive*. The
   controller engages it too when its solves fail for `solver_failure_time` (0.5 s, in each vehicle's `guidance`
   settings); the state badge then reads *e-stopped · solver*, and a headless report names the cause.
-- **Endpoints.** `POST /api/waypoints` takes `"mode": "replace"` (the default) or `"append"`. `POST /api/gear
+- **Endpoints.** `POST /api/waypoints` takes `"mode": "replace"` (the default) or `"append"`. It answers before the
+  route is planned: the frames give `planning`, then `pending` (or a new course), or `planner_error`. `POST /api/gear
   {"gear": "park" | "drive"}` (409 for Drive during an emergency stop), `POST /api/estop`, `POST /api/estop/release`,
   `GET /api/pending` (the preview), `POST /api/approve`, `POST /api/reject` (gives the route back), and
   `POST /api/auto_approve {"auto_approve": true | false}`. `POST /api/clear` drops the route and the route that waits,
@@ -206,8 +210,9 @@ waypoint of the operator. A traversable leg stays as drawn. The preview draws th
 drawn, and the approval panel names the changed legs and the added length. The guidance can find lethal ground on its
 course that the planner's map did not know. The planner then puts it on its map and sends the rest of the route,
 searched around it, through the approval gate. When the vehicle holds for 5 s before an impasse, the planner also
-searches the rest of the route. It sends that route if there is a way around. Without an approved route in time, the
-vehicle stops short and holds. `costmap.search` sets the cost penalty and the spacing of the searched waypoints.
+searches the rest of the route. It sends that route if there is a way around. The way around starts at a place on the
+course where the vehicle can stop. The vehicle drives on to that place and waits there for the planner and for the
+approval, so the way around fits also when it comes late. `costmap.search` sets the cost penalty and the spacing of the searched waypoints.
 `costmap.local_confidence` sets how well the vehicle senses the ground near it. The missions
 `tests/missions/lethal_cliff*.json` drive an F-150 on a lane beside the cliff:
 

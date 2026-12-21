@@ -846,3 +846,24 @@ TEST_CASE("A clear also ends a heading command", "[guidance][clear]")
   CHECK(runner.update(at(0.0, 0.0, 0.0), steps, dt).tracking == control::TrackingMode::hold);
   CHECK(runner.heading_command().speed == 0.0);
 }
+
+TEST_CASE("A vehicle beside its course stops on its own heading, not on the course", "[guidance][gear]")
+{
+  // The controller would drive on to reach a stop on the course 8 m to the side.
+  for (const bool emergency : { false, true }) {
+    CAPTURE(emergency);
+    control::GuidanceRunner runner{ control::GuidanceParams{} };
+    follow_straight_route(runner);
+    if (emergency) {
+      runner.emergency_stop();
+    } else {
+      runner.set_gear(control::Gear::park);
+    }
+
+    const auto reference = runner.update(at(40.0, -8.0, 0.2, 3.0), 60, dt);
+
+    for (const auto& point : reference.points) { CHECK(point.yaw == Approx(0.2)); }
+    CHECK(reference.points.front().y == Approx(-8.0));
+    CHECK(reference.points.back().speed < 1e-6);
+  }
+}

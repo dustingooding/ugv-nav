@@ -25,6 +25,9 @@ struct MapVerdict
 auto first_impasse(const std::optional<control::Impasse>& course, const std::optional<MapVerdict>& map)
   -> std::optional<control::Impasse>;
 
+// The centers of the lethal cells of `map`, for example of the guidance's local map.
+auto lethal_cells(const costmap::Costmap& map) -> std::vector<costmap::Point>;
+
 // The planner's traversability map for the active vehicle on the session's ground: the ground map (terrain and surface,
 // each with the confidence of its preset) and a costmap over the area of the costmap settings, with the vehicle's
 // ground cost layer and footprint. Beside the costmap, the map holds the active zones: judge() checks them against the
@@ -40,9 +43,9 @@ public:
   [[nodiscard]] auto judge(const control::Path& path) const -> MapVerdict;
   // The poses that a path from `start` may not have, whatever else it does: those in a zone, unless it starts in one.
   [[nodiscard]] auto forbidden_from(const costmap::Pose& start) const -> std::function<bool(const costmap::Pose&)>;
-  // Puts the lethal cells of `local` (the guidance's local map) onto this map as sensed lethal ground, with confidence
-  // 1. Sensed ground stays until the map is built again.
-  void add_sensed(const costmap::Costmap& local);
+  // Puts the centers of lethal cells that the vehicle sensed (see lethal_cells) onto this map as lethal ground, with
+  // confidence 1. Sensed ground stays until the map is built again.
+  void add_sensed(const std::vector<costmap::Point>& lethal_cells);
 
   // The ground, without the zones.
   [[nodiscard]] auto costmap() const -> const costmap::Costmap& { return *costmap_; }

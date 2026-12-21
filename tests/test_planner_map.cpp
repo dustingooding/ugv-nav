@@ -90,7 +90,7 @@ TEST_CASE("Lethal ground sensed on the local map makes the planner's map lethal 
   const auto local = app::local_costmap_of(settings, { .x = 45.0, .y = -20.0 });
   auto planner = app::PlannerMap::build(settings);
 
-  planner->add_sensed(*local);
+  planner->add_sensed(app::lethal_cells(*local));
 
   const auto verdict = planner->judge(south_across_the_cliff());
   REQUIRE(verdict.impasse.has_value());

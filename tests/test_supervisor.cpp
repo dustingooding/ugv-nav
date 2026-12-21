@@ -279,13 +279,13 @@ TEST_CASE("When the guidance finds sensed lethal ground on its course, the super
   const auto& preview = *supervisor.last_preview();
   CHECK(preview.traversable());
   CHECK_FALSE(preview.shaped_legs.empty());
-  CHECK(simulation.guidance().status().route == 2);
 
   while (not simulation.guidance().status().arrived and simulation.time() < 120.0) {
     simulation.step();
     (void)supervisor.replan(simulation);
   }
   CHECK(simulation.guidance().status().arrived);
+  CHECK(simulation.guidance().status().route == 2);
   CHECK(simulation.guidance().mission()->course().waypoints().back().x == Approx(65.0));
 }
 
@@ -393,11 +393,16 @@ TEST_CASE("A replan on a closed course starts at the vehicle, and the vehicle dr
   }
   REQUIRE(replanned);
   CHECK(supervisor.last_preview()->traversable());
+  // The vehicle drives on to the place where the way around starts.
+  while (simulation.guidance().status().route < 2 and simulation.time() < 80.0) {
+    simulation.step();
+    (void)supervisor.replan(simulation);
+  }
   const auto& course = simulation.guidance().mission()->course();
   const auto vehicle = app::vehicle_of(simulation).state();
   REQUIRE(vehicle.x > -30.0);
   CHECK(course.path().is_closed());
-  CHECK(std::hypot(course.waypoints().front().x - vehicle.x, course.waypoints().front().y - vehicle.y) < 0.1);
+  CHECK(std::hypot(course.waypoints().front().x - vehicle.x, course.waypoints().front().y - vehicle.y) < 1.7);
   CHECK(std::abs(std::remainder(course.path().sample(0.0).yaw - vehicle.yaw, 2.0 * std::numbers::pi)) < 0.15);
 
   while (simulation.guidance().status().laps < 1 and simulation.time() < 200.0) {
@@ -409,4 +414,27 @@ TEST_CASE("A replan on a closed course starts at the vehicle, and the vehicle dr
   // The place where the vehicle joined the loop is not a waypoint of the operator.
   const auto& log = simulation.guidance().status().waypoint_log;
   CHECK(std::ranges::none_of(log, [](const auto& entry) { return entry.route == 2 and entry.index >= 10; }));
+}
+
+TEST_CASE("An emergency stop just after a route that starts beside the vehicle does not speed the vehicle up",
+  "[supervisor]")
+{
+  auto simulation = f150_simulation();
+  simulation.follow_waypoints({ { 0, 0 }, { 100, 0 } }, control::PathClosure::open);
+  simulation.set_gear(control::Gear::drive);
+  while (simulation.measured_state().speed < 1.5) { simulation.step(); }
+
+  simulation.follow_waypoints({ { 0, 8 }, { 100, 8 } }, control::PathClosure::open);
+  simulation.emergency_stop();
+  const double speed_at_stop = app::vehicle_of(simulation).state().speed;
+  double highest = 0.0;
+  const double end = simulation.time() + 6.0;
+  while (simulation.time() < end) {
+    simulation.step();
+    highest = std::max(highest, app::vehicle_of(simulation).state().speed);
+  }
+
+  // The drive takes a moment to swing to the brakes.
+  CHECK(highest <= speed_at_stop + 0.6);
+  CHECK(app::vehicle_of(simulation).state().speed < 0.05);
 }
