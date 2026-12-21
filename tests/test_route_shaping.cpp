@@ -121,3 +121,78 @@ TEST_CASE("Route shaping takes a way with no margin when no way has the margin",
   CHECK_FALSE(route.legs.empty());
   CHECK_FALSE(route.impasse.has_value());
 }
+
+namespace {
+auto rectangle(double min_x, double min_y, double max_x, double max_y) -> std::vector<costmap::Point>
+{
+  return { { min_x, min_y }, { max_x, min_y }, { max_x, max_y }, { min_x, max_y } };
+}
+
+auto flat_with_zones(const std::string& vehicle, std::vector<costmap::Zone> zones) -> app::AppSettings
+{
+  auto settings = shipped::settings();
+  settings.vehicle = vehicle;
+  settings.zone_sets = { { .name = "test", .description = {}, .zones = std::move(zones) } };
+  settings.zone_set = "test";
+  return settings;
+}
+
+auto shaped_on(const app::AppSettings& settings,
+  const std::vector<control::Waypoint>& waypoints,
+  std::optional<double> start_yaw = std::nullopt) -> app::ShapedRoute
+{
+  const auto map = app::PlannerMap::build(settings);
+  return app::shape_route(
+    waypoints, control::PathClosure::open, profile_of(settings), {}, *map, settings.costmap.search, 0, start_yaw);
+}
+}// namespace
+
+TEST_CASE("Route shaping takes every vehicle around a keep-out zone across a leg", "[route_shaping][zones]")
+{
+  for (const std::string vehicle : { "f150", "x_maxx", "warthog" }) {
+    INFO(vehicle);
+    const auto settings =
+      flat_with_zones(vehicle, { { "pond", costmap::ZoneKind::keep_out, rectangle(25.0, -5.0, 35.0, 5.0) } });
+
+    const auto route = shaped_on(settings, { { 0, 0 }, { 60, 0 } });
+
+    CHECK(route.legs.size() == 1);
+    CHECK_FALSE(route.impasse.has_value());
+  }
+}
+
+TEST_CASE("Route shaping stays inside the keep-in zone on its way around a keep-out zone", "[route_shaping][zones]")
+{
+  // The way north of the pond is shorter, but it is outside the yard.
+  const auto settings = flat_with_zones("f150",
+    { { "yard", costmap::ZoneKind::keep_in, rectangle(-20.0, -40.0, 80.0, 6.0) },
+      { "pond", costmap::ZoneKind::keep_out, rectangle(25.0, -8.0, 35.0, 5.0) } });
+
+  const auto route = shaped_on(settings, { { 0, 0 }, { 60, 0 } });
+
+  CHECK_FALSE(route.impasse.has_value());
+  CHECK(std::ranges::any_of(route.waypoints, [](const auto& waypoint) { return waypoint.y < -8.0; }));
+}
+
+TEST_CASE("Route shaping finds a way from a vehicle that stopped short of a zone", "[route_shaping][zones]")
+{
+  // The nose is 1 m from the zone, as after a stop short of it.
+  const auto settings =
+    flat_with_zones("warthog", { { "pond", costmap::ZoneKind::keep_out, rectangle(25.0, -5.0, 35.0, 5.0) } });
+
+  const auto route = shaped_on(settings, { { 23.3, 0 }, { 60, 0 } }, 0.0);
+
+  CHECK(route.legs.size() == 1);
+  CHECK_FALSE(route.impasse.has_value());
+}
+
+TEST_CASE("Route shaping cannot reach a waypoint in a keep-out zone", "[route_shaping][zones]")
+{
+  const auto settings =
+    flat_with_zones("f150", { { "pond", costmap::ZoneKind::keep_out, rectangle(25.0, -5.0, 35.0, 5.0) } });
+
+  const auto route = shaped_on(settings, { { 0, 0 }, { 30, 0 }, { 60, 0 } });
+
+  REQUIRE(route.impasse.has_value());
+  CHECK(route.impasse->kind == control::ImpasseKind::keep_out);
+}

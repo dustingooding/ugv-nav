@@ -116,6 +116,7 @@ config/settings.json      the session (vehicle, terrain, surface, datum, ...) an
 config/vehicles/NAME.json one vehicle: plant, model, mpc, speed_profile, guidance, drive (see ackermann.json)
 config/terrains/NAME.json one height field          config/surfaces/NAME.json  one friction field
 config/scenarios/NAME.json one course, in the waypoint file format
+config/zone_sets/NAME.json one set of keep-in and keep-out zones
 config/overlays/          example overlays (not loaded unless named with --config)
 ```
 
@@ -168,6 +169,18 @@ preview and the headless report give the route cost (mean and highest). To set t
 
 ```sh
 vehicle_sim --headless --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1
+```
+
+**Zones:** a file in `config/zone_sets/` declares keep-out and keep-in zones as polygons in the map frame. The vehicle
+outline, not only `base_link`, stays outside each keep-out zone and inside the union of the keep-in zones. Keep-in zones
+that the vehicle drives between must overlap. The planner keeps `costmap.zone_margin` (default 1 m) from the zone edges,
+and route search goes around a zone. A route that starts in a zone may leave it, but not come back. `zone_set` in
+`settings.json` names the active set (default none). Only the planner uses the zones: the guidance does not yet stop the
+vehicle at a zone, for example on a heading command.
+
+```sh
+# Around the pond that lies across the route.
+vehicle_sim --headless --set zone_set=yard --mission tests/missions/zone_detour.json
 ```
 
 The guidance also checks its course on a local map that moves with the vehicle (`costmap.local_size`, default a

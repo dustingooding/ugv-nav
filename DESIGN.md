@@ -820,12 +820,26 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     ground map has two sources: the active terrain (with the DEM) and the active surface. Each source has the
     `confidence` of its preset file (default 0.6). The costmap covers the area of the `costmap` settings section
     (default x −50 to 160 m, y −50 to 100 m, 0.5 m cells). It has the vehicle's ground cost layer and outline. A
-    terrain-unaware planner has no planner map. `judge` gives the path cost of a path, with poses about half a cell
+    terrain-unaware planner has no planner map, unless there are zones: all ground is then unknown. `judge` gives the path cost of a path, with poses about half a cell
     apart. Where the outline first covers a lethal cell, it gives an impasse of kind `lethal_ground`. A build of the
     default area takes about 0.5 s.
   - **Lethal needs high confidence:** at the default confidence 0.6, no cell is lethal. A cliff is then very
     expensive (above 150), and the drive check (`find_impasse`) still finds it as a climb. Presets with a confidence
     of at least `costmap.lethal_confidence` (0.9) make the lethal cells lethal on the map.
+  - **Zones** (`costmap/zones.hpp`): keep-out and keep-in zones are simple polygons in `map`. They are rules, not
+    knowledge of the ground, so they have no confidence and do not fuse with the layers. `broken_zone` checks the
+    outline of the vehicle against the polygons themselves, not against cells. `PlannerMap::judge` uses it for each pose
+    of a path, with `costmap.zone_margin` (default 1 m), so a zone counts beyond the area of the costmap too. The
+    impasse has the kind `keep_out` or `keep_in`. A path that starts in a zone may leave it, but not come back. A path
+    that starts within the margin of a zone may leave the margin, but not enter the zone. The clearance to the keep-in
+    zones comes from one zone at a time, so keep-in zones that the vehicle drives between must overlap by more than the
+    vehicle and its margins. The guidance does not check the zones yet.
+  - **Zones in search:** the zones are a cost floor (`Costmap::set_floor`) of the inscribed cost on the search map only.
+    Search may leave inscribed cells but not enter them, so a vehicle in a zone finds a way out, and lethal ground in the
+    zone stays closed. The floor reaches past the zone margin by the error of the grid: a cell diagonal, and the swing of
+    the outline in half a heading bin (together 0.9 m for the F-150). A searched path thus keeps the margin. A waypoint
+    nearer to a zone than that is reachable on a leg as drawn, but not by search. From a start outside the zones,
+    `SearchParams::forbids` closes the zones themselves, so that a way out of the margin does not go through the zone.
   - **Search map** (`PlannerMap::search_costmap`): route search uses a second costmap with the same layers. There,
     ground that the vehicle cannot pass on any heading is lethal at any confidence. The drive check rejects that
     ground at any confidence, so search must not go through it. The verdict and the visualizer use the first map.
@@ -1354,8 +1368,10 @@ This section records why the design is as it is, and which approaches it replace
 ## 16. Roadmap and deferred work
 
 - **More emergency stop triggers:** the operator and failed solves engage the latch. A lost operator link (a
-  heartbeat with a timeout) and a lost autopilot heartbeat are to use it too. Geofences are planned as the lethal
-  layer of a traversability map, for planning and execution (keep-in and keep-out zones).
+  heartbeat with a timeout) and a lost autopilot heartbeat are to use it too.
+- **Zones in execution:** the planner keeps routes out of the zones, but the guidance does not check them. To come: a stop
+  short of a zone on a route and on a heading command, a zone breach state, zone changes while the vehicle drives, and a
+  proposed route out of a zone.
 - **Bumper strike and tipping in motion:** the tipping check is static, on a plane. At a sharp change of slope, the
   bumper or the belly can strike the ground before the wheels reach it. The approach, departure and breakover angles
   set this.

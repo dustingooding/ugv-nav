@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -38,8 +39,8 @@ namespace {
     const auto& area = settings.costmap;
     auto costmap = with_active_setup(settings, [&](const auto& setup) {
       auto built = std::make_shared<costmap::Costmap>(geometry, area.params, control::footprint_of(setup.plant.chassis));
-      built->set_layer(
-        "ground", control::ground_cost_layer(ground, simulation_config(settings, setup).speed_profile, area.ground));
+      const auto profile = simulation_config(settings, setup).speed_profile;
+      if (profile.ground) { built->set_layer("ground", control::ground_cost_layer(ground, profile, area.ground)); }
       return built;
     });
     costmap->rebuild();
@@ -60,6 +61,14 @@ namespace {
     }
     return poses;
   }
+
+  // [m] How far the outline at a pose that search checks can be from the outline that the vehicle has: the pose is
+  // within half a cell diagonal and half a heading bin (2.5 degrees) of it, and a cell is allowed or not by its center.
+  auto search_slack(const costmap::Costmap& map) -> double
+  {
+    constexpr double half_heading_bin = 2.5 * std::numbers::pi / 180.0;
+    return std::numbers::sqrt2 * map.geometry().resolution + half_heading_bin * map.footprint().circumscribed_radius();
+  }
 }// namespace
 
 auto first_impasse(const std::optional<control::Impasse>& course, const std::optional<MapVerdict>& map)
@@ -74,9 +83,10 @@ auto first_impasse(const std::optional<control::Impasse>& course, const std::opt
 PlannerMap::PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
   std::shared_ptr<costmap::Costmap> costmap,
   std::shared_ptr<costmap::Costmap> search_costmap,
-  RouteSearchSettings search)
+  std::vector<costmap::Zone> zones,
+  const CostmapSettings& settings)
   : ground_{ std::move(ground) }, costmap_{ std::move(costmap) }, search_costmap_{ std::move(search_costmap) },
-    search_{ search },
+    zones_{ std::move(zones) }, zone_margin_{ settings.zone_margin }, search_{ settings.search },
     sensed_lethal_{ std::make_shared<std::vector<bool>>(costmap_->geometry().cell_count(), false) }
 {
   const auto sensed_layer = [geometry = costmap_->geometry(), sensed = sensed_lethal_](costmap::Point center) {
@@ -90,7 +100,8 @@ PlannerMap::PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
 
 auto PlannerMap::build(const AppSettings& settings) -> std::optional<PlannerMap>
 {
-  if (not settings.terrain_aware_prediction) { return std::nullopt; }
+  auto zones = active_zones(settings);
+  if (not settings.terrain_aware_prediction and zones.empty()) { return std::nullopt; }
   const auto& area = settings.costmap;
   const auto geometry =
     costmap::GridGeometry::covering({ .x = area.min_x, .y = area.min_y }, { .x = area.max_x, .y = area.max_y }, area.resolution);
@@ -99,7 +110,14 @@ auto PlannerMap::build(const AppSettings& settings) -> std::optional<PlannerMap>
   auto search_settings = settings;
   search_settings.costmap.params.lethal_confidence = 0.0;
   auto search_costmap = costmap_over(search_settings, geometry, ground);
-  return PlannerMap{ std::move(ground), std::move(costmap), std::move(search_costmap), settings.costmap.search };
+  if (not zones.empty()) {
+    const double reach = area.zone_margin + search_slack(*search_costmap);
+    search_costmap->set_floor("zones", [zones, reach](costmap::Point center) -> double {
+      return costmap::clearance(zones, center) < reach ? costmap::inscribed : costmap::free_space;
+    });
+    search_costmap->rebuild();
+  }
+  return PlannerMap{ std::move(ground), std::move(costmap), std::move(search_costmap), std::move(zones), area };
 }
 
 void PlannerMap::add_sensed(const costmap::Costmap& local)
@@ -139,13 +157,27 @@ auto PlannerMap::judge(const control::Path& path) const -> MapVerdict
 {
   const auto poses = poses_along(path, costmap_->geometry().resolution);
   MapVerdict verdict{ .cost = costmap_->path_cost(poses), .impasse = std::nullopt };
-  if (verdict.cost.first_lethal) {
-    const auto place = path.sample(*verdict.cost.first_lethal);
-    verdict.impasse = control::Impasse{ .distance = place.distance,
-      .grade = 0.0,
-      .kind = control::ImpasseKind::lethal_ground };
+  const auto impasse_at = [&](double distance, control::ImpasseKind kind) {
+    return control::Impasse{ .distance = path.sample(distance).distance, .grade = 0.0, .kind = kind };
+  };
+  const auto& lethal = verdict.cost.first_lethal;
+  const auto zone = costmap::check_path(zones_, costmap_->footprint(), poses, zone_margin_).entry;
+  if (zone and (not lethal or zone->distance <= *lethal)) {
+    verdict.impasse = impasse_at(zone->distance,
+      zone->kind == costmap::ZoneKind::keep_out ? control::ImpasseKind::keep_out : control::ImpasseKind::keep_in);
+  } else if (lethal) {
+    verdict.impasse = impasse_at(*lethal, control::ImpasseKind::lethal_ground);
   }
   return verdict;
+}
+
+auto PlannerMap::forbidden_from(const costmap::Pose& start) const -> std::function<bool(const costmap::Pose&)>
+{
+  const auto& footprint = costmap_->footprint();
+  if (zones_.empty() or costmap::broken_zone(zones_, footprint, start)) { return {}; }
+  return [zones = zones_, footprint](const costmap::Pose& pose) {
+    return costmap::broken_zone(zones, footprint, pose).has_value();
+  };
 }
 
 }// namespace app

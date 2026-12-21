@@ -25,6 +25,10 @@ inline constexpr std::uint8_t no_information = 255;// no layer knows the cell
 // that knows nothing of the cell gives confidence zero.
 using CostLayer = std::function<Estimate(Point center)>;
 
+// The least cost of the cell at `center`, from a rule and not from what is known of the ground: for example a zone that
+// the operator declares. free_space: the rule says nothing of the cell.
+using CostFloor = std::function<double(Point center)>;
+
 // A pose of base_link in `map`: x east, y north [m], yaw counterclockwise from east [rad].
 struct Pose
 {
@@ -62,6 +66,7 @@ struct CostmapParams
 // - A cell is lethal when a layer gives it the lethal cost with at least lethal_confidence, and no layer of more
 //   confidence gives another cost. A lethal cost of less confidence pulls the cell only part of the way: it is very
 //   expensive (at most max_graded), not forbidden.
+// - A cost floor raises the cells below it, with confidence 1. No layer of any confidence lowers them again.
 // - Inflation: around each lethal cell, cells within the footprint's inscribed radius get the inscribed cost, and cells
 //   out to the inflation radius get a cost that falls with distance. A cell keeps the higher of its own and the
 //   inflated cost.
@@ -73,6 +78,9 @@ public:
   // Adds a layer, or replaces the layer of that name. The cells change at the next rebuild.
   void set_layer(const std::string& name, CostLayer layer);
   void remove_layer(const std::string& name);
+  // Adds a cost floor, or replaces the floor of that name. The cells change at the next rebuild.
+  void set_floor(const std::string& name, CostFloor floor);
+  void remove_floor(const std::string& name);
 
   // Samples the layers again in all cells.
   void rebuild();
@@ -109,7 +117,8 @@ private:
   CostmapParams params_;
   Footprint footprint_;
   std::map<std::string, CostLayer, std::less<>> layers_;
-  std::vector<Estimate> base_;// fused cost of the layers, before inflation
+  std::map<std::string, CostFloor, std::less<>> floors_;
+  std::vector<Estimate> base_;// fused cost of the layers and the floors, before inflation
   std::vector<Estimate> inflated_;
 };
 

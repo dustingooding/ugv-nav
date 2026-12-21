@@ -240,6 +240,8 @@ function impasseText(impasse) {
   const at = `at ${impasse.distance.toFixed(1)} m`;
   if (impasse.kind === "turn") return `a turn the vehicle cannot make ${at} (misses by ${impasse.miss.toFixed(1)} m)`;
   if (impasse.kind === "lethal_ground") return `lethal ground on the traversability map ${at}`;
+  if (impasse.kind === "keep_out") return `a keep-out zone ${at}`;
+  if (impasse.kind === "keep_in") return `the edge of the keep-in zone ${at}`;
   const name = { climb: "a climb", descent: "a descent", side_slope: "a side slope" }[impasse.kind] || impasse.kind;
   return `${name} of ${Math.abs(100 * impasse.grade).toFixed(1)}% ${at}`;
 }

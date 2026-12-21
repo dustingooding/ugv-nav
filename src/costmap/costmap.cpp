@@ -64,6 +64,10 @@ void Costmap::set_layer(const std::string& name, CostLayer layer) { layers_[name
 
 void Costmap::remove_layer(const std::string& name) { layers_.erase(name); }
 
+void Costmap::set_floor(const std::string& name, CostFloor floor) { floors_[name] = std::move(floor); }
+
+void Costmap::remove_floor(const std::string& name) { floors_.erase(name); }
+
 void Costmap::rebuild()
 {
   sample_layers(geometry_.all_cells());
@@ -211,7 +215,11 @@ void Costmap::sample_layers(CellWindow window)
     estimates.clear();
     const auto center = geometry_.center(cell);
     for (const auto& layer : layers_ | std::views::values) { estimates.push_back(layer(center)); }
-    base_[geometry_.index(cell)] = cell_cost(estimates, params_);
+    auto& cost = base_[geometry_.index(cell)];
+    cost = cell_cost(estimates, params_);
+    for (const auto& floor : floors_ | std::views::values) {
+      if (const double least = floor(center); least > cost.value) { cost = { .value = least, .confidence = 1.0 }; }
+    }
   });
 }
 

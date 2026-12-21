@@ -133,11 +133,13 @@ auto shape_route(const std::vector<control::Waypoint>& waypoints,
     const costmap::Pose start_pose{ .x = start.x, .y = start.y, .yaw = yaw };
     const auto& search_map = map.search_costmap();
     const bool route_end = to + 1 >= route.waypoints.size() and not course.path().is_closed();
+    const auto forbids = map.forbidden_from(start_pose);
     const auto search_with = [&](double margin) {
       const auto holds = control::heading_check(ground_profile, margin);
       const costmap::SearchParams search{ .turning_radius = profile.min_turning_radius,
         .cost_penalty = settings.cost_penalty,
-        .holds = holds };
+        .holds = holds,
+        .forbids = forbids };
       const auto goal_yaw =
         route_end ? std::nullopt : passable_heading(search_map, holds, goal, onward_bearing(route.waypoints, leg + 1));
       return goal_yaw ? costmap::search_path_to_pose(

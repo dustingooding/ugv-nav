@@ -1,3 +1,4 @@
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -94,4 +95,70 @@ TEST_CASE("Lethal ground sensed on the local map makes the planner's map lethal 
   const auto verdict = planner->judge(south_across_the_cliff());
   REQUIRE(verdict.impasse.has_value());
   CHECK(verdict.impasse->kind == control::ImpasseKind::lethal_ground);
+}
+
+namespace {
+auto rectangle(double min_x, double min_y, double max_x, double max_y) -> std::vector<costmap::Point>
+{
+  return { { min_x, min_y }, { max_x, min_y }, { max_x, max_y }, { min_x, max_y } };
+}
+
+auto with_zones(app::AppSettings settings, std::vector<costmap::Zone> zones) -> app::AppSettings
+{
+  settings.zone_sets = { { .name = "test", .description = {}, .zones = std::move(zones) } };
+  settings.zone_set = "test";
+  return settings;
+}
+
+auto pond() -> costmap::Zone
+{
+  return { "pond", costmap::ZoneKind::keep_out, rectangle(20.0, -5.0, 30.0, 5.0) };
+}
+}// namespace
+
+TEST_CASE("Planner map: a route through a keep-out zone is impassable where the outline reaches the margin",
+  "[planner_map][zones]")
+{
+  auto settings = with_zones(on_ground("flat", "dry"), { pond() });
+  settings.costmap.zone_margin = 1.0;
+  const auto verdict = app::PlannerMap::build(settings)->judge(straight(0.0, 0.0, 50.0, 0.0));
+  REQUIRE(verdict.impasse.has_value());
+  CHECK(verdict.impasse->kind == control::ImpasseKind::keep_out);
+  // The F-150's nose is 4.66 m ahead of base_link: 20 - 1 - 4.66 m.
+  CHECK(verdict.impasse->distance == Catch::Approx(14.3).margin(0.3));
+}
+
+TEST_CASE("Planner map: a route that leaves the keep-in zone is impassable", "[planner_map][zones]")
+{
+  const auto settings = with_zones(
+    on_ground("flat", "dry"), { { "yard", costmap::ZoneKind::keep_in, rectangle(-10.0, -20.0, 40.0, 20.0) } });
+  const auto verdict = app::PlannerMap::build(settings)->judge(straight(0.0, 0.0, 50.0, 0.0));
+  REQUIRE(verdict.impasse.has_value());
+  CHECK(verdict.impasse->kind == control::ImpasseKind::keep_in);
+}
+
+TEST_CASE("Planner map: a zone counts beyond the area of the costmap", "[planner_map][zones]")
+{
+  const auto settings = with_zones(
+    on_ground("flat", "dry"), { { "far", costmap::ZoneKind::keep_out, rectangle(200.0, -5.0, 210.0, 5.0) } });
+  const auto verdict = app::PlannerMap::build(settings)->judge(straight(150.0, 0.0, 250.0, 0.0));
+  REQUIRE(verdict.impasse.has_value());
+  CHECK(verdict.impasse->kind == control::ImpasseKind::keep_out);
+}
+
+TEST_CASE("Planner map: a route that starts in a keep-out zone may leave it", "[planner_map][zones]")
+{
+  const auto map = app::PlannerMap::build(with_zones(on_ground("flat", "dry"), { pond() }));
+  CHECK_FALSE(map->judge(straight(25.0, 0.0, 60.0, 0.0)).impasse.has_value());
+}
+
+TEST_CASE("Planner map: a planner without a ground map still keeps its routes out of the zones",
+  "[planner_map][zones]")
+{
+  auto settings = with_zones(on_ground("flat", "dry"), { pond() });
+  settings.terrain_aware_prediction = false;
+  const auto map = app::PlannerMap::build(settings);
+  REQUIRE(map.has_value());
+  CHECK(map->judge(straight(0.0, 0.0, 50.0, 0.0)).impasse->kind == control::ImpasseKind::keep_out);
+  CHECK_FALSE(map->judge(straight(0.0, 20.0, 50.0, 20.0)).impasse.has_value());
 }

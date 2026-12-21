@@ -173,6 +173,12 @@ namespace {
     if (impasse->kind == ImpasseKind::lethal_ground) {
       return std::format("impassable, lethal ground on the traversability map at {:.1f} m", impasse->distance);
     }
+    if (impasse->kind == ImpasseKind::keep_out) {
+      return std::format("impassable, a keep-out zone at {:.1f} m", impasse->distance);
+    }
+    if (impasse->kind == ImpasseKind::keep_in) {
+      return std::format("impassable, the edge of the keep-in zone at {:.1f} m", impasse->distance);
+    }
     if (impasse->kind == ImpasseKind::turn) {
       return std::format("impassable, a turn of {:.2f} m radius: passes the waypoint at {:.1f} m by {:.2f} m",
         1.0 / std::abs(impasse->curvature),

@@ -68,7 +68,8 @@ add_executable(costmap_tests test_costmap_grid.cpp test_costmap_estimate.cpp tes
   test_costmap_inflation.cpp
   test_costmap_footprint_cost.cpp
   test_costmap_rolling.cpp
-  test_costmap_search.cpp)
+  test_costmap_search.cpp
+  test_costmap_zones.cpp)
 target_link_libraries(costmap_tests PRIVATE costmap::costmap Catch2::Catch2WithMain)
 catch_discover_tests(costmap_tests)
 # Configuration documents for the controller: their tests link only the control and configuration libraries.
@@ -161,6 +162,19 @@ foreach(vehicle f150 x_maxx warthog)
   set_tests_properties("mission: ${vehicle} over_cliff searched" PROPERTIES
     PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 endforeach()
+# The yard zones: search goes around the pond across the route, and refuses a waypoint in the pond or outside the yard.
+foreach(vehicle f150 x_maxx warthog)
+  foreach(mission zone_detour zone_refused)
+    add_test(NAME "mission: ${vehicle} ${mission}"
+      COMMAND vehicle_sim --headless --vehicle ${vehicle} --set zone_set=yard
+              --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 120)
+    set_tests_properties("mission: ${vehicle} ${mission}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+  endforeach()
+endforeach()
+add_test(NAME "headless: the route verdict names a keep-out zone"
+  COMMAND vehicle_sim --headless --scenario s_curve --set zone_set=yard --duration 1)
+set_tests_properties("headless: the route verdict names a keep-out zone" PROPERTIES
+  PASS_REGULAR_EXPRESSION "route: impassable, a keep-out zone at [0-9.]+ m")
 add_test(NAME "mission: f150 lethal_cliff sensed"
   COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)

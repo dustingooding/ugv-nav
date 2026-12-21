@@ -381,7 +381,7 @@ auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> 
   json verdict = { { "traversable", preview.traversable() }, { "ground_known", preview.ground_known } };
   if (preview.impasse) {
     const auto& impasse = *preview.impasse;
-    constexpr std::array kind_names{ "climb", "descent", "side_slope", "turn", "lethal_ground" };
+    constexpr std::array kind_names{ "climb", "descent", "side_slope", "turn", "lethal_ground", "keep_out", "keep_in" };
     const auto place = course.path().sample(impasse.distance);
     verdict["impasse"] = { { "kind", kind_names.at(static_cast<std::size_t>(impasse.kind)) },
       { "distance", impasse.distance },

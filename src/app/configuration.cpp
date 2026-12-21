@@ -18,6 +18,13 @@ struct ScenarioDocument
   std::vector<Waypoint> points;
 };
 
+// The document of a zone set file.
+struct ZoneSetDocument
+{
+  std::string description;
+  std::vector<costmap::Zone> zones;
+};
+
 }// namespace app
 
 namespace config {
@@ -32,6 +39,37 @@ template<typename Visitor> void describe(Visitor& visitor, app::AckermannDrivePa
 {
   visitor.field("kind", drive.kind);
   visitor.field("autopilot", drive.autopilot);
+}
+
+template<> struct EnumNames<costmap::ZoneKind>
+{
+  static constexpr std::array names{ std::pair{ costmap::ZoneKind::keep_out, std::string_view{ "keep_out" } },
+    std::pair{ costmap::ZoneKind::keep_in, std::string_view{ "keep_in" } } };
+};
+
+// A point of the map frame as [x, y] [m].
+template<> struct Codec<costmap::Point>
+{
+  static void read(const Json& document, costmap::Point& value, const std::string& path)
+  {
+    Eigen::Vector2d point{ value.x, value.y };
+    Codec<Eigen::Vector2d>::read(document, point, path);
+    value = { .x = point.x(), .y = point.y() };
+  }
+  static auto write(const costmap::Point& value) -> Json { return Json::array({ value.x, value.y }); }
+};
+
+template<typename Visitor> void describe(Visitor& visitor, costmap::Zone& zone)
+{
+  visitor.field("name", zone.name);
+  visitor.field("kind", zone.kind);
+  visitor.field("boundary", zone.boundary);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, app::ZoneSetDocument& zone_set)
+{
+  visitor.field("description", zone_set.description);
+  visitor.field("zones", zone_set.zones);
 }
 
 // A geodetic position as [latitude, longitude] [deg].
@@ -79,6 +117,7 @@ template<typename Visitor> void describe(Visitor& visitor, app::CostmapSettings&
   visitor.field("resolution", settings.resolution);
   visitor.field("local_size", settings.local_size);
   visitor.field("local_confidence", settings.local_confidence);
+  visitor.field("zone_margin", settings.zone_margin);
   describe(visitor, settings.params);
   visitor.field("ground", settings.ground);
   visitor.field("search", settings.search);
@@ -104,7 +143,8 @@ namespace {
   constexpr std::array preset_directories{ std::string_view{ "vehicles" },
     std::string_view{ "terrains" },
     std::string_view{ "surfaces" },
-    std::string_view{ "scenarios" } };
+    std::string_view{ "scenarios" },
+    std::string_view{ "zone_sets" } };
   // The rejoining turns of an Ackermann vehicle use this fraction of full lock, which leaves the controller room to
   // correct.
   constexpr double rejoin_lock_fraction = 0.8;
@@ -332,7 +372,9 @@ auto settings_from_document(const Json& document) -> AppSettings
       "vehicles",
       "terrains",
       "surfaces",
-      "scenarios" },
+      "scenarios",
+      "zone_set",
+      "zone_sets" },
     "");
   AppSettings settings;
   read_member(document, "vehicle", settings.vehicle, "");
@@ -343,6 +385,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   read_member(document, "terrain_aware_prediction", settings.terrain_aware_prediction, "");
   read_member(document, "surface", settings.surface, "");
   read_member(document, "surface_grip_scale", settings.surface_grip_scale, "");
+  read_member(document, "zone_set", settings.zone_set, "");
   read_member(document, "headless", settings.headless, "");
   read_member(document, "costmap", settings.costmap, "");
   read_member(document, "simulation", settings.simulation, "");
@@ -356,6 +399,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   settings.terrains = resolve_presets<TerrainPreset>(document, "terrains", resolve_terrain);
   settings.surfaces = resolve_presets<SurfacePreset>(document, "surfaces", resolve_surface);
   settings.scenarios = resolve_presets<Scenario>(document, "scenarios", resolve_scenario);
+  settings.zone_sets = resolve_presets<ZoneSet>(document, "zone_sets", resolve_zone_set);
 
   if (not settings.vehicles.contains(settings.vehicle)) {
     std::string known;
@@ -364,6 +408,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   }
   require_preset(settings.terrains, settings.terrain, "terrain");
   require_preset(settings.surfaces, settings.surface, "surface");
+  if (settings.zone_set) { require_preset(settings.zone_sets, *settings.zone_set, "zone_set"); }
   return settings;
 }
 
@@ -382,6 +427,7 @@ auto settings_to_document(const AppSettings& settings) -> Json
     { "terrain_aware_prediction", settings.terrain_aware_prediction },
     { "surface", settings.surface },
     { "surface_grip_scale", settings.surface_grip_scale },
+    { "zone_set", config::to_json(settings.zone_set) },
     { "headless", config::to_json(settings.headless) },
     { "costmap", config::to_json(settings.costmap) },
     { "simulation", config::to_json(settings.simulation) } };
@@ -409,6 +455,11 @@ auto settings_to_document(const AppSettings& settings) -> Json
     scenarios[scenario.name] = config::to_json(ScenarioDocument{ .description = scenario.description,
       .closed = scenario.closure == PathClosure::closed,
       .points = scenario.waypoints });
+  }
+  Json& zone_sets = document["zone_sets"] = Json::object();
+  for (const auto& zone_set : settings.zone_sets) {
+    zone_sets[zone_set.name] =
+      config::to_json(ZoneSetDocument{ .description = zone_set.description, .zones = zone_set.zones });
   }
   return document;
 }
@@ -440,6 +491,18 @@ auto resolve_scenario(const std::string& name, const Json& document, const std::
     .description = scenario.description,
     .waypoints = scenario.points,
     .closure = scenario.closed ? PathClosure::closed : PathClosure::open };
+}
+
+auto resolve_zone_set(const std::string& name, const Json& document, const std::string& path) -> ZoneSet
+{
+  ZoneSetDocument zone_set;
+  config::read_onto(document, zone_set, path);
+  for (std::size_t index = 0; index < zone_set.zones.size(); ++index) {
+    if (costmap::is_simple_polygon(zone_set.zones[index].boundary)) { continue; }
+    throw ConfigError(member_path(config::element_path(member_path(path, "zones"), index), "boundary")
+                      + ": expected at least 3 corners of a polygon whose edges do not cross");
+  }
+  return ZoneSet{ .name = name, .description = zone_set.description, .zones = zone_set.zones };
 }
 
 }// namespace app

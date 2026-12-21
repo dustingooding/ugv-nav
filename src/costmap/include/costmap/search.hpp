@@ -15,6 +15,8 @@ struct SearchParams
   // Whether the vehicle holds a pose on its heading, for ground that it passes on some headings only. The search keeps
   // off the other poses as it keeps off inscribed cells. Empty: it holds each pose that the costs allow.
   std::function<bool(const Pose&)> holds{};
+  // Whether a rule forbids a pose. The search keeps off it as it keeps off lethal ground. Empty: no pose is forbidden.
+  std::function<bool(const Pose&)> forbids{};
 };
 
 // The cheapest path of base_link from `start` to `goal` on the map that keeps the footprint off lethal ground and off

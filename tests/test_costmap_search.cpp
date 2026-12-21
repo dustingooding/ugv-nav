@@ -219,3 +219,60 @@ TEST_CASE("Search finds no path to a goal heading that the vehicle does not hold
   CHECK_FALSE(costmap::search_path_to_pose(
     map, east_at_origin, goal, { .turning_radius = 0.0, .cost_penalty = 2.0, .holds = holds }));
 }
+
+namespace {
+// A map with the inscribed cost as a floor where `inside`: ground that a path may leave but not enter.
+template<typename Inside> auto map_with_exit_only(costmap::CostLayer layer, Inside inside) -> costmap::Costmap
+{
+  auto map = map_with(std::move(layer));
+  map.set_floor(
+    "zones", [=](costmap::Point center) { return inside(center) ? costmap::inscribed : costmap::free_space; });
+  map.rebuild();
+  return map;
+}
+}// namespace
+
+TEST_CASE("Search leaves ground of the inscribed cost that the vehicle starts deep inside", "[costmap][search]")
+{
+  const auto map = map_with_exit_only(free_ground, [](costmap::Point center) { return center.x < 8.0; });
+
+  const auto path = costmap::search_path(map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 6.0 });
+
+  REQUIRE(path.has_value());
+  CHECK(path->back().x == Approx(30.0));
+}
+
+TEST_CASE("Search that left ground of the inscribed cost does not enter it again", "[costmap][search]")
+{
+  // The start zone, and a wall of the same cost across x = 15 m with a gap from y = 6 to 12 m.
+  const auto map = map_with_exit_only(free_ground, [](costmap::Point center) {
+    return center.x < 4.0 or (std::abs(center.x - 15.0) < 0.5 and (center.y < 6.0 or center.y > 12.0));
+  });
+
+  const auto path = costmap::search_path(map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 3.0 });
+
+  REQUIRE(path.has_value());
+  const auto at_wall = std::ranges::min_element(*path, {}, [](const auto& pose) { return std::abs(pose.x - 15.0); });
+  CHECK(at_wall->y > 6.0);
+  CHECK(at_wall->y < 12.0);
+}
+
+TEST_CASE("Search does not leave ground of the inscribed cost over lethal ground", "[costmap][search]")
+{
+  const auto map = map_with_exit_only(closed_wall, [](costmap::Point center) { return center.x < 20.0; });
+
+  CHECK_FALSE(costmap::search_path(map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 6.0 }));
+}
+
+TEST_CASE("Search keeps off the poses that are forbidden, also when it leaves ground of the inscribed cost",
+  "[costmap][search]")
+{
+  const auto map = map_with_exit_only(free_ground, [](costmap::Point center) { return center.x < 20.0; });
+  const auto forbids = [](const costmap::Pose& pose) { return std::abs(pose.x - 10.0) < 2.0 and std::abs(pose.y) < 5.0; };
+
+  const auto path = costmap::search_path(map, east_at_origin, { .x = 30.0, .y = 0.0 },
+    { .turning_radius = 3.0, .cost_penalty = 2.0, .holds = {}, .forbids = forbids });
+
+  REQUIRE(path.has_value());
+  CHECK(std::ranges::any_of(*path, [](const auto& pose) { return std::abs(pose.y) >= 4.5; }));
+}

@@ -14,6 +14,7 @@
 #include "app/simulation_fields.hpp"
 #include "app/surfaces.hpp"
 #include "app/terrains.hpp"
+#include "app/zone_sets.hpp"
 #include "control/geodesy.hpp"
 #include "control/ground_costmap.hpp"
 #include "control/guided_drive.hpp"
@@ -127,6 +128,8 @@ struct CostmapSettings
   // The confidence of the terrain and the surface on the guidance's local map: how well the vehicle senses the ground
   // near it. Empty: the confidence of the presets, as on the planner's map.
   std::optional<double> local_confidence{};
+  // [m] The planner keeps the vehicle outline this far from the edge of each zone. The guidance uses the edge itself.
+  double zone_margin{ 1.0 };
   costmap::CostmapParams params{};
   control::GroundCostParams ground{};
   RouteSearchSettings search{};
@@ -140,6 +143,7 @@ struct AppSettings
   std::vector<TerrainPreset> terrains;
   std::vector<SurfacePreset> surfaces;
   std::vector<Scenario> scenarios;
+  std::vector<ZoneSet> zone_sets;
   HeadlessCriteria headless{};
   CostmapSettings costmap{};
   // Shared timing and noise. The speed_profile and the guidance come from the active setup.
@@ -153,6 +157,7 @@ struct AppSettings
   bool terrain_aware_prediction{ true };
   std::string surface;// name of a surface (friction) preset
   double surface_grip_scale{ 1.0 };// scales the grip of the full field (1 = as designed, lower = slicker)
+  std::optional<std::string> zone_set;// name of a zone set. Empty: no zones.
   // Optional sampled elevation (a DEM) added to the named terrain preset. Null when not set.
   std::shared_ptr<const HeightGrid> elevation_samples;
 };
@@ -161,6 +166,8 @@ struct AppSettings
 auto active_terrain(const AppSettings& settings) -> Terrain;
 // The active surface friction field: the named preset with its grip scaled.
 auto active_surface(const AppSettings& settings) -> SurfaceField;
+// The zones of the active zone set. None without one.
+auto active_zones(const AppSettings& settings) -> std::vector<costmap::Zone>;
 
 // The active vehicle. Throws std::out_of_range when the settings name no loaded vehicle.
 template<typename Settings> auto active_vehicle(Settings& settings) -> auto&

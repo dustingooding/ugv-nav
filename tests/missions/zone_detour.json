@@ -1,0 +1,5 @@
+{ "steps": [
+  { "waypoints": [[0, 0], [65, 0]] },
+  { "expect_verdict": "traversable" },
+  { "gear": "drive" },
+  { "wait": "arrived" } ] }

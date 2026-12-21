@@ -1,5 +1,7 @@
 #include "app/app_settings.hpp"
 
+#include <algorithm>
+
 #include "app/surfaces.hpp"
 #include "app/terrains.hpp"
 
@@ -32,6 +34,13 @@ auto active_surface(const AppSettings& settings) -> SurfaceField
 {
   const auto* preset = find_surface(settings.surfaces, settings.surface);
   return preset != nullptr ? grip_scaled(preset->surface, settings.surface_grip_scale) : SurfaceField{};
+}
+
+auto active_zones(const AppSettings& settings) -> std::vector<costmap::Zone>
+{
+  if (not settings.zone_set) { return {}; }
+  const auto found = std::ranges::find(settings.zone_sets, *settings.zone_set, &ZoneSet::name);
+  return found == settings.zone_sets.end() ? std::vector<costmap::Zone>{} : found->zones;
 }
 
 auto to_string(AckermannDrive drive) -> const char* { return drive == AckermannDrive::direct ? "direct" : "guided"; }

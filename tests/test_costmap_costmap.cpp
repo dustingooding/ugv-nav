@@ -158,3 +158,34 @@ TEST_CASE("Costmap: a certain lethal layer overrules a certain free layer", "[co
   costmap.rebuild();
   CHECK(costmap.nav2_value(5.0, 5.0) == costmap::lethal);
 }
+
+TEST_CASE("Costmap: a cost floor raises the cells below it, whatever the confidence of their layers",
+  "[costmap][floor]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(0.0, 1.0));
+  costmap.set_floor("zones", [](Point center) { return center.x < 5.0 ? costmap::lethal : costmap::free_space; });
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(2.0, 5.0) == costmap::lethal);
+  CHECK(costmap.nav2_value(8.0, 5.0) == costmap::free_space);
+}
+
+TEST_CASE("Costmap: a cost floor does not lower a lethal cell", "[costmap][floor]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(costmap::lethal, 1.0));
+  costmap.set_floor("zones", [](Point) { return costmap::inscribed; });
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) == costmap::lethal);
+}
+
+TEST_CASE("Costmap: a cell keeps its layers when its cost floor is removed", "[costmap][floor]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(0.0, 1.0));
+  costmap.set_floor("zones", [](Point) { return costmap::lethal; });
+  costmap.rebuild();
+  costmap.remove_floor("zones");
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) == costmap::free_space);
+}

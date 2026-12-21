@@ -5,7 +5,9 @@ add_library(
   grid.cpp
   estimate.cpp
   ground_map.cpp
+  polygon.cpp
   footprint.cpp
+  zones.cpp
   costmap.cpp
   search.cpp)
 add_library(costmap::costmap ALIAS vehicle_costmap)

@@ -1,0 +1,9 @@
+// Zones: polygons in the map frame [m], in order around each boundary. "keep_out": the vehicle outline stays outside.
+// "keep_in": the outline stays inside the union of the keep-in zones. A keep-out zone inside a keep-in zone wins.
+{
+  "description": "a fenced yard around the courses, with a pond across the x axis from x = 28 to 38 m",
+  "zones": [
+    {"name": "yard", "kind": "keep_in", "boundary": [[-40, -40], [150, -40], [150, 90], [-40, 90]]},
+    {"name": "pond", "kind": "keep_out", "boundary": [[28, -4], [33, -7], [38, -4], [38, 5], [33, 7], [28, 5]]}
+  ]
+}

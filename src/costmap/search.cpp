@@ -96,8 +96,8 @@ namespace {
     return words;
   }
 
-  // The cost to reach the goal from each cell, 8-connected over the cell costs, with cells of the inscribed cost or
-  // more closed. The footprint never costs less than the cell of base_link, so this does not overestimate the search
+  // The cost to reach the goal from each cell, 8-connected over the cell costs. Lethal cells are closed. A path may leave
+  // the cells of the inscribed cost but not enter them, so each of them has the cost of its way out. The footprint never costs less than the cell of base_link, so this does not overestimate the search
   // cost by more than the 8-connected detour.
   class CellHeuristic
   {
@@ -106,7 +106,7 @@ namespace {
       : geometry_{ map.geometry() }, costs_(geometry_.cell_count(), infinite)
     {
       const auto goal_cell = geometry_.cell_at(goal.x, goal.y);
-      if (not goal_cell or not open(map, *goal_cell)) { return; }
+      if (not goal_cell or cost_of(map, *goal_cell) >= inscribed) { return; }
       using Entry = std::pair<double, Cell>;
       const auto later = [](const Entry& a, const Entry& b) { return a.first > b.first; };
       std::priority_queue<Entry, std::vector<Entry>, decltype(later)> queue{ later };
@@ -119,7 +119,7 @@ namespace {
         for (int dc = -1; dc <= 1; ++dc) {
           for (int dr = -1; dr <= 1; ++dr) {
             const Cell next{ .column = cell.column + dc, .row = cell.row + dr };
-            if ((dc == 0 and dr == 0) or not on_grid(next) or not open(map, next)) { continue; }
+            if ((dc == 0 and dr == 0) or not on_grid(next) or not leads_to(map, next, cell)) { continue; }
             const auto center = geometry_.center(next);
             const double step = geometry_.resolution * std::hypot(dc, dr);
             const double next_cost = cost + step * cost_factor(map.at(center.x, center.y)->value, params);
@@ -145,10 +145,17 @@ namespace {
       return cell.column >= 0 and cell.row >= 0 and cell.column < geometry_.columns and cell.row < geometry_.rows;
     }
 
-    [[nodiscard]] auto open(const Costmap& map, Cell cell) const -> bool
+    // Whether a path may go from `from` to its neighbor `to`.
+    [[nodiscard]] auto leads_to(const Costmap& map, Cell from, Cell to) const -> bool
+    {
+      const double cost = cost_of(map, from);
+      return cost < inscribed ? cost_of(map, to) < inscribed : cost < lethal;
+    }
+
+    [[nodiscard]] auto cost_of(const Costmap& map, Cell cell) const -> double
     {
       const auto center = geometry_.center(cell);
-      return map.at(center.x, center.y)->value < inscribed;
+      return map.at(center.x, center.y)->value;
     }
 
     GridGeometry geometry_;
@@ -215,7 +222,6 @@ namespace {
     {
       const auto pose = nodes_[static_cast<std::size_t>(index)].pose;
       const double cost = nodes_[static_cast<std::size_t>(index)].cost;
-      escaping_ = footprint_cost(pose) >= inscribed;
       for (const auto& move : moves_from(pose)) {
         const auto& end = move.poses.back();
         if (at_goal(end)) {
@@ -269,16 +275,18 @@ namespace {
       return moves;
     }
 
-    // The cost of the footprint at each pose along a move, over `length`. Empty when a pose is off the grid or its
-    // footprint covers lethal ground, or a cell of the inscribed cost unless the move starts on one (an escape from
-    // near lethal ground).
-    [[nodiscard]] auto priced(std::vector<Pose> poses, double length) const -> std::optional<Move>
+    // The cost of the footprint at each pose along a move from `from`, over `length`. Empty when a pose is off the grid
+    // or its footprint covers lethal ground, or a cell of the inscribed cost. A move that starts on cells of the
+    // inscribed cost (near lethal ground, or in a zone that it may only leave) may stay on them until it is off them.
+    [[nodiscard]] auto priced(const Pose& from, std::vector<Pose> poses, double length) const -> std::optional<Move>
     {
       double highest = 0.0;
+      bool escaping = footprint_cost(from) >= inscribed;
       for (const auto& pose : poses) {
         if (not map_.geometry().cell_at(pose.x, pose.y)) { return std::nullopt; }
         const double cost = footprint_cost(pose);
-        if (cost >= (escaping_ ? lethal : inscribed)) { return std::nullopt; }
+        if (cost >= (escaping ? lethal : inscribed)) { return std::nullopt; }
+        escaping = escaping and cost >= inscribed;
         highest = std::max(highest, cost);
       }
       return Move{ .poses = std::move(poses), .cost = length * cost_factor(highest, params_) };
@@ -297,6 +305,7 @@ namespace {
       const Pose middle{ center.x, center.y, yaw };
       double cost = map_.footprint_cost(middle).value;
       if (params_.holds and not params_.holds(middle)) { cost = std::max(cost, static_cast<double>(inscribed)); }
+      if (params_.forbids and params_.forbids(middle)) { cost = lethal; }
       footprint_costs_.emplace(key, cost);
       return cost;
     }
@@ -314,7 +323,7 @@ namespace {
         const double along = length * i / steps;
         poses.push_back({ from.x + along * std::cos(from.yaw), from.y + along * std::sin(from.yaw), from.yaw });
       }
-      return priced(std::move(poses), length);
+      return priced(from, std::move(poses), length);
     }
 
     // An arc at the turning radius through `angle` (positive to the left).
@@ -331,12 +340,12 @@ namespace {
         poses.push_back(
           { center.x + side * radius * std::sin(yaw), center.y - side * radius * std::cos(yaw), wrapped(yaw) });
       }
-      return priced(std::move(poses), length);
+      return priced(from, std::move(poses), length);
     }
 
     [[nodiscard]] auto pivot(const Pose& from, double angle) const -> std::optional<Move>
     {
-      auto move = priced({ Pose{ from.x, from.y, wrapped(from.yaw + angle) } }, 0.0);
+      auto move = priced(from, { Pose{ from.x, from.y, wrapped(from.yaw + angle) } }, 0.0);
       if (move) { move->cost = pivot_cost * std::abs(angle); }
       return move;
     }
@@ -427,7 +436,7 @@ namespace {
         turn.push_back(pose);
         turn_cost = pivot_cost * std::abs(angle);
       }
-      const auto turned = priced(turn, turn_cost);
+      const auto turned = priced(from, turn, turn_cost);
       if (not turned) { return std::nullopt; }
       const double yaw = bearing_from(pose);
       const double length = distance(pose, goal_);
@@ -437,7 +446,7 @@ namespace {
         const double along = length * i / steps;
         line.push_back({ pose.x + along * std::cos(yaw), pose.y + along * std::sin(yaw), yaw });
       }
-      auto straight_on = priced(std::move(line), length);
+      auto straight_on = priced(pose, std::move(line), length);
       if (not straight_on) { return std::nullopt; }
       Move move{ .poses = std::move(turned->poses), .cost = turned->cost + straight_on->cost };
       std::ranges::move(straight_on->poses, std::back_inserter(move.poses));
@@ -505,7 +514,6 @@ namespace {
     std::vector<Node> nodes_;
     std::unordered_map<std::uint64_t, int> best_;
     mutable std::unordered_map<std::uint64_t, double> footprint_costs_;
-    bool escaping_{ false };// the node in expansion has its footprint on a cell of the inscribed cost
     std::priority_queue<Entry, std::vector<Entry>, decltype(later)> queue_{ later };
   };
 }// namespace

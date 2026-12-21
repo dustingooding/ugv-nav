@@ -104,7 +104,8 @@ auto brakeable_speed(const SpeedProfileParams& params, const PathPoint& here, do
 
 // lethal_ground: the footprint covers a lethal cell of the traversability map (the planner's map check, not
 // find_impasse).
-enum class ImpasseKind { climb, descent, side_slope, turn, lethal_ground };
+// keep_out, keep_in: the footprint comes too close to a keep-out zone, or to the edge of the keep-in zones from inside.
+enum class ImpasseKind { climb, descent, side_slope, turn, lethal_ground, keep_out, keep_in };
 
 struct Impasse
 {

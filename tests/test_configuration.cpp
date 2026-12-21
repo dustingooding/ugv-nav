@@ -335,3 +335,59 @@ TEST_CASE("The shipped settings state the traversability map")
   CHECK(Json::parse(file, nullptr, true, true).contains("costmap"));
   CHECK(document.at("costmap").contains("resolution"));
 }
+
+namespace {
+auto shipped_document_with_zone_set(const std::string& zone_set) -> Json
+{
+  auto document = app::settings_to_document(
+    app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} }));
+  document["zone_sets"]["test"] = Json::parse(zone_set);
+  document["zone_set"] = "test";
+  return document;
+}
+}// namespace
+
+TEST_CASE("The settings have no zones unless they name a zone set")
+{
+  const auto settings =
+    app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  CHECK(app::active_zones(settings).empty());
+}
+
+TEST_CASE("The settings read the zones of the zone set that they name")
+{
+  const auto settings = app::settings_from_document(shipped_document_with_zone_set(
+    R"({ "description": "a yard", "zones": [
+      { "name": "yard", "kind": "keep_in", "boundary": [[0, 0], [50, 0], [50, 40], [0, 40]] },
+      { "name": "pond", "kind": "keep_out", "boundary": [[10, 10], [20, 10], [15, 20]] } ] })"));
+
+  const auto zones = app::active_zones(settings);
+  REQUIRE(zones.size() == 2);
+  CHECK(zones[0].kind == costmap::ZoneKind::keep_in);
+  CHECK(zones[1].name == "pond");
+  CHECK(zones[1].boundary[2].y == 20.0);
+}
+
+TEST_CASE("The settings refuse a zone whose boundary crosses itself, and name it")
+{
+  const auto document = shipped_document_with_zone_set(
+    R"({ "zones": [ { "name": "bow", "kind": "keep_out", "boundary": [[0, 0], [2, 2], [2, 0], [0, 2]] } ] })");
+  CHECK_THROWS_WITH(
+    app::settings_from_document(document), ContainsSubstring("zone_sets.test.zones[0].boundary"));
+}
+
+TEST_CASE("The settings refuse a zone set that does not exist")
+{
+  auto document = shipped_document_with_zone_set(R"({ "zones": [] })");
+  document["zone_set"] = "nowhere";
+  CHECK_THROWS_AS(app::settings_from_document(document), config::ConfigError);
+}
+
+TEST_CASE("A configuration with zones reads back as it was written")
+{
+  const auto document = shipped_document_with_zone_set(
+    R"({ "zones": [ { "name": "pond", "kind": "keep_out", "boundary": [[10, 10], [20, 10], [15, 20]] } ] })");
+  const auto written = app::settings_to_document(app::settings_from_document(document));
+  CHECK(app::settings_to_document(app::settings_from_document(written)) == written);
+  CHECK(written["zone_sets"]["test"]["zones"][0]["kind"] == "keep_out");
+}
