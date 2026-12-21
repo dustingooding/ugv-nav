@@ -81,6 +81,9 @@ struct LearnedGround
   double resistance{ 0.0 };
 };
 
+// The profile on the ground that the vehicle learned. A profile without a ground capability stays as it is.
+auto within_learned(SpeedProfileParams profile, const LearnedGround& learned) -> SpeedProfileParams;
+
 // A path through waypoints and the speed profile for it.
 class Course
 {

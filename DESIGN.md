@@ -793,10 +793,11 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     `SurfaceField`, each with its confidence.
   - **Costmap** (`Costmap`): a grid of square cells over `map`. Each cost layer gives a cost and a confidence for each
     cell. The layers fuse by confidence. A cell that no layer knows has the unknown cost (64). Each layer moves the
-    cost from it in proportion to its confidence. A cell is lethal (254) only when a layer says lethal with confidence
-    1. A lethal cost of less confidence makes the cell very expensive (at most 252), not lethal. `rebuild` samples the
-    layers again in all cells or in a window. The export gives the nav2 values: 0 free, 1-252 graded, 253 inscribed,
-    254 lethal, 255 no information.
+    cost from it in proportion to its confidence. A cell is lethal (254) when a layer says lethal with at least
+    `lethal_confidence` (default 0.9), and no layer of more confidence gives another cost. A lethal cost of less
+    confidence makes the cell very expensive (at most 252), not lethal. `rebuild` samples the layers again in all cells
+    or in a window. The export gives the nav2 values: 0 free, 1-252 graded, 253 inscribed, 254 lethal, 255 no
+    information.
   - **Inflation:** around each lethal cell, inflation gives the inscribed cost (253) to the cells within the
     footprint's inscribed radius about `base_link`. Out to the circumscribed radius plus a margin (0.5 m), the cost
     falls as 252 · exp(−3 · (d − r)).
@@ -822,9 +823,18 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     terrain-unaware planner has no planner map. `judge` gives the path cost of a path, with poses about half a cell
     apart. Where the outline first covers a lethal cell, it gives an impasse of kind `lethal_ground`. A build of the
     default area takes about 0.5 s.
-  - **Lethal needs certainty:** at the default confidence 0.6, no cell is lethal. A cliff is then very expensive
-    (above 150), and the drive check (`find_impasse`) still finds it as a climb. A preset with confidence 1 makes
-    its lethal cells lethal on the map.
+  - **Lethal needs high confidence:** at the default confidence 0.6, no cell is lethal. A cliff is then very
+    expensive (above 150), and the drive check (`find_impasse`) still finds it as a climb. Presets with a confidence
+    of at least `costmap.lethal_confidence` (0.9) make the lethal cells lethal on the map.
+  - **Search map** (`PlannerMap::search_costmap`): route search uses a second costmap with the same layers. There,
+    ground that the vehicle cannot pass on any heading is lethal at any confidence. The drive check rejects that
+    ground at any confidence, so search must not go through it. The verdict and the visualizer use the first map.
+  - **Grip of the planner's verdict:** the supervisor judges a route on the grip of the map, as the costmap does. That
+    is the nominal grip of the vehicle × the grip multiplier of the surface. The learned grip starts cautious. It sets
+    the speed of the vehicle, not the ground that the planner calls passable. Before a steep climb, the speed that it
+    allows can be zero. The vehicle then holds, and a replan after the hold sends the rest of the route again. The
+    learned resistance counts in the verdict, because it is a measurement. The impasse report of the guidance uses the
+    learned grip.
   - **Lethal ground in execution** (`GuidanceRunner::set_local_costmap`): the guidance on the vehicle has its own
     local costmap. `local_costmap_of` builds it on the planner's ground and cell size, as a square of
     `costmap.local_size` (default 60 m) around the vehicle. Each update, `Costmap::recenter` moves the map by whole
@@ -849,6 +859,13 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     connects to it: with a goal heading, the shortest Dubins path (or a pivot, a line and a pivot); without one, a
     turn toward the goal and a line. The footprint cost comes from the middle of each cell and heading bin, once for
     each. That is within half a cell diagonal of the pose, inside the inscribed margin.
+  - **Headings in search** (`SearchParams::holds`, `heading_check`): a cell is passable when one heading holds, but a
+    path crosses it on its own heading. The search thus asks for each cell and heading bin whether the vehicle holds
+    that pose. It uses the checks of the ground cost layer: tipping, drive and brakes at the crawl speed. A pose that
+    does not hold counts as inscribed. `costmap.search.margin` (default 0.4) takes that share off the grip, the drive
+    and the brakes in the check. The margin covers the distance that the vehicle drives off the path, and the grip that
+    it did not learn yet. When no path has the margin, search tries again with none. The check does not see a turn, so
+    `find_impasse` stays the check of the whole path.
   - **Route shaping** (`app/route_shaping.*`, `shape_route`): the planner judges the route as it judges a preview.
     It searches the leg of the first impasse, from its first waypoint at the heading of the path (or the heading of
     the vehicle, for a route that starts at the vehicle) to its last waypoint at the bearing of the next leg, or the
@@ -869,6 +886,11 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     held at its stop is often too close to turn away, because the vehicles drive only forward. Until a new route
     comes, the vehicle stops short and holds. The server and the mission runner call it; the headless report counts
     the replans.
+  - **Replan after a hold:** ground of low confidence gives no block. The speed plan then holds the vehicle at rest
+    before the impasse, and the impasse monitor reports it as held after 5 s. `Supervisor::replan` then searches the
+    rest of the route from the vehicle. It sends the route only when search changed a leg and the route is
+    traversable, because the same route holds the vehicle again. It sends at most one route from each place
+    (within 2 m), and it does not replace a route that waits for approval.
 - **Reference** (`reference.hpp`, `Course::reference_from`): the points start at the projection of the measured
   position. They advance along the arc at the profiled speed. These features shape the reference:
   - **Reachable-speed ramp:** the reference speed starts at the measured speed. It ramps toward the profile at the
@@ -1080,7 +1102,8 @@ These open items lower the mean or improve determinism:
     wait ends when its event comes (arrived, parked, pending, or a time). A step can engage or release the emergency
   stop. A wait that has not ended when the run stops
     fails.
-- **`telemetry.*`:** JSON for frame, course, knobs, terrain and surface. It includes grade, grip, slip, lat/lon,
+- **`telemetry.*`:** JSON for frame, course, knobs, terrain, surface and costmap (the grid and the nav2 value of each
+  cell). It includes grade, grip, slip, lat/lon,
   solver timing and, for a speed drive, the speed setpoint. The frame carries the guidance state (gear, parked,
   arrived, route, hold, the last 60 logged waypoints), and the course and the preview carry the kind of each
   waypoint.
@@ -1088,11 +1111,14 @@ These open items lower the mean or improve determinism:
   - Endpoints: `GET /api/config`, `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (with `mode` replace or
     append; and `/api/datum`), `/api/gear`, `GET /api/pending`, `/api/approve`, `/api/reject`, `/api/auto_approve`,
     `/api/estop`, `/api/estop/release`, `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`,
-    `GET /api/course`, `GET /api/stream` (SSE). Drive during an emergency stop gives 409.
+    `GET /api/course`, `GET /api/costmap` (the planner map), `GET /api/stream` (SSE). Drive during an emergency stop
+    gives 409.
   - It starts with the circuit loaded, in Park, with approval required. Each route goes through its `Supervisor`. A
     change of vehicle keeps the gear and the emergency stop.
   - A change of vehicle, terrain, surface, DEM or knobs makes the planner map stale. The next route builds it again,
     so a knob change does not wait for the build.
+  - The frame carries `costmap_version`. It changes when the planner map goes stale and when a block adds sensed
+    ground, so the UI gets the costmap again only then. `GET /api/costmap` builds a stale map first.
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
 - **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints
@@ -1105,6 +1131,9 @@ These open items lower the mean or improve determinism:
 - **`web/`:** plain HTML, CSS and JS, with no build step.
   - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its trail and
     its slip.
+  - A costmap layer (key C), off at the start: the planner map at one image pixel for each cell, drawn with no
+    smoothing. Graded cost is yellow to red with an alpha that follows the square root of the cost. Inscribed cells
+    are dark red, lethal cells magenta and unknown cells grey.
   - A driver HUD (`hud.js`, SVG): steering wheel, brake and gas bars, speedometer and warning lamps. It shows the
     actuators, with the command as ghost marks. The pedals show the drive or brake that the actuators apply
     (`applied_drive` in the frame), not the tire force on the ground.

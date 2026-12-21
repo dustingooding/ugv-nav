@@ -17,7 +17,7 @@ namespace costmap {
 namespace {
   constexpr int heading_bins = 72;
   constexpr double heading_step = 2.0 * std::numbers::pi / heading_bins;
-  constexpr std::size_t max_expansions = 300'000;
+  constexpr std::size_t max_expansions = 2'000'000;
   // [m/rad] what a turn in place counts, as a length.
   constexpr double pivot_cost = 1.0;
   constexpr std::size_t shot_interval = 10;
@@ -184,7 +184,7 @@ namespace {
     auto run(const Pose& start) -> std::optional<std::vector<Pose>>
     {
       if (not std::isfinite(heuristic_.at(start))) { return std::nullopt; }
-      if (goal_yaw_ and map_.footprint_cost({ goal_.x, goal_.y, *goal_yaw_ }).value >= inscribed) {
+      if (goal_yaw_ and footprint_cost({ goal_.x, goal_.y, *goal_yaw_ }) >= inscribed) {
         return std::nullopt;
       }
       add_node(start, 0.0, -1, key_of(start));
@@ -285,15 +285,18 @@ namespace {
     }
 
     // The footprint cost at the middle of the pose's cell, on the middle heading of its heading bin, computed once for
-    // each cell and bin. It is within half a cell diagonal and half a bin of the pose: well inside the inscribed
-    // margin that the search keeps from lethal ground.
+    // each cell and bin. It is at least inscribed where the vehicle does not hold that heading. It is within half a
+    // cell diagonal and half a bin of the pose: well inside the inscribed margin that the search keeps from lethal
+    // ground.
     [[nodiscard]] auto footprint_cost(const Pose& pose) const -> double
     {
       const auto key = key_of(pose);
       if (const auto known = footprint_costs_.find(key); known != footprint_costs_.end()) { return known->second; }
       const auto center = map_.geometry().center(*map_.geometry().cell_at(pose.x, pose.y));
       const double yaw = static_cast<double>(key % heading_bins) * heading_step;
-      const double cost = map_.footprint_cost({ center.x, center.y, yaw }).value;
+      const Pose middle{ center.x, center.y, yaw };
+      double cost = map_.footprint_cost(middle).value;
+      if (params_.holds and not params_.holds(middle)) { cost = std::max(cost, static_cast<double>(inscribed)); }
       footprint_costs_.emplace(key, cost);
       return cost;
     }

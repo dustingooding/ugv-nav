@@ -108,7 +108,7 @@ public:
   {}
 
   // Runs the steps that are due: each step in order until a wait whose event has not come. Call it before each
-  // simulation step. First, the supervisor replans when the guidance finds lethal ground on its course.
+  // simulation step. First, the supervisor replans after a block or a hold.
   template<typename Simulation> void advance(Simulation& simulation)
   {
     (void)supervisor_.replan(simulation);

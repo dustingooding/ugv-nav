@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <iterator>
 #include <numbers>
 #include <optional>
 #include <ranges>
 
+#include "control/ground_costmap.hpp"
 #include "costmap/search.hpp"
 
 namespace app {
@@ -44,18 +46,19 @@ namespace {
   }
 
   // The heading nearest `yaw`, within a quarter turn, on which the footprint at `waypoint` stays off lethal ground and
-  // the inscribed cells around it.
-  auto passable_heading(const costmap::Costmap& map, const control::Waypoint& waypoint, double yaw)
-    -> std::optional<double>
+  // the inscribed cells around it, and the vehicle `holds` the pose.
+  auto passable_heading(const costmap::Costmap& map,
+    const std::function<bool(const costmap::Pose&)>& holds,
+    const control::Waypoint& waypoint,
+    double yaw) -> std::optional<double>
   {
     constexpr double step = std::numbers::pi / 36.0;// 5°
     constexpr int steps = 18;
     for (int i = 0; i <= steps; ++i) {
       for (const double sign : { 1.0, -1.0 }) {
         const double heading = yaw + sign * i * step;
-        if (map.footprint_cost({ .x = waypoint.x, .y = waypoint.y, .yaw = heading }).value < costmap::inscribed) {
-          return heading;
-        }
+        const costmap::Pose pose{ .x = waypoint.x, .y = waypoint.y, .yaw = heading };
+        if (map.footprint_cost(pose).value < costmap::inscribed and holds(pose)) { return heading; }
       }
     }
     return std::nullopt;
@@ -101,6 +104,7 @@ auto shape_route(const std::vector<control::Waypoint>& waypoints,
 {
   ShapedRoute route{ .waypoints = waypoints, .legs = {}, .impasse = std::nullopt };
   std::optional<ShapedRoute> as_drawn;
+  const auto ground_profile = control::within_learned(profile, learned);
   const auto drawn_count = static_cast<std::size_t>(std::ranges::count_if(waypoints, is_drawn));
   for (std::size_t searches = 0;; ++searches) {
     const control::Course course{ route.waypoints, closure, profile };
@@ -127,14 +131,21 @@ auto shape_route(const std::vector<control::Waypoint>& waypoints,
     const auto start = route.waypoints[from];
     const double yaw = from == 0 and start_yaw ? *start_yaw : course.path().sample(from_distance).yaw;
     const costmap::Pose start_pose{ .x = start.x, .y = start.y, .yaw = yaw };
-    const costmap::SearchParams search{ .turning_radius = profile.min_turning_radius,
-      .cost_penalty = settings.cost_penalty };
+    const auto& search_map = map.search_costmap();
     const bool route_end = to + 1 >= route.waypoints.size() and not course.path().is_closed();
-    const auto goal_yaw = route_end ? std::nullopt
-                                    : passable_heading(map.costmap(), goal, onward_bearing(route.waypoints, leg + 1));
-    const auto poses = goal_yaw ? costmap::search_path_to_pose(
-                                    map.costmap(), start_pose, { .x = goal.x, .y = goal.y, .yaw = *goal_yaw }, search)
-                                : costmap::search_path(map.costmap(), start_pose, { .x = goal.x, .y = goal.y }, search);
+    const auto search_with = [&](double margin) {
+      const auto holds = control::heading_check(ground_profile, margin);
+      const costmap::SearchParams search{ .turning_radius = profile.min_turning_radius,
+        .cost_penalty = settings.cost_penalty,
+        .holds = holds };
+      const auto goal_yaw =
+        route_end ? std::nullopt : passable_heading(search_map, holds, goal, onward_bearing(route.waypoints, leg + 1));
+      return goal_yaw ? costmap::search_path_to_pose(
+                          search_map, start_pose, { .x = goal.x, .y = goal.y, .yaw = *goal_yaw }, search)
+                      : costmap::search_path(search_map, start_pose, { .x = goal.x, .y = goal.y }, search);
+    };
+    auto poses = search_with(settings.margin);
+    if (not poses and settings.margin > 0.0) { poses = search_with(0.0); }
     if (not poses) { break; }
 
     auto searched = searched_waypoints(*poses, settings.waypoint_spacing);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <numbers>
 
@@ -62,6 +63,12 @@ auto assess_ground(const SpeedProfileParams& vehicle, const costmap::GroundEstim
 // least confidence of the cell's ground properties.
 auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map, SpeedProfileParams vehicle, GroundCostParams params)
   -> costmap::CostLayer;
+
+// Whether the vehicle of `vehicle.ground` holds a pose of base_link on its heading, on the ground there at a crawl: it
+// does not tip, and the climb, the descent and the side slope leave `margin` (0 to 1) of its grip, drive and brakes.
+// The margin is for the distance that the vehicle drives off a planned pose. Every pose holds without a ground
+// capability.
+auto heading_check(SpeedProfileParams vehicle, double margin) -> std::function<bool(const costmap::Pose&)>;
 
 // The costmap footprint of the chassis outline.
 auto footprint_of(const Chassis& chassis) -> costmap::Footprint;

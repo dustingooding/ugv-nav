@@ -73,15 +73,19 @@ auto first_impasse(const std::optional<control::Impasse>& course, const std::opt
 
 PlannerMap::PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
   std::shared_ptr<costmap::Costmap> costmap,
+  std::shared_ptr<costmap::Costmap> search_costmap,
   RouteSearchSettings search)
-  : ground_{ std::move(ground) }, costmap_{ std::move(costmap) }, search_{ search },
+  : ground_{ std::move(ground) }, costmap_{ std::move(costmap) }, search_costmap_{ std::move(search_costmap) },
+    search_{ search },
     sensed_lethal_{ std::make_shared<std::vector<bool>>(costmap_->geometry().cell_count(), false) }
 {
-  costmap_->set_layer("sensed", [geometry = costmap_->geometry(), sensed = sensed_lethal_](costmap::Point center) {
+  const auto sensed_layer = [geometry = costmap_->geometry(), sensed = sensed_lethal_](costmap::Point center) {
     const auto cell = geometry.cell_at(center.x, center.y);
     const bool lethal = cell and (*sensed)[geometry.index(*cell)];
     return lethal ? costmap::Estimate{ .value = costmap::lethal, .confidence = 1.0 } : costmap::Estimate{};
-  });
+  };
+  costmap_->set_layer("sensed", sensed_layer);
+  search_costmap_->set_layer("sensed", sensed_layer);
 }
 
 auto PlannerMap::build(const AppSettings& settings) -> std::optional<PlannerMap>
@@ -92,7 +96,10 @@ auto PlannerMap::build(const AppSettings& settings) -> std::optional<PlannerMap>
     costmap::GridGeometry::covering({ .x = area.min_x, .y = area.min_y }, { .x = area.max_x, .y = area.max_y }, area.resolution);
   auto ground = ground_map_of(settings);
   auto costmap = costmap_over(settings, geometry, ground);
-  return PlannerMap{ std::move(ground), std::move(costmap), settings.costmap.search };
+  auto search_settings = settings;
+  search_settings.costmap.params.lethal_confidence = 0.0;
+  auto search_costmap = costmap_over(search_settings, geometry, ground);
+  return PlannerMap{ std::move(ground), std::move(costmap), std::move(search_costmap), settings.costmap.search };
 }
 
 void PlannerMap::add_sensed(const costmap::Costmap& local)
@@ -111,8 +118,11 @@ void PlannerMap::add_sensed(const costmap::Costmap& local)
     }
   }
   if (not any) { return; }
-  costmap_->rebuild({ .x = from.origin_x, .y = from.origin_y },
-    { .x = from.origin_x + from.resolution * from.columns, .y = from.origin_y + from.resolution * from.rows });
+  const costmap::Point lower_left{ .x = from.origin_x, .y = from.origin_y };
+  const costmap::Point upper_right{ .x = from.origin_x + from.resolution * from.columns,
+    .y = from.origin_y + from.resolution * from.rows };
+  costmap_->rebuild(lower_left, upper_right);
+  search_costmap_->rebuild(lower_left, upper_right);
 }
 
 auto local_costmap_of(const AppSettings& settings, costmap::Point center) -> std::shared_ptr<costmap::Costmap>

@@ -461,4 +461,16 @@ auto surface_to_json(const SurfaceField& surface, const std::string& name, int v
     { "drag", drag } };
 }
 
+auto costmap_to_json(const costmap::Costmap& map, int version) -> json
+{
+  const auto& grid = map.geometry();
+  return { { "version", version },
+    { "origin_x", grid.origin_x },
+    { "origin_y", grid.origin_y },
+    { "resolution", grid.resolution },
+    { "columns", grid.columns },
+    { "rows", grid.rows },
+    { "values", map.nav2_values() } };
+}
+
 }// namespace app

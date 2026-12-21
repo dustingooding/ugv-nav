@@ -38,6 +38,8 @@ struct ShapedRoute
 //   vehicle at the first waypoint.
 // - The search ends at the leg's last waypoint on the heading of the next leg, or on the passable heading nearest it.
 //   At the end of an open route, the vehicle arrives on any heading.
+// - The vehicle holds each searched pose on its heading with `settings.margin` to spare (see control::heading_check),
+//   or with none when no path has that margin.
 // - The searched leg gets searched waypoints about waypoint_spacing apart.
 // Search changes each leg at most once, and only from `first_leg`. It stops when the route is traversable, when search
 // finds no path, or when an impasse stays on a changed leg. A route that search does not make traversable stays as

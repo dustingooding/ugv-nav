@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include "control/geodesy.hpp"
+#include "costmap/costmap.hpp"
 #include "control/surface.hpp"
 #include "app/app_settings.hpp"
 #include "app/knobs.hpp"
@@ -21,6 +22,9 @@ auto frame_to_json(const AnySimulation& simulation, const MapFrame& map_frame, b
 auto terrain_to_json(const Terrain& terrain, const std::string& name, int version) -> nlohmann::json;
 // Grip sampled on a regular grid (same layout as terrain_to_json), to shade slick and sticky patches.
 auto surface_to_json(const SurfaceField& surface, const std::string& name, int version) -> nlohmann::json;
+// The grid of a costmap and the nav2 value of each cell (0-252 graded, 253 inscribed, 254 lethal, 255 unknown), row
+// by row from the origin (see costmap::GridGeometry).
+auto costmap_to_json(const costmap::Costmap& map, int version) -> nlohmann::json;
 auto course_to_json(const AnySimulation& simulation, const MapFrame& map_frame, int course_version) -> nlohmann::json;
 // Waypoints in the map frame and in wgs84, with their kinds.
 auto waypoints_to_json(const std::vector<control::Waypoint>& waypoints, const MapFrame& map_frame) -> nlohmann::json;

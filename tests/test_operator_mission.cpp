@@ -214,7 +214,7 @@ TEST_CASE("A mission emergency stop step takes true or false", "[operator_missio
   CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "emergency_stop": "now" } ] })")).has_value());
 }
 
-TEST_CASE("A mission with the planner's map finds a route across a cliff impassable", "[operator_mission]")
+TEST_CASE("A mission with the planner's map finds a route that ends on a cliff wall impassable", "[operator_mission]")
 {
   auto settings = shipped::settings();
   settings.vehicle = "f150";
@@ -226,7 +226,7 @@ TEST_CASE("A mission with the planner's map finds a route across a cliff impassa
   simulation.set_gear(control::Gear::park);
   auto runner = runner_for(R"({ "steps": [
     { "auto_approve": false },
-    { "waypoints": [[45, 0], [45, -40]] },
+    { "waypoints": [[45, 0], [45, -25.5]] },
     { "wait": "pending" },
     { "expect_verdict": "impassable" } ] })");
   runner.set_map(app::PlannerMap::build(settings));

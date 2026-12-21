@@ -88,6 +88,7 @@
         <label class="follow"><input type="checkbox" id="follow" checked> follow vehicle (F)</label>
         <label class="follow"><input type="checkbox" id="basemap" checked> basemap</label>
         <label class="follow"><input type="checkbox" id="hud-toggle" checked> HUD (H)</label>
+        <label class="follow"><input type="checkbox" id="costmap-toggle"> costmap (C)</label>
         <button id="btn-elevation" title="Fetch real ground elevation (OSM Terrarium tiles) for the current datum and feed it to the simulation">Load elevation</button>
         <button id="btn-elevation-clear" title="Remove the sampled elevation" hidden>Clear elevation</button>
       </div>
@@ -104,6 +105,10 @@
           <span><i class="swatch dashed"></i>route waiting for approval</span>
           <span id="terrain-legend" hidden><i class="swatch relief"></i>terrain relief, contours every <span id="contour-interval"></span></span>
           <span id="surface-legend" hidden><i class="swatch slick"></i>slick <i class="swatch sticky"></i>sticky</span>
+          <span id="costmap-legend" hidden>
+            <i class="swatch cost-ramp"></i>cost <i class="swatch inscribed"></i>inscribed
+            <i class="swatch lethal"></i>lethal <i class="swatch unknown"></i>unknown
+          </span>
         </div>
         <div class="readout" id="readout"></div>
         <div class="hud" id="hud" aria-label="Driver HUD">

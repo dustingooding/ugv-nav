@@ -162,9 +162,9 @@ cliff is impassable: the climb needs more energy than the vehicle has, and the d
 **Traversability map:** the planner builds a costmap of the ground for the active vehicle. It uses the nav2 cost
 values: 0 free to 252 very expensive, 254 lethal. The `costmap` section of `settings.json` sets its area, cell size, inflation
 and cost weights. Each terrain and surface file has a `confidence` from 0 to 1 (default 0.6): how well the planner
-knows that ground. Only ground known with confidence 1 can be lethal. Below 1, ground that the vehicle cannot cross is
-very expensive, not lethal. A route across lethal ground is impassable there. The route preview and the headless
-report give the route cost (mean and highest). To set the confidence for one run:
+knows that ground. Only ground known with at least `lethal_confidence` (default 0.9) can be lethal. Below it, ground
+that the vehicle cannot cross is very expensive, not lethal. A route across lethal ground is impassable there. The route
+preview and the headless report give the route cost (mean and highest). To set the confidence for one run:
 
 ```sh
 vehicle_sim --headless --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1
@@ -177,15 +177,22 @@ visualizer badge shows STOPPING · LETHAL and then BLOCKED · LETHAL. The headle
 route cost does not set the speed.
 
 **Route search:** a leg of a route that is impassable as drawn is searched around the impasse (a hybrid A* at the
-vehicle's turning radius). The route still passes every waypoint of the operator. A traversable leg stays as drawn.
-The preview draws the searched course over the route as drawn, and the approval panel names the changed legs and the
-added length. When the guidance finds lethal ground on its course that the planner's map did not know, the planner
-puts it on its map and sends the rest of the route, searched around it, through the approval gate. Without an
-approved route in time, the vehicle stops short and holds. `costmap.search` sets the cost penalty and the spacing of
-the searched waypoints. `costmap.local_confidence` sets how well the vehicle senses the ground near it. The missions
+vehicle's turning radius). Search avoids ground that the vehicle cannot pass, whatever its confidence. The planner
+judges what is passable on the grip of the map. The grip that the vehicle learned sets its speed. Before a steep climb,
+that can hold the vehicle at rest until it learns more grip. Each searched pose keeps a share of the grip, the drive and
+the brakes free (`costmap.search.margin`, default 0.4) when a path with that margin exists. The route still passes every
+waypoint of the operator. A traversable leg stays as drawn. The preview draws the searched course over the route as
+drawn, and the approval panel names the changed legs and the added length. The guidance can find lethal ground on its
+course that the planner's map did not know. The planner then puts it on its map and sends the rest of the route,
+searched around it, through the approval gate. When the vehicle holds for 5 s before an impasse, the planner also
+searches the rest of the route. It sends that route if there is a way around. Without an approved route in time, the
+vehicle stops short and holds. `costmap.search` sets the cost penalty and the spacing of the searched waypoints.
+`costmap.local_confidence` sets how well the vehicle senses the ground near it. The missions
 `tests/missions/lethal_cliff*.json` drive an F-150 on a lane beside the cliff:
 
 ```sh
+# Straight over the cliff, on the shipped confidences: search goes around it by a ramp.
+vehicle_sim --headless --vehicle f150 --terrain cliffs --mission tests/missions/over_cliff.json
 # The planner knows the cliff: search changes the leg beside the wall before the drive.
 vehicle_sim --headless --vehicle f150 --terrain cliffs --set terrains.cliffs.confidence=1 \
   --set surfaces.dry.confidence=1 --mission tests/missions/lethal_cliff.json
@@ -330,6 +337,9 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
   - The pending route, dashed and shaded by planned speed, with a red cross at an impasse.
   - The MPC reference (orange dots, one for each horizon step) and the predicted trajectory of the MPC (aqua), on top.
   - In heading mode, an arrow for the commanded direction.
+  - The planner's costmap (`C` or the *costmap* checkbox shows or hides it): one square for each cell. Graded cost
+    goes from clear (free) through yellow to red. Inscribed cells are dark red, lethal cells magenta, and unknown
+    cells grey. The layer shows the sensed ground that a block adds to the map.
 - **Driver HUD** (bottom left of the world view; `H` or the *HUD* checkbox shows or hides it):
   - A steering wheel that turns with the steering, full lock at 135°. The arc fills toward the turn and turns amber
     at full lock. A white ring marks the commanded steering. For the skid-steer, the wheel shows the yaw rate.

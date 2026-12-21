@@ -153,6 +153,14 @@ add_test(NAME "mission: f150 lethal_cliff searched"
   COMMAND vehicle_sim --headless --vehicle f150 ${certain_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
 set_tests_properties("mission: f150 lethal_cliff searched" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+# The route goes straight over the cliff, on the shipped confidences: search goes around it by a ramp.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "mission: ${vehicle} over_cliff searched"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain cliffs
+            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/over_cliff.json --duration 120)
+  set_tests_properties("mission: ${vehicle} over_cliff searched" PROPERTIES
+    PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+endforeach()
 add_test(NAME "mission: f150 lethal_cliff sensed"
   COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
@@ -161,7 +169,7 @@ add_test(NAME "mission: the report counts the replans after a block"
   COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
 set_tests_properties("mission: the report counts the replans after a block" PROPERTIES
-  PASS_REGULAR_EXPRESSION "replans after a block: 1" LABELS mission)
+  PASS_REGULAR_EXPRESSION "replans after a block or a hold: 1" LABELS mission)
 add_test(NAME "mission: f150 lethal_cliff_hold sensed"
   COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff_hold.json --duration 120)

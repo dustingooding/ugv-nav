@@ -66,6 +66,7 @@ template<typename Visitor> void describe(Visitor& visitor, app::RouteSearchSetti
 {
   visitor.field("cost_penalty", search.cost_penalty);
   visitor.field("waypoint_spacing", search.waypoint_spacing);
+  visitor.field("margin", search.margin);
 }
 
 // The cost layers flatten into the costmap section: its area and cells, the costmap's own parameters, and "ground".

@@ -314,13 +314,14 @@ TEST_CASE("The settings read the area, resolution and costs of the traversabilit
   auto document = app::settings_to_document(
     app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} }));
   document["costmap"] = Json::parse(R"({ "min_x": -10, "max_y": 40, "resolution": 1.0, "unknown_cost": 80,
-    "ground": { "headings": 8, "weights": { "slope": 0.5 } } })");
+    "lethal_confidence": 0.8, "ground": { "headings": 8, "weights": { "slope": 0.5 } } })");
   const auto settings = app::settings_from_document(document);
 
   CHECK(settings.costmap.min_x == -10.0);
   CHECK(settings.costmap.max_y == 40.0);
   CHECK(settings.costmap.resolution == 1.0);
   CHECK(settings.costmap.params.unknown_cost == 80.0);
+  CHECK(settings.costmap.params.lethal_confidence == 0.8);
   CHECK(settings.costmap.ground.headings == 8);
   CHECK(settings.costmap.ground.weights.slope == 0.5);
   CHECK(settings.costmap.ground.weights.grip == Approx(control::GroundCostWeights{}.grip));

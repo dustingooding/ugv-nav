@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <vector>
 
@@ -195,6 +196,25 @@ struct OnCertainCliffs
   OnCertainCliffs() { supervisor.set_map(app::PlannerMap::build(settings)); }
 };
 
+// An F-150 at rest 25 m north of the cliff, on the shipped cliffs: no ground is certain, so none is lethal.
+struct OnShippedCliffs
+{
+  app::AckermannSimulation simulation;
+  app::Supervisor supervisor;
+};
+
+auto on_shipped_cliffs() -> OnShippedCliffs
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.terrain = "cliffs";
+  const control::VehicleState start{ .x = 45.0, .y = 0.0, .yaw = -std::numbers::pi / 2.0 };
+  OnShippedCliffs session{ .simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, start)),
+    .supervisor = app::Supervisor{ true } };
+  session.supervisor.set_map(app::PlannerMap::build(settings));
+  return session;
+}
+
 auto searched_count(const std::vector<control::Waypoint>& waypoints) -> std::size_t
 {
   const auto count = std::ranges::count(waypoints, control::WaypointKind::searched, &control::Waypoint::kind);
@@ -267,4 +287,83 @@ TEST_CASE("When the guidance finds sensed lethal ground on its course, the super
   }
   CHECK(simulation.guidance().status().arrived);
   CHECK(simulation.guidance().mission()->course().waypoints().back().x == Approx(65.0));
+}
+
+TEST_CASE("On the shipped cliffs, a route over the cliff sent to a vehicle at rest is searched around it, and the "
+          "vehicle arrives",
+  "[supervisor]")
+{
+  auto session = on_shipped_cliffs();
+
+  (void)session.supervisor.send(session.simulation, open_route({ { 45, 0 }, { 45, -40 } }));
+  session.simulation.set_gear(control::Gear::drive);
+
+  const auto& preview = *session.supervisor.last_preview();
+  CHECK(preview.traversable());
+  CHECK_FALSE(preview.shaped_legs.empty());
+  while (not session.simulation.guidance().status().arrived and session.simulation.time() < 120.0) {
+    session.simulation.step();
+  }
+  CHECK(session.simulation.guidance().status().arrived);
+}
+
+TEST_CASE("When the vehicle holds at an impasse, the supervisor sends the rest of the route searched around it",
+  "[supervisor]")
+{
+  auto session = on_shipped_cliffs();
+  // The route goes to the vehicle with no search.
+  session.simulation.follow_waypoints({ { 45, 0 }, { 45, -40 } }, control::PathClosure::open);
+  session.simulation.set_gear(control::Gear::drive);
+
+  bool replanned = false;
+  while (not replanned and session.simulation.time() < 60.0) {
+    session.simulation.step();
+    replanned = session.supervisor.replan(session.simulation);
+  }
+
+  REQUIRE(replanned);
+  CHECK_FALSE(session.simulation.guidance().status().blocked.has_value());
+  CHECK(session.supervisor.last_preview()->traversable());
+  CHECK(session.supervisor.replans() == 1);
+}
+
+TEST_CASE("When the vehicle holds and search finds no way around, the supervisor sends no route", "[supervisor]")
+{
+  auto session = on_shipped_cliffs();
+  // The route ends on the wall.
+  session.simulation.follow_waypoints({ { 45, 0 }, { 45, -25.5 } }, control::PathClosure::open);
+  session.simulation.set_gear(control::Gear::drive);
+
+  while (session.simulation.time() < 60.0) {
+    session.simulation.step();
+    CHECK_FALSE(session.supervisor.replan(session.simulation));
+  }
+
+  CHECK_FALSE(session.simulation.guidance().status().impasse_reports.empty());
+  CHECK(session.supervisor.replans() == 0);
+}
+
+TEST_CASE("When the vehicle holds again where a replan did not move it, the supervisor sends no other route",
+  "[supervisor]")
+{
+  auto session = on_shipped_cliffs();
+  const std::vector<control::Waypoint> over_the_cliff{ { 45, 0 }, { 45, -40 } };
+  session.simulation.follow_waypoints(over_the_cliff, control::PathClosure::open);
+  session.simulation.set_gear(control::Gear::drive);
+  while (session.supervisor.replans() == 0 and session.simulation.time() < 60.0) {
+    session.simulation.step();
+    (void)session.supervisor.replan(session.simulation);
+  }
+  REQUIRE(session.supervisor.replans() == 1);
+
+  // The vehicle gets the impassable route again, so it holds at the same place.
+  session.simulation.follow_waypoints(over_the_cliff, control::PathClosure::open);
+  const double replanned_at = session.simulation.time();
+  while (session.simulation.time() < replanned_at + 20.0) {
+    session.simulation.step();
+    (void)session.supervisor.replan(session.simulation);
+  }
+
+  CHECK_FALSE(session.simulation.guidance().status().impasse_reports.empty());
+  CHECK(session.supervisor.replans() == 1);
 }

@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "app/route_gate.hpp"
+#include "costmap/costmap.hpp"
 #include "app/telemetry.hpp"
 #include "shipped_vehicles.hpp"
 
@@ -118,4 +119,24 @@ TEST_CASE("The preview message gives the operator's waypoints and the legs that 
   REQUIRE(message["shaped"].size() == 1);
   CHECK(message["shaped"][0]["added_length"].get<double>() == Approx(12.5));
   CHECK(message["shaped"][0]["to"][0].get<double>() == Approx(100.0));
+}
+
+TEST_CASE("The costmap message gives the grid and the nav2 value of each cell, row by row", "[preview_json]")
+{
+  costmap::Costmap map{ { .origin_x = -1.0, .origin_y = 2.0, .resolution = 0.5, .columns = 3, .rows = 2 }, {} };
+  map.set_layer("ground", [](costmap::Point center) {
+    return costmap::Estimate{ .value = center.x < 0.0 ? 10.0 : 254.0, .confidence = 1.0 };
+  });
+  map.rebuild();
+
+  const auto message = app::costmap_to_json(map, 7);
+
+  CHECK(message["version"] == 7);
+  CHECK(message["origin_x"].get<double>() == Approx(-1.0));
+  CHECK(message["origin_y"].get<double>() == Approx(2.0));
+  CHECK(message["resolution"].get<double>() == Approx(0.5));
+  CHECK(message["columns"] == 3);
+  CHECK(message["rows"] == 2);
+  const auto expected = map.nav2_values();
+  CHECK(message["values"].get<std::vector<int>>() == std::vector<int>(expected.begin(), expected.end()));
 }

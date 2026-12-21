@@ -121,6 +121,13 @@ button.active { border-color: var(--series-1); }
 .swatch.relief { background: linear-gradient(90deg, #1c1c1c, #3a3a3a, #5c5c5c); border-radius: 2px; }
 .swatch.slick { background: rgba(51, 140, 237, 0.55); border-radius: 2px; }
 .swatch.sticky { background: rgba(231, 102, 36, 0.5); border-radius: 2px; }
+.swatch.cost-ramp {
+  background: linear-gradient(90deg, rgba(235, 210, 40, 0.15), rgba(235, 0, 40, 0.75));
+  border-radius: 2px;
+}
+.swatch.inscribed { background: rgba(110, 10, 10, 0.75); border-radius: 2px; }
+.swatch.lethal { background: rgba(170, 20, 170, 0.86); border-radius: 2px; }
+.swatch.unknown { background: rgba(128, 128, 128, 0.35); border-radius: 2px; }
 .swatch.ring { width: 10px; height: 10px; border: 1.5px dashed var(--text-secondary); border-radius: 50%; }
 .swatch.hollow { width: 7px; height: 7px; border: 1.5px solid var(--text-secondary); border-radius: 50%; }
 .swatch.dashed { width: 18px; height: 0; border-top: 2px dashed var(--warning); }

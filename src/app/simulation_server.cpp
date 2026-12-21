@@ -122,7 +122,7 @@ void SimulationServer::simulation_loop(const std::stop_token& stop)
             }
           },
           simulation_);
-        replan_if_blocked();
+        replan_if_impeded();
       } else {
         pending_time = 0.0;
       }
@@ -142,6 +142,7 @@ void SimulationServer::publish_frame()
     const std::scoped_lock lock{ simulation_mutex_ };
     auto data = frame_to_json(simulation_, map_frame_, paused_, course_version_);
     data["terrain_version"] = terrain_version_;
+    data["costmap_version"] = costmap_version_;
     data["pending"] = supervisor_.gate().pending().has_value();
     data["pending_version"] = pending_version_;
     data["auto_approve"] = supervisor_.gate().auto_approve();
@@ -159,8 +160,14 @@ void SimulationServer::apply_settings()
 {
   ++terrain_version_;
   std::visit([&](auto& simulation) { app::apply_settings(simulation, settings_); }, simulation_);
-  planner_map_stale_ = true;
+  mark_planner_map_stale();
   ++course_version_;
+}
+
+void SimulationServer::mark_planner_map_stale()
+{
+  planner_map_stale_ = true;
+  ++costmap_version_;
 }
 
 void SimulationServer::refresh_planner_map()
@@ -210,7 +217,7 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
     simulation_);
 
   settings_.vehicle = vehicle;
-  planner_map_stale_ = true;
+  mark_planner_map_stale();
   simulation_ = make_simulation(settings_, pose);
   std::visit(
     [&](auto& simulation) {
@@ -248,20 +255,25 @@ auto SimulationServer::emergency_stopped() const -> bool
   return std::visit([](const auto& simulation) { return simulation.guidance().status().emergency_stopped; }, simulation_);
 }
 
-// The vehicle starts again at the start of its course on a reset.
-// When the guidance finds lethal ground on its course, the supervisor sends the rest of the route, searched around it,
-// through the approval gate (see Supervisor::replan). The planner's map is built first when the settings changed.
-void SimulationServer::replan_if_blocked()
+// After a block or a hold at an impasse, the supervisor sends the rest of the route, searched around it, through the
+// approval gate (see Supervisor::replan). The planner's map is built first when the settings changed.
+void SimulationServer::replan_if_impeded()
 {
-  const bool blocked = std::visit(
-    [](const auto& simulation) { return simulation.guidance().status().blocked.has_value(); }, simulation_);
-  if (blocked) { refresh_planner_map(); }
+  const bool impeded = std::visit(
+    [](const auto& simulation) {
+      const auto& status = simulation.guidance().status();
+      return status.blocked.has_value() or not status.impasse_reports.empty();
+    },
+    simulation_);
+  if (impeded) { refresh_planner_map(); }
   const bool sent = std::visit([&](auto& simulation) { return supervisor_.replan(simulation); }, simulation_);
   if (not sent) { return; }
+  ++costmap_version_;
   ++pending_version_;
   if (not supervisor_.gate().pending()) { after_route_applied(); }
 }
 
+// The vehicle starts again at the start of its course on a reset.
 void SimulationServer::after_route_applied()
 {
   std::visit(
@@ -490,6 +502,15 @@ void SimulationServer::register_routes()
   http_.Get("/api/surface", [this](const httplib::Request&, httplib::Response& response) {
     const std::scoped_lock lock{ simulation_mutex_ };
     respond_json(response, surface_to_json(active_surface(settings_), settings_.surface, terrain_version_));
+  });
+
+  http_.Get("/api/costmap", [this](const httplib::Request&, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    refresh_planner_map();
+    const auto& map = supervisor_.map();
+    // Only the version when the planner has no ground map.
+    respond_json(
+      response, map ? costmap_to_json(map->costmap(), costmap_version_) : json{ { "version", costmap_version_ } });
   });
 
   http_.Post("/api/preset", json_endpoint([this](const json& body, httplib::Response& response) {

@@ -170,3 +170,23 @@ TEST_CASE("Ground costmap: a slope past every tipping limit is lethal although t
   vehicle.ground->tipping = control::tipping_geometry(control::Chassis{}, control::support_polygon(control::Axles{}));
   CHECK(assess(seventy_degrees, vehicle).lethal);
 }
+
+TEST_CASE("Ground costmap: the heading check lets a vehicle cross a grade that it cannot climb", "[ground_costmap]")
+{
+  auto vehicle = weak_drive_vehicle();
+  vehicle.ground->terrain.grade_east = 0.2;
+  const auto holds = control::heading_check(vehicle, 0.0);
+
+  CHECK_FALSE(holds({ .x = 0.0, .y = 0.0, .yaw = 0.0 }));
+  CHECK(holds({ .x = 0.0, .y = 0.0, .yaw = std::numbers::pi / 2.0 }));
+}
+
+TEST_CASE("Ground costmap: the margin of the heading check rejects a climb near the drive limit", "[ground_costmap]")
+{
+  auto vehicle = weak_drive_vehicle();
+  vehicle.ground->terrain.grade_east = 0.08;
+  const costmap::Pose climbing{ .x = 0.0, .y = 0.0, .yaw = 0.0 };
+
+  CHECK(control::heading_check(vehicle, 0.0)(climbing));
+  CHECK_FALSE(control::heading_check(vehicle, 0.3)(climbing));
+}

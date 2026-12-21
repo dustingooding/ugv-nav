@@ -37,16 +37,22 @@ public:
   void add_sensed(const costmap::Costmap& local);
 
   [[nodiscard]] auto costmap() const -> const costmap::Costmap& { return *costmap_; }
+  // The map for route search. It has the layers of costmap(), but ground that the vehicle cannot pass on any heading is
+  // lethal at any confidence. The drive check of a route (find_impasse) rejects that ground at any confidence too, so
+  // a searched route passes it.
+  [[nodiscard]] auto search_costmap() const -> const costmap::Costmap& { return *search_costmap_; }
   [[nodiscard]] auto ground() const -> const costmap::GroundMap& { return *ground_; }
   [[nodiscard]] auto search() const -> const RouteSearchSettings& { return search_; }
 
 private:
   PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
     std::shared_ptr<costmap::Costmap> costmap,
+    std::shared_ptr<costmap::Costmap> search_costmap,
     RouteSearchSettings search);
 
   std::shared_ptr<costmap::GroundMap> ground_;
   std::shared_ptr<costmap::Costmap> costmap_;
+  std::shared_ptr<costmap::Costmap> search_costmap_;
   RouteSearchSettings search_;
   std::shared_ptr<std::vector<bool>> sensed_lethal_;// one flag for each cell of the costmap
 };

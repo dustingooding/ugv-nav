@@ -193,3 +193,29 @@ TEST_CASE("Search starts from a pose whose footprint is near lethal ground and m
   REQUIRE(path.has_value());
   CHECK_FALSE(map.path_cost(*path).first_lethal.has_value());
 }
+
+TEST_CASE("Search takes a way around poses that the vehicle does not hold on their heading", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+  // A bank from x = 10 to 12 m and y = -8 to 8 m that the vehicle holds only when it heads north or south.
+  const auto on_bank = [](const costmap::Pose& pose) {
+    return pose.x > 10.0 and pose.x < 12.0 and std::abs(pose.y) < 8.0;
+  };
+  const auto holds = [&](const costmap::Pose& pose) { return not on_bank(pose) or std::abs(std::sin(pose.yaw)) > 0.9; };
+
+  const auto path = costmap::search_path(
+    map, east_at_origin, { .x = 20.0, .y = 0.0 }, { .turning_radius = 3.0, .cost_penalty = 2.0, .holds = holds });
+
+  REQUIRE(path.has_value());
+  CHECK(std::ranges::any_of(*path, [](const auto& pose) { return std::abs(pose.y) > 7.0; }));
+}
+
+TEST_CASE("Search finds no path to a goal heading that the vehicle does not hold", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+  const auto holds = [](const costmap::Pose& pose) { return pose.x < 8.0 or std::abs(std::sin(pose.yaw)) < 0.5; };
+  const costmap::Pose goal{ .x = 10.0, .y = 0.0, .yaw = std::numbers::pi / 2.0 };
+
+  CHECK_FALSE(costmap::search_path_to_pose(
+    map, east_at_origin, goal, { .turning_radius = 0.0, .cost_penalty = 2.0, .holds = holds }));
+}

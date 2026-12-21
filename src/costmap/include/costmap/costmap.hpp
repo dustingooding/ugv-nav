@@ -50,14 +50,18 @@ struct CostmapParams
   double inflation_margin{ 0.5 };
   // [1/m] Past the inscribed radius, the inflated cost falls as max_graded · exp(−factor · (d − inscribed radius)).
   double cost_scaling_factor{ 3.0 };
+  // A lethal layer of this confidence or more makes the cell lethal, unless a layer of more confidence gives another
+  // cost.
+  double lethal_confidence{ 0.9 };
 
   auto operator==(const CostmapParams&) const -> bool = default;
 };
 
 // A layered costmap over a grid, as nav2 costmap_2d, with a confidence for each cell.
 // - Each cell's layers fuse by confidence (see fuse). The cell's cost is unknown_cost + c · (fused − unknown_cost).
-// - A cell is lethal only when the fused cost is lethal with confidence 1. A lethal cost of less confidence pulls the
-//   cell only part of the way: it is very expensive (at most max_graded), not forbidden.
+// - A cell is lethal when a layer gives it the lethal cost with at least lethal_confidence, and no layer of more
+//   confidence gives another cost. A lethal cost of less confidence pulls the cell only part of the way: it is very
+//   expensive (at most max_graded), not forbidden.
 // - Inflation: around each lethal cell, cells within the footprint's inscribed radius get the inscribed cost, and cells
 //   out to the inflation radius get a cost that falls with distance. A cell keeps the higher of its own and the
 //   inflated cost.

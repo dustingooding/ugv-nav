@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <utility>
 
@@ -26,11 +27,7 @@ public:
   // Sends a route. True when the vehicle took it at once (auto-approve). Otherwise it waits for approval.
   template<typename Simulation> auto send(Simulation& simulation, RouteRequest request) -> bool
   {
-    last_preview_ = preview(simulation, std::move(request));
-    auto released = gate_.submit(*last_preview_);
-    if (not released) { return false; }
-    apply(simulation, *released);
-    return true;
+    return submit(simulation, preview(simulation, std::move(request)));
   }
 
   // Gives the vehicle the pending route. False when no route waits.
@@ -42,23 +39,23 @@ public:
     return true;
   }
 
-  // When the guidance finds lethal ground on its course (a block), puts the lethal ground of its local map onto the
-  // planner's map as sensed ground, and sends the rest of the route from the vehicle: its waypoints not yet passed,
-  // without the searched ones. Route search then goes around the sensed ground, and the new route passes the approval
-  // gate. The guidance finds a block as far ahead as its local map reaches, so the vehicle is still driving and has
-  // room to turn. Until a new route comes, the vehicle stops short of the lethal ground. True when it sent a route.
+  // Sends the rest of the route again when the vehicle cannot drive it as it is: after a block or a hold at an impasse
+  // (see replan_after_block and replan_after_hold). Call it after each step. True when it sent a route.
   template<typename Simulation> auto replan(Simulation& simulation) -> bool
   {
-    const bool blocked = simulation.guidance().status().blocked.has_value();
-    const bool starts = blocked and not blocked_before_;
-    blocked_before_ = blocked;
-    if (not starts or not map_) { return false; }
-    if (const auto* local = simulation.guidance().local_costmap()) { map_->add_sensed(*local); }
-    auto request = rest_of_route(simulation);
-    if (not request) { return false; }
-    (void)send(simulation, std::move(*request));
-    ++replans_;
-    return true;
+    const auto& status = simulation.guidance().status();
+    const bool block_starts = status.blocked.has_value() and not blocked_before_;
+    blocked_before_ = status.blocked.has_value();
+    const auto holds = static_cast<std::size_t>(std::ranges::count_if(status.impasse_reports,
+      [](const auto& report) { return report.evidence.kind == control::ImpasseEvidenceKind::held; }));
+    const bool hold_starts = holds > holds_before_;
+    holds_before_ = holds;
+    if (not map_) { return false; }
+
+    const bool sent = block_starts ? replan_after_block(simulation)
+                                   : hold_starts and not status.blocked and replan_after_hold(simulation);
+    if (sent) { ++replans_; }
+    return sent;
   }
 
   // The routes that replan sent.
@@ -71,15 +68,64 @@ public:
   void set_auto_approve(bool auto_approve) { gate_.set_auto_approve(auto_approve); }
   // The traversability map that judges each route. Empty: the planner judges routes without one.
   void set_map(std::optional<PlannerMap> map) { map_ = std::move(map); }
+  // Empty when the planner has no ground map.
+  [[nodiscard]] auto map() const -> const std::optional<PlannerMap>& { return map_; }
 
   [[nodiscard]] auto gate() const -> const RouteGate& { return gate_; }
   // The preview of the last route sent, approved or not.
   [[nodiscard]] auto last_preview() const -> const std::optional<RoutePreview>& { return last_preview_; }
 
 private:
+  // Sends a previewed route through the gate. True when the vehicle took it at once.
+  template<typename Simulation> auto submit(Simulation& simulation, RoutePreview previewed) -> bool
+  {
+    last_preview_ = std::move(previewed);
+    auto released = gate_.submit(*last_preview_);
+    if (not released) { return false; }
+    apply(simulation, *released);
+    return true;
+  }
+
+  // When the guidance finds lethal ground on its course (a block), puts the lethal ground of its local map onto the
+  // planner's map as sensed ground, and sends the rest of the route from the vehicle: its waypoints not yet passed,
+  // without the searched ones. Route search then goes around the sensed ground, and the new route passes the approval
+  // gate. The guidance finds a block as far ahead as its local map reaches, so the vehicle is still driving and has
+  // room to turn. Until a new route comes, the vehicle stops short of the lethal ground. True when it sent a route.
+  template<typename Simulation> auto replan_after_block(Simulation& simulation) -> bool
+  {
+    if (const auto* local = simulation.guidance().local_costmap()) { map_->add_sensed(*local); }
+    auto request = rest_of_route(simulation);
+    if (not request) { return false; }
+    (void)send(simulation, std::move(*request));
+    return true;
+  }
+
+  // When the plan holds the vehicle at rest before an impasse (a held report, see ImpasseMonitor), searches the rest of
+  // the route from the vehicle. It sends the route only when search changed a leg and the route is traversable, because
+  // the same route holds the vehicle again. A route that waits for approval stays. It sends one route for each place: a
+  // vehicle that holds within `same_place` of the last one did not get away with it.
+  template<typename Simulation> auto replan_after_hold(Simulation& simulation) -> bool
+  {
+    constexpr double same_place = 2.0;// [m]
+    const auto& vehicle = vehicle_of(simulation).state();
+    const bool tried_here =
+      last_hold_replan_ and std::hypot(vehicle.x - last_hold_replan_->x, vehicle.y - last_hold_replan_->y) < same_place;
+    if (gate_.pending() or tried_here) { return false; }
+    auto request = rest_of_route(simulation);
+    if (not request) { return false; }
+    auto searched = preview(simulation, std::move(*request));
+    if (searched.shaped_legs.empty() or not searched.traversable()) { return false; }
+    last_hold_replan_ = costmap::Point{ .x = vehicle.x, .y = vehicle.y };
+    (void)submit(simulation, std::move(searched));
+    return true;
+  }
+
   template<typename Simulation> auto preview(const Simulation& simulation, RouteRequest request) const -> RoutePreview
   {
-    const auto learned = simulation.learned_ground();
+    // The planner judges what the vehicle can pass on the grip of its map, as its costmap does. The learned grip starts
+    // cautious. It sets the speed of the vehicle, not the ground that the planner calls passable. The learned
+    // resistance is a measurement, so it counts here.
+    const control::LearnedGround learned{ .grip = std::nullopt, .resistance = simulation.learned_ground().resistance };
     const bool append = request.mode == RouteMode::append;
     const auto closure = append ? control::PathClosure::open : request.closure;
     const control::Course drawn = append ? simulation.guidance().append_course(request.waypoints)
@@ -147,6 +193,8 @@ private:
   std::optional<PlannerMap> map_;
   std::optional<RoutePreview> last_preview_;
   bool blocked_before_{ false };
+  std::size_t holds_before_{ 0 };// the held reports of the guidance at the last call of replan
+  std::optional<costmap::Point> last_hold_replan_;// where the vehicle held at the last replan after a hold
   int replans_{ 0 };
 };
 

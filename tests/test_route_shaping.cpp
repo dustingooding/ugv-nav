@@ -106,3 +106,18 @@ TEST_CASE("Route shaping that finds no traversable way keeps the route as drawn,
   REQUIRE(route.impasse.has_value());
   CHECK(route.impasse->kind == control::ImpasseKind::lethal_ground);
 }
+
+TEST_CASE("Route shaping takes a way with no margin when no way has the margin", "[route_shaping]")
+{
+  const auto settings = certain_cliffs();
+  const auto map = app::PlannerMap::build(settings);
+  // Up the cliff by a ramp. With this margin, the F-150 does not hold any climb.
+  auto search = settings.costmap.search;
+  search.margin = 0.95;
+
+  const auto route = app::shape_route(
+    { { 45, 0 }, { 45, -40 } }, control::PathClosure::open, profile_of(settings), {}, *map, search);
+
+  CHECK_FALSE(route.legs.empty());
+  CHECK_FALSE(route.impasse.has_value());
+}

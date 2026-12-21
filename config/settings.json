@@ -32,6 +32,9 @@
     // The cost of a cell that no source knows (0 free to 252 most expensive). Each source moves a cell's cost from it
     // in proportion to its confidence.
     "unknown_cost": 64,
+    // A cell is lethal when a source calls it lethal with at least this confidence, and no source of more confidence
+    // disagrees. Below it, the cell is very expensive.
+    "lethal_confidence": 0.9,
     // [m] Inflation reaches this far past the circumscribed radius of the footprint. [1/m] The inflated cost falls
     // as 252 · exp(-factor · distance past the inscribed radius).
     "inflation_margin": 0.5,
@@ -46,7 +49,9 @@
     },
     // Route search (hybrid A*) on a leg of a route that is impassable as drawn. A step over ground of cost 252 counts
     // (1 + cost_penalty) times its length. [m] The searched leg has a waypoint about this often.
-    "search": { "cost_penalty": 2.0, "waypoint_spacing": 1.0 }
+    // On each searched pose, the vehicle keeps the `margin` share of its grip, drive and brakes free, so that it can
+    // drive a little off the path. When no path has this margin, search tries again with none.
+    "search": { "cost_penalty": 2.0, "waypoint_spacing": 1.0, "margin": 0.4 }
   },
 
   "simulation": {

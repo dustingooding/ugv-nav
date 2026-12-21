@@ -2,22 +2,35 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <ranges>
 #include <utility>
 
 namespace costmap {
 
 namespace {
-  auto is_certain_lethal(const Estimate& estimate) -> bool
+  // The confidence of the most confident lethal layer, when it makes the cell lethal: it has at least
+  // `lethal_confidence`, and no layer that gives another cost has more confidence.
+  auto deciding_lethal_confidence(const std::vector<Estimate>& estimates, double lethal_confidence)
+    -> std::optional<double>
   {
-    return estimate.value >= lethal and estimate.confidence >= 1.0;
+    double for_lethal = 0.0;
+    double against = 0.0;
+    for (const auto& estimate : estimates) {
+      auto& strongest = estimate.value >= lethal ? for_lethal : against;
+      strongest = std::max(strongest, estimate.confidence);
+    }
+    const bool decides = for_lethal > 0.0 and for_lethal >= lethal_confidence and for_lethal >= against;
+    return decides ? std::optional{ for_lethal } : std::nullopt;
   }
 
-  // The cost of a cell from the estimates of its layers. A certain lethal layer makes the cell lethal whatever the other
-  // layers say.
-  auto cell_cost(const std::vector<Estimate>& estimates, double unknown_cost) -> Estimate
+  // The cost of a cell from the estimates of its layers.
+  auto cell_cost(const std::vector<Estimate>& estimates, const CostmapParams& params) -> Estimate
   {
-    if (std::ranges::any_of(estimates, is_certain_lethal)) { return { .value = lethal, .confidence = 1.0 }; }
+    if (const auto confidence = deciding_lethal_confidence(estimates, params.lethal_confidence)) {
+      return { .value = lethal, .confidence = *confidence };
+    }
+    const double unknown_cost = params.unknown_cost;
     const auto fused = fuse(estimates);
     if (fused.confidence <= 0.0) { return { .value = unknown_cost, .confidence = 0.0 }; }
     const double pulled = unknown_cost + fused.confidence * (fused.value - unknown_cost);
@@ -198,7 +211,7 @@ void Costmap::sample_layers(CellWindow window)
     estimates.clear();
     const auto center = geometry_.center(cell);
     for (const auto& layer : layers_ | std::views::values) { estimates.push_back(layer(center)); }
-    base_[geometry_.index(cell)] = cell_cost(estimates, params_.unknown_cost);
+    base_[geometry_.index(cell)] = cell_cost(estimates, params_);
   });
 }
 
@@ -215,7 +228,7 @@ void Costmap::inflate(CellWindow window)
   };
   // The lethal cells that can reach the window are within `reach` of it.
   for_each_cell(grown(window, reach, geometry_), [&](Cell source) {
-    if (not is_certain_lethal(base_[geometry_.index(source)])) { return; }
+    if (base_[geometry_.index(source)].value < lethal) { return; }
     for (int row = -reach; row <= reach; ++row) {
       for (int column = -reach; column <= reach; ++column) {
         const Cell target{ .column = source.column + column, .row = source.row + row };

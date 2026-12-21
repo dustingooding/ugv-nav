@@ -581,7 +581,7 @@ namespace {
     report_emergency_stop(simulation);
     report_blocked(simulation);
     if (runner.supervisor().replans() > 0) {
-      std::cout << std::format("replans after a block: {}\n", runner.supervisor().replans());
+      std::cout << std::format("replans after a block or a hold: {}\n", runner.supervisor().replans());
     }
     report_statistics(statistics, budget_ms);
     const bool success = runner.passed() and routes_passed;

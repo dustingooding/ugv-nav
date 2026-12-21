@@ -108,6 +108,9 @@ struct RouteSearchSettings
 {
   double cost_penalty{ 2.0 };// a step over ground of the highest graded cost counts (1 + cost_penalty) times its length
   double waypoint_spacing{ 1.0 };// [m] between the waypoints that search puts on a leg
+  // The share of its grip, drive and brakes that the vehicle keeps free on each searched pose (see
+  // control::heading_check), 0 to 1. When no path has this margin, search tries again with none.
+  double margin{ 0.4 };
 
   auto operator==(const RouteSearchSettings&) const -> bool = default;
 };

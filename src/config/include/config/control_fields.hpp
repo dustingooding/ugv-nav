@@ -243,6 +243,7 @@ template<typename Visitor> void describe(Visitor& visitor, costmap::CostmapParam
   visitor.field("unknown_cost", params.unknown_cost);
   visitor.field("inflation_margin", params.inflation_margin);
   visitor.field("cost_scaling_factor", params.cost_scaling_factor);
+  visitor.field("lethal_confidence", params.lethal_confidence);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::GroundCostWeights& weights)

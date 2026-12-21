@@ -74,6 +74,32 @@ TEST_CASE("Costmap: a lethal layer of low confidence is very expensive, not leth
   CHECK(value <= costmap::max_graded);
 }
 
+TEST_CASE("Costmap: a lethal layer at the lethal confidence makes the cells lethal", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(costmap::lethal, 0.9));
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) == costmap::lethal);
+}
+
+TEST_CASE("Costmap: a lethal layer just below the lethal confidence is very expensive, not lethal", "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, { .unknown_cost = 64.0, .inflation_margin = 0.0, .lethal_confidence = 0.95 } };
+  costmap.set_layer("ground", uniform(costmap::lethal, 0.9));
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) <= costmap::max_graded);
+}
+
+TEST_CASE("Costmap: a free layer of more confidence overrules a lethal layer at the lethal confidence",
+  "[costmap][master]")
+{
+  Costmap costmap{ ten_by_ten, params_with_prior(64.0) };
+  costmap.set_layer("ground", uniform(costmap::lethal, 0.9));
+  costmap.set_layer("sensed", uniform(0.0, 1.0));
+  costmap.rebuild();
+  CHECK(costmap.nav2_value(5.0, 5.0) <= costmap::max_graded);
+}
+
 TEST_CASE("Costmap: layers fuse by confidence, so a certain layer overrules a moderate one", "[costmap][master]")
 {
   Costmap costmap{ ten_by_ten, params_with_prior(64.0) };

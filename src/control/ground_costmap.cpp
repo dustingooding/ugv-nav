@@ -141,6 +141,20 @@ auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map, SpeedProfi
   };
 }
 
+auto heading_check(SpeedProfileParams vehicle, double margin) -> std::function<bool(const costmap::Pose&)>
+{
+  if (not vehicle.ground) { return [](const costmap::Pose&) { return true; }; }
+  const double share = 1.0 - margin;
+  auto& ground = *vehicle.ground;
+  ground.drive_grip_margin *= share;
+  ground.grip_margin *= share;
+  ground.limits.max_acceleration *= share;
+  ground.limits.max_deceleration *= share;
+  return [vehicle = std::move(vehicle)](const costmap::Pose& pose) {
+    return holds(vehicle, { .x = pose.x, .y = pose.y, .yaw = pose.yaw }, GroundCostParams{}.crawl_speed);
+  };
+}
+
 auto footprint_of(const Chassis& chassis) -> costmap::Footprint
 {
   costmap::Footprint footprint;

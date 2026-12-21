@@ -318,14 +318,18 @@ auto Course::stopping_reference(double start_distance,
     dt);
 }
 
+auto within_learned(SpeedProfileParams profile, const LearnedGround& learned) -> SpeedProfileParams
+{
+  if (profile.ground) {
+    if (learned.grip) { profile.ground->grip_ceiling = learned.grip; }
+    profile.ground->learned_resistance = learned.resistance;
+  }
+  return profile;
+}
+
 auto Course::impasse_from(double start_distance, const LearnedGround& learned) const -> std::optional<Impasse>
 {
-  auto params = profile_;
-  if (params.ground) {
-    if (learned.grip) { params.ground->grip_ceiling = learned.grip; }
-    params.ground->learned_resistance = learned.resistance;
-  }
-  return find_impasse(path_, params, start_distance);
+  return find_impasse(path_, within_learned(profile_, learned), start_distance);
 }
 
 // The distance in which the vehicle can need to stop from cruise. The walk spends the kinetic energy at cruise against

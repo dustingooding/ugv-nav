@@ -45,6 +45,7 @@ const state = {
   knobDefaults: {},// per vehicle kind: { key: value }
   terrain: { version: -1, image: null, contours: null, interval: 1 },
   surface: { version: -1, image: null },
+  costmap: { enabled: false, version: -1, image: null, grid: null },
   basemap: { enabled: true, tiles: new Map() },
   vehicle: null,
   lastTime: -1,
@@ -96,6 +97,7 @@ function handleFrame(frame) {
   if (frame.pending_version !== state.pending.version) refreshPending(frame.pending_version);
   if (frame.terrain_version !== state.terrain.version) refreshTerrain(frame.terrain_version);
   if (frame.terrain_version !== state.surface.version) refreshSurface(frame.terrain_version);
+  if (state.costmap.enabled && frame.costmap_version !== state.costmap.version) refreshCostmap(frame.costmap_version);
   if (frame.vehicle.kind !== state.frameVehicle) {
     state.frameVehicle = frame.vehicle.kind;
     turnChart.setTitle(frame.vehicle.turn_label, frame.vehicle.turn_unit);
@@ -326,6 +328,7 @@ function drawWorld() {
   drawBasemap(ctx, width, height);
   drawTerrain(ctx);
   drawSurface(ctx);
+  drawCostmap(ctx);
   drawGrid(ctx, width, height);
   drawCourse(ctx);
   drawPending(ctx);
@@ -622,6 +625,74 @@ function drawTerrain(ctx) {
   ctx.lineWidth = 1 / scale;
   ctx.stroke(contours);
   ctx.restore();
+}
+
+async function refreshCostmap(version) {
+  state.costmap.version = version;
+  try {
+    buildCostmap(await api("/api/costmap"));
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+// nav2 values: 0-252 graded, 253 inscribed, 254 lethal, 255 unknown.
+const COST_INSCRIBED = 253;
+const COST_LETHAL = 254;
+const COST_UNKNOWN = 255;
+
+// The color of a cell as [red, green, blue, alpha 0-255]. Graded cost goes from clear (free) through yellow to red.
+// The alpha follows the square root of the cost, so moderate cost shows clearly and flat open ground stays faint.
+function costColor(value) {
+  if (value === COST_UNKNOWN) return [128, 128, 128, 90];
+  if (value === COST_LETHAL) return [170, 20, 170, 220];
+  if (value === COST_INSCRIBED) return [110, 10, 10, 190];
+  if (value === 0) return [0, 0, 0, 0];
+  const t = value / 252;
+  return [235, Math.round(210 * (1 - t)), 40, Math.round(190 * Math.sqrt(t))];
+}
+
+// One pixel for each cell. The image is drawn without smoothing, so each cell keeps its own color.
+function buildCostmap(message) {
+  if (!message.values) {
+    state.costmap.image = null;
+    return;
+  }
+  const { columns, rows, values, resolution, origin_x: originX, origin_y: originY } = message;
+  const canvas = document.createElement("canvas");
+  canvas.width = columns;
+  canvas.height = rows;
+  const context = canvas.getContext("2d");
+  const pixels = context.createImageData(columns, rows);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < columns; c++) {
+      const index = ((rows - 1 - r) * columns + c) * 4;// image rows run north to south
+      pixels.data.set(costColor(values[r * columns + c]), index);
+    }
+  }
+  context.putImageData(pixels, 0, 0);
+  state.costmap.image = canvas;
+  state.costmap.grid = { left: originX, top: originY + rows * resolution, resolution };
+}
+
+function drawCostmap(ctx) {
+  const { enabled, image, grid } = state.costmap;
+  if (!enabled || !image) return;
+  const [left, top] = worldToScreen(grid.left, grid.top);
+  const size = grid.resolution * state.camera.scale;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(image, left, top, image.width * size, image.height * size);
+  ctx.restore();
+}
+
+function setCostmapVisible(visible) {
+  state.costmap.enabled = visible;
+  $("costmap-toggle").checked = visible;
+  $("costmap-legend").hidden = !visible;
+  if (visible && state.frame && state.frame.costmap_version !== state.costmap.version) {
+    refreshCostmap(state.frame.costmap_version);
+  }
 }
 
 // Tints slick ground blue and sticky (muddy) ground orange, from grip < 1 and rolling resistance > 1.
@@ -1107,6 +1178,8 @@ function setHudVisible(visible) {
 }
 $("hud-toggle").addEventListener("change", (event) => setHudVisible(event.target.checked));
 
+$("costmap-toggle").addEventListener("change", (event) => setCostmapVisible(event.target.checked));
+
 $("basemap").checked = state.basemap.enabled;
 $("basemap").addEventListener("change", (event) => {
   state.basemap.enabled = event.target.checked;
@@ -1340,6 +1413,7 @@ window.addEventListener("keydown", (event) => {
   else if (event.key === "d") { action("disturb"); }
   else if (event.key === "f") { setFollow(!state.follow); }
   else if (event.key === "h") { setHudVisible($("hud").hidden); }
+  else if (event.key === "c") { setCostmapVisible(!state.costmap.enabled); }
   else if (event.key === "p") { setGear("park"); }
   else if (event.key === "g") { setGear("drive"); }
   else if (event.key === "a") { approveRoute(); }
