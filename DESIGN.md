@@ -861,6 +861,10 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     heading, it goes no nearer to a zone than its corners need for that turn, because on mud it turns much slower than
     it drives. An Ackermann vehicle needs room to roll through the turn. With less than that, it holds: it has no
     reverse.
+  - **Proof that no way exists** (`SearchParams::proof_after`): after 50 000 poses, the search checks once whether any
+    way is possible. It spreads from the goal through the cells where the vehicle passes on at least one heading, with no
+    turning radius. When that does not reach the start, there is no path, and the search ends in about 1 s instead of at
+    its limit of 2 million poses. When only the turning radius closes the way, the search still runs to its limit.
   - **Search map** (`PlannerMap::search_costmap`): route search uses a second costmap with the same layers. There,
     ground that the vehicle cannot pass on any heading is lethal at any confidence. The drive check rejects that
     ground at any confidence, so search must not go through it. The verdict and the visualizer use the first map.

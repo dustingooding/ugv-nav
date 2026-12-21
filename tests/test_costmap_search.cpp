@@ -276,3 +276,51 @@ TEST_CASE("Search keeps off the poses that are forbidden, also when it leaves gr
   REQUIRE(path.has_value());
   CHECK(std::ranges::any_of(*path, [](const auto& pose) { return std::abs(pose.y) >= 4.5; }));
 }
+
+TEST_CASE("Search proves that no way exists from the goal side, with few poses checked", "[costmap][search]")
+{
+  // A band across the whole map that the vehicle holds on no heading. The costs do not show it.
+  const auto map = map_with(free_ground);
+  std::size_t checked = 0;
+  const auto holds = [&](const costmap::Pose& pose) {
+    ++checked;
+    return pose.x < 30.0 or pose.x > 33.0;
+  };
+
+  CHECK_FALSE(costmap::search_path(map, east_at_origin, { .x = 36.0, .y = 0.0 },
+    { .turning_radius = 3.0, .holds = holds, .proof_after = 100 }));
+
+  const std::size_t cells = map.geometry().cell_count();
+  CHECK(checked < 2 * cells);
+}
+
+TEST_CASE("The proof that no way exists does not stop a search that has a way", "[costmap][search]")
+{
+  const auto map = map_with(wall_with_gap);
+  const costmap::SearchParams at_once{ .turning_radius = 3.0, .proof_after = 0 };
+  const costmap::SearchParams never{ .turning_radius = 3.0, .proof_after = 2'000'000 };
+
+  const auto checked = costmap::search_path(map, east_at_origin, { .x = 30.0, .y = 0.0 }, at_once);
+  const auto unchecked = costmap::search_path(map, east_at_origin, { .x = 30.0, .y = 0.0 }, never);
+
+  REQUIRE(checked.has_value());
+  REQUIRE(unchecked.has_value());
+  CHECK(checked->size() == unchecked->size());
+}
+
+TEST_CASE("The proof that no way exists knows that a path may leave ground of the inscribed cost", "[costmap][search]")
+{
+  const auto map = map_with_exit_only(free_ground, [](costmap::Point center) { return center.x < 20.0; });
+
+  CHECK(costmap::search_path(
+    map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 6.0, .proof_after = 0 }));
+}
+
+TEST_CASE("The proof that no way exists knows that a path may leave a pose that does not hold", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+  const auto holds = [](const costmap::Pose& pose) { return pose.x > 6.0; };
+
+  CHECK(costmap::search_path(
+    map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 3.0, .holds = holds, .proof_after = 0 }));
+}

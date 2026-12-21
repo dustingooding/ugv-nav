@@ -202,6 +202,7 @@ namespace {
         if (node.closed) { continue; }
         if (node.goal) { return path_to(index); }
         node.closed = true;
+        if (expansions == params_.proof_after and not may_reach_goal(start)) { return std::nullopt; }
         expand(index);
       }
       return std::nullopt;
@@ -217,6 +218,56 @@ namespace {
       bool goal{ false };
       std::vector<Pose> shot;// the poses from the parent to the goal, for a goal node
     };
+
+    // Whether the cells leave a way from `start` to the goal, for a vehicle that turns freely in each cell. False
+    // proves that no path exists. A path goes from cell to neighbor cell, through cells where the vehicle passes on some
+    // heading. A path that starts where the vehicle does not pass may first cross any cell that is not lethal.
+    [[nodiscard]] auto may_reach_goal(const Pose& start) const -> bool
+    {
+      const auto& geometry = map_.geometry();
+      const auto start_cell = geometry.cell_at(start.x, start.y);
+      const auto goal_cell = geometry.cell_at(goal_.x, goal_.y);
+      if (not start_cell or not goal_cell) { return false; }
+      std::vector<bool> reached(geometry.cell_count(), false);
+      std::vector<Cell> order{ *goal_cell };
+      reached[geometry.index(*goal_cell)] = true;
+      const auto spread = [&](double cost_limit) {
+        for (std::size_t next = 0; next < order.size(); ++next) {
+          for_each_neighbor(order[next], [&](Cell cell) {
+            const auto index = geometry.index(cell);
+            if (reached[index] or not passes_below(cell, cost_limit)) { return; }
+            reached[index] = true;
+            order.push_back(cell);
+          });
+        }
+      };
+      spread(inscribed);
+      if (footprint_cost(start) >= inscribed) { spread(lethal); }
+      return reached[geometry.index(*start_cell)];
+    }
+
+    // Calls `visit` with each of the up to eight cells around `cell` that are on the map.
+    template<typename Visit> void for_each_neighbor(Cell cell, Visit visit) const
+    {
+      const auto& geometry = map_.geometry();
+      for (int dc = -1; dc <= 1; ++dc) {
+        for (int dr = -1; dr <= 1; ++dr) {
+          const Cell next{ .column = cell.column + dc, .row = cell.row + dr };
+          const bool on_map =
+            next.column >= 0 and next.row >= 0 and next.column < geometry.columns and next.row < geometry.rows;
+          if (on_map and (dc != 0 or dr != 0)) { visit(next); }
+        }
+      }
+    }
+
+    // Whether the footprint cost in `cell` is below `limit` on some heading.
+    [[nodiscard]] auto passes_below(Cell cell, double limit) const -> bool
+    {
+      const auto center = map_.geometry().center(cell);
+      return std::ranges::any_of(std::views::iota(0, heading_bins), [&](int bin) {
+        return footprint_cost({ center.x, center.y, wrapped(bin * heading_step) }) < limit;
+      });
+    }
 
     void expand(int index)
     {

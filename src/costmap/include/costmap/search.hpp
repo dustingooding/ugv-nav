@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <functional>
 #include <optional>
 #include <vector>
@@ -17,6 +18,9 @@ struct SearchParams
   std::function<bool(const Pose&)> holds{};
   // Whether a rule forbids a pose. The search keeps off it as it keeps off lethal ground. Empty: no pose is forbidden.
   std::function<bool(const Pose&)> forbids{};
+  // The poses that the search expands before it checks, once, whether the cells leave any way at all. The check costs
+  // more than an easy search, and it ends a search that would find nothing.
+  std::size_t proof_after{ 50'000 };
 };
 
 // The cheapest path of base_link from `start` to `goal` on the map that keeps the footprint off lethal ground and off
