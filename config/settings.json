@@ -22,6 +22,13 @@
     // [m] The area of the map frame that it covers, and the side of a cell.
     "min_x": -50, "min_y": -50, "max_x": 160, "max_y": 100,
     "resolution": 0.5,
+    // [m] The side of the guidance's local map: a square around the vehicle that moves with it. The guidance checks
+    // its course for lethal ground as far ahead as the vehicle outline stays on this map.
+    "local_size": 60,
+    // The confidence of the terrain and the surface on the local map: how well the vehicle senses the ground near it.
+    // null: the confidence of the preset files. Lethal ground that the guidance meets on the local map goes onto the
+    // planner's map as sensed ground, for the route search after the block.
+    "local_confidence": null,
     // The cost of a cell that no source knows (0 free to 252 most expensive). Each source moves a cell's cost from it
     // in proportion to its confidence.
     "unknown_cost": 64,
@@ -36,7 +43,10 @@
       "headings": 16,// that the passability check tries
       "crawl_speed": 0.5,// [m/s] of the passability check
       "very_steep_angle": 0.7853981633974483// [rad] (45°) a slope this steep has the highest graded cost
-    }
+    },
+    // Route search (hybrid A*) on a leg of a route that is impassable as drawn. A step over ground of cost 252 counts
+    // (1 + cost_penalty) times its length. [m] The searched leg has a waypoint about this often.
+    "search": { "cost_penalty": 2.0, "waypoint_spacing": 1.0 }
   },
 
   "simulation": {

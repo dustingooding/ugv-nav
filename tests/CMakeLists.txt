@@ -26,6 +26,7 @@ add_executable(
   test_x_maxx_defaults.cpp
   test_vehicle_outlines.cpp
   test_planner_map.cpp
+  test_route_shaping.cpp
   test_mavlink_codec.cpp
   test_mavlink_telemetry.cpp
   test_skid_steer_plant.cpp
@@ -57,7 +58,7 @@ target_link_libraries(controller_tests PRIVATE control::control sim::simulation 
 catch_discover_tests(controller_tests)
 
 # Guidance runs on the vehicle: its tests link only the control library, with no simulation.
-add_executable(guidance_tests test_guidance_runner.cpp test_ground_costmap.cpp test_tipping.cpp)
+add_executable(guidance_tests test_guidance_runner.cpp test_guidance_lethal.cpp test_ground_costmap.cpp test_tipping.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
 # The traversability map: its tests link only the costmap library.
@@ -65,7 +66,9 @@ add_executable(costmap_tests test_costmap_grid.cpp test_costmap_estimate.cpp tes
   test_costmap_costmap.cpp
   test_costmap_footprint.cpp
   test_costmap_inflation.cpp
-  test_costmap_footprint_cost.cpp)
+  test_costmap_footprint_cost.cpp
+  test_costmap_rolling.cpp
+  test_costmap_search.cpp)
 target_link_libraries(costmap_tests PRIVATE costmap::costmap Catch2::Catch2WithMain)
 catch_discover_tests(costmap_tests)
 # Configuration documents for the controller: their tests link only the control and configuration libraries.
@@ -140,6 +143,34 @@ add_test(NAME "mission: f150 gate_turn_impasse"
   COMMAND vehicle_sim --headless --vehicle f150 --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/gate_turn_impasse.json
           --duration 150)
 set_tests_properties("mission: f150 gate_turn_impasse" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+# Lethal ground on the cliffs. "searched": the planner knows the cliff with certainty, and route search changes the
+# leg beside the wall before the drive. "sensed": the planner knows the cliff at the preset confidence, the vehicle
+# senses it with certainty on its local map, finds the block ahead and replans around it; with approval required, it
+# holds short while the new route waits.
+set(certain_cliffs --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1)
+set(sensed_cliffs --terrain cliffs --set costmap.local_confidence=1)
+add_test(NAME "mission: f150 lethal_cliff searched"
+  COMMAND vehicle_sim --headless --vehicle f150 ${certain_cliffs}
+          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
+set_tests_properties("mission: f150 lethal_cliff searched" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_test(NAME "mission: f150 lethal_cliff sensed"
+  COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
+          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
+set_tests_properties("mission: f150 lethal_cliff sensed" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_test(NAME "mission: the report counts the replans after a block"
+  COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
+          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
+set_tests_properties("mission: the report counts the replans after a block" PROPERTIES
+  PASS_REGULAR_EXPRESSION "replans after a block: 1" LABELS mission)
+add_test(NAME "mission: f150 lethal_cliff_hold sensed"
+  COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
+          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff_hold.json --duration 120)
+set_tests_properties("mission: f150 lethal_cliff_hold sensed" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_test(NAME "mission: the report names the lethal ground that blocks the course"
+  COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
+          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff_hold.json --duration 120)
+set_tests_properties("mission: the report names the lethal ground that blocks the course" PROPERTIES
+  PASS_REGULAR_EXPRESSION "blocked: held short of lethal ground at 4[01]\\.[0-9] m along the path" LABELS mission)
 add_test(NAME "mission: refuses a mission file with an unknown step"
   COMMAND vehicle_sim --headless --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/bad_step.json)
 set_tests_properties("mission: refuses a mission file with an unknown step" PROPERTIES WILL_FAIL TRUE LABELS mission)

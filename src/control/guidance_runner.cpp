@@ -68,11 +68,23 @@ void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
   const SpeedProfileParams& profile)
 {
   const int route = status_.route + 1;
+  start_course(route_points(waypoints, route), closure, profile, route);
+}
+
+// The points of a route, each with its origin: its index among the route's waypoints that route search did not add.
+// A searched waypoint has no origin.
+auto GuidanceRunner::route_points(const std::vector<Waypoint>& waypoints, int route) -> std::vector<RoutePoint>
+{
   std::vector<RoutePoint> points;
-  for (std::size_t index = 0; index < waypoints.size(); ++index) {
-    points.push_back({ .waypoint = waypoints[index], .origin = WaypointOrigin{ .route = route, .index = index } });
+  std::size_t index = 0;
+  for (const auto& waypoint : waypoints) {
+    if (waypoint.kind == WaypointKind::searched) {
+      points.push_back({ .waypoint = waypoint, .origin = std::nullopt });
+    } else {
+      points.push_back({ .waypoint = waypoint, .origin = WaypointOrigin{ .route = route, .index = index++ } });
+    }
   }
-  start_course(points, closure, profile, route);
+  return points;
 }
 
 void GuidanceRunner::append_waypoints(const std::vector<Waypoint>& waypoints)
@@ -104,9 +116,7 @@ auto GuidanceRunner::append_points(const std::vector<Waypoint>& waypoints, int r
       points.push_back({ .waypoint = course_waypoints[index], .origin = origins[index] });
     }
   }
-  for (std::size_t index = 0; index < waypoints.size(); ++index) {
-    points.push_back({ .waypoint = waypoints[index], .origin = WaypointOrigin{ .route = route, .index = index } });
-  }
+  std::ranges::move(route_points(waypoints, route), std::back_inserter(points));
   // The course starts at the vehicle, unless its first waypoint is there already.
   constexpr double start_gap = 1.0;// [m]
   if (last_measured_
@@ -191,13 +201,24 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
     report_progress();
     watch_for_arrival(observation);
     ReferenceTrajectory reference;
+    status_.blocked.reset();
+    status_.held_short = false;
+    stop_at_.reset();
     if (status_.gear == Gear::park) {
       reference = park_reference(observation, steps, dt);
     } else if (status_.arrived) {
       recovery_.reset();
       reference = hold_reference(observation.measured, steps);
     } else {
-      reference = waypoint_reference(observation, steps, dt);
+      watch_for_lethal_ground(observation.measured);
+      if (held_short_of_lethal_ground(observation.measured)) {
+        status_.held_short = true;
+        recovery_.reset();
+        reference = hold_reference(observation.measured, steps);
+      } else {
+        held_yaw_.reset();
+        reference = waypoint_reference(observation, steps, dt);
+      }
     }
     watch_for_impasse(observation, reference);
     return reference;
@@ -287,13 +308,53 @@ auto GuidanceRunner::waypoint_reference(const GuidanceObservation& observation, 
   const auto nearest = course.path().sample(start);
   const VehicleCondition condition{ .measured_speed = measured.speed,
     .speed_scale = recovery_.govern(std::hypot(measured.x - nearest.x, measured.y - nearest.y)),
-    .learned_grip = observation.learned.grip };
+    .learned_grip = observation.learned.grip,
+    .stop_at = stop_at_ };
   const double turning_radius = course.profile().turning_radius;
   if (turning_radius > 0.0 and facing_away_from_path(measured, nearest)) {
     return course.rejoining_reference(
       { .x = measured.x, .y = measured.y, .yaw = measured.yaw }, start, turning_radius, steps, dt, condition);
   }
   return course.reference_from(start, steps, dt, condition);
+}
+
+// Moves the local costmap to the vehicle and checks the course ahead within it, as far as the outline stays on the map.
+// Where the outline first covers lethal ground, the course is blocked: the plan stops lethal_margin short of it.
+void GuidanceRunner::watch_for_lethal_ground(const VehicleState& measured)
+{
+  if (not local_costmap_) { return; }
+  (void)local_costmap_->recenter({ .x = measured.x, .y = measured.y });
+  const auto& geometry = local_costmap_->geometry();
+  const double reach = local_costmap_->footprint().circumscribed_radius();
+  const auto on_map = [&](const PathPoint& point) {
+    return point.x - reach >= geometry.origin_x and point.y - reach >= geometry.origin_y
+           and point.x + reach <= geometry.origin_x + geometry.resolution * geometry.columns
+           and point.y + reach <= geometry.origin_y + geometry.resolution * geometry.rows;
+  };
+  const auto& path = mission_->course().path();
+  const double start = mission_->progress();
+  const double end = path.is_closed() ? start + path.length() : path.length();
+  const double step = 0.5 * geometry.resolution;
+  std::vector<costmap::Pose> poses;
+  for (double distance = start; distance <= end; distance += step) {
+    const auto point = path.sample(distance);
+    if (not on_map(point)) { break; }
+    poses.push_back({ .x = point.x, .y = point.y, .yaw = point.yaw });
+  }
+  if (poses.empty()) { return; }
+  const auto cost = local_costmap_->path_cost(poses);
+  if (not cost.first_lethal) { return; }
+  const double distance = start + *cost.first_lethal;
+  status_.blocked =
+    Impasse{ .distance = path.normalize_distance(distance), .grade = 0.0, .kind = ImpasseKind::lethal_ground };
+  stop_at_ = std::max(start, distance - params_.lethal_margin);
+}
+
+// True when the vehicle is at rest within the waypoint tolerance of its stop short of lethal ground.
+auto GuidanceRunner::held_short_of_lethal_ground(const VehicleState& measured) const -> bool
+{
+  return stop_at_ and std::abs(measured.speed) < params_.stopped_speed
+         and *stop_at_ - mission_->progress() <= params_.waypoint_tolerance;
 }
 
 // True when forward driving takes the vehicle away from the path, and a reference that starts at the nearest point of
@@ -341,15 +402,19 @@ auto GuidanceRunner::at_route_end(const VehicleState& measured) const -> bool
          or std::hypot(measured.x - end.x, measured.y - end.y) <= params_.waypoint_tolerance;
 }
 
-// The planner's verdict on the rest of the route from the vehicle's progress, within the grip in the evidence.
+// The planner's verdict on the rest of the route from the vehicle's progress: the first of the impasse on the ground
+// that the course knows, within the grip in the evidence, and the lethal ground on the local costmap.
 auto GuidanceRunner::judge_route(const ImpasseEvidence& evidence) const -> ImpasseReport
 {
   const auto& course = mission_->course();
-  if (not course.profile().ground) { return { .evidence = evidence }; }
-  return { .evidence = evidence,
-    .route_judged = true,
-    .route_impasse = course.impasse_from(
-      mission_->progress(), { .grip = evidence.learned_grip, .resistance = evidence.learned_resistance }) };
+  const bool ground_known = course.profile().ground.has_value();
+  if (not ground_known and not status_.blocked) { return { .evidence = evidence }; }
+  const double progress = mission_->progress();
+  const LearnedGround learned{ .grip = evidence.learned_grip, .resistance = evidence.learned_resistance };
+  auto impasse = ground_known ? course.impasse_from(progress, learned) : std::nullopt;
+  const auto ahead = [&](const Impasse& item) { return course.path().normalize_distance(item.distance - progress); };
+  if (status_.blocked and (not impasse or ahead(*status_.blocked) < ahead(*impasse))) { impasse = status_.blocked; }
+  return { .evidence = evidence, .route_judged = true, .route_impasse = impasse };
 }
 
 void GuidanceRunner::restart_reports()

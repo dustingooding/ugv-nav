@@ -231,6 +231,17 @@ namespace {
     }
   }
 
+  // Lethal ground that blocks the course at the end of the run: where the outline first covers it along the path, and
+  // whether the vehicle is at rest short of it.
+  template<typename Simulation> void report_blocked(const Simulation& simulation)
+  {
+    const auto& status = simulation.guidance().status();
+    if (not status.blocked) { return; }
+    std::cout << std::format("blocked: {} short of lethal ground at {:.1f} m along the path\n",
+      status.held_short ? "held" : "stopping",
+      status.blocked->distance);
+  }
+
   // A latched emergency stop at the end of the run, with its cause.
   template<typename Simulation> void report_emergency_stop(const Simulation& simulation)
   {
@@ -244,7 +255,7 @@ namespace {
   // A suggested waypoint is not scored: its result shows only how close the vehicle came.
   auto waypoint_result(const WaypointRecord& record) -> const char*
   {
-    if (record.kind == control::WaypointKind::suggested) { return record.within_tolerance ? "near" : "wide"; }
+    if (record.kind != control::WaypointKind::required) { return record.within_tolerance ? "near" : "wide"; }
     return record.within_tolerance ? "ok" : "MISSED";
   }
 
@@ -466,6 +477,7 @@ namespace {
 
     const bool success = simulation.mission() ? report_mission(simulation) : report_heading(simulation, settings.headless);
     report_emergency_stop(simulation);
+    report_blocked(simulation);
     report_statistics(statistics, budget_ms);
     std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
     if (options.summary_path) { write_summary(*options.summary_path, simulation, settings, options, statistics, success); }
@@ -567,6 +579,10 @@ namespace {
     const bool routes_passed = report_routes(simulation);
     report_impasse_evidence(simulation.impasse_reports());
     report_emergency_stop(simulation);
+    report_blocked(simulation);
+    if (runner.supervisor().replans() > 0) {
+      std::cout << std::format("replans after a block: {}\n", runner.supervisor().replans());
+    }
     report_statistics(statistics, budget_ms);
     const bool success = runner.passed() and routes_passed;
     std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");

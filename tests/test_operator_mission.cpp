@@ -239,3 +239,21 @@ TEST_CASE("A mission with the planner's map finds a route across a cliff impassa
   REQUIRE(preview->impasse.has_value());
   CHECK(preview->impasse->kind == control::ImpasseKind::lethal_ground);
 }
+
+TEST_CASE("A route step notes the legs that route search changed", "[operator_mission]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.terrain = "cliffs";
+  for (auto& terrain : settings.terrains) { terrain.confidence = 1.0; }
+  for (auto& surface : settings.surfaces) { surface.confidence = 1.0; }
+  auto simulation =
+    std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
+  auto runner = runner_for(R"({ "steps": [ { "waypoints": [[0, 0], [30, -12], [36, -22], [65, -22]] } ] })");
+  runner.set_map(app::PlannerMap::build(settings));
+
+  run_mission(runner, simulation, 1.0);
+
+  REQUIRE(runner.outcomes().size() == 1);
+  CHECK(runner.outcomes().front().note.find("route search changed a leg") != std::string::npos);
+}

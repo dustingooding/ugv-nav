@@ -593,3 +593,38 @@ TEST_CASE("A hold reference asks the controller to hold the vehicle at zero spee
     CHECK(point.speed == 0.0);
   }
 }
+
+namespace {
+auto long_straight_course() -> control::Course
+{
+  return control::Course{ std::vector<control::Waypoint>{ { 0, 0 }, { 100, 0 } }, control::PathClosure::open, profile };
+}
+}// namespace
+
+TEST_CASE("A stop point brings the reference to rest before it, within the planned braking", "[reference][stop_at]")
+{
+  const auto reference = long_straight_course().reference_from(
+    0.0, 200, 0.1, { .measured_speed = profile.cruise_speed, .stop_at = 40.0 });
+
+  CHECK(reference.points.back().speed == Approx(0.0).margin(1e-6));
+  for (const auto& point : reference.points) { CHECK(point.x <= 40.0 + 1e-6); }
+  // From cruise (5 m/s) at 2 m/s², the stop needs 6.25 m: the reference keeps cruise speed until then.
+  CHECK(reference.points[50].speed == Approx(profile.cruise_speed));
+}
+
+TEST_CASE("A stop point closer than the braking distance makes the reference brake at once", "[reference][stop_at]")
+{
+  const auto reference = long_straight_course().reference_from(
+    10.0, 50, 0.1, { .measured_speed = profile.cruise_speed, .stop_at = 13.0 });
+
+  CHECK(reference.points[1].speed < profile.cruise_speed - 1.0);
+  for (const auto& point : reference.points) { CHECK(point.x <= 13.0 + 1e-6); }
+}
+
+TEST_CASE("A vehicle at its stop point is held at rest", "[reference][stop_at]")
+{
+  const auto reference =
+    long_straight_course().reference_from(40.0, 20, 0.1, { .measured_speed = 0.0, .stop_at = 40.0 });
+
+  for (const auto& point : reference.points) { CHECK(point.speed == Approx(0.0).margin(1e-9)); }
+}

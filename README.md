@@ -101,7 +101,7 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
   ```
 
   A `waypoints` step takes the keys of a `/api/waypoints` body (`frame`, `closed`, `datum`) and `mode`. `wait` is
-  `arrived`, `parked` or `pending`. `approve: false` rejects the pending route. `expect_verdict` is `traversable` or
+  `arrived`, `parked`, `pending` or `blocked` (the vehicle is at rest short of lethal ground). `approve: false` rejects the pending route. `expect_verdict` is `traversable` or
   `impassable`. `emergency_stop: true` engages the emergency stop and `false` releases it. The report gives each step
   with its time, and the waypoints of every route. The run passes when every
   step did what it states and every required waypoint is within tolerance.
@@ -168,6 +168,30 @@ report give the route cost (mean and highest). To set the confidence for one run
 
 ```sh
 vehicle_sim --headless --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1
+```
+
+The guidance also checks its course on a local map that moves with the vehicle (`costmap.local_size`, default a
+60 m square). When the vehicle outline would cover lethal ground ahead, the vehicle stops `lethal_margin` (default
+1 m) short of that place and holds there on the brakes. It goes on when the ground clears or a new route comes. The
+visualizer badge shows STOPPING · LETHAL and then BLOCKED · LETHAL. The headless report gives a `blocked:` line. The
+route cost does not set the speed.
+
+**Route search:** a leg of a route that is impassable as drawn is searched around the impasse (a hybrid A* at the
+vehicle's turning radius). The route still passes every waypoint of the operator. A traversable leg stays as drawn.
+The preview draws the searched course over the route as drawn, and the approval panel names the changed legs and the
+added length. When the guidance finds lethal ground on its course that the planner's map did not know, the planner
+puts it on its map and sends the rest of the route, searched around it, through the approval gate. Without an
+approved route in time, the vehicle stops short and holds. `costmap.search` sets the cost penalty and the spacing of
+the searched waypoints. `costmap.local_confidence` sets how well the vehicle senses the ground near it. The missions
+`tests/missions/lethal_cliff*.json` drive an F-150 on a lane beside the cliff:
+
+```sh
+# The planner knows the cliff: search changes the leg beside the wall before the drive.
+vehicle_sim --headless --vehicle f150 --terrain cliffs --set terrains.cliffs.confidence=1 \
+  --set surfaces.dry.confidence=1 --mission tests/missions/lethal_cliff.json
+# Only the vehicle senses the cliff: it finds the block ahead and replans.
+vehicle_sim --headless --vehicle f150 --terrain cliffs --set costmap.local_confidence=1 \
+  --mission tests/missions/lethal_cliff.json
 ```
 
 ## Coordinate frames and lat/lon waypoints

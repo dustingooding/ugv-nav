@@ -41,7 +41,8 @@ namespace {
     if (name == "arrived") { return WaitStep{ MissionEvent::arrived }; }
     if (name == "parked") { return WaitStep{ MissionEvent::parked }; }
     if (name == "pending") { return WaitStep{ MissionEvent::pending }; }
-    return std::unexpected("wait must be 'arrived', 'parked' or 'pending'");
+    if (name == "blocked") { return WaitStep{ MissionEvent::blocked }; }
+    return std::unexpected("wait must be 'arrived', 'parked', 'pending' or 'blocked'");
   }
 
   auto parse_seconds(const json& value) -> StepResult
@@ -135,7 +136,7 @@ auto describe_step(const MissionStep& step) -> std::string
           point_count(item.request),
           control::is_closed(item.request.closure) ? ", closed" : "");
       } else if constexpr (std::is_same_v<Step, WaitStep>) {
-        constexpr std::array names{ "arrived", "parked", "pending" };
+        constexpr std::array names{ "arrived", "parked", "pending", "blocked" };
         return std::format("wait for {}", names.at(static_cast<std::size_t>(item.event)));
       } else if constexpr (std::is_same_v<Step, WaitSecondsStep>) {
         return std::format("wait {:.1f} s", item.seconds);

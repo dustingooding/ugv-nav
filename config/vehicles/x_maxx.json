@@ -1,5 +1,5 @@
 // A Traxxas X-Maxx 8S (a 1/5-scale RC monster truck) with an autonomy payload. Published specifications (Traxxas
-// 77096-4): 8.66 kg without batteries, wheelbase 0.480 m, side 0.540 m, 8.4 in tires, shaft-driven four-wheel drive,
+// 77096-4): 8.66 kg without batteries, wheelbase 0.480 m, track 0.540 m, 8.4 in tires, shaft-driven four-wheel drive,
 // 42 mph on stock gearing. The batteries (two 4S packs), the payload (compute, cameras, GNSS), the center of mass, the
 // steering lock, the lags, the tires and the power are estimates: start values for system identification.
 // See vehicles/ackermann.json for the sections of a vehicle file.
@@ -9,7 +9,7 @@
 
   "plant": {
     "steering": { "max_steering_angle": 0.45, "max_steering_rate": 4.0 },
-    // The middle of each axle, and each wheel's contact at the published side (0.540 m).
+    // The middle of each axle, and each wheel's contact at the published track width (0.540 m).
     "axles": {
       "front": { "xyz": [0.48, 0.0, 0.0] },
       "rear": { "xyz": [0.0, 0.0, 0.0] },
@@ -65,8 +65,8 @@
   },
 
   // No one aboard: the truck corners harder than the F-150, but the speed profile keeps its lateral acceleration well
-  // below the rollover limit of the tall truck (side / (2 · COM height) · g, about 14 m/s²), because the plant does
-  // not model roll.
+  // below the rollover limit of the tall truck (track width / (2 · COM height) · g, about 14 m/s²), because the plant
+  // does not model roll.
   "speed_profile": {
     "cruise_speed": 4.0,
     "max_lateral_acceleration": 3.0,

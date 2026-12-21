@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -9,6 +10,7 @@
 #include "control/reference.hpp"
 #include "control/vehicle_state.hpp"
 #include "control/waypoint_mission.hpp"
+#include "costmap/costmap.hpp"
 
 namespace control {
 
@@ -45,6 +47,9 @@ struct GuidanceParams
   ImpasseMonitorParams impasse{};
   // [s] Solves that fail without a usable solve between them for this time engage the emergency stop.
   double solver_failure_time{ 0.5 };
+  // [m] With a local costmap, the vehicle stops this far short of the place where its outline first covers lethal
+  // ground on its course.
+  double lethal_margin{ 1.0 };
 
   auto operator==(const GuidanceParams&) const -> bool = default;
 };
@@ -96,6 +101,12 @@ struct GuidanceStatus
   // The waypoints passed on all routes since the start, with the route and the index that each came from.
   std::vector<LoggedWaypoint> waypoint_log;
   std::vector<ImpasseReport> impasse_reports;
+  // With a local costmap: lethal ground on the course ahead, within the map. The vehicle stops short of it and holds
+  // there until the ground clears or a new route comes. Kind lethal_ground; the distance is where the outline first
+  // covers the lethal ground.
+  std::optional<Impasse> blocked;
+  // True while the vehicle is at rest at its stop short of the lethal ground and the guidance holds it there.
+  bool held_short{};
 };
 
 // Turns the guidance command (a heading and a speed, or a route of waypoints) and the measurements of each control
@@ -137,6 +148,11 @@ public:
   void set_params(const GuidanceParams& params);
   // The profile of the route, and the braking limits of a stop in Park.
   void set_speed_profile(const SpeedProfileParams& profile);
+  // The local costmap (a rolling window) that guidance checks the course against while it drives. Each update moves
+  // it to the vehicle. Empty: no check. The controller never reads it.
+  void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { local_costmap_ = std::move(costmap); }
+  // The local costmap, or null without one.
+  [[nodiscard]] auto local_costmap() const -> const costmap::Costmap* { return local_costmap_.get(); }
 
   // The reference for a controller with `steps` steps of `dt` [s].
   auto update(const GuidanceObservation& observation, int steps, double dt) -> ReferenceTrajectory;
@@ -156,6 +172,8 @@ private:
     std::optional<WaypointOrigin> origin;
   };
 
+  static auto route_points(const std::vector<Waypoint>& waypoints, int route) -> std::vector<RoutePoint>;
+
   [[nodiscard]] auto append_points(const std::vector<Waypoint>& waypoints, int route) const -> std::vector<RoutePoint>;
   void start_course(const std::vector<RoutePoint>& points, PathClosure closure, const SpeedProfileParams& profile, int route);
   void log_passed_waypoints();
@@ -169,6 +187,8 @@ private:
     -> ReferenceTrajectory;
   [[nodiscard]] auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) const -> bool;
   void watch_for_impasse(const GuidanceObservation& observation, const ReferenceTrajectory& reference);
+  void watch_for_lethal_ground(const VehicleState& measured);
+  [[nodiscard]] auto held_short_of_lethal_ground(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto at_route_end(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto judge_route(const ImpasseEvidence& evidence) const -> ImpasseReport;
   void restart_reports();
@@ -187,6 +207,8 @@ private:
   WaypointLog log_;
   std::optional<VehicleState> last_measured_;
   bool commanded_{ false };
+  std::shared_ptr<costmap::Costmap> local_costmap_;
+  std::optional<double> stop_at_;// [m] along the path: the stop short of lethal ground, while the course is blocked
   std::optional<double> failing_since_;// [s] the measurement time of the first failed solve without a usable one since// a command (a heading and a speed, or a route) arrived
 };
 

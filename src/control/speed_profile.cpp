@@ -451,7 +451,7 @@ namespace {
     const double span = path.is_closed() ? 2.0 * path.length() : path.length() - start;
     for (const auto& item : knots_ahead(path, start, span)) {
       const auto& knot = driven.knots()[item.index];
-      if (knot.kind == WaypointKind::suggested) { continue; }
+      if (knot.kind != WaypointKind::required) { continue; }
       const auto passing = driven.sample(knot.distance);
       const double miss = std::hypot(passing.x - knot.x, passing.y - knot.y);
       if (miss <= params.turn_tolerance) { continue; }

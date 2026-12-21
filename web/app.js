@@ -216,6 +216,8 @@ function vehicleState(frame) {
   }
   if (guidance.gear === "park") return guidance.parked ? ["parked", ""] : ["stopping", "warn"];
   if (guidance.arrived) return [`arrived · route ${guidance.route}`, "good"];
+  if (guidance.held_short) return ["blocked · lethal", "bad"];
+  if (guidance.blocked) return ["stopping · lethal", "warn"];
   if (guidance.hold) return ["holding", ""];
   return [frame.mode === "waypoints" ? `driving · route ${guidance.route}` : "driving", "good"];
 }
@@ -223,6 +225,13 @@ function vehicleState(frame) {
 function formatDuration(seconds) {
   if (seconds === null || seconds === undefined) return "never (the vehicle cannot start it)";
   return seconds < 90 ? `${seconds.toFixed(0)} s` : `${(seconds / 60).toFixed(1)} min`;
+}
+
+// The legs that route search changed, for the approval panel.
+function searchText(legs) {
+  const point = ([x, y]) => `(${x.toFixed(0)}, ${y.toFixed(0)})`;
+  const items = legs.map((leg) => `${point(leg.from)} to ${point(leg.to)} +${leg.added_length.toFixed(1)} m`);
+  return `route search changed ${legs.length === 1 ? "a leg" : `${legs.length} legs`}: ${items.join("; ")}`;
 }
 
 function impasseText(impasse) {
@@ -252,8 +261,11 @@ function updateApproval() {
   }
   const shape = preview.closed ? "closed loop" : "open route";
   const cost = preview.cost ? ` · cost ${preview.cost.mean.toFixed(0)} mean, ${preview.cost.highest.toFixed(0)} highest` : "";
+  const drawnCount = preview.kinds.filter((kind) => kind !== "searched").length;
   $("approval-figures").textContent =
-    `${preview.waypoints.length} waypoints · ${shape} · ${preview.length.toFixed(1)} m · from rest ${formatDuration(preview.time)}${cost}`;
+    `${drawnCount} waypoints · ${shape} · ${preview.length.toFixed(1)} m · from rest ${formatDuration(preview.time)}${cost}`;
+  $("approval-search").hidden = preview.shaped.length === 0;
+  $("approval-search").textContent = searchText(preview.shaped);
 }
 
 function recordRow(r) {
@@ -707,7 +719,10 @@ function drawCourse(ctx) {
   for (const record of mission.history || []) lastResult.set(record.index, record.ok);
   const tolerance = mission.tolerance || 1;
   const kinds = course.kinds || [];
+  let drawnIndex = -1;
   course.waypoints.forEach(([x, y], index) => {
+    if (kinds[index] === "searched") return;
+    drawnIndex += 1;
     const [px, py] = worldToScreen(x, y);
     const isNext = !mission.completed && mission.next === index;
     if (kinds[index] === "suggested") {
@@ -728,7 +743,7 @@ function drawCourse(ctx) {
     ctx.textAlign = "left";
     ctx.textBaseline = "bottom";
     const mark = result === undefined ? "" : result ? " ✓" : " ✗";
-    ctx.fillText(`${index}${mark}`, px + 7, py - 5);
+    ctx.fillText(`${drawnIndex}${mark}`, px + 7, py - 5);
   });
 }
 
@@ -739,10 +754,12 @@ function drawSuggestedMarker(ctx, px, py, stroke) {
   ctx.beginPath(); ctx.arc(px, py, 3.5, 0, 2 * Math.PI); ctx.stroke();
 }
 
-// The route that waits for approval: a dashed line shaded by planned speed, its waypoints, and the impasse if any.
+// The route that waits for approval: the operator's route as drawn (faint), the course as a dashed line shaded by
+// planned speed, its waypoints, and the impasse if any. Searched waypoints have no marker.
 function drawPending(ctx) {
   const preview = state.pending.preview;
   if (!preview) return;
+  if (preview.shaped.length > 0) drawAsDrawn(ctx, preview.drawn, preview.closed);
   const maxSpeed = Math.max(...preview.path.map((p) => p[2]));
   ctx.lineWidth = 3;
   ctx.setLineDash([8, 6]);
@@ -754,6 +771,7 @@ function drawPending(ctx) {
   }
   ctx.setLineDash([]);
   preview.waypoints.forEach(([x, y], index) => {
+    if (preview.kinds[index] === "searched") return;
     const [px, py] = worldToScreen(x, y);
     if (preview.kinds[index] === "suggested") {
       drawSuggestedMarker(ctx, px, py, COLORS.warning);
@@ -772,6 +790,24 @@ function drawPending(ctx) {
     ctx.moveTo(px + 7, py - 7); ctx.lineTo(px - 7, py + 7);
     ctx.stroke();
   }
+}
+
+// The operator's route as drawn, as a thin faint line, under a course that route search changed.
+function drawAsDrawn(ctx, points, closed) {
+  if (points.length < 2) return;
+  ctx.save();
+  ctx.globalAlpha = 0.45;
+  ctx.strokeStyle = COLORS.textSecondary;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([3, 5]);
+  ctx.beginPath();
+  points.forEach(([x, y], i) => {
+    const [px, py] = worldToScreen(x, y);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  if (closed && points.length > 2) ctx.closePath();
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawDraft(ctx) {

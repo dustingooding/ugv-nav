@@ -5,6 +5,7 @@
 #include <expected>
 #include <optional>
 #include <stdexcept>
+#include <format>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -22,7 +23,7 @@
 namespace app {
 
 // What a wait step waits for.
-enum class MissionEvent { arrived, parked, pending };
+enum class MissionEvent { arrived, parked, pending, blocked };
 
 struct GearStep
 {
@@ -107,9 +108,10 @@ public:
   {}
 
   // Runs the steps that are due: each step in order until a wait whose event has not come. Call it before each
-  // simulation step.
+  // simulation step. First, the supervisor replans when the guidance finds lethal ground on its course.
   template<typename Simulation> void advance(Simulation& simulation)
   {
+    (void)supervisor_.replan(simulation);
     while (not finished()) {
       const double now = simulation.time();
       if (not started_) {
@@ -178,6 +180,8 @@ private:
       return status.parked;
     case MissionEvent::pending:
       return supervisor_.gate().pending().has_value();
+    case MissionEvent::blocked:
+      return status.held_short;
     }
     return false;
   }
@@ -227,10 +231,21 @@ private:
     try {
       const bool taken = supervisor_.send(
         simulation, RouteRequest{ .waypoints = std::move(resolved.points), .closure = step.request.closure, .mode = step.mode });
-      return { true, taken ? "taken" : "waits for approval" };
+      return { true, std::string{ taken ? "taken" : "waits for approval" } + search_note() };
     } catch (const std::invalid_argument& error) {
       return { false, error.what() };
     }
+  }
+
+  // The legs that route search changed in the last preview, with the length that it added. Empty when none.
+  [[nodiscard]] auto search_note() const -> std::string
+  {
+    const auto& legs = supervisor_.last_preview()->shaped_legs;
+    if (legs.empty()) { return {}; }
+    double added = 0.0;
+    for (const auto& leg : legs) { added += leg.added_length; }
+    const auto count = legs.size() == 1 ? std::string{ "a leg" } : std::format("{} legs", legs.size());
+    return std::format(", route search changed {} (+{:.1f} m)", count, added);
   }
 
   [[nodiscard]] auto check_verdict(const ExpectVerdictStep& step) const -> Result

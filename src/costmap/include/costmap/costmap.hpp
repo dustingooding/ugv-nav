@@ -75,6 +75,9 @@ public:
   // Samples the layers again in the cells that the area touches, and inflates again around them.
   void rebuild(Point lower_left, Point upper_right);
 
+  // Moves the grid by whole cells so that its middle is as near to `center` as the cells allow (a rolling window). The
+  // cells that stay keep their cost. The layers are sampled only in the new cells. False when the grid does not move.
+  auto recenter(Point center) -> bool;
   // The inflated cost of the cell at (x, y), with the confidence of its layers. Empty outside the grid.
   [[nodiscard]] auto at(double x, double y) const -> std::optional<Estimate>;
   // The nav2 value of the cell at (x, y). no_information outside the grid or where no layer knows the cell.

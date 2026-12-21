@@ -89,7 +89,7 @@ void WaypointMission::update(const VehicleState& state, double time)
 auto mission_passed(const std::vector<WaypointRecord>& history) -> bool
 {
   return std::ranges::all_of(history, [](const WaypointRecord& record) {
-    return record.within_tolerance or record.kind == WaypointKind::suggested;
+    return record.within_tolerance or record.kind != WaypointKind::required;
   });
 }
 

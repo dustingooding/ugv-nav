@@ -103,6 +103,15 @@ struct HeadlessCriteria
   double speed_tolerance{ 0.2 };// [m/s]
 };
 
+// Route search on the planner's map (see shape_route).
+struct RouteSearchSettings
+{
+  double cost_penalty{ 2.0 };// a step over ground of the highest graded cost counts (1 + cost_penalty) times its length
+  double waypoint_spacing{ 1.0 };// [m] between the waypoints that search puts on a leg
+
+  auto operator==(const RouteSearchSettings&) const -> bool = default;
+};
+
 // The planner's traversability map: the area of `map` that it covers, its cells and its costs.
 struct CostmapSettings
 {
@@ -111,8 +120,13 @@ struct CostmapSettings
   double max_x{ 160.0 };
   double max_y{ 100.0 };
   double resolution{ 0.5 };// [m] the side of a cell
+  double local_size{ 60.0 };// [m] the side of the guidance's local map, a square that moves with the vehicle
+  // The confidence of the terrain and the surface on the guidance's local map: how well the vehicle senses the ground
+  // near it. Empty: the confidence of the presets, as on the planner's map.
+  std::optional<double> local_confidence{};
   costmap::CostmapParams params{};
   control::GroundCostParams ground{};
+  RouteSearchSettings search{};
 };
 
 // The settings of a session. load_settings (configuration.hpp) fills them from the configuration files.
@@ -269,6 +283,18 @@ inline auto guided_drive_params(const AckermannSetup& setup) -> control::GuidedD
     .yaw_rate_lead = setup.plant.steering_time_constant };
 }
 
+// The guidance's local traversability map: a square of local_size around `center`, on the same ground and cell size as
+// the planner's map, with the active vehicle's ground cost layer and footprint. The ground has the local_confidence,
+// when it is set. Empty when the planner has no ground map.
+auto local_costmap_of(const AppSettings& settings, costmap::Point center) -> std::shared_ptr<costmap::Costmap>;
+
+// Gives the guidance of the simulation its local traversability map, around the vehicle.
+template<typename Simulation> void install_local_costmap(Simulation& simulation, const AppSettings& settings)
+{
+  const auto& pose = vehicle_of(simulation).state();
+  simulation.set_local_costmap(local_costmap_of(settings, { .x = pose.x, .y = pose.y }));
+}
+
 // Installs the hook that gives the controller only the current local gradient (grade anticipation with no map).
 template<typename Simulation> void install_control_hook(Simulation& simulation, const AppSettings& settings)
 {
@@ -293,6 +319,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   simulation.controller().set_config(controller_config(setup));
   if constexpr (requires { simulation.drive().set_params(setup.drive); }) { simulation.drive().set_params(setup.drive); }
   install_control_hook(simulation, settings);
+  install_local_costmap(simulation, settings);
 }
 
 // Builds a simulation of the active vehicle type of the settings, at rest at `pose`.

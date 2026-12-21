@@ -61,3 +61,61 @@ TEST_CASE("The frame gives the drive that the actuators apply: the full brakes o
 
   CHECK(frame["vehicle"]["applied_drive"].get<double>() < -6.0);
 }
+
+namespace {
+// An F-150 in Drive on a lane beside the foot of the cliffs, on terrain and surface maps of confidence 1. Its outline
+// first covers the wall 41.6 m along the route, near the turn onto the lane.
+auto f150_beside_the_cliff() -> app::AnySimulation
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.terrain = "cliffs";
+  for (auto& preset : settings.terrains) { preset.confidence = 1.0; }
+  for (auto& preset : settings.surfaces) { preset.confidence = 1.0; }
+  app::AnySimulation simulation = app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 });
+  auto& active = std::get<app::AckermannSimulation>(simulation);
+  active.follow_waypoints({ { 0, 0 }, { 30, -12 }, { 36, -22 }, { 65, -22 } }, control::PathClosure::open);
+  active.set_gear(control::Gear::drive);
+  return simulation;
+}
+}// namespace
+
+TEST_CASE("The frame names the lethal ground that blocks the course and the hold short of it", "[preview_json]")
+{
+  auto simulation = f150_beside_the_cliff();
+  auto& active = std::get<app::AckermannSimulation>(simulation);
+  for (int i = 0; i < 4000 and not active.guidance().status().held_short; ++i) { active.step(); }
+
+  const auto frame = app::frame_to_json(simulation, map_frame, false, 0);
+
+  CHECK(frame["guidance"]["held_short"] == true);
+  CHECK(frame["guidance"]["blocked"]["distance"].get<double>() == Approx(41.6).margin(0.5));
+  CHECK(frame["guidance"]["blocked"]["x"].get<double>() == Approx(34.8).margin(1.0));
+  CHECK(frame["guidance"]["blocked"]["y"].get<double>() == Approx(-20.0).margin(1.0));
+}
+
+TEST_CASE("The frame has a null blockage on an open course", "[preview_json]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  app::AnySimulation simulation = app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 });
+
+  const auto frame = app::frame_to_json(simulation, map_frame, false, 0);
+
+  CHECK(frame["guidance"]["blocked"].is_null());
+  CHECK(frame["guidance"]["held_short"] == false);
+}
+
+TEST_CASE("The preview message gives the operator's waypoints and the legs that search changed", "[preview_json]")
+{
+  auto shaped = preview(std::nullopt);
+  shaped.shaped_legs = { { .leg = 0, .from = { 0, 0 }, .to = { 100, 0 }, .added_length = 12.5 } };
+
+  const auto message = app::preview_to_json(shaped, map_frame);
+
+  CHECK(message["drawn"].size() == 2);
+  CHECK(message["drawn"][1][0].get<double>() == Approx(100.0));
+  REQUIRE(message["shaped"].size() == 1);
+  CHECK(message["shaped"][0]["added_length"].get<double>() == Approx(12.5));
+  CHECK(message["shaped"][0]["to"][0].get<double>() == Approx(100.0));
+}

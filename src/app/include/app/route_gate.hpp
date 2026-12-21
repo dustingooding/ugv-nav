@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "app/planner_map.hpp"
+#include "app/route_shaping.hpp"
 #include "control/reference.hpp"
 #include "control/speed_profile.hpp"
 
@@ -31,6 +32,8 @@ struct RoutePreview
   std::optional<costmap::PathCost> cost;// on the planner's traversability map, when the planner has one
   double length{};// [m] of the path
   std::optional<double> time;// [s] to drive the course from rest; empty when the vehicle stops before the end
+  std::vector<ShapedLeg> shaped_legs;// the legs that route search changed
+  std::size_t appended_from{};// of an append: the index of the first course waypoint that the append adds
 
   [[nodiscard]] auto traversable() const -> bool { return not impasse; }
 };

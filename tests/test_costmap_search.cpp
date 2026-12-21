@@ -1,0 +1,195 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <vector>
+
+#include "costmap/search.hpp"
+
+using Catch::Approx;
+
+namespace {
+// A 2 m square vehicle on 0.5 m cells over x from -10 to 40 m and y from -20 to 20 m.
+auto map_with(costmap::CostLayer layer) -> costmap::Costmap
+{
+  costmap::Costmap map{ costmap::GridGeometry::covering({ .x = -10.0, .y = -20.0 }, { .x = 40.0, .y = 20.0 }, 0.5),
+    costmap::CostmapParams{},
+    costmap::Footprint{ .outline = { { -1.0, -1.0 }, { 1.0, -1.0 }, { 1.0, 1.0 }, { -1.0, 1.0 } } } };
+  map.set_layer("ground", std::move(layer));
+  map.rebuild();
+  return map;
+}
+
+auto free_ground(costmap::Point) -> costmap::Estimate { return { .value = 0.0, .confidence = 1.0 }; }
+
+// A lethal wall across x = 15 m, with a gap from y = 6 to 12 m.
+auto wall_with_gap(costmap::Point center) -> costmap::Estimate
+{
+  const bool in_wall = std::abs(center.x - 15.0) < 0.5 and (center.y < 6.0 or center.y > 12.0);
+  return { .value = in_wall ? costmap::lethal : 0.0, .confidence = 1.0 };
+}
+
+// A lethal wall across x = 15 m over the whole map.
+auto closed_wall(costmap::Point center) -> costmap::Estimate
+{
+  return { .value = std::abs(center.x - 15.0) < 0.5 ? costmap::lethal : 0.0, .confidence = 1.0 };
+}
+
+// Expensive ground (200) from x = 10 to 20 m and y = -4 to 4 m, on free ground.
+auto expensive_patch(costmap::Point center) -> costmap::Estimate
+{
+  const bool in_patch = center.x > 10.0 and center.x < 20.0 and std::abs(center.y) < 4.0;
+  return { .value = in_patch ? 200.0 : 0.0, .confidence = 1.0 };
+}
+
+auto length_of(const std::vector<costmap::Pose>& poses) -> double
+{
+  double length = 0.0;
+  for (std::size_t i = 1; i < poses.size(); ++i) {
+    length += std::hypot(poses[i].x - poses[i - 1].x, poses[i].y - poses[i - 1].y);
+  }
+  return length;
+}
+
+auto wrapped(double angle) -> double { return std::remainder(angle, 2.0 * std::numbers::pi); }
+
+const costmap::Pose east_at_origin{ .x = 0.0, .y = 0.0, .yaw = 0.0 };
+}// namespace
+
+TEST_CASE("Search on free ground goes about straight to the goal and ends on it", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+
+  const auto path = costmap::search_path(map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 6.0 });
+
+  REQUIRE(path.has_value());
+  CHECK(length_of(*path) == Approx(30.0).margin(1.0));
+  CHECK(path->back().x == Approx(30.0));
+  CHECK(path->back().y == Approx(0.0).margin(1e-9));
+  CHECK(path->front().x == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE("Search goes through the gap in a lethal wall and keeps the footprint off lethal ground", "[costmap][search]")
+{
+  const auto map = map_with(wall_with_gap);
+
+  const auto path = costmap::search_path(map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 6.0 });
+
+  REQUIRE(path.has_value());
+  const auto at_wall = std::ranges::min_element(*path, {}, [](const auto& pose) { return std::abs(pose.x - 15.0); });
+  CHECK(at_wall->y > 6.0);
+  CHECK(at_wall->y < 12.0);
+  CHECK_FALSE(map.path_cost(*path).first_lethal.has_value());
+}
+
+TEST_CASE("Search finds no path through a closed lethal wall", "[costmap][search]")
+{
+  const auto map = map_with(closed_wall);
+
+  const auto path = costmap::search_path(map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 6.0 });
+
+  CHECK_FALSE(path.has_value());
+}
+
+TEST_CASE("Search finds no path to a goal on lethal ground", "[costmap][search]")
+{
+  const auto map = map_with(closed_wall);
+
+  const auto path = costmap::search_path(map, east_at_origin, { .x = 15.0, .y = 0.0 }, { .turning_radius = 6.0 });
+
+  CHECK_FALSE(path.has_value());
+}
+
+TEST_CASE("Search turns no tighter than the turning radius", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+  constexpr double radius = 6.0;
+
+  const auto path = costmap::search_path(map, east_at_origin, { .x = -5.0, .y = 0.0 }, { .turning_radius = radius });
+
+  REQUIRE(path.has_value());
+  for (std::size_t i = 2; i + 1 < path->size(); ++i) {
+    const auto& before = (*path)[i - 1];
+    const auto& pose = (*path)[i];
+    const double step = std::hypot(pose.x - before.x, pose.y - before.y);
+    // A chord of an arc is a little shorter than the arc.
+    CHECK(std::abs(wrapped(pose.yaw - before.yaw)) <= 1.01 * step / radius + 1e-6);
+  }
+  CHECK(length_of(*path) > 2.0 * radius);
+}
+
+TEST_CASE("Search for a vehicle that pivots turns in place toward a goal behind it", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+
+  const auto path = costmap::search_path(map, east_at_origin, { .x = -8.0, .y = 0.0 }, { .turning_radius = 0.0 });
+
+  REQUIRE(path.has_value());
+  CHECK(length_of(*path) == Approx(8.0).margin(1.0));
+}
+
+TEST_CASE("Search goes around expensive ground when the detour costs less", "[costmap][search]")
+{
+  const auto map = map_with(expensive_patch);
+
+  const auto path = costmap::search_path(
+    map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 6.0, .cost_penalty = 4.0 });
+
+  REQUIRE(path.has_value());
+  const auto widest = std::ranges::max_element(*path, {}, [](const auto& pose) { return std::abs(pose.y); });
+  CHECK(std::abs(widest->y) > 4.0);
+}
+
+TEST_CASE("Search with no cost penalty crosses expensive ground on the shortest path", "[costmap][search]")
+{
+  const auto map = map_with(expensive_patch);
+
+  const auto path = costmap::search_path(
+    map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 6.0, .cost_penalty = 0.0 });
+
+  REQUIRE(path.has_value());
+  CHECK(length_of(*path) == Approx(30.0).margin(1.0));
+}
+
+TEST_CASE("Search with a goal heading arrives at the goal on that heading", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+  constexpr double radius = 6.0;
+  const costmap::Pose goal{ .x = 20.0, .y = 10.0, .yaw = 0.5 * std::numbers::pi };
+
+  const auto path = costmap::search_path_to_pose(map, east_at_origin, goal, { .turning_radius = radius });
+
+  REQUIRE(path.has_value());
+  CHECK(path->back().x == Approx(20.0).margin(1e-6));
+  CHECK(path->back().y == Approx(10.0).margin(1e-6));
+  CHECK(std::abs(wrapped(path->back().yaw - goal.yaw)) < 0.1);
+  const auto& before = (*path)[path->size() - 2];
+  CHECK(std::abs(wrapped(std::atan2(goal.y - before.y, goal.x - before.x) - goal.yaw)) < 0.2);
+}
+
+TEST_CASE("Search with a goal heading for a vehicle that pivots ends on that heading", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+  const costmap::Pose goal{ .x = 10.0, .y = 0.0, .yaw = std::numbers::pi };
+
+  const auto path = costmap::search_path_to_pose(map, east_at_origin, goal, { .turning_radius = 0.0 });
+
+  REQUIRE(path.has_value());
+  CHECK(std::abs(wrapped(path->back().yaw - goal.yaw)) < 0.1);
+  CHECK(path->back().x == Approx(10.0).margin(1e-6));
+}
+
+TEST_CASE("Search starts from a pose whose footprint is near lethal ground and moves away from it", "[costmap][search]")
+{
+  const auto map = map_with(closed_wall);
+  // The nose 0.9 m from the wall: the footprint covers cells of the inscribed cost, and the vehicle can pivot there.
+  const costmap::Pose near_the_wall{ .x = 12.6, .y = 0.0, .yaw = 0.0 };
+  REQUIRE(map.footprint_cost(near_the_wall).value >= costmap::inscribed);
+
+  const auto path = costmap::search_path(map, near_the_wall, { .x = 0.0, .y = 0.0 }, { .turning_radius = 0.0 });
+
+  REQUIRE(path.has_value());
+  CHECK_FALSE(map.path_cost(*path).first_lethal.has_value());
+}

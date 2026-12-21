@@ -68,3 +68,30 @@ TEST_CASE("Planner map: a planner without a ground map has no traversability map
   settings.terrain_aware_prediction = false;
   CHECK_FALSE(app::PlannerMap::build(settings).has_value());
 }
+
+TEST_CASE("The local map senses the ground with the local confidence: at 1, the cliff wall is lethal there",
+  "[planner_map]")
+{
+  auto settings = on_ground("cliffs", "dry");
+  settings.costmap.local_confidence = 1.0;
+
+  const auto local = app::local_costmap_of(settings, { .x = 45.0, .y = -20.0 });
+  const auto planner = app::PlannerMap::build(settings);
+
+  CHECK(local->path_cost(std::vector<costmap::Pose>{ { 45.0, -25.0, -1.5708 } }).first_lethal.has_value());
+  CHECK_FALSE(planner->judge(south_across_the_cliff()).impasse.has_value());
+}
+
+TEST_CASE("Lethal ground sensed on the local map makes the planner's map lethal there", "[planner_map]")
+{
+  auto settings = on_ground("cliffs", "dry");
+  settings.costmap.local_confidence = 1.0;
+  const auto local = app::local_costmap_of(settings, { .x = 45.0, .y = -20.0 });
+  auto planner = app::PlannerMap::build(settings);
+
+  planner->add_sensed(*local);
+
+  const auto verdict = planner->judge(south_across_the_cliff());
+  REQUIRE(verdict.impasse.has_value());
+  CHECK(verdict.impasse->kind == control::ImpasseKind::lethal_ground);
+}

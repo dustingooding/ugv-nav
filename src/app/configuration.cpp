@@ -62,6 +62,12 @@ template<typename Visitor> void describe(Visitor& visitor, app::HeadlessCriteria
   visitor.field("speed_tolerance", criteria.speed_tolerance);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, app::RouteSearchSettings& search)
+{
+  visitor.field("cost_penalty", search.cost_penalty);
+  visitor.field("waypoint_spacing", search.waypoint_spacing);
+}
+
 // The cost layers flatten into the costmap section: its area and cells, the costmap's own parameters, and "ground".
 template<typename Visitor> void describe(Visitor& visitor, app::CostmapSettings& settings)
 {
@@ -70,8 +76,11 @@ template<typename Visitor> void describe(Visitor& visitor, app::CostmapSettings&
   visitor.field("max_x", settings.max_x);
   visitor.field("max_y", settings.max_y);
   visitor.field("resolution", settings.resolution);
+  visitor.field("local_size", settings.local_size);
+  visitor.field("local_confidence", settings.local_confidence);
   describe(visitor, settings.params);
   visitor.field("ground", settings.ground);
+  visitor.field("search", settings.search);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, app::ScenarioDocument& scenario)

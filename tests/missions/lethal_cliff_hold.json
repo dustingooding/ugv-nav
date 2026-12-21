@@ -1,0 +1,9 @@
+{ "steps": [
+  { "auto_approve": false },
+  { "waypoints": [[0, 0], [30, -12], [36, -22], [65, -22]] },
+  { "approve": true },
+  { "gear": "drive" },
+  { "wait": "blocked" },
+  { "wait": "pending" },
+  { "wait_s": 5 },
+  { "wait": "blocked" } ] }

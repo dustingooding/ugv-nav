@@ -65,6 +65,35 @@ void Costmap::rebuild(Point lower_left, Point upper_right)
   inflate(grown(window, static_cast<int>(std::ceil(inflation_radius() / geometry_.resolution)), geometry_));
 }
 
+auto Costmap::recenter(Point center) -> bool
+{
+  const double resolution = geometry_.resolution;
+  const double middle_x = geometry_.origin_x + 0.5 * resolution * geometry_.columns;
+  const double middle_y = geometry_.origin_y + 0.5 * resolution * geometry_.rows;
+  const auto shift_columns = static_cast<int>(std::lround((center.x - middle_x) / resolution));
+  const auto shift_rows = static_cast<int>(std::lround((center.y - middle_y) / resolution));
+  if (shift_columns == 0 and shift_rows == 0) { return false; }
+
+  auto moved = geometry_;
+  moved.origin_x += shift_columns * resolution;
+  moved.origin_y += shift_rows * resolution;
+  std::vector<Estimate> base(base_.size());
+  std::vector<bool> kept(base_.size(), false);
+  for_each_cell(moved.all_cells(), [&](Cell cell) {
+    const Cell old{ .column = cell.column + shift_columns, .row = cell.row + shift_rows };
+    if (old.column < 0 or old.row < 0 or old.column >= geometry_.columns or old.row >= geometry_.rows) { return; }
+    base[moved.index(cell)] = base_[geometry_.index(old)];
+    kept[moved.index(cell)] = true;
+  });
+  geometry_ = moved;
+  base_ = std::move(base);
+  for_each_cell(geometry_.all_cells(), [&](Cell cell) {
+    if (not kept[geometry_.index(cell)]) { sample_layers({ .first = cell, .last = cell }); }
+  });
+  inflate(geometry_.all_cells());
+  return true;
+}
+
 auto Costmap::at(double x, double y) const -> std::optional<Estimate>
 {
   const auto cell = geometry_.cell_at(x, y);

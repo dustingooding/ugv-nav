@@ -32,15 +32,23 @@ public:
   static auto build(const AppSettings& settings) -> std::optional<PlannerMap>;
 
   [[nodiscard]] auto judge(const control::Path& path) const -> MapVerdict;
+  // Puts the lethal cells of `local` (the guidance's local map) onto this map as sensed lethal ground, with confidence
+  // 1. Sensed ground stays until the map is built again.
+  void add_sensed(const costmap::Costmap& local);
 
   [[nodiscard]] auto costmap() const -> const costmap::Costmap& { return *costmap_; }
   [[nodiscard]] auto ground() const -> const costmap::GroundMap& { return *ground_; }
+  [[nodiscard]] auto search() const -> const RouteSearchSettings& { return search_; }
 
 private:
-  PlannerMap(std::shared_ptr<costmap::GroundMap> ground, std::shared_ptr<costmap::Costmap> costmap);
+  PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
+    std::shared_ptr<costmap::Costmap> costmap,
+    RouteSearchSettings search);
 
   std::shared_ptr<costmap::GroundMap> ground_;
   std::shared_ptr<costmap::Costmap> costmap_;
+  RouteSearchSettings search_;
+  std::shared_ptr<std::vector<bool>> sensed_lethal_;// one flag for each cell of the costmap
 };
 
 }// namespace app

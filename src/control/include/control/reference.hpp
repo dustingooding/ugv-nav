@@ -46,6 +46,9 @@ struct VehicleCondition
   std::optional<double> measured_speed{};
   double speed_scale{ 1.0 };// fraction of the profiled speed to use (see recovery_speed_scale)
   std::optional<double> learned_grip{};// [m/s²] the grip that the controller felt the ground give
+  // [m] Along the path: the vehicle must be at rest here, for example short of lethal ground. The plan brakes to rest
+  // before it within the planned braking. A vehicle too fast for that gets a reference that brakes harder.
+  std::optional<double> stop_at{};
 };
 
 // How hard a stop brakes. Both kinds stay within the grip that the vehicle learned.
@@ -135,6 +138,10 @@ public:
   [[nodiscard]] auto impasse_from(double start_distance, const LearnedGround& learned) const -> std::optional<Impasse>;
 
 private:
+  // The fastest speed at each distance from which the planned braking brings the vehicle to rest at `stop_at` (see
+  // VehicleCondition::stop_at).
+  [[nodiscard]] auto stop_envelope(double start_distance, double stop_at, const SpeedProfileParams& params) const
+    -> std::vector<double>;
   // The planned speed at each distance along the path, for a reference that starts at `start_distance`.
   [[nodiscard]] auto planned_speed_from(double start_distance, const VehicleCondition& condition) const
     -> std::function<double(double)>;

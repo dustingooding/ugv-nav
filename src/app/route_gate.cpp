@@ -21,7 +21,9 @@ auto preview_route(RouteRequest request,
     .impasse = impasse,
     .cost = map.transform([](const MapVerdict& verdict) { return verdict.cost; }),
     .length = length,
-    .time = time };
+    .time = time,
+    .shaped_legs = {},
+    .appended_from = 0 };
 }
 
 auto replacement_waypoints(std::vector<control::Waypoint> waypoints,

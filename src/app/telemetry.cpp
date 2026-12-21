@@ -120,7 +120,15 @@ namespace {
 namespace {
   auto kind_name(control::WaypointKind kind) -> const char*
   {
-    return kind == control::WaypointKind::suggested ? "suggested" : "required";
+    switch (kind) {
+    case control::WaypointKind::suggested:
+      return "suggested";
+    case control::WaypointKind::searched:
+      return "searched";
+    case control::WaypointKind::required:
+      break;
+    }
+    return "required";
   }
 
 }// namespace
@@ -169,6 +177,16 @@ namespace {
     return *cause == control::EmergencyStopCause::operator_command ? "operator" : "solver";
   }
 
+  // The lethal ground that blocks the course, and where it is in the map frame.
+  template<typename Simulation> auto blocked_to_json(const Simulation& simulation) -> json
+  {
+    const auto& blocked = simulation.guidance().status().blocked;
+    const auto& mission = simulation.guidance().mission();
+    if (not blocked or not mission) { return nullptr; }
+    const auto place = mission->course().path().sample(blocked->distance);
+    return { { "distance", blocked->distance }, { "x", place.x }, { "y", place.y } };
+  }
+
   // The state of the guidance for the operator, and the waypoints passed on all routes (the last ones).
   template<typename Simulation> auto guidance_to_json(const Simulation& simulation) -> json
   {
@@ -192,6 +210,8 @@ namespace {
       { "emergency_stop_cause", emergency_stop_cause_name(status.emergency_stop_cause) },
       { "parked", status.parked },
       { "arrived", status.arrived },
+      { "blocked", blocked_to_json(simulation) },
+      { "held_short", status.held_short },
       { "route", status.route },
       { "hold", simulation.reference().tracking == TrackingMode::hold },
       { "log", log } };
@@ -332,6 +352,29 @@ namespace {
   }
 }// namespace
 
+namespace {
+  // The operator's waypoints in the map frame, as sent.
+  auto drawn_to_json(const std::vector<control::Waypoint>& waypoints) -> json
+  {
+    json points = json::array();
+    for (const auto& waypoint : waypoints) { points.push_back({ waypoint.x, waypoint.y }); }
+    return points;
+  }
+
+  // The legs that route search changed: their waypoints in the map frame and the length that search added.
+  auto shaped_legs_to_json(const std::vector<ShapedLeg>& legs) -> json
+  {
+    json result = json::array();
+    for (const auto& leg : legs) {
+      result.push_back({ { "leg", leg.leg },
+        { "from", { leg.from.x, leg.from.y } },
+        { "to", { leg.to.x, leg.to.y } },
+        { "added_length", leg.added_length } });
+    }
+    return result;
+  }
+}// namespace
+
 auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> json
 {
   const auto& course = preview.course;
@@ -355,7 +398,9 @@ auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> 
     { "verdict", verdict },
     { "length", preview.length },
     { "time", preview.time ? json(*preview.time) : json(nullptr) },
-    { "cost", route_cost_to_json(preview.cost) } });
+    { "cost", route_cost_to_json(preview.cost) },
+    { "drawn", drawn_to_json(preview.request.waypoints) },
+    { "shaped", shaped_legs_to_json(preview.shaped_legs) } });
   return result;
 }
 

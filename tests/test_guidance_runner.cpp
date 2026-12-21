@@ -568,6 +568,26 @@ TEST_CASE("Appended waypoints are logged under a new route, with their own indic
   CHECK(log[2].record.closest_approach == Approx(0.0).margin(0.05));
 }
 
+TEST_CASE("The waypoint log leaves out searched waypoints and numbers the operator's waypoints without them",
+  "[guidance][log]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .arrival_dwell = 1.0 } };
+  runner.follow_waypoints({ { 0.0, 0.0 },
+                            { 30.0, 0.0, control::WaypointKind::searched },
+                            { 60.0, 0.0 },
+                            { 80.0, 0.0, control::WaypointKind::searched },
+                            { 100.0, 0.0 } },
+    control::PathClosure::open,
+    {});
+  const double time = drive_along_x(runner, 0.0, 0.0, 100.0, 5.0);
+  observe_over(runner, time, time + 1.5, 100.0, 0.0, 0.0);
+
+  const auto& log = runner.status().waypoint_log;
+  REQUIRE(log.size() == 3);
+  for (std::size_t i = 0; i < 3; ++i) { CHECK(log[i].index == i); }
+  CHECK(runner.status().arrived);
+}
+
 TEST_CASE("After arrival in Drive, the vehicle holds with the brakes and is not parked", "[guidance][gear]")
 {
   control::GuidanceRunner runner{ control::GuidanceParams{ .arrival_dwell = 1.0 } };

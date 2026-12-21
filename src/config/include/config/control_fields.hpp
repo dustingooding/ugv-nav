@@ -230,6 +230,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::GuidancePara
   visitor.field("pass_margin", guidance.pass_margin);
   visitor.field("impasse", guidance.impasse);
   visitor.field("solver_failure_time", guidance.solver_failure_time);
+  visitor.field("lethal_margin", guidance.lethal_margin);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::SideSpeedDriveParams& drive)

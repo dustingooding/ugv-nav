@@ -825,6 +825,50 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
   - **Lethal needs certainty:** at the default confidence 0.6, no cell is lethal. A cliff is then very expensive
     (above 150), and the drive check (`find_impasse`) still finds it as a climb. A preset with confidence 1 makes
     its lethal cells lethal on the map.
+  - **Lethal ground in execution** (`GuidanceRunner::set_local_costmap`): the guidance on the vehicle has its own
+    local costmap. `local_costmap_of` builds it on the planner's ground and cell size, as a square of
+    `costmap.local_size` (default 60 m) around the vehicle. Each update, `Costmap::recenter` moves the map by whole
+    cells to the vehicle. It copies the cells that stay, samples the layers only in the new cells and inflates again.
+    The guidance then gets the path cost of the course from its progress, with poses half a cell apart, as far as the
+    outline stays on the map. Where the outline first covers lethal ground, `GuidanceStatus::blocked` gives an
+    impasse of kind `lethal_ground`. The speed plan then brings the vehicle to rest `lethal_margin` (default 1 m)
+    short of it (`VehicleCondition::stop_at`): a backward pass of `brakeable_speed` from the stop, within the learned
+    grip. At rest within the waypoint tolerance of the stop, the guidance holds the vehicle on the brakes and sets
+    `held_short`. Its impasse report judges the route ahead as the first of the course impasse and this lethal
+    ground. When the ground clears, the guidance goes on. The MPC has no map. Only the stop point reaches it,
+    through the reference. The cost below lethal does not change the speed: cost measures traversability, not a
+    wanted speed. `costmap.local_confidence` sets the confidence of the ground on the local map (empty: the preset
+    confidence): how well the vehicle senses the ground near it.
+  - **Route search** (`costmap/search.hpp`, `search_path`, `search_path_to_pose`): a hybrid A* on the costmap. The
+    vehicle drives forward in straight steps and arcs at its tightest turning radius (`min_turning_radius`), or
+    pivots in place when that radius is 0. Each move is at least a cell diagonal long and turns by whole heading bins
+    (72 bins). A step costs its length × (1 + `cost_penalty` · cost / 252), with the highest footprint cost of the
+    move. The footprint stays off lethal cells and off the inscribed cells around them. A path that starts on
+    inscribed cells may leave them, but not come back. The heuristic is the larger of a cost-weighted 8-connected
+    Dijkstra from the goal over the cells and, with a goal heading, the shortest Dubins length. Near the goal, a shot
+    connects to it: with a goal heading, the shortest Dubins path (or a pivot, a line and a pivot); without one, a
+    turn toward the goal and a line. The footprint cost comes from the middle of each cell and heading bin, once for
+    each. That is within half a cell diagonal of the pose, inside the inscribed margin.
+  - **Route shaping** (`app/route_shaping.*`, `shape_route`): the planner judges the route as it judges a preview.
+    It searches the leg of the first impasse, from its first waypoint at the heading of the path (or the heading of
+    the vehicle, for a route that starts at the vehicle) to its last waypoint at the bearing of the next leg, or the
+    passable heading nearest it. The last leg of an open route arrives on any heading. The searched leg gets
+    waypoints of kind `searched` about `waypoint_spacing` (1 m) apart, so that the spline stays near the searched
+    poses. The planner then judges the route again. It changes each leg at most once. A route that search does not
+    make traversable stays as drawn, with its own impasse. A searched waypoint counts as a suggested waypoint, and
+    the waypoint log leaves it out: the log numbers only the operator's waypoints.
+  - **Searched previews:** the supervisor shapes each route before the approval gate. Search of an append starts at
+    the leg that joins it to the course. The preview gives the operator's waypoints (`drawn`) and the changed legs
+    (`shaped`, each with its waypoints and the added length). The visualizer draws the route as drawn faintly under
+    the searched course, and the approval panel names the changed legs. A mission route step notes them.
+  - **Replan after a block** (`Supervisor::replan`): when the guidance first finds lethal ground on its course, the
+    supervisor puts the lethal cells of the local map onto the planner's map as sensed ground (`add_sensed`, a
+    layer of confidence 1 that stays until the map is built again). It then sends the rest of the route from the
+    vehicle (the waypoints not yet passed, without the searched ones) through the approval gate. The guidance finds
+    the block as far ahead as its local map reaches, so the vehicle is still driving and has room to turn. A vehicle
+    held at its stop is often too close to turn away, because the vehicles drive only forward. Until a new route
+    comes, the vehicle stops short and holds. The server and the mission runner call it; the headless report counts
+    the replans.
 - **Reference** (`reference.hpp`, `Course::reference_from`): the points start at the projection of the measured
   position. They advance along the arc at the profiled speed. These features shape the reference:
   - **Reachable-speed ramp:** the reference speed starts at the measured speed. It ramps toward the profile at the
@@ -1318,7 +1362,7 @@ This section records why the design is as it is, and which approaches it replace
   turn costs speed. The learned turn response (§7) brings the slalom on flat mud through all gates. The next step: the
   MPC keeps the drive and the turn force difference within the grip of each side, so that it does not ask for a full
   drive and a full turn together.
-- **Side bulldozing:** soft ground pushes back on the side of a side that slides across it, so the scrub grows on
+- **Side bulldozing:** soft ground pushes back on the flank of a side that slides across it, so the scrub grows on
   mud. The plant has only the friction of the patch.
 
 - **Report: ArduRover guided mode against direct drive.** The report argues for direct control of the vehicle by this

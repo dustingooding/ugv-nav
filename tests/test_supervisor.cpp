@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
@@ -152,7 +153,8 @@ TEST_CASE("An appended route on a closed course is refused", "[supervisor]")
   CHECK_THROWS_AS(supervisor.send(simulation, open_route({ { 50, 50 } }, app::RouteMode::append)), std::invalid_argument);
 }
 
-TEST_CASE("The preview of a route across a cliff on the planner's map names the lethal ground", "[supervisor]")
+TEST_CASE("The preview of a route to a waypoint on a cliff on the planner's map names the lethal ground",
+  "[supervisor]")
 {
   auto settings = shipped::settings();
   settings.vehicle = "f150";
@@ -164,11 +166,105 @@ TEST_CASE("The preview of a route across a cliff on the planner's map names the 
   app::Supervisor supervisor{ false };
   supervisor.set_map(app::PlannerMap::build(settings));
 
-  (void)supervisor.send(simulation, open_route({ { 45, 0 }, { 45, -40 } }));
+  (void)supervisor.send(simulation, open_route({ { 45, 0 }, { 45, -25.5 } }));
 
   REQUIRE(supervisor.last_preview().has_value());
   const auto& preview = *supervisor.last_preview();
   REQUIRE(preview.impasse.has_value());
   CHECK(preview.impasse->kind == control::ImpasseKind::lethal_ground);
   CHECK(preview.cost.has_value());
+}
+
+namespace {
+// An F-150 at the origin on the cliffs, with the terrain and the surface known with certainty, and a supervisor with
+// the planner's map.
+struct OnCertainCliffs
+{
+  app::AppSettings settings = [] {
+    auto built = shipped::settings();
+    built.vehicle = "f150";
+    built.terrain = "cliffs";
+    for (auto& terrain : built.terrains) { terrain.confidence = 1.0; }
+    for (auto& surface : built.surfaces) { surface.confidence = 1.0; }
+    return built;
+  }();
+  app::AckermannSimulation simulation =
+    std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
+  app::Supervisor supervisor{ false };
+
+  OnCertainCliffs() { supervisor.set_map(app::PlannerMap::build(settings)); }
+};
+
+auto searched_count(const std::vector<control::Waypoint>& waypoints) -> std::size_t
+{
+  const auto count = std::ranges::count(waypoints, control::WaypointKind::searched, &control::Waypoint::kind);
+  return static_cast<std::size_t>(count);
+}
+}// namespace
+
+TEST_CASE("A route with a leg across lethal ground is previewed searched around it, and the vehicle drives that course",
+  "[supervisor]")
+{
+  OnCertainCliffs session;
+
+  (void)session.supervisor.send(session.simulation, open_route({ { 0, 0 }, { 30, -12 }, { 36, -22 }, { 65, -22 } }));
+  REQUIRE(session.supervisor.approve(session.simulation));
+
+  const auto& preview = *session.supervisor.last_preview();
+  CHECK(preview.traversable());
+  CHECK_FALSE(preview.shaped_legs.empty());
+  CHECK(searched_count(session.simulation.guidance().mission()->course().waypoints()) > 0);
+}
+
+TEST_CASE("An appended route is searched from where it joins the course, and the vehicle drives the searched course",
+  "[supervisor]")
+{
+  OnCertainCliffs session;
+  session.supervisor.set_auto_approve(true);
+  (void)session.supervisor.send(session.simulation, open_route({ { 0, 0 }, { 30, -12 } }));
+  session.supervisor.set_auto_approve(false);
+
+  (void)session.supervisor.send(session.simulation, open_route({ { 36, -22 }, { 65, -22 } }, app::RouteMode::append));
+  REQUIRE(session.supervisor.approve(session.simulation));
+
+  const auto& preview = *session.supervisor.last_preview();
+  CHECK(preview.traversable());
+  CHECK_FALSE(preview.shaped_legs.empty());
+  const auto& course = session.simulation.guidance().mission()->course().waypoints();
+  CHECK(searched_count(course) > 0);
+  CHECK(course.back().x == Approx(65.0));
+}
+
+TEST_CASE("When the guidance finds sensed lethal ground on its course, the supervisor sends the rest of the route "
+          "searched around it, and the vehicle arrives",
+  "[supervisor]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.terrain = "cliffs";
+  settings.costmap.local_confidence = 1.0;
+  auto simulation =
+    std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
+  app::Supervisor supervisor{ true };
+  supervisor.set_map(app::PlannerMap::build(settings));
+  (void)supervisor.send(simulation, open_route({ { 0, 0 }, { 30, -12 }, { 36, -22 }, { 65, -22 } }));
+  simulation.set_gear(control::Gear::drive);
+
+  bool replanned = false;
+  while (not replanned and simulation.time() < 40.0) {
+    simulation.step();
+    replanned = supervisor.replan(simulation);
+  }
+  REQUIRE(replanned);
+  const auto& preview = *supervisor.last_preview();
+  CHECK(preview.traversable());
+  CHECK_FALSE(preview.shaped_legs.empty());
+  CHECK(simulation.guidance().status().route == 2);
+
+  while (not simulation.guidance().status().arrived and simulation.time() < 120.0) {
+    simulation.step();
+    (void)supervisor.replan(simulation);
+  }
+  CHECK(simulation.guidance().status().arrived);
+  CHECK(simulation.guidance().mission()->course().waypoints().back().x == Approx(65.0));
 }

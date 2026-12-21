@@ -10,7 +10,9 @@ namespace control {
 // - required: the vehicle must pass it within the waypoint tolerance. A turn that misses it makes the route impassable.
 // - suggested: a breadcrumb that shapes the path. Its closest approach is recorded but not scored, and a turn that
 //   misses it does not make the route impassable.
-enum class WaypointKind { required, suggested };
+// - searched: a point that route search put on a leg between the operator's waypoints. It counts as a suggested
+//   waypoint, but the waypoint log does not record it.
+enum class WaypointKind { required, suggested, searched };
 
 struct Waypoint
 {

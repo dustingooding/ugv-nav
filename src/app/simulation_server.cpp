@@ -122,6 +122,7 @@ void SimulationServer::simulation_loop(const std::stop_token& stop)
             }
           },
           simulation_);
+        replan_if_blocked();
       } else {
         pending_time = 0.0;
       }
@@ -248,6 +249,19 @@ auto SimulationServer::emergency_stopped() const -> bool
 }
 
 // The vehicle starts again at the start of its course on a reset.
+// When the guidance finds lethal ground on its course, the supervisor sends the rest of the route, searched around it,
+// through the approval gate (see Supervisor::replan). The planner's map is built first when the settings changed.
+void SimulationServer::replan_if_blocked()
+{
+  const bool blocked = std::visit(
+    [](const auto& simulation) { return simulation.guidance().status().blocked.has_value(); }, simulation_);
+  if (blocked) { refresh_planner_map(); }
+  const bool sent = std::visit([&](auto& simulation) { return supervisor_.replan(simulation); }, simulation_);
+  if (not sent) { return; }
+  ++pending_version_;
+  if (not supervisor_.gate().pending()) { after_route_applied(); }
+}
+
 void SimulationServer::after_route_applied()
 {
   std::visit(

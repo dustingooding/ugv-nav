@@ -6,7 +6,8 @@ add_library(
   estimate.cpp
   ground_map.cpp
   footprint.cpp
-  costmap.cpp)
+  costmap.cpp
+  search.cpp)
 add_library(costmap::costmap ALIAS vehicle_costmap)
 target_include_directories(vehicle_costmap PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(vehicle_costmap PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)

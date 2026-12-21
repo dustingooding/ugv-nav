@@ -60,8 +60,9 @@ namespace {
 
   auto merged_kind(WaypointKind first, WaypointKind second) -> WaypointKind
   {
-    return first == WaypointKind::required or second == WaypointKind::required ? WaypointKind::required
-                                                                                : WaypointKind::suggested;
+    if (first == WaypointKind::required or second == WaypointKind::required) { return WaypointKind::required; }
+    if (first == WaypointKind::suggested or second == WaypointKind::suggested) { return WaypointKind::suggested; }
+    return WaypointKind::searched;
   }
 
   // Consecutive waypoints closer than the separation merge into the first of them. The merged waypoint is required

@@ -196,19 +196,53 @@ namespace {
   }
 }// namespace
 
+// The fastest speed at each distance from which the planned braking brings the vehicle to rest at `stop_at`: entry i
+// is at stop_at − i · spacing. It ends where it no longer limits the plan (above the cruise speed) or at
+// `start_distance`.
+auto Course::stop_envelope(double start_distance, double stop_at, const SpeedProfileParams& params) const
+  -> std::vector<double>
+{
+  const double spacing = path_.spacing();
+  std::vector<double> envelope{ 0.0 };
+  for (double distance = stop_at - spacing; distance > start_distance - spacing and envelope.back() <= params.cruise_speed;
+       distance -= spacing) {
+    envelope.push_back(brakeable_speed(params, path_.sample(distance), envelope.back(), spacing));
+  }
+  return envelope;
+}
+
 auto Course::planned_speed_from(double start_distance, const VehicleCondition& condition) const
   -> std::function<double(double)>
 {
   const bool replan = condition.learned_grip and profile_.ground;
   auto replanned =
     replan ? speeds_within_grip(start_distance, *condition.learned_grip) : std::vector<double>{};
-  return [this, start_distance, scale = condition.speed_scale, replanned = std::move(replanned)](double distance) {
-    const double scaled = scale * speed_at(distance);
-    if (replanned.empty()) { return scaled; }
-    const double ahead = std::max(0.0, distance - start_distance) / path_.spacing();
-    const auto index = std::min(static_cast<std::size_t>(ahead), replanned.size() - 2);
-    const double t = std::clamp(ahead - static_cast<double>(index), 0.0, 1.0);
-    return std::min(scaled, replanned[index] + t * (replanned[index + 1] - replanned[index]));
+  auto envelope = condition.stop_at
+                    ? stop_envelope(start_distance, *condition.stop_at, within_learned_grip(profile_, condition))
+                    : std::vector<double>{};
+  return [this,
+           start_distance,
+           scale = condition.speed_scale,
+           stop_at = condition.stop_at,
+           replanned = std::move(replanned),
+           envelope = std::move(envelope)](double distance) {
+    double speed = scale * speed_at(distance);
+    if (not replanned.empty()) {
+      const double ahead = std::max(0.0, distance - start_distance) / path_.spacing();
+      const auto index = std::min(static_cast<std::size_t>(ahead), replanned.size() - 2);
+      const double t = std::clamp(ahead - static_cast<double>(index), 0.0, 1.0);
+      speed = std::min(speed, replanned[index] + t * (replanned[index + 1] - replanned[index]));
+    }
+    if (stop_at) {
+      const double before = (*stop_at - distance) / path_.spacing();
+      if (before <= 0.0) { return 0.0; }
+      const auto index = static_cast<std::size_t>(before);
+      if (index + 1 < envelope.size()) {
+        const double t = before - static_cast<double>(index);
+        speed = std::min(speed, envelope[index] + t * (envelope[index + 1] - envelope[index]));
+      }
+    }
+    return speed;
   };
 }
 

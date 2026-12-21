@@ -8,6 +8,7 @@
 #include <functional>
 #include <initializer_list>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <random>
 #include <stdexcept>
@@ -196,6 +197,7 @@ public:
 
   // Park stops the vehicle and holds it. Drive follows the command again (see GuidanceRunner::set_gear).
   void set_gear(control::Gear gear) { guidance_.set_gear(gear); }
+  void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { guidance_.set_local_costmap(std::move(costmap)); }
   // Stops the vehicle as an urgent stop brakes and latches in Park (see GuidanceRunner::emergency_stop).
   void emergency_stop() { guidance_.emergency_stop(); }
   void release_emergency_stop() { guidance_.release_emergency_stop(); }

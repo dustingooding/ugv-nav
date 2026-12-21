@@ -47,6 +47,7 @@ private:
   void send_route(const WaypointRequest& request, RouteMode mode);
   void refresh_planner_map();
   void after_route_applied();
+  void replan_if_blocked();
   void set_gear(control::Gear gear);
   [[nodiscard]] auto gear() const -> control::Gear;
   void emergency_stop();
