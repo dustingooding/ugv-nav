@@ -54,6 +54,12 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 const hud = createHud($("hud"));
+const zones = createZones({
+  api,
+  worldToScreen: (x, y) => worldToScreen(x, y),
+  colors: COLORS,
+  onEditStart: () => { setEditing(false); showCoordinates(false); },
+});
 
 async function api(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -99,6 +105,7 @@ function handleFrame(frame) {
   if (frame.terrain_version !== state.terrain.version) refreshTerrain(frame.terrain_version);
   if (frame.terrain_version !== state.surface.version) refreshSurface(frame.terrain_version);
   if (state.costmap.enabled && frame.costmap_version !== state.costmap.version) refreshCostmap(frame.costmap_version);
+  if (frame.zones_version !== zones.version()) zones.refresh(frame.zones_version);
   if (frame.vehicle.kind !== state.frameVehicle) {
     state.frameVehicle = frame.vehicle.kind;
     turnChart.setTitle(frame.vehicle.turn_label, frame.vehicle.turn_unit);
@@ -173,6 +180,7 @@ function updateStatus(frame) {
   setChip("chip-solver", `QP ${solver.ok ? "✓" : "✗"} ${solver.status} · ${solver.iterations} it · ${solver.solve_ms.toFixed(2)} ms`,
     solver.ok ? "good" : "bad");
   $("btn-pause").textContent = frame.paused ? "Resume" : "Pause";
+  $("btn-pause").classList.toggle("paused", frame.paused);
   const moving = Math.abs(frame.vehicle.speed) >= STOPPED_SPEED;
   $("btn-clear-route").disabled = moving;
   $("btn-clear-route").title = moving ? "Stop the vehicle first (P: Park)" : "Drop the route and draw a new one on a clean view";
@@ -209,9 +217,10 @@ function updateGuidance(frame) {
   const drive = document.querySelector('#gear button[data-gear="drive"]');
   drive.disabled = guidance.emergency_stopped;
   drive.title = guidance.emergency_stopped ? "Release the emergency stop first" : "G: follow the route";
-  const [text, tone] = vehicleState(frame);
+  const [text, tone, detail] = vehicleState(frame);
   const badge = $("vehicle-state");
   badge.textContent = text;
+  badge.title = detail || text;
   badge.className = "state-badge" + (tone ? ` ${tone}` : "");
 }
 
@@ -223,11 +232,11 @@ function updatePlanner(frame) {
 }
 
 function blockName(guidance) {
-  const names = { lethal_ground: "lethal", keep_out: "keep-out zone", keep_in: "keep-in zone" };
+  const names = { lethal_ground: "lethal", keep_out: "keep-out", keep_in: "keep-in" };
   return names[guidance.blocked.kind] || "lethal";
 }
 
-// What the vehicle does now, as a state word and its tone.
+// What the vehicle does now, as a state word, its tone and a detail for the tooltip.
 function vehicleState(frame) {
   const guidance = frame.guidance;
   if (guidance.emergency_stopped) {
@@ -235,8 +244,8 @@ function vehicleState(frame) {
   }
   if (guidance.gear === "park") return guidance.parked ? ["parked", ""] : ["stopping", "warn"];
   if (guidance.zone_breach) {
-    const zone = guidance.zone_breach === "keep_out" ? "in keep-out zone" : "outside keep-in zone";
-    return [`zone breach · ${zone}`, "bad"];
+    const zone = guidance.zone_breach === "keep_out" ? "in a keep-out zone" : "outside the keep-in zones";
+    return ["zone breach", "bad", `The vehicle is ${zone}`];
   }
   if (guidance.arrived) return [`arrived · route ${guidance.route}`, "good"];
   if (guidance.held_short) return [`blocked · ${blockName(guidance)}`, "bad"];
@@ -354,6 +363,7 @@ function drawWorld() {
   drawSurface(ctx);
   drawCostmap(ctx);
   drawGrid(ctx, width, height);
+  zones.draw(ctx);
   drawCourse(ctx);
   drawPending(ctx);
   drawDraft(ctx);
@@ -1148,10 +1158,18 @@ function render() {
 let drag = null;
 world.addEventListener("mousedown", (event) => {
   if (event.button !== 0) return;
-  drag = { x: event.clientX, y: event.clientY, moved: false };
+  const rect = world.getBoundingClientRect();
+  if (zones.editing()) event.preventDefault();// the name field keeps the focus
+  const corner = zones.grab(event.clientX - rect.left, event.clientY - rect.top);
+  drag = { x: event.clientX, y: event.clientY, moved: false, corner };
 });
 window.addEventListener("mousemove", (event) => {
   if (!drag) return;
+  if (drag.corner) {
+    const rect = world.getBoundingClientRect();
+    zones.moveTo(...screenToWorld(event.clientX - rect.left, event.clientY - rect.top));
+    return;
+  }
   const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
   if (Math.abs(dx) + Math.abs(dy) > 3) {
     drag.moved = true;
@@ -1164,17 +1182,22 @@ window.addEventListener("mousemove", (event) => {
   }
 });
 window.addEventListener("mouseup", (event) => {
-  if (drag && !drag.moved && state.editing && event.target === world) {
+  if (drag && !drag.moved && !drag.corner && event.target === world && (state.editing || zones.editing())) {
     const rect = world.getBoundingClientRect();
-    const [x, y] = screenToWorld(event.clientX - rect.left, event.clientY - rect.top);
-    if (event.shiftKey) toggleNearestKind(x, y);
+    const px = event.clientX - rect.left, py = event.clientY - rect.top;
+    const [x, y] = screenToWorld(px, py);
+    if (zones.editing()) zones.click(px, py, x, y);
+    else if (event.shiftKey) toggleNearestKind(x, y);
     else state.draft.push([x, y, "required"]);
   }
+  zones.drop();
   drag = null;
 });
 world.addEventListener("contextmenu", (event) => {
   event.preventDefault();
-  if (state.editing) state.draft.pop();
+  const rect = world.getBoundingClientRect();
+  if (zones.editing()) zones.undo(event.clientX - rect.left, event.clientY - rect.top);
+  else if (state.editing) state.draft.pop();
 });
 world.addEventListener("wheel", (event) => {
   event.preventDefault();
@@ -1294,6 +1317,7 @@ const pointToRequest = ([x, y, kind]) => kind === "suggested" ? { point: [x, y],
 const sendRoute = (body) => api("/api/waypoints", body);
 
 function setEditing(editing, draft = []) {
+  if (editing) zones.show(false);
   state.editing = editing;
   state.draft = draft;
   $("edit-controls").hidden = !editing;
@@ -1361,7 +1385,7 @@ function parseCoordinates(text) {
 function showCoordinates(visible) {
   $("coords-panel").hidden = !visible;
   $("btn-coords").classList.toggle("active", visible);
-  if (visible) fillCoordinates();
+  if (visible) { zones.show(false); fillCoordinates(); }
 }
 $("btn-coords").addEventListener("click", () => showCoordinates($("coords-panel").hidden));
 $("btn-coords-cancel").addEventListener("click", () => showCoordinates(false));
@@ -1438,6 +1462,7 @@ window.addEventListener("keydown", (event) => {
   // Esc engages the emergency stop from anywhere, also from a text field. Only the release button releases it.
   if (event.key === "Escape") { event.preventDefault(); emergencyStop(); return; }
   if (["INPUT", "SELECT", "TEXTAREA"].includes(event.target.tagName)) return;
+  if (zones.editing()) return;// the operator types the name of the zone
   if (event.ctrlKey || event.metaKey || event.altKey) return;
   const headingMode = !$("heading-controls").hidden;
   if (event.key === " ") { event.preventDefault(); action("toggle_pause"); }

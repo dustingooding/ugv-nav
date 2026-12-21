@@ -1214,6 +1214,9 @@ These open items lower the mean or improve determinism:
   - A costmap layer (key C), off at the start: the planner map at one image pixel for each cell, drawn with no
     smoothing. Graded cost is yellow to red with an alpha that follows the square root of the cost. Inscribed cells
     are dark red, lethal cells magenta and unknown cells grey.
+  - The zones and their editor (`zones.js`): a panel over the map and not a mode tab, because the tabs send commands to
+    the vehicle. An edit is a draft in the browser until Save, which sends the whole list. An edit of a zone is refused
+    when the list changed since it started. The server checks the polygons.
   - A driver HUD (`hud.js`, SVG): steering wheel, brake and gas bars, speedometer and warning lamps. It shows the
     actuators, with the command as ghost marks. The pedals show the drive or brake that the actuators apply
     (`applied_drive` in the frame), not the tire force on the ground.
@@ -1432,8 +1435,6 @@ This section records why the design is as it is, and which approaches it replace
 
 - **More emergency stop triggers:** the operator and failed solves engage the latch. A lost operator link (a
   heartbeat with a timeout) and a lost autopilot heartbeat are to use it too.
-- **Zones in the visualizer:** the zones change through the API and missions. To come: the map shows them, and the
-  operator draws and edits them.
 - **Bumper strike and tipping in motion:** the tipping check is static, on a plane. At a sharp change of slope, the
   bumper or the belly can strike the ground before the wheels reach it. The approach, departure and breakover angles
   set this.

@@ -375,6 +375,13 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
   - The planner's costmap (`C` or the *costmap* checkbox shows or hides it): one square for each cell. Graded cost
     goes from clear (free) through yellow to red. Inscribed cells are dark red, lethal cells magenta, and unknown
     cells grey. The layer shows the sensed ground that a block adds to the map.
+  - The zones: a keep-out zone is filled red, and a keep-in zone has a green edge.
+- **Zones** (the *Zones* button): a panel with the list of the zones. *Draw keep-out zone* and *Draw keep-in zone* start a
+  new one: click the map for each corner. *Edit* opens a zone again. A click on an edge adds a corner there, a drag moves a
+  corner, and a right-click removes the corner under the mouse, or the last one. Nothing changes for the vehicle until
+  *Save*; then it obeys the zones at once, also while it drives. *Delete* asks first. *ZONE BREACH* in the state badge
+  means that the vehicle is in a keep-out zone or outside the keep-in zones; the tooltip says which. The zones last for the
+  session. To keep them, save `GET /api/config`.
 - **Driver HUD** (bottom left of the world view; `H` or the *HUD* checkbox shows or hides it):
   - A steering wheel that turns with the steering, full lock at 135°. The arc fills toward the turn and turns amber
     at full lock. A white ring marks the commanded steering. For the skid-steer, the wheel shows the yaw rate.
