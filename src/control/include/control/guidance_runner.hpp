@@ -10,6 +10,7 @@
 #include "control/reference.hpp"
 #include "control/vehicle_state.hpp"
 #include "control/waypoint_mission.hpp"
+#include "control/zone_guard.hpp"
 #include "costmap/costmap.hpp"
 
 namespace control {
@@ -47,9 +48,11 @@ struct GuidanceParams
   ImpasseMonitorParams impasse{};
   // [s] Solves that fail without a usable solve between them for this time engage the emergency stop.
   double solver_failure_time{ 0.5 };
-  // [m] With a local costmap, the vehicle stops this far short of the place where its outline first covers lethal
-  // ground on its course.
+  // [m] The vehicle stops this far short of the place where its outline first covers lethal ground of the local costmap,
+  // or breaks a zone.
   double lethal_margin{ 1.0 };
+  // [m/s] The fastest that a heading command drives the vehicle out of a zone.
+  double nudge_speed{ 1.0 };
 
   auto operator==(const GuidanceParams&) const -> bool = default;
 };
@@ -101,12 +104,19 @@ struct GuidanceStatus
   // The waypoints passed on all routes since the start, with the route and the index that each came from.
   std::vector<LoggedWaypoint> waypoint_log;
   std::vector<ImpasseReport> impasse_reports;
-  // With a local costmap: lethal ground on the course ahead, within the map. The vehicle stops short of it and holds
-  // there until the ground clears or a new route comes. Kind lethal_ground; the distance is where the outline first
-  // covers the lethal ground.
+  // Lethal ground of the local costmap on the course ahead, or a zone on the course or on the commanded heading. The
+  // vehicle stops short of it and holds there until it clears or a new command comes. Kind lethal_ground, keep_out or
+  // keep_in. The distance is where the outline first covers the lethal ground or breaks the zone: along the path on a
+  // route, from the vehicle on a heading command.
   std::optional<Impasse> blocked;
-  // True while the vehicle is at rest at its stop short of the lethal ground and the guidance holds it there.
+  // True while the vehicle is at rest at its stop short of the block and the guidance holds it there.
   bool held_short{};
+  // The outline of the vehicle is in a keep-out zone, or outside the keep-in zones. In Drive, the vehicle stops as an
+  // urgent stop brakes and holds. Only a route or a heading command that it took while it was in the zone drives it out
+  // (a heading command: at nudge_speed at most). It is not latched: it ends when the zones change or the vehicle is out.
+  std::optional<costmap::ZoneKind> zone_breach;
+  // The guidance brakes with an urgent stop for a zone breach, or for a block that is nearer than the planned braking.
+  bool urgent_stop{};
 };
 
 // Turns the guidance command (a heading and a speed, or a route of waypoints) and the measurements of each control
@@ -154,6 +164,10 @@ public:
   // The local costmap, or null without one.
   [[nodiscard]] auto local_costmap() const -> const costmap::Costmap* { return local_costmap_.get(); }
 
+  // The zones that the vehicle keeps its outline out of or in, and that outline. A change of the zones ends the
+  // permission of a route to drive out of a zone.
+  void set_zones(std::vector<costmap::Zone> zones, costmap::Footprint footprint);
+
   // The reference for a controller with `steps` steps of `dt` [s].
   auto update(const GuidanceObservation& observation, int steps, double dt) -> ReferenceTrajectory;
 
@@ -181,14 +195,20 @@ private:
   void report_progress();
   void watch_for_arrival(const GuidanceObservation& observation);
   void watch_for_parked(const GuidanceObservation& observation);
+  void watch_for_breach(const VehicleState& measured);
   [[nodiscard]] auto park_reference(const GuidanceObservation& observation, int steps, double dt)
+    -> ReferenceTrajectory;
+  [[nodiscard]] auto stop_reference(const GuidanceObservation& observation, StopKind kind, int steps, double dt)
+    -> ReferenceTrajectory;
+  [[nodiscard]] auto heading_reference(const GuidanceObservation& observation, int steps, double dt)
     -> ReferenceTrajectory;
   [[nodiscard]] auto waypoint_reference(const GuidanceObservation& observation, int steps, double dt)
     -> ReferenceTrajectory;
   [[nodiscard]] auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) const -> bool;
   void watch_for_impasse(const GuidanceObservation& observation, const ReferenceTrajectory& reference);
-  void watch_for_lethal_ground(const VehicleState& measured);
-  [[nodiscard]] auto held_short_of_lethal_ground(const VehicleState& measured) const -> bool;
+  void watch_course_ahead(const VehicleState& measured);
+  [[nodiscard]] auto lethal_ground_ahead(const VehicleState& measured) -> std::optional<double>;
+  [[nodiscard]] auto held_short_of_block(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto at_route_end(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto judge_route(const ImpasseEvidence& evidence) const -> ImpasseReport;
   void restart_reports();
@@ -208,7 +228,11 @@ private:
   std::optional<VehicleState> last_measured_;
   bool commanded_{ false };
   std::shared_ptr<costmap::Costmap> local_costmap_;
-  std::optional<double> stop_at_;// [m] along the path: the stop short of lethal ground, while the course is blocked
+  ZoneGuard zones_;
+  // Whether the vehicle drives its command (a route or a heading) out of the zone that it was in when it took the
+  // command. Empty until the first measurement on the command.
+  std::optional<bool> leaving_zone_;
+  std::optional<double> stop_at_;// [m] along the path: the stop short of the block, while the course is blocked
   std::optional<double> failing_since_;// [s] the measurement time of the first failed solve without a usable one since// a command (a heading and a speed, or a route) arrived
 };
 

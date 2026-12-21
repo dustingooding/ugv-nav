@@ -177,14 +177,37 @@ namespace {
     return *cause == control::EmergencyStopCause::operator_command ? "operator" : "solver";
   }
 
-  // The lethal ground that blocks the course, and where it is in the map frame.
+  // The name of a kind of impasse in the messages.
+  auto kind_name(control::ImpasseKind kind) -> const char*
+  {
+    constexpr std::array names{ "climb", "descent", "side_slope", "turn", "lethal_ground", "keep_out", "keep_in" };
+    return names.at(static_cast<std::size_t>(kind));
+  }
+
+  // The kind of the zone that the vehicle breaks, or null.
+  auto breach_to_json(const std::optional<costmap::ZoneKind>& breach) -> json
+  {
+    if (not breach) { return nullptr; }
+    return *breach == costmap::ZoneKind::keep_out ? "keep_out" : "keep_in";
+  }
+
+  // The lethal ground or the zone that blocks the course or the heading, and where it is in the map frame.
   template<typename Simulation> auto blocked_to_json(const Simulation& simulation) -> json
   {
     const auto& blocked = simulation.guidance().status().blocked;
     const auto& mission = simulation.guidance().mission();
-    if (not blocked or not mission) { return nullptr; }
-    const auto place = mission->course().path().sample(blocked->distance);
-    return { { "distance", blocked->distance }, { "x", place.x }, { "y", place.y } };
+    if (not blocked) { return nullptr; }
+    json result{ { "kind", kind_name(blocked->kind) }, { "distance", blocked->distance } };
+    if (mission) {
+      const auto place = mission->course().path().sample(blocked->distance);
+      result.update({ { "x", place.x }, { "y", place.y } });
+    } else {
+      const auto& vehicle = vehicle_of(simulation).state();
+      const double heading = simulation.guidance().heading_command().heading;
+      result.update({ { "x", vehicle.x + blocked->distance * std::cos(heading) },
+        { "y", vehicle.y + blocked->distance * std::sin(heading) } });
+    }
+    return result;
   }
 
   // The state of the guidance for the operator, and the waypoints passed on all routes (the last ones).
@@ -212,6 +235,8 @@ namespace {
       { "arrived", status.arrived },
       { "blocked", blocked_to_json(simulation) },
       { "held_short", status.held_short },
+      { "zone_breach", breach_to_json(status.zone_breach) },
+      { "urgent_stop", status.urgent_stop },
       { "route", status.route },
       { "hold", simulation.reference().tracking == TrackingMode::hold },
       { "log", log } };
@@ -381,9 +406,8 @@ auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> 
   json verdict = { { "traversable", preview.traversable() }, { "ground_known", preview.ground_known } };
   if (preview.impasse) {
     const auto& impasse = *preview.impasse;
-    constexpr std::array kind_names{ "climb", "descent", "side_slope", "turn", "lethal_ground", "keep_out", "keep_in" };
     const auto place = course.path().sample(impasse.distance);
-    verdict["impasse"] = { { "kind", kind_names.at(static_cast<std::size_t>(impasse.kind)) },
+    verdict["impasse"] = { { "kind", kind_name(impasse.kind) },
       { "distance", impasse.distance },
       { "x", place.x },
       { "y", place.y },

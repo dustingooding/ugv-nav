@@ -18,6 +18,8 @@ struct Footprint
   [[nodiscard]] auto circumscribed_radius() const -> double;
   // Whether `point` in base_link is inside the outline.
   [[nodiscard]] auto contains(Point point) const -> bool;
+
+  auto operator==(const Footprint&) const -> bool = default;
 };
 
 }// namespace costmap

@@ -25,6 +25,7 @@ add_library(
   grip_estimator.cpp
   mpc_controller.cpp
   waypoint_mission.cpp
+  zone_guard.cpp
   guidance_runner.cpp
   ground_costmap.cpp
   tipping.cpp)

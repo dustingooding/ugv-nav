@@ -21,6 +21,8 @@ struct Zone
   std::string name;
   ZoneKind kind{ ZoneKind::keep_out };
   std::vector<Point> boundary;
+
+  auto operator==(const Zone&) const -> bool = default;
 };
 
 // Whether `boundary` is a simple polygon: at least three corners, an area, and no edges that cross or touch.

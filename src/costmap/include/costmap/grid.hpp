@@ -10,6 +10,8 @@ struct Point
 {
   double x{};
   double y{};
+
+  auto operator==(const Point&) const -> bool = default;
 };
 
 struct Cell

@@ -210,6 +210,11 @@ function updateGuidance(frame) {
   badge.className = "state-badge" + (tone ? ` ${tone}` : "");
 }
 
+function blockName(guidance) {
+  const names = { lethal_ground: "lethal", keep_out: "keep-out zone", keep_in: "keep-in zone" };
+  return names[guidance.blocked.kind] || "lethal";
+}
+
 // What the vehicle does now, as a state word and its tone.
 function vehicleState(frame) {
   const guidance = frame.guidance;
@@ -217,9 +222,13 @@ function vehicleState(frame) {
     return [guidance.emergency_stop_cause === "solver" ? "e-stopped · solver" : "e-stopped", "bad"];
   }
   if (guidance.gear === "park") return guidance.parked ? ["parked", ""] : ["stopping", "warn"];
+  if (guidance.zone_breach) {
+    const zone = guidance.zone_breach === "keep_out" ? "in keep-out zone" : "outside keep-in zone";
+    return [`zone breach · ${zone}`, "bad"];
+  }
   if (guidance.arrived) return [`arrived · route ${guidance.route}`, "good"];
-  if (guidance.held_short) return ["blocked · lethal", "bad"];
-  if (guidance.blocked) return ["stopping · lethal", "warn"];
+  if (guidance.held_short) return [`blocked · ${blockName(guidance)}`, "bad"];
+  if (guidance.blocked) return [`stopping · ${blockName(guidance)}`, "warn"];
   if (guidance.hold) return ["holding", ""];
   return [frame.mode === "waypoints" ? `driving · route ${guidance.route}` : "driving", "good"];
 }

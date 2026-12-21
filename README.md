@@ -175,8 +175,15 @@ vehicle_sim --headless --terrain cliffs --set terrains.cliffs.confidence=1 --set
 outline, not only `base_link`, stays outside each keep-out zone and inside the union of the keep-in zones. Keep-in zones
 that the vehicle drives between must overlap. The planner keeps `costmap.zone_margin` (default 1 m) from the zone edges,
 and route search goes around a zone. A route that starts in a zone may leave it, but not come back. `zone_set` in
-`settings.json` names the active set (default none). Only the planner uses the zones: the guidance does not yet stop the
-vehicle at a zone, for example on a heading command.
+`settings.json` names the active set (default none). 
+The guidance checks the zones too, at their edges with no margin. On a route and on a heading command, the vehicle stops
+`lethal_margin` (default 1 m) short of a zone and holds there (BLOCKED). A heading command never turns to go around a
+zone. When a zone is nearer than the planned braking, the vehicle brakes as hard as it can. When the vehicle is in a
+keep-out zone or outside the keep-in zones (ZONE BREACH), it makes an urgent stop and holds. The breach is not latched.
+It ends when the zones change, or when the vehicle drives out on a route or a heading command that it took while it was in
+the zone. A heading command drives it out from a stop, at `guidance.nudge_speed` (default 1 m/s) at most, and only when it
+leads out of the zone. The emergency stop is separate. The Warthog turns in place away from a zone in front of it. The
+F-150 and the X-Maxx have no reverse, so one that stopped nose-in short of a zone can lack the room to turn away.
 
 ```sh
 # Around the pond that lies across the route.

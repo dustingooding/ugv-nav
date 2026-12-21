@@ -58,7 +58,7 @@ target_link_libraries(controller_tests PRIVATE control::control sim::simulation 
 catch_discover_tests(controller_tests)
 
 # Guidance runs on the vehicle: its tests link only the control library, with no simulation.
-add_executable(guidance_tests test_guidance_runner.cpp test_guidance_lethal.cpp test_ground_costmap.cpp test_tipping.cpp)
+add_executable(guidance_tests test_guidance_runner.cpp test_guidance_lethal.cpp test_guidance_zones.cpp test_ground_costmap.cpp test_tipping.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
 # The traversability map: its tests link only the costmap library.
@@ -170,6 +170,26 @@ foreach(vehicle f150 x_maxx warthog)
               --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 120)
     set_tests_properties("mission: ${vehicle} ${mission}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
   endforeach()
+endforeach()
+# The guidance stops short of a zone: on an approved route into the pond, and on a heading command.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "mission: ${vehicle} zone_hold"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --set zone_set=yard
+            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/zone_hold.json --duration 120)
+  set_tests_properties("mission: ${vehicle} zone_hold" PROPERTIES PASS_REGULAR_EXPRESSION
+    "blocked: held short of a keep-out zone at .*-> PASS" FAIL_REGULAR_EXPRESSION "zone breach" LABELS mission)
+  add_test(NAME "headless: ${vehicle} on a heading command stops short of a keep-out zone"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --set zone_set=yard --heading 0 --speed 5 --duration 30)
+  set_tests_properties("headless: ${vehicle} on a heading command stops short of a keep-out zone" PROPERTIES
+    PASS_REGULAR_EXPRESSION "blocked: held short of a keep-out zone at [0-9.]+ m ahead" FAIL_REGULAR_EXPRESSION "zone breach")
+endforeach()
+# On ice, the turn onto the heading fails at speed, and the brakes have no grip to spare.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "headless: ${vehicle} on a heading command on ice stays in the keep-in zone"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface ice --set zone_set=yard --heading 215 --speed 15
+            --duration 60)
+  set_tests_properties("headless: ${vehicle} on a heading command on ice stays in the keep-in zone" PROPERTIES
+    PASS_REGULAR_EXPRESSION "blocked: held short of the edge of the keep-in zone" FAIL_REGULAR_EXPRESSION "zone breach")
 endforeach()
 add_test(NAME "headless: the route verdict names a keep-out zone"
   COMMAND vehicle_sim --headless --scenario s_curve --set zone_set=yard --duration 1)

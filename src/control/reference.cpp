@@ -28,6 +28,14 @@ auto make_heading_reference(const VehicleState& state, const HeadingSpeedCommand
 }
 
 namespace {
+  auto point_on_heading(const VehicleState& state, double heading, double distance) -> PathPoint
+  {
+    return { .x = state.x + distance * std::cos(heading),
+      .y = state.y + distance * std::sin(heading),
+      .yaw = heading,
+      .distance = distance };
+  }
+
   // The braking limits of a stop of `kind`, within the learned grip.
   auto stop_limits(SpeedProfileParams profile, StopKind kind, std::optional<double> learned_grip) -> SpeedProfileParams
   {
@@ -79,19 +87,74 @@ auto make_heading_stop_reference(const VehicleState& state,
   int steps,
   double dt) -> ReferenceTrajectory
 {
-  const auto point_at = [&](double distance) {
-    return PathPoint{ .x = state.x + distance * std::cos(heading),
-      .y = state.y + distance * std::sin(heading),
-      .yaw = heading,
-      .distance = distance };
-  };
-  return walk_stop(point_at,
+  return walk_stop([&](double distance) { return point_on_heading(state, heading, distance); },
     [](double) { return std::numeric_limits<double>::infinity(); },
     stop_limits(profile, kind, condition.learned_grip),
     condition.measured_speed.value_or(state.speed),
     TrackingMode::heading_speed,
     steps,
     dt);
+}
+
+namespace {
+  constexpr double heading_envelope_spacing = 0.1;// [m]
+
+  // The fastest speed at each distance on a heading from which the planned braking brings the vehicle to rest at
+  // `stop_at`: entry i is at stop_at − i · heading_envelope_spacing. It ends past `enough_speed` or at the vehicle.
+  auto heading_stop_envelope(const VehicleState& state,
+    double heading,
+    const SpeedProfileParams& limits,
+    double stop_at,
+    double enough_speed) -> std::vector<double>
+  {
+    std::vector<double> envelope{ 0.0 };
+    for (double distance = stop_at - heading_envelope_spacing;
+         distance > -heading_envelope_spacing and envelope.back() <= enough_speed;
+         distance -= heading_envelope_spacing) {
+      envelope.push_back(brakeable_speed(
+        limits, point_on_heading(state, heading, distance), envelope.back(), heading_envelope_spacing));
+    }
+    return envelope;
+  }
+}// namespace
+
+auto make_heading_approach_reference(const VehicleState& state,
+  const HeadingSpeedCommand& command,
+  const SpeedProfileParams& profile,
+  const VehicleCondition& condition,
+  int steps,
+  double dt) -> ReferenceTrajectory
+{
+  const double stop_at = std::max(0.0, condition.stop_at.value_or(0.0));
+  const auto limits = stop_limits(profile, StopKind::comfortable, condition.learned_grip);
+  const auto envelope = heading_stop_envelope(state, command.heading, limits, stop_at, command.speed);
+  const auto speed_at = [&](double distance) {
+    const double before = (stop_at - distance) / heading_envelope_spacing;
+    if (before <= 0.0) { return 0.0; }
+    const auto index = static_cast<std::size_t>(before);
+    if (index + 1 >= envelope.size()) { return command.speed; }
+    return std::min(command.speed, std::lerp(envelope[index], envelope[index + 1], before - static_cast<double>(index)));
+  };
+  ReferenceTrajectory reference{ .points = {}, .tracking = TrackingMode::heading_speed };
+  double distance = 0.0;
+  for (int k = 0; k <= steps; ++k) {
+    const auto point = point_on_heading(state, command.heading, distance);
+    const double speed = speed_at(distance);
+    reference.points.push_back({ .x = point.x, .y = point.y, .yaw = point.yaw, .speed = speed, .curvature = 0.0 });
+    distance += speed * dt;
+  }
+  return reference;
+}
+
+auto stoppable_speed(const VehicleState& state,
+  double heading,
+  const SpeedProfileParams& profile,
+  std::optional<double> learned_grip,
+  double distance,
+  double most) -> double
+{
+  const auto limits = stop_limits(profile, StopKind::comfortable, learned_grip);
+  return std::min(most, heading_stop_envelope(state, heading, limits, distance, most).back());
 }
 
 auto make_hold_reference(const VehicleState& state, double yaw, int steps) -> ReferenceTrajectory
@@ -316,6 +379,13 @@ auto Course::stopping_reference(double start_distance,
     TrackingMode::position,
     steps,
     dt);
+}
+
+auto Course::stops_in_time(double start_distance, const VehicleCondition& condition) const -> bool
+{
+  if (not condition.stop_at or not condition.measured_speed) { return true; }
+  const auto envelope = stop_envelope(start_distance, *condition.stop_at, within_learned_grip(profile_, condition));
+  return envelope.back() > profile_.cruise_speed or *condition.measured_speed <= envelope.back();
 }
 
 auto within_learned(SpeedProfileParams profile, const LearnedGround& learned) -> SpeedProfileParams

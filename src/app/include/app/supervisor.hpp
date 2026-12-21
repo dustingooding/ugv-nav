@@ -52,8 +52,11 @@ public:
     holds_before_ = holds;
     if (not map_) { return false; }
 
-    const bool sent = block_starts ? replan_after_block(simulation)
-                                   : hold_starts and not status.blocked and replan_after_hold(simulation);
+    // The planner knows the zones, so a route that a zone blocks needs no new ground, but a way around.
+    const bool lethal_block = block_starts and status.blocked->kind == control::ImpasseKind::lethal_ground;
+    const bool sent = lethal_block   ? replan_after_block(simulation)
+                      : block_starts ? replan_after_hold(simulation)
+                                     : hold_starts and not status.blocked and replan_after_hold(simulation);
     if (sent) { ++replans_; }
     return sent;
   }
@@ -100,7 +103,8 @@ private:
     return true;
   }
 
-  // When the plan holds the vehicle at rest before an impasse (a held report, see ImpasseMonitor), searches the rest of
+  // When the plan holds the vehicle at rest before an impasse (a held report, see ImpasseMonitor), or a zone blocks its
+  // course, searches the rest of
   // the route from the vehicle. It sends the route only when search changed a leg and the route is traversable, because
   // the same route holds the vehicle again. A route that waits for approval stays. It sends one route for each place: a
   // vehicle that holds within `same_place` of the last one did not get away with it.

@@ -833,13 +833,34 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     impasse has the kind `keep_out` or `keep_in`. A path that starts in a zone may leave it, but not come back. A path
     that starts within the margin of a zone may leave the margin, but not enter the zone. The clearance to the keep-in
     zones comes from one zone at a time, so keep-in zones that the vehicle drives between must overlap by more than the
-    vehicle and its margins. The guidance does not check the zones yet.
+    vehicle and its margins.
   - **Zones in search:** the zones are a cost floor (`Costmap::set_floor`) of the inscribed cost on the search map only.
     Search may leave inscribed cells but not enter them, so a vehicle in a zone finds a way out, and lethal ground in the
     zone stays closed. The floor reaches past the zone margin by the error of the grid: a cell diagonal, and the swing of
     the outline in half a heading bin (together 0.9 m for the F-150). A searched path thus keeps the margin. A waypoint
     nearer to a zone than that is reachable on a leg as drawn, but not by search. From a start outside the zones,
     `SearchParams::forbids` closes the zones themselves, so that a way out of the margin does not go through the zone.
+  - **Zones in execution** (`ZoneGuard`, `GuidanceRunner::set_zones`): the guidance checks the outline against the
+    polygons with no margin. The stretches of a course that break a zone depend only on the course and the zones, so the
+    guard finds them once for each change, over the whole course. Each cycle looks up the next one. It blocks the course
+    as lethal ground does: a stop `lethal_margin` short of it, then a hold. When the block itself is nearer than the
+    planned braking, the vehicle makes an urgent stop (`urgent_stop`).
+  - **Zones on a heading command:** each cycle, the guard follows the turn from the vehicle's heading onto the commanded
+    heading, then the heading. The radius of the turn comes from the speed, the comfort limit and the learned grip. The
+    vehicle stops short of the first zone and holds its heading. The stop starts 0.7 s of travel early, for the swing from
+    the drive to the brakes: on ice the plan uses all the grip, so a late start cannot be made good. On ice a vehicle at
+    speed can also fail to make the turn. So it goes no faster than it can stop short of a zone on the heading that it has,
+    but at least at a crawl (1 m/s), so that it can turn away.
+  - **Zone breach** (`GuidanceStatus::zone_breach`): the outline at the measured pose breaks a zone. In Drive, the vehicle
+    makes an urgent stop and holds. A route or a heading command that the vehicle took while it was in the zone may drive it
+    out, once. The command that took it in does not count, and a change of the zones ends the permission. A heading command
+    is the operator's nudge: it starts when the vehicle is slow, it goes at `nudge_speed` (1 m/s) at most, and the vehicle
+    holds when the turn and the heading do not lead out within 200 m. The breach is a state, not a latch and not a cause
+    of the emergency stop.
+  - **Turning away from a zone at the nose:** a vehicle that pivots turns in place onto the heading. Until it is on the
+    heading, it goes no nearer to a zone than its corners need for that turn, because on mud it turns much slower than
+    it drives. An Ackermann vehicle needs room to roll through the turn. With less than that, it holds: it has no
+    reverse.
   - **Search map** (`PlannerMap::search_costmap`): route search uses a second costmap with the same layers. There,
     ground that the vehicle cannot pass on any heading is lethal at any confidence. The drive check rejects that
     ground at any confidence, so search must not go through it. The verdict and the visualizer use the first map.
@@ -1369,9 +1390,9 @@ This section records why the design is as it is, and which approaches it replace
 
 - **More emergency stop triggers:** the operator and failed solves engage the latch. A lost operator link (a
   heartbeat with a timeout) and a lost autopilot heartbeat are to use it too.
-- **Zones in execution:** the planner keeps routes out of the zones, but the guidance does not check them. To come: a stop
-  short of a zone on a route and on a heading command, a zone breach state, zone changes while the vehicle drives, and a
-  proposed route out of a zone.
+- **Zone changes while the vehicle drives:** the guidance stops for a zone that is added, but nothing adds one yet: the
+  zones come from the configuration. To come: zone edits through the API, a replan on a change, a proposed route out of a
+  zone, and the zones in the visualizer.
 - **Bumper strike and tipping in motion:** the tipping check is static, on a plane. At a sharp change of slope, the
   bumper or the belly can strike the ground before the wheels reach it. The approach, departure and breakover angles
   set this.

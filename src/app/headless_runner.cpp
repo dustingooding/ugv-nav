@@ -237,15 +237,33 @@ namespace {
     }
   }
 
-  // Lethal ground that blocks the course at the end of the run: where the outline first covers it along the path, and
-  // whether the vehicle is at rest short of it.
+  auto describe_block(ImpasseKind kind) -> const char*
+  {
+    if (kind == ImpasseKind::keep_out) { return "a keep-out zone"; }
+    if (kind == ImpasseKind::keep_in) { return "the edge of the keep-in zone"; }
+    return "lethal ground";
+  }
+
+  // A vehicle in a keep-out zone or outside the keep-in zones at the end of the run.
+  template<typename Simulation> void report_zone_breach(const Simulation& simulation)
+  {
+    const auto& breach = simulation.guidance().status().zone_breach;
+    if (not breach) { return; }
+    std::cout << "zone breach: "
+              << (*breach == costmap::ZoneKind::keep_out ? "in a keep-out zone" : "outside the keep-in zone") << "\n";
+  }
+
+  // Lethal ground or a zone that blocks the vehicle at the end of the run: where the outline first meets it, along the
+  // path or ahead on the commanded heading, and whether the vehicle is at rest short of it.
   template<typename Simulation> void report_blocked(const Simulation& simulation)
   {
     const auto& status = simulation.guidance().status();
     if (not status.blocked) { return; }
-    std::cout << std::format("blocked: {} short of lethal ground at {:.1f} m along the path\n",
+    std::cout << std::format("blocked: {} short of {} at {:.1f} m {}\n",
       status.held_short ? "held" : "stopping",
-      status.blocked->distance);
+      describe_block(status.blocked->kind),
+      status.blocked->distance,
+      simulation.mission() ? "along the path" : "ahead on the heading");
   }
 
   // A latched emergency stop at the end of the run, with its cause.
@@ -484,6 +502,7 @@ namespace {
     const bool success = simulation.mission() ? report_mission(simulation) : report_heading(simulation, settings.headless);
     report_emergency_stop(simulation);
     report_blocked(simulation);
+    report_zone_breach(simulation);
     report_statistics(statistics, budget_ms);
     std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
     if (options.summary_path) { write_summary(*options.summary_path, simulation, settings, options, statistics, success); }
@@ -586,6 +605,7 @@ namespace {
     report_impasse_evidence(simulation.impasse_reports());
     report_emergency_stop(simulation);
     report_blocked(simulation);
+    report_zone_breach(simulation);
     if (runner.supervisor().replans() > 0) {
       std::cout << std::format("replans after a block or a hold: {}\n", runner.supervisor().replans());
     }

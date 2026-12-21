@@ -305,6 +305,12 @@ template<typename Simulation> void install_local_costmap(Simulation& simulation,
   simulation.set_local_costmap(local_costmap_of(settings, { .x = pose.x, .y = pose.y }));
 }
 
+// Gives the guidance of the simulation the active zones and the outline of the vehicle.
+template<typename Simulation> void install_zones(Simulation& simulation, const AppSettings& settings)
+{
+  simulation.set_zones(active_zones(settings), control::footprint_of(setup_for<Simulation>(settings).plant.chassis));
+}
+
 // Installs the hook that gives the controller only the current local gradient (grade anticipation with no map).
 template<typename Simulation> void install_control_hook(Simulation& simulation, const AppSettings& settings)
 {
@@ -330,6 +336,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   if constexpr (requires { simulation.drive().set_params(setup.drive); }) { simulation.drive().set_params(setup.drive); }
   install_control_hook(simulation, settings);
   install_local_costmap(simulation, settings);
+  install_zones(simulation, settings);
 }
 
 // Builds a simulation of the active vehicle type of the settings, at rest at `pose`.

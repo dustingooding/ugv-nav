@@ -77,11 +77,13 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
           .yaw_acceleration_time_constant = settings.simulation.yaw_acceleration_time_constant } } };
       install_control_hook(simulation, settings);
       install_local_costmap(simulation, settings);
+      install_zones(simulation, settings);
       return simulation;
     }
     AckermannSimulation simulation{ simulation_config(settings, setup), std::move(plant), std::move(controller) };
     install_control_hook(simulation, settings);
     install_local_costmap(simulation, settings);
+    install_zones(simulation, settings);
     return simulation;
   }
   const auto& setup = active_skid_steer_setup(settings);
@@ -91,6 +93,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
     SideSpeedDrive{ setup.drive } };
   install_control_hook(simulation, settings);
   install_local_costmap(simulation, settings);
+  install_zones(simulation, settings);
   return simulation;
 }
 

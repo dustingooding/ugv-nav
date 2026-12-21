@@ -68,6 +68,24 @@ auto make_heading_stop_reference(const VehicleState& state,
   int steps,
   double dt) -> ReferenceTrajectory;
 
+// Reference that drives a heading command toward a stop: it comes to rest `stop_at` [m] (of `condition`) ahead of the
+// measured position on the commanded heading, within the planned braking of `profile` and the learned grip.
+auto make_heading_approach_reference(const VehicleState& state,
+  const HeadingSpeedCommand& command,
+  const SpeedProfileParams& profile,
+  const VehicleCondition& condition,
+  int steps,
+  double dt) -> ReferenceTrajectory;
+
+// The fastest speed, up to `most`, from which the planned braking brings the vehicle to rest within `distance` [m] on
+// `heading`.
+auto stoppable_speed(const VehicleState& state,
+  double heading,
+  const SpeedProfileParams& profile,
+  std::optional<double> learned_grip,
+  double distance,
+  double most) -> double;
+
 // Reference that holds a vehicle at rest: zero speed at the measured position, on `yaw`. The controller holds it with
 // the brakes (TrackingMode::hold).
 auto make_hold_reference(const VehicleState& state, double yaw, int steps) -> ReferenceTrajectory;
@@ -134,6 +152,10 @@ public:
     double dt,
     const VehicleCondition& condition,
     StopKind kind) const -> ReferenceTrajectory;
+
+  // Whether a vehicle at `start_distance`, at the measured speed of `condition`, comes to rest at its `stop_at` with
+  // the planned braking.
+  [[nodiscard]] auto stops_in_time(double start_distance, const VehicleCondition& condition) const -> bool;
 
   // The first impasse on the rest of the course for a vehicle at rest at `start_distance` (see find_impasse), on the
   // ground that the vehicle learned: the ground of the map, within the learned grip, with the learned resistance added
