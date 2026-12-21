@@ -825,6 +825,46 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
 
     A slope of 45 degrees or more has the highest graded cost (252) for any vehicle. The confidence of the cell is the
     least confidence of its ground properties.
+  - **Confidence from source to cell:** a confidence goes through four steps from a source to a cell of the costmap.
+    1. *Source.* A preset file states one confidence for all its properties (`confidence`, default 0.6). A learned
+       reading gets c = s² / (s² + σ²) from its standard deviation σ and the reference spread s of its property
+       (`costmap.learned.grip_spread` 0.2, `drag_spread` 0.5), times the chance that the cell was under the outline.
+    2. *Ground map.* The sources of one property fuse by their odds c / (1 − c) (`fuse`): value = Σ oᵢvᵢ / Σ oᵢ,
+       confidence = 1 − Π(1 − cᵢ). With the odds of learned readings equal to s² / σ², this is inverse-variance fusion.
+    3. *Cost layer.* `assess_ground` turns the fused values into a cost (0 to 252, or lethal). The layer gives that
+       cost with the **least** confidence of the cell's four properties (grade east, grade north, grip, drag).
+    4. *Cell.* The layers fuse as in step 2, and the cell's value is pulled toward the unknown cost u
+       (`costmap.unknown_cost`, 64) by the fused confidence c: value = u + c · (cost − u). A layer that says lethal with
+       at least `lethal_confidence` (0.9), with no layer of more confidence against it, makes the cell lethal (254).
+       Below that, lethal is a cost of 254 that step 4 pulls to at most 252.
+
+    Worked example: an F-150 on flat ground that the surface preset calls dry (grip 1.0, confidence 0.6) slides on ice.
+    - Reading: the tires deliver 0.88 m/s² with the wheels spinning. σ = √(0.05² + (9.81 · 0.01)² + (0.15 · 0.88)²)
+      = 0.172 m/s² (`acceleration_tolerance`, g × `grade_tolerance`, `sliding_tolerance`). Divided by the nominal grip
+      8.8 m/s²: grip 0.100, σ 0.0195.
+    - Source: c = 0.2² / (0.2² + 0.0195²) = 0.990 (odds 105) in a cell well inside the outline. In a cell 2.5 cm
+      inside the edge, with `position_tolerance` 0.05 m, the chance is Φ(0.5) = 0.69 and c = 0.68. A cell 10 cm
+      outside has the chance Φ(−2) = 0.023, below `least_presence`, and gets nothing.
+    - Ground map: grip = (1.5 · 1.0 + 105 · 0.100) / 106.5 = 0.113, confidence 1 − 0.4 · 0.010 = 0.996.
+    - Cost layer: the grip term adds 0.2 · (1 − 0.113) = 0.18 to the graded sum, and the capability term grows,
+      because the crawl load is a larger share of the low grip. The cost is 65.0, where dry ground costs 5.3. The
+      confidence is the least of grade 0.6, grip 0.996 and drag 0.6: 0.6.
+    - Cell: 64 + 0.6 · (65.0 − 64) = 64.6 on the ice, where the dry cell is 64 + 0.6 · (5.3 − 64) = 28.8. Known with
+      certainty, the two cells would be 65.0 and 5.3.
+
+    Properties of this design:
+    - *One property does not raise the confidence of a cell.* A precise grip reading changes the cost, but the cell
+      keeps the confidence of its least known property, so the cell moves only that share of the way to its cost.
+    - *Uncertainty pulls toward the unknown cost, both ways.* Cheap ground known with little confidence costs more than
+      it would at confidence 1, and expensive ground costs less. Uncertainty adds no cost relative to the unknown cost,
+      but it does relative to the cost of the ground.
+    - *The reference spreads set how a measurement weighs against a preset.* A preset's 0.6 has the odds of a reading
+      of σ = s · √(0.4 / 0.6) = 0.82 s: 0.16 for grip and 0.41 for drag. A grip reading more precise than 0.16
+      outweighs the preset.
+    - *Lethal needs confidence, impassable does not.* The verdict map (`costmap()`) is lethal only at
+      `lethal_confidence`. The search map (`search_costmap()`) makes ground that no heading passes lethal at any
+      confidence, because the drive check (`find_impasse`) rejects it at any confidence. Both read the same fused
+      values; only step 4 differs.
   - **Planner map** (`app/planner_map.*`, `PlannerMap`): the map of the active vehicle on the session's ground. The
     ground map has two sources: the active terrain (with the DEM) and the active surface. Each source has the
     `confidence` of its preset file (default 0.6). The costmap covers the area of the `costmap` settings section
@@ -892,8 +932,11 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
   - **Search map** (`PlannerMap::search_costmap`): route search uses a second costmap with the same layers. There,
     ground that the vehicle cannot pass on any heading is lethal at any confidence. The drive check rejects that
     ground at any confidence, so search must not go through it. The verdict and the visualizer use the first map.
-  - **Grip of the planner's verdict:** the supervisor judges a route on the grip of the map, as the costmap does. That
-    is the nominal grip of the vehicle × the grip multiplier of the surface. The learned grip starts cautious. It sets
+  - **Grip of the planner's verdict:** the planner judges a route on the grip of the map, as the costmap does. That
+    is the nominal grip of the vehicle × the fused grip multiplier of the ground map (the surface and the learned
+    ground). The planner gives the drive check a copy of its ground map that does not change
+    (`PlannerMap::ground_snapshot`, `GroundCapability::ground_map`), so a preview that another thread reads stays
+    the same. The learned grip starts cautious. It sets
     the speed of the vehicle, not the ground that the planner calls passable. Before a steep climb, the speed that it
     allows can be zero. The vehicle then holds, and a replan after the hold sends the rest of the route again. The
     learned resistance counts in the verdict, because it is a measurement. The impasse report of the guidance uses the
@@ -948,6 +991,28 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     answer goes through the approval gate. The guidance finds the block as far ahead as its local map reaches, so the
     vehicle is still driving and has room to turn. A vehicle held at its stop is often too close to turn away, because
     the vehicles drive only forward. The headless report counts the replans.
+  - **Learned ground** (`GripEstimator::reading`, `MpcController::resistance_reading`, `GroundRecorder`,
+    `costmap::LearnedGround`): the controller gives what each cycle measured of the ground, with a standard
+    deviation from declared tolerances (never from the simulation):
+    - a slide gives the delivered grip, with the acceleration tolerance (the IMU, and g × the grade tolerance of the
+      attitude) and `sliding_tolerance` × the value (a sliding tire gives less than its peak). When the command limits
+      the delivered drive of a torque drive, the reading is the middle of the range up to the IMU drive, with the
+      spread of a uniform range;
+    - a slip reading on the bend of the tire curve gives its grip, with a quarter of the width of its interval;
+    - grip delivered without a slide gives a least grip;
+    - the road load beyond the model, once the estimator has settled (three time constants of motion without a slide),
+      gives the drag, with g × the grade tolerance, the speed tolerance through the filter and
+      `resistance_model_tolerance`. The caution of the estimator and its recovery with time are not measurements, so
+      they never make a reading.
+    The guidance keeps the best reading of each kind for each stretch (0.5 m) of the drive, as multipliers of the
+    vehicle's grip and rolling resistance, with the pose of the cycle that measured it. The control side sends the
+    readings to the planner as a message stream, at most once a second. `LearnedGround` spreads each reading over the
+    cells under the outline, with the chance that each cell is under it for the position tolerance. In one pass over a
+    cell (consecutive stretch numbers), only the best reading counts. Passes fuse by the inverse of their variance.
+    The confidence is spread² / (spread² + σ²), so the odds weighting of `fuse` is inverse-variance fusion. A least
+    grip applies only where the map's grip is below it. The readings rebuild the touched cells of both costmaps and
+    change the map version. The learned ground stays through zone changes (the planner keeps the readings) and goes
+    with a new world.
   - **Waiting place** (`GuidanceRunner::waiting_place`, `wait_at`): a search takes from a fraction of a second to
     seconds, and an approval takes as long as the operator takes. A way around that starts where the vehicle was at the
     request is then behind the vehicle, and the way back to it can cut through a zone. So the supervisor asks for a way
@@ -1197,8 +1262,12 @@ These open items lower the mean or improve determinism:
     to the `PlannerThread`, and the loop takes the answer (`exchange_with_planner`), also while it is paused. A change of vehicle keeps the gear and the emergency stop.
   - A change of vehicle, terrain, surface, DEM or knobs makes the planner thread build its map again. The control loop
     does not wait for the build.
-  - The frame carries `costmap_version`. It changes when the planner has a new map and when a block adds sensed ground,
-    so the UI gets the costmap again only then. It also carries `planning` and `planner_error`.
+  - The frame carries `costmap_version`. It changes when the planner has a new map, when a block adds sensed ground and
+    when learned ground changes the map, so the UI gets the costmap again only then. It also carries `planning` and
+    `planner_error`.
+  - `GET /api/local_costmap` gives the guidance's local map in the format of `/api/costmap`. The frame carries
+    `local_costmap_version` (`MapWindowVersion`), which changes when the map moves, when its cells change, and when it
+    comes or goes. The UI asks for it on a change, at most every 500 ms, while the *local map* layer shows.
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
 - **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include "app/app_settings.hpp"
 #include "app/knobs.hpp"
 #include "app/scenarios.hpp"
+#include "app/telemetry.hpp"
 #include "app/planner_thread.hpp"
 #include "app/route_supervisor.hpp"
 #include "app/waypoint_input.hpp"
@@ -53,6 +55,8 @@ private:
   void change_zones(std::vector<costmap::Zone> zones);
   void after_route_applied();
   void exchange_with_planner();
+  void send_ground_readings();
+  [[nodiscard]] auto local_costmap() const -> const costmap::Costmap*;
   void set_gear(control::Gear gear);
   [[nodiscard]] auto gear() const -> control::Gear;
   void emergency_stop();
@@ -77,6 +81,9 @@ private:
   // The operator's routes pass the approval gate. The visualizer asks for approval; a checkbox sets auto-approve.
   RouteSupervisor supervisor_{ false };
   std::string planner_error_;// why the planner failed on the last request, when it did
+  MapWindowVersion local_costmap_version_;// of the guidance's local map
+  std::vector<costmap::GroundReading> unlearned_;// ground readings not yet sent to the planner
+  std::chrono::steady_clock::time_point last_learned_{};// when the server last sent ground readings to the planner
   int pending_version_{ 0 };// changes when a route starts or stops waiting for approval
 
   std::mutex frame_mutex_;

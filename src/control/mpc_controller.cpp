@@ -621,6 +621,8 @@ template<MotionModel Model> void MpcController<Model>::reset()
   grip_.reset();
   turn_response_.reset();
   lateral_gravity_ = 0.0;
+  disturbance_settled_ = 0.0;
+  last_elapsed_ = 0.0;
   last_measured_.reset();
 }
 
@@ -667,8 +669,23 @@ void MpcController<Model>::observe(const VehicleState& measured, const ControlRe
                              : std::clamp(applied.acceleration, -grip_.estimate(), grip_.estimate());
     const auto predicted = step(model_, *last_measured_, applied, request.elapsed);
     disturbance_.update(std::max(0.0, predicted.speed), measured.speed, request.elapsed);
+    last_elapsed_ = request.elapsed;
+    if (not at_rest(measured, request)) { disturbance_settled_ += request.elapsed; }
+  } else if (grip_.sliding()) {
+    disturbance_settled_ = 0.0;
   }
   last_measured_ = measured;
+}
+
+// The road load: the grade from the attitude, the speed noise through the estimator's filter, and the model's own load.
+template<MotionModel Model> auto MpcController<Model>::resistance_reading() const -> std::optional<ResistanceReading>
+{
+  const double time_constant = config_.disturbance_time_constant;
+  if (time_constant <= 0.0 or disturbance_settled_ < 3.0 * time_constant or last_elapsed_ <= 0.0) { return std::nullopt; }
+  const double grade = standard_gravity * config_.grade_tolerance;
+  const double speed = config_.speed_sensing_tolerance / std::sqrt(last_elapsed_ * time_constant);
+  return ResistanceReading{ .value = disturbance_.estimate(),
+    .tolerance = std::sqrt(grade * grade + speed * speed + config_.resistance_model_tolerance * config_.resistance_model_tolerance) };
 }
 
 // The gyro yaw rate against the yaw rate that the measured turn actuator commands (see TurnResponseEstimator).
@@ -716,6 +733,17 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
     { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
     steered_yaw_rate,
     { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity });
+  // The command limits a torque drive's reading. The IMU shows the drive without that limit.
+  std::optional<PlanarAcceleration> delivered_unlimited;
+  if (drive != tire_drive) {
+    delivered_unlimited = grip_forces(measured,
+      imu,
+      request.drive ? request.drive->sides : std::nullopt,
+      { .longitudinal = tire_drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
+      steered_yaw_rate,
+      { .longitudinal = tire_drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity })
+                            .second;
+  }
   grip_.update({ .demanded = demanded,
                  .delivered = delivered,
                  .saturated = wheels_slipping(measured, request) or understeering(measured, request),
@@ -726,7 +754,10 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
                      .drive = drive_applied.value,
                      .drive_tolerance = drive_applied.tolerance,
                      .normal_gravity = imu.normal_gravity };
-                 }) },
+                 }),
+                 .acceleration_tolerance =
+                   std::hypot(config_.acceleration_tolerance, standard_gravity * config_.grade_tolerance),
+                 .delivered_unlimited = delivered_unlimited },
     request.elapsed);
 }
 

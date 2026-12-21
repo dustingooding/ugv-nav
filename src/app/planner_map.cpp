@@ -17,9 +17,21 @@ namespace {
     return found == presets.end() ? 0.0 : found->confidence;
   }
 
-  // The ground map of the active terrain and surface, with the confidence of their presets or `confidence`.
-  auto ground_map_of(const AppSettings& settings, std::optional<double> confidence = std::nullopt)
-    -> std::shared_ptr<costmap::GroundMap>
+  // The ground map of the active terrain and the mapped surface (see mapped_surface), with the confidence of their
+  // presets.
+  auto planner_ground_of(const AppSettings& settings) -> std::shared_ptr<costmap::GroundMap>
+  {
+    auto ground = std::make_shared<costmap::GroundMap>();
+    ground->set_source(
+      "terrain", control::terrain_source(active_terrain(settings), confidence_of(settings.terrains, settings.terrain)));
+    ground->set_source("surface",
+      control::surface_source(mapped_surface(settings), confidence_of(settings.surfaces, mapped_surface_name(settings))));
+    return ground;
+  }
+
+  // The ground that the vehicle senses near it: the active terrain and surface, with the confidence of their presets or
+  // `confidence`.
+  auto sensed_ground_of(const AppSettings& settings, std::optional<double> confidence) -> std::shared_ptr<costmap::GroundMap>
   {
     auto ground = std::make_shared<costmap::GroundMap>();
     ground->set_source("terrain",
@@ -87,8 +99,10 @@ PlannerMap::PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
   const CostmapSettings& settings)
   : ground_{ std::move(ground) }, costmap_{ std::move(costmap) }, search_costmap_{ std::move(search_costmap) },
     zones_{ std::move(zones) }, zone_margin_{ settings.zone_margin }, search_{ settings.search },
-    sensed_lethal_{ std::make_shared<std::vector<bool>>(costmap_->geometry().cell_count(), false) }
+    sensed_lethal_{ std::make_shared<std::vector<bool>>(costmap_->geometry().cell_count(), false) },
+    learned_{ std::make_shared<costmap::LearnedGround>(costmap_->geometry(), costmap_->footprint(), settings.learned.map) }
 {
+  ground_->set_source("learned", costmap::learned_source(learned_));
   const auto sensed_layer = [geometry = costmap_->geometry(), sensed = sensed_lethal_](costmap::Point center) {
     const auto cell = geometry.cell_at(center.x, center.y);
     const bool lethal = cell and (*sensed)[geometry.index(*cell)];
@@ -105,7 +119,7 @@ auto PlannerMap::build(const AppSettings& settings) -> std::optional<PlannerMap>
   const auto& area = settings.costmap;
   const auto geometry =
     costmap::GridGeometry::covering({ .x = area.min_x, .y = area.min_y }, { .x = area.max_x, .y = area.max_y }, area.resolution);
-  auto ground = ground_map_of(settings);
+  auto ground = planner_ground_of(settings);
   auto costmap = costmap_over(settings, geometry, ground);
   auto search_settings = settings;
   search_settings.costmap.params.lethal_confidence = 0.0;
@@ -150,6 +164,26 @@ void PlannerMap::add_sensed(const std::vector<costmap::Point>& lethal_cells)
   search_costmap_->rebuild(lower_left, upper_right);
 }
 
+auto PlannerMap::ground_snapshot() const -> std::shared_ptr<const costmap::GroundMap>
+{
+  auto snapshot = std::make_shared<costmap::GroundMap>(*ground_);
+  snapshot->set_source("learned", costmap::learned_source(std::make_shared<const costmap::LearnedGround>(*learned_)));
+  return snapshot;
+}
+
+auto PlannerMap::add_readings(const std::vector<costmap::GroundReading>& readings) -> bool
+{
+  std::optional<costmap::Area> changed;
+  for (const auto& reading : readings) {
+    const auto area = learned_->add(reading, *ground_);
+    if (area) { changed = changed ? costmap::join(*changed, *area) : *area; }
+  }
+  if (not changed) { return false; }
+  costmap_->rebuild(changed->lower_left, changed->upper_right);
+  search_costmap_->rebuild(changed->lower_left, changed->upper_right);
+  return true;
+}
+
 auto local_costmap_of(const AppSettings& settings, costmap::Point center) -> std::shared_ptr<costmap::Costmap>
 {
   if (not settings.terrain_aware_prediction) { return nullptr; }
@@ -157,7 +191,7 @@ auto local_costmap_of(const AppSettings& settings, costmap::Point center) -> std
   const double half = 0.5 * area.local_size;
   const auto geometry = costmap::GridGeometry::covering(
     { .x = center.x - half, .y = center.y - half }, { .x = center.x + half, .y = center.y + half }, area.resolution);
-  return costmap_over(settings, geometry, ground_map_of(settings, settings.costmap.local_confidence));
+  return costmap_over(settings, geometry, sensed_ground_of(settings, settings.costmap.local_confidence));
 }
 
 auto PlannerMap::judge(const control::Path& path) const -> MapVerdict

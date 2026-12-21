@@ -76,6 +76,7 @@ SimulationServer::SimulationServer(AppSettings settings, std::filesystem::path w
     map_frame_{ settings_.datum }
 {
   planner_.set_world(settings_);
+  unlearned_.clear();
   if (const auto initial = find_scenario(settings_.scenarios, "circuit")) { load_scenario(*initial); }
   set_gear(control::Gear::park);
   register_routes();
@@ -146,6 +147,7 @@ void SimulationServer::publish_frame()
     data["terrain_version"] = terrain_version_;
     data["zones_version"] = zones_version_;
     data["costmap_version"] = planner_.map_version();
+    data["local_costmap_version"] = local_costmap_version_.observe(local_costmap());
     data["pending"] = supervisor_.gate().pending().has_value();
     data["pending_version"] = pending_version_;
     data["planning"] = supervisor_.planning();
@@ -166,6 +168,7 @@ void SimulationServer::apply_settings()
   ++terrain_version_;
   std::visit([&](auto& simulation) { app::apply_settings(simulation, settings_); }, simulation_);
   planner_.set_world(settings_);
+  unlearned_.clear();
   ++course_version_;
 }
 
@@ -229,6 +232,7 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
 
   settings_.vehicle = vehicle;
   planner_.set_world(settings_);
+  unlearned_.clear();
   simulation_ = make_simulation(settings_, pose);
   std::visit(
     [&](auto& simulation) {
@@ -268,9 +272,27 @@ auto SimulationServer::emergency_stopped() const -> bool
   return std::visit([](const auto& simulation) { return simulation.guidance().status().emergency_stopped; }, simulation_);
 }
 
+// The guidance's local map, or null without one. Call it under the simulation lock.
+auto SimulationServer::local_costmap() const -> const costmap::Costmap*
+{
+  return std::visit([](const auto& simulation) { return simulation.guidance().local_costmap(); }, simulation_);
+}
+
+// Sends the ground readings of the vehicle to the planner, at most once a second, as a vehicle sends them over a link.
+void SimulationServer::send_ground_readings()
+{
+  auto readings = std::visit([](auto& simulation) { return simulation.take_ground_readings(); }, simulation_);
+  unlearned_.insert(unlearned_.end(), readings.begin(), readings.end());
+  const auto now = std::chrono::steady_clock::now();
+  if (unlearned_.empty() or now - last_learned_ < std::chrono::seconds{ 1 }) { return; }
+  last_learned_ = now;
+  planner_.add_readings(std::exchange(unlearned_, {}));
+}
+
 // Takes the planner's answer when there is one, and asks it for a way around what blocks or holds the vehicle.
 void SimulationServer::exchange_with_planner()
 {
+  send_ground_readings();
   const bool pending_before = supervisor_.gate().pending().has_value();
   if (auto result = planner_.take()) {
     planner_error_ = result->error;
@@ -554,6 +576,14 @@ void SimulationServer::register_routes()
     respond_json(response, planner_.read_map([](const std::optional<PlannerMap>& map, int version) {
       return map ? costmap_to_json(map->costmap(), version) : json{ { "version", version } };
     }));
+  });
+
+  http_.Get("/api/local_costmap", [this](const httplib::Request&, httplib::Response& response) {
+    // Only the version when the guidance has no local map.
+    const std::scoped_lock lock{ simulation_mutex_ };
+    const auto* local = local_costmap();
+    const int version = local_costmap_version_.observe(local);
+    respond_json(response, local != nullptr ? costmap_to_json(*local, version) : json{ { "version", version } });
   });
 
   http_.Post("/api/preset", json_endpoint([this](const json& body, httplib::Response& response) {

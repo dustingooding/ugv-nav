@@ -498,4 +498,20 @@ auto costmap_to_json(const costmap::Costmap& map, int version) -> json
     { "values", map.nav2_values() } };
 }
 
+auto MapWindowVersion::observe(const costmap::Costmap* map) -> int
+{
+  std::optional<costmap::GridGeometry> geometry;
+  std::vector<std::uint8_t> values;
+  if (map != nullptr) {
+    geometry = map->geometry();
+    values = map->nav2_values();
+  }
+  if (geometry != geometry_ or values != values_) {
+    geometry_ = geometry;
+    values_ = std::move(values);
+    ++version_;
+  }
+  return version_;
+}
+
 }// namespace app

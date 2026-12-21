@@ -15,9 +15,16 @@ namespace {
     return ground.terrain.slope_along(point.x, point.y, point.yaw);
   }
 
+  auto surface_at(const GroundCapability& ground, const PathPoint& point) -> SurfaceCondition
+  {
+    if (not ground.ground_map) { return ground.surface.at(point.x, point.y); }
+    const auto fused = ground.ground_map->at(point.x, point.y);
+    return { .grip = fused.grip.value, .drag = fused.drag.value };
+  }
+
   auto body_at(const GroundCapability& ground, const PathPoint& point) -> VehicleBody
   {
-    auto body = with_surface(ground.body, ground.surface.at(point.x, point.y));
+    auto body = with_surface(ground.body, surface_at(ground, point));
     body.rolling_resistance += ground.learned_resistance / standard_gravity;
     return body;
   }

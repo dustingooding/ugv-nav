@@ -495,3 +495,89 @@ TEST_CASE("The planner proposes a way out when the operator's route ends in the 
   CHECK(session.simulation.guidance().status().held_short);
   CHECK(session.way_out_waits());
 }
+
+namespace {
+// Slides that read grip multiplier `grip` over the band from x = `from_x` to `to_x`, across the whole planner map.
+auto slick_band(double from_x, double to_x, double grip) -> std::vector<costmap::GroundReading>
+{
+  std::vector<costmap::GroundReading> readings;
+  std::uint64_t sequence = 1;
+  for (double y = -50.0; y <= 100.0; y += 2.0) {
+    sequence += 2;
+    for (double x = from_x; x <= to_x; x += 0.5) {
+      readings.push_back({ .sequence = sequence++,
+        .pose = { .x = x, .y = y, .yaw = 0.0 },
+        .position_tolerance = 0.05,
+        .property = costmap::GroundProperty::grip,
+        .value = grip,
+        .tolerance = 0.02,
+        .least = false });
+    }
+  }
+  return readings;
+}
+}// namespace
+
+TEST_CASE("The planner judges a route on the grip that the vehicle learned", "[planner_thread][learned]")
+{
+  const auto settings = f150_on("incline");
+  auto simulation = simulation_at(settings, {});
+  app::RouteSupervisor routes{ false };
+  app::RoutePlanner planner;
+  planner.set_map(app::PlannerMap::build(settings));
+  const auto request = routes.request(simulation, open_route({ { 0, 0 }, { 60, 0 } }));
+  REQUIRE(planner.plan(request).preview->traversable());
+
+  CHECK(planner.add_readings(slick_band(10.0, 60.0, 0.02)));
+
+  const auto preview = planner.plan(request).preview;
+  REQUIRE(preview.has_value());
+  REQUIRE_FALSE(preview->traversable());
+  CHECK(preview->impasse->distance < 60.0);
+}
+
+TEST_CASE("The planner keeps the ground that the vehicle learned when the zones change", "[planner_thread][learned]")
+{
+  const auto settings = f150_on("incline");
+  auto simulation = simulation_at(settings, {});
+  app::RouteSupervisor routes{ false };
+  app::RoutePlanner planner;
+  planner.set_map(app::PlannerMap::build(settings));
+  CHECK(planner.add_readings(slick_band(20.0, 30.0, 0.05)));
+
+  planner.change_zones(app::PlannerMap::build(settings));
+
+  CHECK(planner.map()->ground().at(25.0, 0.0).grip.value < 0.2);
+}
+
+TEST_CASE("The planner drops the ground that the vehicle learned in a new world", "[planner_thread][learned]")
+{
+  const auto settings = f150_on("incline");
+  app::RoutePlanner planner;
+  planner.set_map(app::PlannerMap::build(settings));
+  CHECK(planner.add_readings(slick_band(20.0, 30.0, 0.05)));
+
+  planner.set_map(app::PlannerMap::build(settings));
+
+  CHECK(planner.map()->ground().at(25.0, 0.0).grip.value == Approx(1.0));
+}
+
+TEST_CASE("The planner's thread puts the vehicle's ground readings on its map", "[planner_thread][learned]")
+{
+  app::PlannerThread planner;
+  planner.set_world(f150_on("incline"));
+  const int built = [&] {
+    const auto end = std::chrono::steady_clock::now() + 30s;
+    while (planner.map_version() == 0 and std::chrono::steady_clock::now() < end) { std::this_thread::sleep_for(1ms); }
+    return planner.map_version();
+  }();
+  REQUIRE(built > 0);
+
+  planner.add_readings(slick_band(20.0, 22.0, 0.05));
+
+  const auto end = std::chrono::steady_clock::now() + 30s;
+  while (planner.map_version() == built and std::chrono::steady_clock::now() < end) { std::this_thread::sleep_for(1ms); }
+  CHECK(planner.read_map([](const std::optional<app::PlannerMap>& map, int) {
+    return map->ground().at(21.0, 0.0).grip.value;
+  }) < 0.2);
+}

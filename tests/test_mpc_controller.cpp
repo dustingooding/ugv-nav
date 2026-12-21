@@ -183,6 +183,73 @@ TEST_CASE("MPC holds a commanded speed against a road load it does not model", "
 }
 
 namespace {
+// Drives the bicycle model's controller at 2 m/s against `load` for `cycles` cycles.
+auto drive_against_load(AckermannMpc& controller, double load, int cycles) -> void
+{
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 2.0 };
+  control::ControlInput command{};
+  for (int cycle = 0; cycle < cycles; ++cycle) {
+    const auto output = controller.compute({ .state = state,
+      .reference = heading_reference(0.0, 2.0, controller.horizon_steps()),
+      .previous_command = command,
+      .elapsed = dt });
+    command = output.command;
+    state.speed += (command.acceleration - load) * dt;
+  }
+}
+}// namespace
+
+TEST_CASE("MPC reads the road load it learned, once the estimate has settled", "[mpc][disturbance][reading]")
+{
+  auto config = control::MpcConfig{};
+  config.disturbance_time_constant = 0.5;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  drive_against_load(controller, 1.0, 10);
+  CHECK_FALSE(controller.resistance_reading().has_value());
+
+  drive_against_load(controller, 1.0, 200);
+  const auto reading = controller.resistance_reading();
+  REQUIRE(reading.has_value());
+  CHECK(reading->value == Approx(1.0).margin(0.05));
+}
+
+TEST_CASE("The road load reading is as uncertain as the grade, the speed and the model", "[mpc][disturbance][reading]")
+{
+  auto config = control::MpcConfig{};
+  config.disturbance_time_constant = 0.5;
+  config.grade_tolerance = 0.01;
+  config.resistance_model_tolerance = 0.05;
+  config.speed_sensing_tolerance = 0.0;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  drive_against_load(controller, 1.0, 200);
+
+  const auto reading = controller.resistance_reading();
+  REQUIRE(reading.has_value());
+  CHECK(reading->tolerance == Approx(std::hypot(control::standard_gravity * 0.01, 0.05)));
+}
+
+TEST_CASE("MPC gives the grip reading of the last observation with the IMU and attitude tolerances", "[mpc][grip][reading]")
+{
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  config.acceleration_tolerance = 0.05;
+  config.grade_tolerance = 0.01;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  control::VehicleState state{ .speed = 6.0 };
+  auto request = request_for(state, heading_reference(std::numbers::pi / 2.0, 6.0, controller.horizon_steps()));
+  request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0, .lateral_acceleration = 1.0, .yaw_rate = 0.3 };
+
+  controller.compute(request);
+
+  const auto reading = controller.grip_reading();
+  REQUIRE(reading.has_value());
+  CHECK(reading->tolerance >= std::hypot(0.05, control::standard_gravity * 0.01) - 1e-9);
+}
+
+namespace {
 // Largest |v · yaw rate| over a solved horizon, as the model of the controller predicts it.
 template<typename Controller> auto peak_predicted_lateral_acceleration(const Controller& controller,
   const control::ControllerOutput& output) -> double

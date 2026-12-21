@@ -140,3 +140,48 @@ TEST_CASE("The costmap message gives the grid and the nav2 value of each cell, r
   const auto expected = map.nav2_values();
   CHECK(message["values"].get<std::vector<int>>() == std::vector<int>(expected.begin(), expected.end()));
 }
+
+namespace {
+auto small_map(double origin_x) -> costmap::Costmap
+{
+  costmap::Costmap map{ { .origin_x = origin_x, .origin_y = 0.0, .resolution = 0.5, .columns = 3, .rows = 2 }, {} };
+  map.set_layer("ground", [](costmap::Point) { return costmap::Estimate{ .value = 10.0, .confidence = 1.0 }; });
+  map.rebuild();
+  return map;
+}
+}// namespace
+
+TEST_CASE("The version of a moving map stays while the map stays the same", "[preview_json][local_map]")
+{
+  app::MapWindowVersion tracker;
+  const auto map = small_map(0.0);
+  const int first = tracker.observe(&map);
+  CHECK(tracker.observe(&map) == first);
+}
+
+TEST_CASE("The version of a moving map changes when the map moves", "[preview_json][local_map]")
+{
+  app::MapWindowVersion tracker;
+  auto map = small_map(0.0);
+  const int first = tracker.observe(&map);
+  map.recenter({ .x = 5.0, .y = 0.5 });
+  CHECK(tracker.observe(&map) != first);
+}
+
+TEST_CASE("The version of a moving map changes when its cells change", "[preview_json][local_map]")
+{
+  app::MapWindowVersion tracker;
+  auto map = small_map(0.0);
+  const int first = tracker.observe(&map);
+  map.set_layer("ground", [](costmap::Point) { return costmap::Estimate{ .value = 254.0, .confidence = 1.0 }; });
+  map.rebuild();
+  CHECK(tracker.observe(&map) != first);
+}
+
+TEST_CASE("The version of a moving map changes when the map goes away", "[preview_json][local_map]")
+{
+  app::MapWindowVersion tracker;
+  const auto map = small_map(0.0);
+  const int first = tracker.observe(&map);
+  CHECK(tracker.observe(nullptr) != first);
+}

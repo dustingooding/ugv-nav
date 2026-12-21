@@ -36,6 +36,18 @@ auto active_surface(const AppSettings& settings) -> SurfaceField
   return preset != nullptr ? grip_scaled(preset->surface, settings.surface_grip_scale) : SurfaceField{};
 }
 
+auto mapped_surface(const AppSettings& settings) -> SurfaceField
+{
+  if (not settings.map_surface) { return active_surface(settings); }
+  const auto* preset = find_surface(settings.surfaces, *settings.map_surface);
+  return preset != nullptr ? preset->surface : SurfaceField{};
+}
+
+auto mapped_surface_name(const AppSettings& settings) -> const std::string&
+{
+  return settings.map_surface ? *settings.map_surface : settings.surface;
+}
+
 auto active_zones(const AppSettings& settings) -> std::vector<costmap::Zone>
 {
   if (not settings.zone_set) { return {}; }
@@ -78,12 +90,14 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
       install_control_hook(simulation, settings);
       install_local_costmap(simulation, settings);
       install_zones(simulation, settings);
+      install_ground_recorder(simulation, settings);
       return simulation;
     }
     AckermannSimulation simulation{ simulation_config(settings, setup), std::move(plant), std::move(controller) };
     install_control_hook(simulation, settings);
     install_local_costmap(simulation, settings);
     install_zones(simulation, settings);
+    install_ground_recorder(simulation, settings);
     return simulation;
   }
   const auto& setup = active_skid_steer_setup(settings);
@@ -94,6 +108,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
   install_control_hook(simulation, settings);
   install_local_costmap(simulation, settings);
   install_zones(simulation, settings);
+  install_ground_recorder(simulation, settings);
   return simulation;
 }
 

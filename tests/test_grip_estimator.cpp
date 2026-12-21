@@ -378,3 +378,115 @@ TEST_CASE("On a slope, tires pressed less onto the ground slip more for a drive,
 
   CHECK(estimator.estimate() == Approx(grip).epsilon(0.02));
 }
+
+TEST_CASE("A slide that a sensor confirms reads the delivered grip within the acceleration and sliding tolerances",
+  "[grip][reading]")
+{
+  control::GripEstimator estimator{ params };
+  auto observation = sliding(3.0, 1.3);
+  observation.saturated = true;
+  observation.acceleration_tolerance = 0.1;
+
+  estimator.update(observation, dt);
+
+  const auto reading = estimator.reading();
+  REQUIRE(reading.has_value());
+  CHECK(reading->value == Approx(1.3));
+  CHECK(reading->tolerance == Approx(std::hypot(0.1, params.sliding_tolerance * 1.3)));
+  CHECK_FALSE(reading->least);
+}
+
+TEST_CASE("A slide that only the shortfall shows reads the delivered grip with the sliding tolerance added",
+  "[grip][reading]")
+{
+  auto shortfall_params = params;
+  shortfall_params.sliding_tolerance = 0.2;
+  control::GripEstimator estimator{ shortfall_params };
+  auto observation = sliding(3.0, 1.5);
+  observation.acceleration_tolerance = 0.1;
+
+  estimator.update(observation, dt);
+
+  const auto reading = estimator.reading();
+  REQUIRE(reading.has_value());
+  CHECK(reading->value == Approx(1.5));
+  CHECK(reading->tolerance == Approx(std::hypot(0.1, 0.2 * 1.5)));
+  CHECK_FALSE(reading->least);
+}
+
+TEST_CASE("Grip delivered without a slide reads as a least grip", "[grip][reading]")
+{
+  control::GripEstimator estimator{ params };
+  auto observation = gripping(1.2, 1.6);
+  observation.acceleration_tolerance = 0.1;
+
+  estimator.update(observation, dt);
+
+  const auto reading = estimator.reading();
+  REQUIRE(reading.has_value());
+  CHECK(reading->value == Approx(2.0));
+  CHECK(reading->tolerance == Approx(0.1));
+  CHECK(reading->least);
+}
+
+TEST_CASE("The cautious estimate is never a reading", "[grip][reading]")
+{
+  auto cautious = params;
+  cautious.initial = 2.0;
+  cautious.caution_rate = 1.0;
+  control::GripEstimator estimator{ cautious };
+
+  estimator.update({}, dt);
+
+  CHECK_FALSE(estimator.reading().has_value());
+  CHECK(estimator.estimate() > 2.0);
+}
+
+TEST_CASE("Tire slip on the bend of the curve reads the grip that it shows", "[grip][reading]")
+{
+  auto bend_params = slip_sensed;
+  bend_params.initial = nominal;
+  control::GripEstimator estimator{ bend_params };
+  constexpr double ice = 1.47;
+  auto observation = driving(1.1, brush_slip(1.1, ice));
+  observation.acceleration_tolerance = 0.05;
+
+  estimator.update(observation, dt);
+
+  const auto reading = estimator.reading();
+  REQUIRE(reading.has_value());
+  CHECK(reading->value == Approx(ice).epsilon(0.01));
+  CHECK(reading->tolerance > 0.05);
+  CHECK(reading->tolerance < 0.5);
+  CHECK_FALSE(reading->least);
+}
+
+TEST_CASE("Tire slip that its stiffness explains reads as a least grip", "[grip][reading]")
+{
+  control::GripEstimator estimator{ slip_sensed };
+
+  estimator.update(driving(1.1, 1.1 / (control::standard_gravity * stiffness)), dt);
+
+  const auto reading = estimator.reading();
+  REQUIRE(reading.has_value());
+  CHECK(reading->least);
+  CHECK(reading->value > 3.0);
+}
+
+TEST_CASE("A slide whose delivered drive the command limits reads the middle of the range that the IMU allows",
+  "[grip][reading]")
+{
+  control::GripEstimator estimator{ params };
+  auto observation = sliding(3.0, 0.2);
+  observation.saturated = true;
+  observation.acceleration_tolerance = 0.1;
+  observation.delivered_unlimited = control::PlanarAcceleration{ .longitudinal = 0.0, .lateral = 1.8 };
+
+  estimator.update(observation, dt);
+
+  const auto reading = estimator.reading();
+  REQUIRE(reading.has_value());
+  CHECK(reading->value == Approx(1.0));
+  CHECK(reading->tolerance == Approx(std::hypot(0.1, 1.6 / std::sqrt(12.0), params.sliding_tolerance * 1.0)));
+  CHECK(estimator.estimate() == Approx(0.2));
+}

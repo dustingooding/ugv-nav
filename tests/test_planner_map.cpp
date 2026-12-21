@@ -98,6 +98,47 @@ TEST_CASE("Lethal ground sensed on the local map makes the planner's map lethal 
 }
 
 namespace {
+// Slides read along y = 0 from x = 10 m to x = 20 m, one pass, at grip multiplier `grip`.
+auto slides_along(double grip) -> std::vector<costmap::GroundReading>
+{
+  std::vector<costmap::GroundReading> readings;
+  std::uint64_t sequence = 1;
+  for (double x = 10.0; x <= 20.0; x += 0.5) {
+    readings.push_back({ .sequence = sequence++,
+      .pose = { .x = x, .y = 0.0, .yaw = 0.0 },
+      .position_tolerance = 0.05,
+      .property = costmap::GroundProperty::grip,
+      .value = grip,
+      .tolerance = 0.02,
+      .least = false });
+  }
+  return readings;
+}
+}// namespace
+
+TEST_CASE("Ground readings put what the vehicle learned onto the planner's map", "[planner_map][learned]")
+{
+  auto planner = app::PlannerMap::build(on_ground("flat", "dry"));
+  const auto before = planner->judge(straight(0.0, 0.0, 30.0, 0.0)).cost;
+
+  CHECK(planner->add_readings(slides_along(0.1)));
+
+  CHECK(planner->ground().at(15.0, 0.0).grip.value < 0.2);
+  CHECK(planner->ground().at(15.0, 10.0).grip.value == Catch::Approx(1.0));
+  const auto after = planner->judge(straight(0.0, 0.0, 30.0, 0.0)).cost;
+  CHECK(after.highest > before.highest);
+  CHECK(planner->search_costmap().at(15.0, 0.0)->value > planner->search_costmap().at(15.0, 10.0)->value);
+}
+
+TEST_CASE("Ground readings off the planner's map change nothing", "[planner_map][learned]")
+{
+  auto planner = app::PlannerMap::build(on_ground("flat", "dry"));
+  auto readings = slides_along(0.1);
+  for (auto& reading : readings) { reading.pose.x += 1000.0; }
+  CHECK_FALSE(planner->add_readings(readings));
+}
+
+namespace {
 auto rectangle(double min_x, double min_y, double max_x, double max_y) -> std::vector<costmap::Point>
 {
   return { { min_x, min_y }, { max_x, min_y }, { max_x, max_y }, { min_x, max_y } };

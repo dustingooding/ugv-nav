@@ -107,6 +107,15 @@ template<typename Visitor> void describe(Visitor& visitor, app::RouteSearchSetti
   visitor.field("margin", search.margin);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, app::LearnedGroundSettings& learned)
+{
+  visitor.field("grip_spread", learned.map.grip_spread);
+  visitor.field("drag_spread", learned.map.drag_spread);
+  visitor.field("least_presence", learned.map.least_presence);
+  visitor.field("stretch", learned.stretch);
+  visitor.field("position_tolerance", learned.position_tolerance);
+}
+
 // The cost layers flatten into the costmap section: its area and cells, the costmap's own parameters, and "ground".
 template<typename Visitor> void describe(Visitor& visitor, app::CostmapSettings& settings)
 {
@@ -121,6 +130,7 @@ template<typename Visitor> void describe(Visitor& visitor, app::CostmapSettings&
   describe(visitor, settings.params);
   visitor.field("ground", settings.ground);
   visitor.field("search", settings.search);
+  visitor.field("learned", settings.learned);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, app::ScenarioDocument& scenario)
@@ -366,6 +376,7 @@ auto settings_from_document(const Json& document) -> AppSettings
       "terrain_aware_prediction",
       "surface",
       "surface_grip_scale",
+      "map_surface",
       "headless",
       "costmap",
       "simulation",
@@ -385,6 +396,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   read_member(document, "terrain_aware_prediction", settings.terrain_aware_prediction, "");
   read_member(document, "surface", settings.surface, "");
   read_member(document, "surface_grip_scale", settings.surface_grip_scale, "");
+  read_member(document, "map_surface", settings.map_surface, "");
   read_member(document, "zone_set", settings.zone_set, "");
   read_member(document, "headless", settings.headless, "");
   read_member(document, "costmap", settings.costmap, "");
@@ -408,6 +420,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   }
   require_preset(settings.terrains, settings.terrain, "terrain");
   require_preset(settings.surfaces, settings.surface, "surface");
+  if (settings.map_surface) { require_preset(settings.surfaces, *settings.map_surface, "map_surface"); }
   if (settings.zone_set) { require_preset(settings.zone_sets, *settings.zone_set, "zone_set"); }
   return settings;
 }
@@ -427,6 +440,7 @@ auto settings_to_document(const AppSettings& settings) -> Json
     { "terrain_aware_prediction", settings.terrain_aware_prediction },
     { "surface", settings.surface },
     { "surface_grip_scale", settings.surface_grip_scale },
+    { "map_surface", config::to_json(settings.map_surface) },
     { "zone_set", config::to_json(settings.zone_set) },
     { "headless", config::to_json(settings.headless) },
     { "costmap", config::to_json(settings.costmap) },

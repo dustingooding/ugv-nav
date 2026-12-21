@@ -60,7 +60,8 @@ target_link_libraries(controller_tests PRIVATE control::control sim::simulation 
 catch_discover_tests(controller_tests)
 
 # Guidance runs on the vehicle: its tests link only the control library, with no simulation.
-add_executable(guidance_tests test_guidance_runner.cpp test_guidance_lethal.cpp test_guidance_zones.cpp test_ground_costmap.cpp test_tipping.cpp)
+add_executable(guidance_tests test_guidance_runner.cpp test_guidance_lethal.cpp test_guidance_zones.cpp test_ground_costmap.cpp test_tipping.cpp
+  test_ground_recorder.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
 # The traversability map: its tests link only the costmap library.
@@ -71,7 +72,8 @@ add_executable(costmap_tests test_costmap_grid.cpp test_costmap_estimate.cpp tes
   test_costmap_footprint_cost.cpp
   test_costmap_rolling.cpp
   test_costmap_search.cpp
-  test_costmap_zones.cpp)
+  test_costmap_zones.cpp
+  test_costmap_learned_ground.cpp)
 target_link_libraries(costmap_tests PRIVATE costmap::costmap Catch2::Catch2WithMain)
 catch_discover_tests(costmap_tests)
 # Configuration documents for the controller: their tests link only the control and configuration libraries.
@@ -184,6 +186,15 @@ foreach(vehicle f150 x_maxx warthog)
     COMMAND vehicle_sim --headless --vehicle ${vehicle} --set zone_set=yard --heading 0 --speed 5 --duration 30)
   set_tests_properties("headless: ${vehicle} on a heading command stops short of a keep-out zone" PROPERTIES
     PASS_REGULAR_EXPRESSION "blocked: held short of a keep-out zone at [0-9.]+ m ahead" FAIL_REGULAR_EXPRESSION "zone breach")
+endforeach()
+# The planner's map holds dry ground where the incline has ice patches. The vehicle learns the grip of the patch that
+# it crosses, the grip goes onto the planner's map, and the route back is planned on it.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "mission: ${vehicle} learned_ice"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain incline --surface ice_patches --set map_surface=dry
+            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/learned_ice.json --duration 150)
+  set_tests_properties("mission: ${vehicle} learned_ice" PROPERTIES PASS_REGULAR_EXPRESSION
+    "ground readings on the planner's map: [0-9]+, least grip learned 0\\.(0[0-9]|1[0-2]) .*-> PASS" LABELS mission)
 endforeach()
 # A keep-out zone that comes across the course of a vehicle that drives, and one that comes over the vehicle, which waits
 # until it is gone or takes the planner's way out.

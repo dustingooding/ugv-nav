@@ -2,6 +2,15 @@
 
 namespace control {
 
+// A road load that the controller measured [m/s²], with its standard deviation.
+struct ResistanceReading
+{
+  double value{};
+  double tolerance{};
+
+  auto operator==(const ResistanceReading&) const -> bool = default;
+};
+
 // Estimates the longitudinal acceleration that the prediction model does not include (mud, payload, headwind, a grade
 // that no sensor shows).
 // - At each control interval: the speed that the model predicted from the last measurement and the applied command,

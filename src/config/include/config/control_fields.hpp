@@ -159,6 +159,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::GripEstimato
   visitor.field("caution_rate", grip.caution_rate);
   visitor.field("tire_stiffness", grip.tire_stiffness);
   visitor.field("slip_min_drive", grip.slip_min_drive);
+  visitor.field("sliding_tolerance", grip.sliding_tolerance);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::TurnResponseParams& response)
@@ -187,6 +188,9 @@ template<typename Visitor> void describe(Visitor& visitor, control::MpcConfig& m
   visitor.field("inferred_drive_tolerance", mpc.inferred_drive_tolerance);
   visitor.field("slip_ratio_tolerance", mpc.slip_ratio_tolerance);
   visitor.field("speed_sensing_tolerance", mpc.speed_sensing_tolerance);
+  visitor.field("acceleration_tolerance", mpc.acceleration_tolerance);
+  visitor.field("grade_tolerance", mpc.grade_tolerance);
+  visitor.field("resistance_model_tolerance", mpc.resistance_model_tolerance);
   visitor.field("slip_reference_floor", mpc.slip_reference_floor);
   visitor.field("slip_min_speed", mpc.slip_min_speed);
   visitor.field("slip_max_yaw_rate", mpc.slip_max_yaw_rate);

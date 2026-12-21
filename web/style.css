@@ -128,6 +128,7 @@ button.active { border-color: var(--series-1); }
 .swatch.inscribed { background: rgba(110, 10, 10, 0.75); border-radius: 2px; }
 .swatch.lethal { background: rgba(170, 20, 170, 0.86); border-radius: 2px; }
 .swatch.unknown { background: rgba(128, 128, 128, 0.35); border-radius: 2px; }
+.swatch.local-edge { background: none; border: 1.5px dashed rgba(170, 20, 170, 0.8); border-radius: 2px; }
 .swatch.ring { width: 10px; height: 10px; border: 1.5px dashed var(--text-secondary); border-radius: 50%; }
 .swatch.hollow { width: 7px; height: 7px; border: 1.5px solid var(--text-secondary); border-radius: 50%; }
 .swatch.dashed { width: 18px; height: 0; border-top: 2px dashed var(--warning); }

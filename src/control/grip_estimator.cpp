@@ -86,12 +86,43 @@ namespace {
   }
 }// namespace
 
+auto GripEstimator::read_grip(const GripObservation& observation, double delivered, bool sliding) const
+  -> std::optional<GripReading>
+{
+  const double tolerance = observation.acceleration_tolerance;
+  if (sliding) {
+    double value = delivered;
+    double range = 0.0;
+    if (observation.delivered_unlimited) {
+      const double unlimited = magnitude(*observation.delivered_unlimited);
+      value = 0.5 * (delivered + unlimited);
+      range = std::abs(unlimited - delivered) / std::sqrt(12.0);
+    }
+    const double model = params_.sliding_tolerance * value;
+    return GripReading{ .value = value, .tolerance = std::hypot(tolerance, range, model), .least = false };
+  }
+  double least = delivered;
+  if (const auto interval = slip_evidence(observation, params_)) {
+    if (std::isfinite(interval->upper)) {
+      const double spread = 0.25 * (interval->upper - interval->lower);
+      return GripReading{ .value = std::max(interval->likely, delivered),
+        .tolerance = std::hypot(tolerance, spread),
+        .least = false };
+    }
+    least = std::max(least, interval->lower);
+  }
+  if (least <= 0.0) { return std::nullopt; }
+  return GripReading{ .value = least, .tolerance = tolerance, .least = true };
+}
+
 void GripEstimator::update(const GripObservation& observation, double elapsed)
 {
+  reading_.reset();
   if (elapsed <= 0.0 or not std::isfinite(params_.nominal)) { return; }
   const double delivered = magnitude(observation.delivered);
   const bool sliding = observation.saturated or shortfall(observation) > params_.shortfall_threshold;
   sliding_ = sliding;
+  reading_ = read_grip(observation, delivered, sliding);
   const double estimated = estimate();
   if (sliding and delivered < estimated) {
     // A slide that a sensor confirms puts the tires at their grip, so the delivered acceleration is the grip. A

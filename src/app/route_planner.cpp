@@ -14,12 +14,14 @@ void RoutePlanner::set_map(std::optional<PlannerMap> map)
 {
   map_ = std::move(map);
   sensed_.clear();
+  readings_.clear();
 }
 
 void RoutePlanner::change_zones(std::optional<PlannerMap> map)
 {
   map_ = std::move(map);
   if (map_ and not sensed_.empty()) { map_->add_sensed(sensed_); }
+  if (map_ and not readings_.empty()) { map_->add_readings(readings_); }
 }
 
 void RoutePlanner::add_sensed(const std::vector<costmap::Point>& lethal_cells)
@@ -28,23 +30,39 @@ void RoutePlanner::add_sensed(const std::vector<costmap::Point>& lethal_cells)
   if (map_) { map_->add_sensed(lethal_cells); }
 }
 
+auto RoutePlanner::add_readings(const std::vector<costmap::GroundReading>& readings) -> bool
+{
+  readings_.insert(readings_.end(), readings.begin(), readings.end());
+  return map_ and map_->add_readings(readings);
+}
+
 auto RoutePlanner::plan(PlanRequest request, const std::function<bool()>& cancelled) const -> PlanResult
 {
   PlanResult result{ .request = std::move(request), .preview = std::nullopt, .error = {} };
   if (not map_ and result.request.reason != PlanReason::operator_route) { return result; }
   try {
+    const auto judged = on_map_ground(result.request);
     if (result.request.reason == PlanReason::zone_breach) {
-      result.preview = way_out(result.request, cancelled);
+      result.preview = way_out(judged, cancelled);
       if (not result.preview) { result.error = "found no way out of the zone"; }
       return result;
     }
-    auto proposed = preview(result.request, cancelled);
+    auto proposed = preview(judged, cancelled);
     const bool way_around = proposed.traversable() and not proposed.shaped_legs.empty();
     if (result.request.reason != PlanReason::hold or way_around) { result.preview = std::move(proposed); }
   } catch (const std::exception& failure) {
     result.error = std::string{ "failed: " } + failure.what();
   }
   return result;
+}
+
+// The planner judges the route on the grip and drag of its ground map, as its costmap does. The answer keeps the request
+// as the control side sent it.
+auto RoutePlanner::on_map_ground(const PlanRequest& request) const -> PlanRequest
+{
+  auto judged = request;
+  if (map_ and judged.profile.ground) { judged.profile.ground->ground_map = map_->ground_snapshot(); }
+  return judged;
 }
 
 auto RoutePlanner::way_out(const PlanRequest& request, const std::function<bool()>& cancelled) const

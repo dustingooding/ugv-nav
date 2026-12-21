@@ -58,16 +58,19 @@ class RoutePlanner
 public:
   // The map that the planner judges each route on. Empty: it judges routes without one, and proposes none itself.
   void set_map(std::optional<PlannerMap> map);
-  // A map of the same ground with other zones. The ground that the vehicle sensed goes onto it too.
+  // A map of the same ground with other zones. The ground that the vehicle sensed and learned goes onto it too.
   void change_zones(std::optional<PlannerMap> map);
   [[nodiscard]] auto map() const -> const std::optional<PlannerMap>& { return map_; }
 
   // Puts ground that the vehicle sensed onto the map.
   void add_sensed(const std::vector<costmap::Point>& lethal_cells);
+  // Puts what the vehicle measured of the ground onto the map. False when the map did not change.
+  auto add_readings(const std::vector<costmap::GroundReading>& readings) -> bool;
   // Answers `request` on the map as it is. When `cancelled` becomes true, the answer comes at once and is of no use.
   [[nodiscard]] auto plan(PlanRequest request, const std::function<bool()>& cancelled = {}) const -> PlanResult;
 
 private:
+  [[nodiscard]] auto on_map_ground(const PlanRequest& request) const -> PlanRequest;
   [[nodiscard]] auto preview(const PlanRequest& request, const std::function<bool()>& cancelled) const -> RoutePreview;
 
   [[nodiscard]] auto way_out(const PlanRequest& request, const std::function<bool()>& cancelled) const
@@ -75,6 +78,7 @@ private:
 
   std::optional<PlannerMap> map_;
   std::vector<costmap::Point> sensed_;// the lethal cells on the map that the vehicle sensed
+  std::vector<costmap::GroundReading> readings_;// what the vehicle measured of the ground
 };
 
 }// namespace app

@@ -47,6 +47,8 @@ const state = {
   terrain: { version: -1, image: null, contours: null, interval: 1 },
   surface: { version: -1, image: null },
   costmap: { enabled: false, version: -1, image: null, grid: null },
+  // The guidance's local map. It moves with the vehicle, so the UI asks for it at most every LOCAL_MAP_INTERVAL ms.
+  localCostmap: { enabled: false, version: -1, image: null, grid: null, loading: false, last: 0 },
   basemap: { enabled: true, tiles: new Map() },
   vehicle: null,
   lastTime: -1,
@@ -105,6 +107,7 @@ function handleFrame(frame) {
   if (frame.terrain_version !== state.terrain.version) refreshTerrain(frame.terrain_version);
   if (frame.terrain_version !== state.surface.version) refreshSurface(frame.terrain_version);
   if (state.costmap.enabled && frame.costmap_version !== state.costmap.version) refreshCostmap(frame.costmap_version);
+  if (state.localCostmap.enabled && frame.local_costmap_version !== state.localCostmap.version) refreshLocalCostmap();
   if (frame.zones_version !== zones.version()) zones.refresh(frame.zones_version);
   if (frame.vehicle.kind !== state.frameVehicle) {
     state.frameVehicle = frame.vehicle.kind;
@@ -361,7 +364,8 @@ function drawWorld() {
   drawBasemap(ctx, width, height);
   drawTerrain(ctx);
   drawSurface(ctx);
-  drawCostmap(ctx);
+  drawCostLayer(ctx, state.costmap);
+  drawCostLayer(ctx, state.localCostmap, true);
   drawGrid(ctx, width, height);
   zones.draw(ctx);
   drawCourse(ctx);
@@ -664,9 +668,28 @@ function drawTerrain(ctx) {
 async function refreshCostmap(version) {
   state.costmap.version = version;
   try {
-    buildCostmap(await api("/api/costmap"));
+    Object.assign(state.costmap, buildCostImage(await api("/api/costmap")));
   } catch (error) {
     console.error(error);
+  }
+}
+
+const LOCAL_MAP_INTERVAL = 500;
+
+async function refreshLocalCostmap() {
+  const layer = state.localCostmap;
+  const now = performance.now();
+  if (layer.loading || now - layer.last < LOCAL_MAP_INTERVAL) return;
+  layer.loading = true;
+  layer.last = now;
+  try {
+    const message = await api("/api/local_costmap");
+    layer.version = message.version;
+    Object.assign(layer, buildCostImage(message));
+  } catch (error) {
+    console.error(error);
+  } finally {
+    layer.loading = false;
   }
 }
 
@@ -686,12 +709,9 @@ function costColor(value) {
   return [235, Math.round(210 * (1 - t)), 40, Math.round(190 * Math.sqrt(t))];
 }
 
-// One pixel for each cell. The image is drawn without smoothing, so each cell keeps its own color.
-function buildCostmap(message) {
-  if (!message.values) {
-    state.costmap.image = null;
-    return;
-  }
+// One pixel for each cell, as { image, grid }. The image is drawn without smoothing, so each cell keeps its own color.
+function buildCostImage(message) {
+  if (!message.values) return { image: null, grid: null };
   const { columns, rows, values, resolution, origin_x: originX, origin_y: originY } = message;
   const canvas = document.createElement("canvas");
   canvas.width = columns;
@@ -705,25 +725,42 @@ function buildCostmap(message) {
     }
   }
   context.putImageData(pixels, 0, 0);
-  state.costmap.image = canvas;
-  state.costmap.grid = { left: originX, top: originY + rows * resolution, resolution };
+  return { image: canvas, grid: { left: originX, top: originY + rows * resolution, resolution } };
 }
 
-function drawCostmap(ctx) {
-  const { enabled, image, grid } = state.costmap;
+// Draws a cost layer. With `outlined`, a dashed edge shows where the map ends.
+function drawCostLayer(ctx, layer, outlined = false) {
+  const { enabled, image, grid } = layer;
   if (!enabled || !image) return;
   const [left, top] = worldToScreen(grid.left, grid.top);
   const size = grid.resolution * state.camera.scale;
   ctx.save();
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(image, left, top, image.width * size, image.height * size);
+  if (outlined) {
+    ctx.strokeStyle = "rgba(170, 20, 170, 0.8)";
+    ctx.setLineDash([6, 4]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(left, top, image.width * size, image.height * size);
+  }
   ctx.restore();
+}
+
+function updateCostLegend() {
+  $("costmap-legend").hidden = !state.costmap.enabled && !state.localCostmap.enabled;
+}
+
+function setLocalCostmapVisible(visible) {
+  state.localCostmap.enabled = visible;
+  $("local-costmap-toggle").checked = visible;
+  updateCostLegend();
+  if (visible) refreshLocalCostmap();
 }
 
 function setCostmapVisible(visible) {
   state.costmap.enabled = visible;
   $("costmap-toggle").checked = visible;
-  $("costmap-legend").hidden = !visible;
+  updateCostLegend();
   if (visible && state.frame && state.frame.costmap_version !== state.costmap.version) {
     refreshCostmap(state.frame.costmap_version);
   }
@@ -1226,6 +1263,7 @@ function setHudVisible(visible) {
 $("hud-toggle").addEventListener("change", (event) => setHudVisible(event.target.checked));
 
 $("costmap-toggle").addEventListener("change", (event) => setCostmapVisible(event.target.checked));
+$("local-costmap-toggle").addEventListener("change", (event) => setLocalCostmapVisible(event.target.checked));
 
 $("basemap").checked = state.basemap.enabled;
 $("basemap").addEventListener("change", (event) => {
@@ -1471,6 +1509,7 @@ window.addEventListener("keydown", (event) => {
   else if (event.key === "f") { setFollow(!state.follow); }
   else if (event.key === "h") { setHudVisible($("hud").hidden); }
   else if (event.key === "c") { setCostmapVisible(!state.costmap.enabled); }
+  else if (event.key === "l") { setLocalCostmapVisible(!state.localCostmap.enabled); }
   else if (event.key === "p") { setGear("park"); }
   else if (event.key === "g") { setGear("drive"); }
   else if (event.key === "a") { approveRoute(); }

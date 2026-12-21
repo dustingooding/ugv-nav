@@ -867,3 +867,43 @@ TEST_CASE("A vehicle beside its course stops on its own heading, not on the cour
     CHECK(reference.points.back().speed < 1e-6);
   }
 }
+
+namespace {
+auto with_slide(control::GuidanceObservation observation, double grip) -> control::GuidanceObservation
+{
+  observation.readings.grip = control::GripReading{ .value = grip, .tolerance = 0.1, .least = false };
+  return observation;
+}
+
+constexpr control::GroundRecorderParams recorder_params{
+  .stretch = 0.5, .position_tolerance = 0.05, .nominal_grip = 8.0, .rolling_load = 0.15, .jump = 5.0
+};
+}// namespace
+
+TEST_CASE("Without a ground recorder, the guidance gives no ground readings", "[guidance][ground_readings]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  runner.command_heading_speed({ .heading = 0.0, .speed = 2.0 });
+  runner.update(with_slide(at(0.0, 0.0, 0.0, 2.0), 2.0), steps, dt);
+  runner.update(with_slide(at(1.0, 0.0, 0.0, 2.0), 2.0), steps, dt);
+  CHECK(runner.take_ground_readings().empty());
+}
+
+TEST_CASE("The guidance records the controller's readings at the pose of the cycle that measured them",
+  "[guidance][ground_readings]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  runner.set_ground_recorder(recorder_params);
+  runner.command_heading_speed({ .heading = 0.0, .speed = 2.0 });
+  runner.update(at(0.0, 0.0, 0.0, 2.0), steps, dt);
+  runner.update(with_slide(at(0.2, 0.0, 0.0, 2.0), 2.0), steps, dt);
+  runner.update(at(0.4, 0.0, 0.0, 2.0), steps, dt);
+  runner.update(at(0.6, 0.0, 0.0, 2.0), steps, dt);
+  runner.update(at(0.8, 0.0, 0.0, 2.0), steps, dt);
+
+  const auto readings = runner.take_ground_readings();
+  REQUIRE(readings.size() == 1);
+  CHECK(readings[0].value == Approx(0.25));
+  CHECK(readings[0].pose.x == Approx(0.0));
+  CHECK(runner.take_ground_readings().empty());
+}

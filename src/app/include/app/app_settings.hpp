@@ -18,7 +18,9 @@
 #include "control/geodesy.hpp"
 #include "control/ground_costmap.hpp"
 #include "control/guided_drive.hpp"
+#include "control/ground_recorder.hpp"
 #include "control/surface.hpp"
+#include "costmap/learned_ground.hpp"
 #include "control/terrain_aware_model.hpp"
 #include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
@@ -117,6 +119,17 @@ struct RouteSearchSettings
 };
 
 // The planner's traversability map: the area of `map` that it covers, its cells and its costs.
+// What the vehicle learns of the ground goes onto the planner's map: the readings of the controller (see
+// control::GroundRecorder) fuse on a grid (see costmap::LearnedGround).
+struct LearnedGroundSettings
+{
+  costmap::LearnedGroundParams map{};
+  double stretch{ 0.5 };// [m] of drive that gives one reading of each kind
+  double position_tolerance{ 0.05 };// [m] the standard deviation of the vehicle's position
+
+  auto operator==(const LearnedGroundSettings&) const -> bool = default;
+};
+
 struct CostmapSettings
 {
   double min_x{ -50.0 };// [m]
@@ -133,6 +146,7 @@ struct CostmapSettings
   costmap::CostmapParams params{};
   control::GroundCostParams ground{};
   RouteSearchSettings search{};
+  LearnedGroundSettings learned{};
 };
 
 // The settings of a session. load_settings (configuration.hpp) fills them from the configuration files.
@@ -157,6 +171,9 @@ struct AppSettings
   bool terrain_aware_prediction{ true };
   std::string surface;// name of a surface (friction) preset
   double surface_grip_scale{ 1.0 };// scales the grip of the full field (1 = as designed, lower = slicker)
+  // The name of the surface preset that the planner's map holds, when the map is wrong: the plant drives `surface`, and
+  // the vehicle learns the difference. Empty: the map holds `surface`.
+  std::optional<std::string> map_surface;
   std::optional<std::string> zone_set;// name of a zone set. Empty: no zones.
   // Optional sampled elevation (a DEM) added to the named terrain preset. Null when not set.
   std::shared_ptr<const HeightGrid> elevation_samples;
@@ -166,6 +183,11 @@ struct AppSettings
 auto active_terrain(const AppSettings& settings) -> Terrain;
 // The active surface friction field: the named preset with its grip scaled.
 auto active_surface(const AppSettings& settings) -> SurfaceField;
+// The surface that the planner's map and the plan of the vehicle hold: the map_surface preset, as designed, or the
+// active surface.
+auto mapped_surface(const AppSettings& settings) -> SurfaceField;
+// The name of the preset of mapped_surface.
+auto mapped_surface_name(const AppSettings& settings) -> const std::string&;
 // The zones of the active zone set. None without one.
 auto active_zones(const AppSettings& settings) -> std::vector<costmap::Zone>;
 
@@ -249,7 +271,7 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
     config.speed_profile.ground = GroundCapability{ .terrain = active_terrain(settings),
       .body = setup.plant.body,
       .limits = setup.plant.longitudinal,
-      .surface = active_surface(settings),
+      .surface = mapped_surface(settings),
       .drive_grip_margin = setup.mpc.grip_margin,
       .axles = setup.mpc.axle_grip,
       .sides = setup.mpc.side_grip,
@@ -311,6 +333,25 @@ template<typename Simulation> void install_zones(Simulation& simulation, const A
   simulation.set_zones(active_zones(settings), control::footprint_of(setup_for<Simulation>(settings).plant.chassis));
 }
 
+// The ground recorder of the active vehicle: its grip and rolling resistance on good ground make the multipliers of the
+// readings. Empty without terrain-aware prediction, where the learned load also holds the grade.
+template<typename Setup>
+auto ground_recorder_params(const AppSettings& settings, const Setup& setup) -> std::optional<control::GroundRecorderParams>
+{
+  if (not settings.terrain_aware_prediction) { return std::nullopt; }
+  const auto& learned = settings.costmap.learned;
+  return control::GroundRecorderParams{ .stretch = learned.stretch,
+    .position_tolerance = learned.position_tolerance,
+    .nominal_grip = controller_config(setup).grip.nominal,
+    .rolling_load = setup.plant.body.rolling_resistance * control::standard_gravity };
+}
+
+// Gives the guidance of the simulation its ground recorder (see ground_recorder_params).
+template<typename Simulation> void install_ground_recorder(Simulation& simulation, const AppSettings& settings)
+{
+  simulation.set_ground_recorder(ground_recorder_params(settings, setup_for<Simulation>(settings)));
+}
+
 // Installs the hook that gives the controller only the current local gradient (grade anticipation with no map).
 template<typename Simulation> void install_control_hook(Simulation& simulation, const AppSettings& settings)
 {
@@ -337,6 +378,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   install_control_hook(simulation, settings);
   install_local_costmap(simulation, settings);
   install_zones(simulation, settings);
+  install_ground_recorder(simulation, settings);
 }
 
 // Builds a simulation of the active vehicle type of the settings, at rest at `pose`.

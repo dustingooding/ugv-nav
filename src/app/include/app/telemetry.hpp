@@ -1,5 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
+#include <vector>
+
 #include <nlohmann/json.hpp>
 
 #include "control/geodesy.hpp"
@@ -25,6 +29,20 @@ auto surface_to_json(const SurfaceField& surface, const std::string& name, int v
 // The grid of a costmap and the nav2 value of each cell (0-252 graded, 253 inscribed, 254 lethal, 255 unknown), row
 // by row from the origin (see costmap::GridGeometry).
 auto costmap_to_json(const costmap::Costmap& map, int version) -> nlohmann::json;
+// The version of a costmap that moves with the vehicle, such as the guidance's local map. It changes when the map
+// moves, when its cells change, and when the map comes or goes.
+class MapWindowVersion
+{
+public:
+  // Compares `map` (null: no map) with the map of the last call, and gives the version.
+  auto observe(const costmap::Costmap* map) -> int;
+  [[nodiscard]] auto version() const -> int { return version_; }
+
+private:
+  std::optional<costmap::GridGeometry> geometry_;
+  std::vector<std::uint8_t> values_;
+  int version_{};
+};
 auto course_to_json(const AnySimulation& simulation, const MapFrame& map_frame, int course_version) -> nlohmann::json;
 // Waypoints in the map frame and in wgs84, with their kinds.
 auto waypoints_to_json(const std::vector<control::Waypoint>& waypoints, const MapFrame& map_frame) -> nlohmann::json;

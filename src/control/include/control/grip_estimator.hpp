@@ -39,6 +39,23 @@ struct GripObservation
   bool saturated{};
   // How far the driven wheels or sides slipped to pass the drive, when sensed.
   std::optional<TireSlip> slip{};
+  // [m/s²] The standard deviation of the delivered acceleration: from the accelerometer and from the attitude that
+  // takes gravity out of it.
+  double acceleration_tolerance{};
+  // The delivered acceleration as the IMU shows it, when `delivered` is limited to the command. The tire force then
+  // lies between the two. Only the reading uses it (see GripEstimator::reading).
+  std::optional<PlanarAcceleration> delivered_unlimited{};
+};
+
+// What one observation measured of the grip of the ground under the vehicle [m/s²], with its standard deviation.
+// least: the ground has at least this grip, and maybe more.
+struct GripReading
+{
+  double value{};
+  double tolerance{};
+  bool least{};
+
+  auto operator==(const GripReading&) const -> bool = default;
 };
 
 struct GripEstimatorParams
@@ -61,6 +78,9 @@ struct GripEstimatorParams
   // slip and drive are too uncertain for this, caution rises with time. A value of 0 disables the slip reading.
   double tire_stiffness{ 0.0 };
   double slip_min_drive{ 0.0 };// [m/s²] the smallest drive that the estimator reads for grip
+  // A slide puts the tires past their peak, where they give less than their grip. This is the standard deviation that
+  // this adds to the reading of a slide, as a fraction of the delivered acceleration.
+  double sliding_tolerance{ 0.15 };
 
   auto operator==(const GripEstimatorParams&) const -> bool = default;
 };
@@ -84,13 +104,21 @@ public:
     caution_ = starting_caution();
     sliding_ = false;
     slip_measured_ = false;
+    reading_.reset();
   }
   [[nodiscard]] auto estimate() const -> double { return std::min(evidence_, caution_); }
   // True when the last observation showed that the tires slide.
   [[nodiscard]] auto sliding() const -> bool { return sliding_; }
+  // What the last observation measured of the grip: a slide or a slip reading on the bend of the tire curve gives the
+  // grip (for a slide whose delivered acceleration the command limits, the middle of the range up to the IMU reading,
+  // with the spread of a uniform range), and grip delivered without a slide gives a least grip. The caution and the recovery of the estimate with time
+  // are not measurements, so they are never a reading. Empty when the last observation measured nothing.
+  [[nodiscard]] auto reading() const -> const std::optional<GripReading>& { return reading_; }
   [[nodiscard]] auto params() const -> const GripEstimatorParams& { return params_; }
 
 private:
+  [[nodiscard]] auto read_grip(const GripObservation& observation, double delivered, bool sliding) const
+    -> std::optional<GripReading>;
   [[nodiscard]] auto starting_caution() const -> double { return std::min(params_.initial, params_.nominal); }
 
   GripEstimatorParams params_;
@@ -98,6 +126,7 @@ private:
   double caution_;// the ceiling for ground that the vehicle did not feel yet
   bool sliding_{};
   bool slip_measured_{};// true after the slip reads the grip. Then caution stops its rise with time.
+  std::optional<GripReading> reading_;
 };
 
 }// namespace control

@@ -91,8 +91,9 @@ namespace {
 
 auto terrain_source(Terrain terrain, double confidence) -> costmap::GroundSource
 {
-  return [terrain = std::move(terrain), confidence](double x, double y) {
-    const auto gradient = terrain.gradient(x, y);
+  // The source shares its field, so that copies of a ground map are cheap.
+  return [terrain = std::make_shared<const Terrain>(std::move(terrain)), confidence](double x, double y) {
+    const auto gradient = terrain->gradient(x, y);
     return costmap::GroundSample{ .grade_east = costmap::Estimate{ .value = gradient.east, .confidence = confidence },
       .grade_north = costmap::Estimate{ .value = gradient.north, .confidence = confidence } };
   };
@@ -100,8 +101,8 @@ auto terrain_source(Terrain terrain, double confidence) -> costmap::GroundSource
 
 auto surface_source(SurfaceField surface, double confidence) -> costmap::GroundSource
 {
-  return [surface = std::move(surface), confidence](double x, double y) {
-    const auto condition = surface.at(x, y);
+  return [surface = std::make_shared<const SurfaceField>(std::move(surface)), confidence](double x, double y) {
+    const auto condition = surface->at(x, y);
     return costmap::GroundSample{ .grip = costmap::Estimate{ .value = condition.grip, .confidence = confidence },
       .drag = costmap::Estimate{ .value = condition.drag, .confidence = confidence } };
   };

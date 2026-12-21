@@ -14,6 +14,9 @@
   "terrain_aware_prediction": true,
   "surface": "dry",// name of a file in surfaces/
   "surface_grip_scale": 1.0,// scales the grip of the full field (lower = slicker)
+  // The surface that the planner's map and the vehicle's plan hold, when the map is wrong: the vehicle drives `surface`
+  // and learns the difference. null: the map holds `surface`.
+  "map_surface": null,
   "zone_set": null,// name of a file in zone_sets/: the keep-in and keep-out zones. null: no zones
   // A headless heading and speed command (--heading) passes when its final errors are within these values.
   "headless": { "heading_tolerance": 0.03490658503988659, "speed_tolerance": 0.2 },// [rad] (2°), [m/s]
@@ -54,7 +57,17 @@
     // (1 + cost_penalty) times its length. [m] The searched leg has a waypoint about this often.
     // On each searched pose, the vehicle keeps the `margin` share of its grip, drive and brakes free, so that it can
     // drive a little off the path. When no path has this margin, search tries again with none.
-    "search": { "cost_penalty": 2.0, "waypoint_spacing": 1.0, "margin": 0.4 }
+    "search": { "cost_penalty": 2.0, "waypoint_spacing": 1.0, "margin": 0.4 },
+    // What the vehicle measures of the ground goes onto this map: the grip that a slide or the tire slip shows, the
+    // least grip that the tires delivered, and the rolling resistance beyond the vehicle's model. A reading of standard
+    // deviation σ has the confidence spread² / (spread² + σ²), so a reading as uncertain as the spread gives even odds.
+    // The vehicle keeps the best reading of each kind over each stretch [m] of its drive. Its position has the
+    // standard deviation position_tolerance [m]. A cell gets a reading only when the chance that it is under the
+    // outline is at least least_presence.
+    "learned": {
+      "grip_spread": 0.2, "drag_spread": 0.5, "least_presence": 0.05,
+      "stretch": 0.5, "position_tolerance": 0.05
+    }
   },
 
   "simulation": {

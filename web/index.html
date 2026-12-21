@@ -90,6 +90,7 @@
         <label class="follow"><input type="checkbox" id="basemap" checked> basemap</label>
         <label class="follow"><input type="checkbox" id="hud-toggle" checked> HUD (H)</label>
         <label class="follow"><input type="checkbox" id="costmap-toggle"> costmap (C)</label>
+        <label class="follow" title="The guidance's local map: the square around the vehicle where it checks its course for lethal ground"><input type="checkbox" id="local-costmap-toggle"> local map (L)</label>
         <button id="btn-zones" title="Show, draw and edit the keep-out and keep-in zones">Zones</button>
         <button id="btn-elevation" title="Fetch real ground elevation (OSM Terrarium tiles) for the current datum and feed it to the simulation">Load elevation</button>
         <button id="btn-elevation-clear" title="Remove the sampled elevation" hidden>Clear elevation</button>
@@ -111,6 +112,7 @@
           <span id="costmap-legend" hidden>
             <i class="swatch cost-ramp"></i>cost <i class="swatch inscribed"></i>inscribed
             <i class="swatch lethal"></i>lethal <i class="swatch unknown"></i>unknown
+            <i class="swatch local-edge"></i>local map edge
           </span>
         </div>
         <div class="readout" id="readout"></div>

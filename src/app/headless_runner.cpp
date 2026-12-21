@@ -32,6 +32,23 @@ using control::WaypointRecord;
 using sim::ContactMode;
 
 namespace {
+// The ground readings that went onto the planner's map, and the least grip that the map then holds where the vehicle
+// learned it.
+void report_learned_ground(const Supervisor& supervisor)
+{
+  if (supervisor.readings_learned() == 0) { return; }
+  std::cout << std::format("ground readings on the planner's map: {}", supervisor.readings_learned());
+  const auto& map = supervisor.planner().map();
+  if (const auto least = map ? map->learned().least_grip(0.5) : std::nullopt) {
+    std::cout << std::format(", least grip learned {:.2f} (confidence {:.2f}) at ({:.1f}, {:.1f}) m",
+      least->grip.value,
+      least->grip.confidence,
+      least->center.x,
+      least->center.y);
+  }
+  std::cout << '\n';
+}
+
   constexpr double radians_to_degrees = 180.0 / std::numbers::pi;
 
   struct RunStatistics
@@ -492,6 +509,8 @@ namespace {
       if (step++ % control_steps == 0) {
         statistics.record(simulation, budget_ms);
         if (csv.is_open()) { write_csv_row(csv, simulation); }
+        // No planner takes the ground readings of a run without a mission.
+        (void)simulation.take_ground_readings();
       }
       if (simulation.mission() and simulation.mission()->completed() and vehicle_of(simulation).state().speed < 0.05) {
         break;
@@ -609,6 +628,7 @@ namespace {
     if (runner.supervisor().replans() > 0) {
       std::cout << std::format("replans after a block or a hold: {}\n", runner.supervisor().replans());
     }
+    report_learned_ground(runner.supervisor());
     report_statistics(statistics, budget_ms);
     const bool success = runner.passed() and routes_passed;
     std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");

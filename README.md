@@ -171,7 +171,8 @@ cliff is impassable: the climb needs more energy than the vehicle has, and the d
 values: 0 free to 252 very expensive, 254 lethal. The `costmap` section of `settings.json` sets its area, cell size, inflation
 and cost weights. Each terrain and surface file has a `confidence` from 0 to 1 (default 0.6): how well the planner
 knows that ground. Only ground known with at least `lethal_confidence` (default 0.9) can be lethal. Below it, ground
-that the vehicle cannot cross is very expensive, not lethal. A route across lethal ground is impassable there. The route
+that the vehicle cannot cross is very expensive, not lethal. A route across lethal ground is impassable there. DESIGN.md ("Confidence from source to cell")
+gives the rules from a source to a cell, with a worked example. The route
 preview and the headless report give the route cost (mean and highest). To set the confidence for one run:
 
 ```sh
@@ -222,8 +223,25 @@ searched around it, through the approval gate. When the vehicle holds for 5 s be
 searches the rest of the route. It sends that route if there is a way around. The way around starts at a place on the
 course where the vehicle can stop. The vehicle drives on to that place and waits there for the planner and for the
 approval, so the way around fits also when it comes late. `costmap.search` sets the cost penalty and the spacing of the searched waypoints.
-`costmap.local_confidence` sets how well the vehicle senses the ground near it. The missions
-`tests/missions/lethal_cliff*.json` drive an F-150 on a lane beside the cliff:
+`costmap.local_confidence` sets how well the vehicle senses the ground near it.
+
+**Learned ground:** what the vehicle measures of the ground goes onto the planner's map. A slide or the slip of the
+tires gives the grip there, grip that the tires delivered without a slide gives a least grip, and the rolling
+resistance beyond the vehicle's model gives the drag. Each reading has a standard deviation from the declared
+tolerances of its sensors (`acceleration_tolerance`, `grade_tolerance` and the speed and slip tolerances in the vehicle's
+`mpc` section, and `costmap.learned.position_tolerance`). The confidence on the map comes from it, so the planner trusts a
+precise reading more than a rough one. The planner then judges routes and searches on the learned ground. A slide reads
+the grip of a sliding tire, which is less than its peak, so the map can be more cautious than the ground. The learned
+ground stays for the session, also when the zones change, and goes when the vehicle, terrain or surface changes.
+`map_surface` gives the planner a wrong map, to see the vehicle learn the difference:
+
+```sh
+# The map holds dry ground where the incline has ice patches. The report gives the least grip learned.
+vehicle_sim --headless --vehicle f150 --terrain incline --surface ice_patches --set map_surface=dry \
+  --mission tests/missions/learned_ice.json
+```
+
+The missions `tests/missions/lethal_cliff*.json` drive an F-150 on a lane beside the cliff:
 
 ```sh
 # Straight over the cliff, on the shipped confidences: search goes around it by a ramp.
@@ -374,7 +392,11 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
   - In heading mode, an arrow for the commanded direction.
   - The planner's costmap (`C` or the *costmap* checkbox shows or hides it): one square for each cell. Graded cost
     goes from clear (free) through yellow to red. Inscribed cells are dark red, lethal cells magenta, and unknown
-    cells grey. The layer shows the sensed ground that a block adds to the map.
+    cells grey. The layer shows the sensed ground that a block adds to the map and the ground that the vehicle learns.
+    The planner's map covers a fixed area (`costmap.min_x` to `max_y`) and stops at its edge.
+  - The guidance's local map (`L` or the *local map* checkbox): the square around the vehicle (`costmap.local_size`)
+    where the guidance checks its course for lethal ground, in the same colors, with a dashed magenta edge. It moves
+    with the vehicle, and the view asks for it at most twice a second.
   - The zones: a keep-out zone is filled red, and a keep-in zone has a green edge.
 - **Zones** (the *Zones* button): a panel with the list of the zones. *Draw keep-out zone* and *Draw keep-in zone* start a
   new one: click the map for each corner. *Edit* opens a zone again. A click on an edge adds a corner there, a drag moves a

@@ -27,6 +27,7 @@ public:
   template<typename Simulation> auto replan(Simulation& simulation) -> bool
   {
     (void)routes_.advance(simulation);
+    learn(simulation);
     auto request = routes_.replan_request(simulation);
     return request and answer(simulation, std::move(*request)) != Taken::dropped;
   }
@@ -43,18 +44,47 @@ public:
   }
 
   [[nodiscard]] auto replans() const -> int { return routes_.replans(); }
+  // The ground readings that went onto the planner's map.
+  [[nodiscard]] auto readings_learned() const -> std::size_t { return readings_learned_; }
+  [[nodiscard]] auto planner() const -> const RoutePlanner& { return planner_; }
   [[nodiscard]] auto gate() const -> const RouteGate& { return routes_.gate(); }
   [[nodiscard]] auto last_preview() const -> const std::optional<RoutePreview>& { return routes_.last_preview(); }
 
 private:
+  // Puts the ground readings of the vehicle onto the planner's map, at most once each learning_period of simulated time,
+  // as the server sends them.
+  template<typename Simulation> void learn(Simulation& simulation)
+  {
+    auto readings = simulation.take_ground_readings();
+    unlearned_.insert(unlearned_.end(), readings.begin(), readings.end());
+    const double time = simulation.time();
+    if (time >= last_learned_ and time < last_learned_ + learning_period) { return; }
+    last_learned_ = time;
+    flush_readings();
+  }
+
+  void flush_readings()
+  {
+    if (unlearned_.empty()) { return; }
+    planner_.add_readings(unlearned_);
+    readings_learned_ += unlearned_.size();
+    unlearned_.clear();
+  }
+
   template<typename Simulation> auto answer(Simulation& simulation, PlanRequest request) -> Taken
   {
+    flush_readings();
     planner_.add_sensed(request.sensed_lethal);
     return routes_.take(simulation, planner_.plan(std::move(request)));
   }
 
+  static constexpr double learning_period = 1.0;// [s]
+
   RouteSupervisor routes_;
   RoutePlanner planner_;
+  std::vector<costmap::GroundReading> unlearned_;// readings not yet on the planner's map
+  double last_learned_{};// [s] simulated time of the last readings sent to the planner
+  std::size_t readings_learned_{};
 };
 
 }// namespace app

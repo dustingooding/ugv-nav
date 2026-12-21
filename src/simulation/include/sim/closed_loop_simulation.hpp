@@ -200,6 +200,13 @@ public:
   // See GuidanceRunner::wait_at.
   void wait_at(std::optional<double> distance) { guidance_.wait_at(distance); }
   void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { guidance_.set_local_costmap(std::move(costmap)); }
+  // See GuidanceRunner::set_ground_recorder.
+  void set_ground_recorder(std::optional<control::GroundRecorderParams> params)
+  {
+    guidance_.set_ground_recorder(std::move(params));
+  }
+  // The readings of the ground for the planner's map, since the last call (see GuidanceRunner::take_ground_readings).
+  auto take_ground_readings() -> std::vector<costmap::GroundReading> { return guidance_.take_ground_readings(); }
   void set_zones(std::vector<costmap::Zone> zones, costmap::Footprint footprint)
   {
     guidance_.set_zones(std::move(zones), std::move(footprint));
@@ -411,7 +418,8 @@ private:
       { .measured_at = measurement->measured_at,
         .measured = measured,
         .imu = measurement->imu,
-        .learned = { .grip = learned_grip(), .resistance = learned_resistance() } },
+        .learned = { .grip = learned_grip(), .resistance = learned_resistance() },
+        .readings = ground_readings() },
       controller_.horizon_steps(),
       controller_.step_dt());
 
@@ -527,6 +535,17 @@ private:
       return static_cast<double>(step_count_ - *last_control_step_) * physics_dt_;
     }
     return time() - *last_control_time_;
+  }
+
+  // What the controller measured of the ground in its last cycle, when it measures it.
+  [[nodiscard]] auto ground_readings() const -> control::GroundReadings
+  {
+    control::GroundReadings readings;
+    if constexpr (requires { controller_.grip_reading(); }) { readings.grip = controller_.grip_reading(); }
+    if constexpr (requires { controller_.resistance_reading(); }) {
+      readings.resistance = controller_.resistance_reading();
+    }
+    return readings;
   }
 
   // The grip that the controller learned, when it learns one. The reference plans within it.

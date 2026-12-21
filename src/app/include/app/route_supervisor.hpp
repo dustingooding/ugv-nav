@@ -300,7 +300,7 @@ private:
   }
 
   // The request for the waypoints of the course past the waiting place, without the searched ones. On a closed course:
-  // all of them, from the next one. Empty when none is left.
+  // all of them, from the next one. Empty when no course is left: no waypoint, or only one next to the waiting place.
   template<typename Simulation>
   auto rest_of_route(const Simulation& simulation, PlanReason reason) -> std::optional<PlanRequest>
   {
@@ -328,7 +328,8 @@ private:
       const auto& waypoint = waypoints[(next + i) % count];
       if (waypoint.kind != control::WaypointKind::searched) { rest.push_back(waypoint); }
     }
-    if (rest.empty()) { return std::nullopt; }
+    // A vehicle that waits next to the last waypoint has no route left to plan.
+    if (replacement_waypoints(rest, control::path_closure(closed), place->vehicle).size() < 2) { return std::nullopt; }
     const auto count_left = rest.size();
     auto request = this->request(simulation,
       { .waypoints = std::move(rest), .closure = control::path_closure(closed), .mode = RouteMode::replace },

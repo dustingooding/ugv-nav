@@ -73,6 +73,13 @@ struct MpcConfig
   double slip_ratio_tolerance{ 0.0 };
   // [m/s] Tolerance of each of the measured ground speed and wheel speed. At low speed it hides more of the slip.
   double speed_sensing_tolerance{ 0.0 };
+  // [m/s²] Standard deviation of the IMU's longitudinal and lateral acceleration.
+  double acceleration_tolerance{ 0.05 };
+  // Standard deviation of the grade and the cross slope (rise over run) that the attitude shows. Gravity comes out of
+  // the acceleration readings by the attitude, so it adds g times this to their tolerance.
+  double grade_tolerance{ 0.01 };
+  // [m/s²] Standard deviation of the road load that the prediction model gives: mass, drive efficiency, tire drag.
+  double resistance_model_tolerance{ 0.05 };
   // [m/s] The least speed that the slip ratio uses: (wheel speed − ground speed) / the faster of the two and this value.
   // It matches the tire model of the plant: a wheel slips against at least 1 m/s, and a side slips as a fraction of
   // its own speed (0).
@@ -122,6 +129,11 @@ public:
   [[nodiscard]] auto grip() const -> double { return grip_.estimate(); }
   // The fraction of the commanded yaw rate that the controller predicts the body turns.
   [[nodiscard]] auto turn_response() const -> double { return turn_response_.estimate(); }
+  // What the last cycle measured of the grip of the ground (see GripEstimator::reading).
+  [[nodiscard]] auto grip_reading() const -> const std::optional<GripReading>& { return grip_.reading(); }
+  // The road load beyond the model that the controller learned, with its standard deviation. Empty until the estimate
+  // has settled: while the vehicle moves, for three time constants of the estimator without a slide.
+  [[nodiscard]] auto resistance_reading() const -> std::optional<ResistanceReading>;
 
 private:
   [[nodiscard]] auto initial_nominal_inputs(const ControlRequest& request,
@@ -160,6 +172,8 @@ private:
   GripEstimator grip_;
   TurnResponseEstimator turn_response_;
   double lateral_gravity_{};// cross-slope pull that the tires also hold, from the latest IMU attitude
+  double disturbance_settled_{};// [s] that the disturbance estimator has learned while moving, without a slide
+  double last_elapsed_{};// [s] of the last control interval
   std::optional<VehicleState> last_measured_;
 };
 

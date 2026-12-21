@@ -34,6 +34,9 @@ public:
   // Builds the map again for a change of the zones in `settings`. It keeps the ground that the vehicle sensed.
   void change_zones(AppSettings settings);
   void submit(PlanRequest request);
+  // Puts what the vehicle measured of the ground onto the map, between the work on requests. A message stream: the
+  // control side sends the readings as the vehicle makes them. A new world drops the readings not yet put on the map.
+  void add_readings(std::vector<costmap::GroundReading> readings);
   // Ends the work on the request, with no answer.
   void cancel();
   // The answer to the last request, once.
@@ -58,6 +61,7 @@ private:
   void change_world(AppSettings settings, bool same_ground);
   void build_map(const World& world);
   void answer(PlanRequest request, const std::stop_token& stop);
+  void learn(const std::vector<costmap::GroundReading>& readings);
 
   // The planner's thread changes the map, under map_mutex_. It reads the map without the lock.
   mutable std::shared_mutex map_mutex_;
@@ -69,6 +73,7 @@ private:
   std::optional<World> world_;
   std::optional<PlanRequest> request_;
   std::optional<PlanResult> result_;
+  std::vector<costmap::GroundReading> readings_;
   bool superseded_{ false };// the request in work is no longer wanted
   std::atomic<bool> interrupted_{ false };// the work on the request must end now
 

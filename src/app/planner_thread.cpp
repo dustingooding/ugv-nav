@@ -21,6 +21,7 @@ void PlannerThread::change_world(AppSettings settings, bool same_ground)
     const std::scoped_lock lock{ mutex_ };
     if (world_) { same_ground = same_ground and world_->same_ground; }
     world_ = World{ .settings = std::move(settings), .same_ground = same_ground };
+    if (not same_ground) { readings_.clear(); }
     if (result_) {
       request_ = std::move(result_->request);
       result_.reset();
@@ -38,6 +39,16 @@ void PlannerThread::submit(PlanRequest request)
     result_.reset();
     superseded_ = true;
     interrupted_ = true;
+  }
+  wake_.notify_all();
+}
+
+void PlannerThread::add_readings(std::vector<costmap::GroundReading> readings)
+{
+  if (readings.empty()) { return; }
+  {
+    const std::scoped_lock lock{ mutex_ };
+    readings_.insert(readings_.end(), readings.begin(), readings.end());
   }
   wake_.notify_all();
 }
@@ -61,13 +72,15 @@ void PlannerThread::work(const std::stop_token& stop)
 {
   while (true) {
     std::optional<World> world;
+    std::vector<costmap::GroundReading> readings;
     std::optional<PlanRequest> request;
     {
       std::unique_lock lock{ mutex_ };
-      if (not wake_.wait(lock, stop, [&] { return world_ or request_; })) { return; }
+      if (not wake_.wait(lock, stop, [&] { return world_ or not readings_.empty() or request_; })) { return; }
       if (stop.stop_requested()) { return; }
       world = std::exchange(world_, std::nullopt);
-      if (not world) {
+      if (not world) { readings = std::exchange(readings_, {}); }
+      if (not world and readings.empty()) {
         request = std::exchange(request_, std::nullopt);
         superseded_ = false;
         interrupted_ = false;
@@ -75,6 +88,8 @@ void PlannerThread::work(const std::stop_token& stop)
     }
     if (world) {
       build_map(*world);
+    } else if (not readings.empty()) {
+      learn(readings);
     } else {
       answer(std::move(*request), stop);
     }
@@ -96,6 +111,12 @@ void PlannerThread::build_map(const World& world)
     planner_.set_map(std::move(map));
   }
   ++map_version_;
+}
+
+void PlannerThread::learn(const std::vector<costmap::GroundReading>& readings)
+{
+  const std::unique_lock lock{ map_mutex_ };
+  if (planner_.add_readings(readings)) { ++map_version_; }
 }
 
 void PlannerThread::answer(PlanRequest request, const std::stop_token& stop)

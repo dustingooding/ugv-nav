@@ -28,7 +28,8 @@ add_library(
   zone_guard.cpp
   guidance_runner.cpp
   ground_costmap.cpp
-  tipping.cpp)
+  tipping.cpp
+  ground_recorder.cpp)
 add_library(control::control ALIAS vehicle_control)
 target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap PRIVATE osqpstatic)
