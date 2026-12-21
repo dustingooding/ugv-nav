@@ -1147,7 +1147,7 @@ These open items lower the mean or improve determinism:
   waypoint.
 - **`simulation_server.*`:** a jthread simulation loop and cpp-httplib.
   - Endpoints: `GET /api/config`, `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (with `mode` replace or
-    append; and `/api/datum`), `/api/gear`, `GET /api/pending`, `/api/approve`, `/api/reject`, `/api/auto_approve`,
+    append; and `/api/datum`), `/api/gear`, `GET /api/pending`, `/api/approve`, `/api/reject`, `/api/clear`, `/api/auto_approve`,
     `/api/estop`, `/api/estop/release`, `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`,
     `GET /api/course`, `GET /api/costmap` (the planner map), `GET /api/stream` (SSE). Drive during an emergency stop
     gives 409.

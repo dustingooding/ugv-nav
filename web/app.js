@@ -4,6 +4,7 @@ const DEG = 180 / Math.PI;
 const CHART_WINDOW_SECONDS = 20;
 const TRAIL_SECONDS = 40;
 const MAX_SAMPLES = 2000;
+const STOPPED_SPEED = 0.1;// [m/s] below this the vehicle counts as at rest
 
 const css = getComputedStyle(document.documentElement);
 const color = (name) => css.getPropertyValue(name).trim();
@@ -172,6 +173,9 @@ function updateStatus(frame) {
   setChip("chip-solver", `QP ${solver.ok ? "✓" : "✗"} ${solver.status} · ${solver.iterations} it · ${solver.solve_ms.toFixed(2)} ms`,
     solver.ok ? "good" : "bad");
   $("btn-pause").textContent = frame.paused ? "Resume" : "Pause";
+  const moving = Math.abs(frame.vehicle.speed) >= STOPPED_SPEED;
+  $("btn-clear-route").disabled = moving;
+  $("btn-clear-route").title = moving ? "Stop the vehicle first (P: Park)" : "Drop the route and draw a new one on a clean view";
   updateGuidance(frame);
 
   const v = frame.vehicle;
@@ -291,7 +295,7 @@ function recordRow(r) {
 
 function updateMission(mission) {
   if (!("history" in mission)) {
-    $("mission-summary").textContent = "No waypoint mission (heading & speed mode)";
+    $("mission-summary").textContent = state.frame.mode === "waypoints" ? "No route" : "No waypoint mission (heading & speed mode)";
     $("records").innerHTML = "";
     return;
   }
@@ -1291,6 +1295,19 @@ function setEditing(editing, draft = []) {
   world.style.cursor = editing ? "crosshair" : "default";
 }
 $("btn-edit").addEventListener("click", () => setEditing(!state.editing));
+
+// Drops the route, the route that waits, the draft and the trail, and opens an empty draft.
+$("btn-clear-route").addEventListener("click", async () => {
+  try {
+    await api("/api/clear", {});
+    state.trail = [];
+    $("edit-mode").value = "replace";
+    showCoordinates(false);
+    setEditing(true);
+  } catch (error) {
+    alert(error.message);
+  }
+});
 $("btn-cancel-edit").addEventListener("click", () => setEditing(false));
 $("btn-drive").addEventListener("click", async () => {
   if (state.draft.length < 2) { alert("Add at least two waypoints."); return; }

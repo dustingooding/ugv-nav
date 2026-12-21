@@ -80,7 +80,8 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
 - **Endpoints.** `POST /api/waypoints` takes `"mode": "replace"` (the default) or `"append"`. `POST /api/gear
   {"gear": "park" | "drive"}` (409 for Drive during an emergency stop), `POST /api/estop`, `POST /api/estop/release`,
   `GET /api/pending` (the preview), `POST /api/approve`, `POST /api/reject` (gives the route back), and
-  `POST /api/auto_approve {"auto_approve": true | false}`.
+  `POST /api/auto_approve {"auto_approve": true | false}`. `POST /api/clear` drops the route and the route that waits,
+  and the vehicle holds until the next one (409 while it moves).
 - **Scripted missions** (`--mission FILE`): a list of steps, run in order from a parked start at the first route's
   start. A wait has the rest of `--duration` to end.
 
@@ -383,7 +384,8 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
   - *Waypoints* tab: select a preset, or use *Draw waypoints*. Click to add a point, shift-click a point to change it
     between required and suggested, right-click to undo, choose *replace* or *append*, and click *Send*. The
     *auto-approve* checkbox sends each route to the vehicle with no approval. In *Enter coordinates*, add `suggested`
-    after a point to make it a breadcrumb.
+    after a point to make it a breadcrumb. *Clear waypoints* drops the route, the route that waits and the trail, and
+    opens an empty draft on the clean view. It is available when the vehicle is at rest; Park stops it.
   - *Heading & speed* tab: sliders or arrow keys.
   - Buttons: *Pause*/*Step*, *Reset*, and *Disturb* (moves the vehicle 1.5 m sideways and 14° off heading).
   - Mouse: scroll to zoom, drag to pan. A pan turns off follow mode, and `F` turns it on again.

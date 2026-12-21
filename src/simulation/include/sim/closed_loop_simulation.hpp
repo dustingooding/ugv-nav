@@ -212,6 +212,13 @@ public:
     mission_.reset();
   }
 
+  // Drops the route or the heading command of a vehicle at rest (see GuidanceRunner::clear_command).
+  void clear_command()
+  {
+    guidance_.clear_command();
+    mission_.reset();
+  }
+
   // Throws std::invalid_argument when there are fewer than two distinct waypoints.
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure)
   {

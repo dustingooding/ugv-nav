@@ -36,6 +36,23 @@ void GuidanceRunner::command_heading_speed(const HeadingSpeedCommand& command)
   mission_.reset();
 }
 
+void GuidanceRunner::clear_command()
+{
+  if (last_measured_ and std::abs(last_measured_->speed) >= params_.stopped_speed) {
+    throw std::logic_error("stop the vehicle before you clear its route");
+  }
+  if (mission_) { log_passed_waypoints(); }
+  mission_.reset();
+  log_.start_course({});
+  commanded_ = false;
+  heading_command_ = {};
+  leaving_zone_.reset();
+  status_.mode = GuidanceMode::waypoints;
+  status_.blocked.reset();
+  status_.held_short = false;
+  restart_reports();
+}
+
 void GuidanceRunner::set_gear(Gear gear)
 {
   if (status_.emergency_stopped and gear == Gear::drive) {

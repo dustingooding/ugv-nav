@@ -130,6 +130,9 @@ public:
   {}
 
   void command_heading_speed(const HeadingSpeedCommand& command);
+  // Drops the route or the heading command. The vehicle holds where it stands until the next command. Throws
+  // std::logic_error while the vehicle moves: without its route it has no path to stop along.
+  void clear_command();
   // Park stops the vehicle and holds it. Drive follows the command again: on a route, from the vehicle's projection.
   // Throws std::logic_error for Drive during an emergency stop.
   void set_gear(Gear gear);

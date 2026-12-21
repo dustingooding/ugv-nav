@@ -801,3 +801,48 @@ TEST_CASE("After the release of a solver emergency stop, a new run of failures i
 
   CHECK_FALSE(runner.status().emergency_stopped);
 }
+
+TEST_CASE("A cleared route leaves a vehicle at rest held where it stands, with no route", "[guidance][clear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  (void)runner.update(at(40.0, 0.0, 0.0), steps, dt);
+
+  runner.clear_command();
+  const auto reference = runner.update(at(40.0, 0.0, 0.0), steps, dt);
+
+  CHECK_FALSE(runner.mission().has_value());
+  CHECK(runner.status().mode == control::GuidanceMode::waypoints);
+  CHECK(reference.tracking == control::TrackingMode::hold);
+  CHECK(reference.points.back().x == Approx(40.0));
+}
+
+TEST_CASE("A moving vehicle keeps its route when it is asked to clear it", "[guidance][clear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  (void)runner.update(at(40.0, 0.0, 0.0, 5.0), steps, dt);
+
+  CHECK_THROWS_AS(runner.clear_command(), std::logic_error);
+  CHECK(runner.mission().has_value());
+}
+
+TEST_CASE("A route sent after a clear drives the vehicle", "[guidance][clear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_straight_route(runner);
+  (void)runner.update(at(40.0, 0.0, 0.0), steps, dt);
+  runner.clear_command();
+
+  follow_straight_route(runner);
+  CHECK(runner.update(at(40.0, 0.0, 0.0), steps, dt).tracking == control::TrackingMode::position);
+}
+
+TEST_CASE("A clear also ends a heading command", "[guidance][clear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  runner.command_heading_speed({ .heading = 0.0, .speed = 3.0 });
+  runner.clear_command();
+  CHECK(runner.update(at(0.0, 0.0, 0.0), steps, dt).tracking == control::TrackingMode::hold);
+  CHECK(runner.heading_command().speed == 0.0);
+}

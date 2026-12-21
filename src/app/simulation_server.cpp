@@ -223,10 +223,12 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
     [&](auto& simulation) {
       if (guidance.mode == GuidanceMode::waypoints and guidance.waypoints.size() >= 2) {
         simulation.follow_waypoints(guidance.waypoints, guidance.closure);
-      } else {
+      } else if (guidance.mode == GuidanceMode::heading_speed) {
         guidance.heading.speed = std::min(guidance.heading.speed,
           setup_for<std::decay_t<decltype(simulation)>>(settings_).plant.longitudinal.max_speed);
         simulation.command_heading_speed(guidance.heading);
+      } else {
+        simulation.clear_command();
       }
     },
     simulation_);
@@ -435,6 +437,20 @@ void SimulationServer::register_routes()
     result.update({ { "closed", is_closed(rejected->closure) },
       { "mode", rejected->mode == RouteMode::append ? "append" : "replace" } });
     respond_json(response, result);
+  }));
+
+  // Drops the route and the route that waits. The vehicle holds until the next one. Refused while the vehicle moves.
+  http_.Post("/api/clear", json_endpoint([this](const json&, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    try {
+      std::visit([](auto& simulation) { simulation.clear_command(); }, simulation_);
+    } catch (const std::logic_error& refused) {
+      return respond_error(response, 409, refused.what());
+    }
+    supervisor_.clear_pending();
+    ++pending_version_;
+    ++course_version_;
+    respond_json(response, { { "ok", true } });
   }));
 
   http_.Post("/api/auto_approve", json_endpoint([this](const json& body, httplib::Response& response) {
