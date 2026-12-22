@@ -76,6 +76,10 @@ add_executable(guidance_tests test_control_runtime.cpp test_ground_estimator.cpp
   test_ground_recorder.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
+# The state estimator runs on the vehicle: its tests link only the estimation library, with no simulation.
+add_executable(estimation_tests test_clock_mapping.cpp)
+target_link_libraries(estimation_tests PRIVATE estimation::estimation Catch2::Catch2WithMain)
+catch_discover_tests(estimation_tests)
 # The traversability map: its tests link only the costmap library.
 add_executable(costmap_tests test_costmap_grid.cpp test_costmap_estimate.cpp test_costmap_ground_map.cpp
   test_costmap_costmap.cpp
@@ -95,6 +99,9 @@ catch_discover_tests(config_tests)
 
 add_test(NAME "build: the configuration library has no simulation symbols"
   COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_config>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
+add_test(NAME "build: the estimation library has no simulation symbols"
+  COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_estimation>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
 add_test(NAME "build: the control library has no simulation symbols"
   COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_control>

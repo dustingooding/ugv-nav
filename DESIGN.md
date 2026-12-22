@@ -115,10 +115,13 @@ The controller sees only a reference and a measured state.
 
 ### 3b. Module hierarchy (an arrow means "depends on")
 
-Three libraries, each with its headers in `include/<namespace>/`:
+The libraries, each with its headers in `include/<namespace>/`:
 
 - `src/control/` (`control::control`, namespace `control`): guidance and control. It runs on the vehicle, so it has
   no I/O and no plant.
+- `src/estimation/` (`estimation::estimation`, namespace `estimation`): the parts of the state estimator. It runs on the
+  vehicle and depends on `control`, never the reverse. It has the clock mapping (`ClockMapping`), which gives the local
+  time of the stamps of each sensor's own clock. No producer of the estimate uses it yet.
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
   depends on `control`.
 - `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner.
@@ -128,6 +131,7 @@ Three libraries, each with its headers in `include/<namespace>/`:
 
 The control library does not see the simulation headers. `guidance_tests` links only the control library, and the
 CTest case "build: the control library has no simulation symbols" fails if the control library defines one.
+`estimation_tests` and a CTest case of its own do the same for the estimation library.
 
 ```mermaid
 flowchart TD
@@ -145,6 +149,7 @@ flowchart TD
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
     SIM["closed_loop_simulation · ground_truth_slope"]
   end
+  EST["src/estimation — namespace estimation<br/>clock_mapping"]
   CFG["src/config — namespace config<br/>fields (strict JSON) · control_fields · document"]
   MAV["src/mavlink — namespace mavlink_link<br/>codec · telemetry_receiver"]
   APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
@@ -164,6 +169,7 @@ flowchart TD
   SIM --> RT
   SIM --> MAV
   MAV --> VS
+  EST --> VS
   APP --> SIM
   APP --> CFG
   CFG --> QP
@@ -1611,6 +1617,9 @@ This section records why the design is as it is, and which approaches it replace
   all use what the vehicle learned. One `GroundEstimator` thus gives one `GroundEstimate` to all of them, and another
   controller can use it. The limits and the axle layout have one place in the configuration, the `mpc` section,
   because the estimator and the QP must agree on them.
+- **The least delay of a source gives its clock, not the average delay.** Jitter only makes a sample later, so the least
+  difference of arrival and stamp does not move with it, and an average does. The cost: one-way data cannot show the
+  least latency itself, so each source declares it.
 - **The ground estimate updates before the guidance.** The guidance then brakes and slows within the grip of the same
   measurement as the controller. With the estimate of the cycle before, a vehicle at 6 m/s that first measured ice
   (1 m/s²) got a stop reference of 5.2 m/s² for one cycle. The change moves 139 of 176 comparison runs, most a little. On
