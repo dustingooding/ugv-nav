@@ -7,6 +7,7 @@
 #include "control/qp_solver.hpp"
 #include "control/reference.hpp"
 #include "control/side_drive_command.hpp"
+#include "control/state_estimate.hpp"
 #include "control/vehicle_state.hpp"
 
 namespace control {
@@ -20,24 +21,23 @@ struct DriveMeasurement
   double value{};
   double tolerance{};
   std::optional<SideDrives> sides{};
+  double measured_at{};// [s]
 };
 
 struct ControlRequest
 {
-  VehicleState state;
+  // The state of the vehicle and how well it is known. Its valid_at can be earlier than `time` by the sensing delay.
+  StateEstimate estimate;
   ReferenceTrajectory reference;
   ControlInput previous_command;
   double elapsed{};// [s] time since the controller issued previous_command
   double time{};// [s] time of this control cycle
-  // [s] Time at which the sensors read the measurements in this request. It is earlier than `time` by the sensing
-  // delay.
-  double measured_at{};
   std::optional<ImuReading> imu{};// inertial measurement, when the vehicle has one
   // Measured position of the turn actuator (steering angle, or the yaw rate from the side speed difference), when
   // sensed.
-  std::optional<double> measured_turn{};
+  std::optional<Reading> measured_turn{};
   // [m/s] Surface speed of the driven wheels or sides, from their speed sensors, when sensed.
-  std::optional<double> wheel_speed{};
+  std::optional<Reading> wheel_speed{};
   // Drive that the wheels or sides apply, when sensed.
   std::optional<DriveMeasurement> drive{};
 };

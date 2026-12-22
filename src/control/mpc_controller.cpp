@@ -145,7 +145,8 @@ namespace {
     const auto& longitudinal = config.longitudinal;
     const auto turn = model.turn_limits();
     std::vector<ReferencePoint> points = request.reference.points;
-    if (points.empty()) { points.push_back({ .x = request.state.x, .y = request.state.y, .yaw = request.state.yaw }); }
+    const auto& here = request.estimate.state;
+    if (points.empty()) { points.push_back({ .x = here.x, .y = here.y, .yaw = here.yaw }); }
     points.resize(static_cast<std::size_t>(steps + 1), points.back());
 
     HorizonReference reference{ .states = {},
@@ -154,10 +155,10 @@ namespace {
       .points = points,
       .tracking = request.reference.tracking };
     if (request.reference.tracking == TrackingMode::heading_speed) {
-      limit_to_reachable_speed(points, request.state, model, longitudinal.max_acceleration, config.step_dt);
+      limit_to_reachable_speed(points, request.estimate.state, model, longitudinal.max_acceleration, config.step_dt);
     }
 
-    double previous_yaw = request.state.yaw;
+    double previous_yaw = request.estimate.state.yaw;
     for (const auto& point : points) {
       previous_yaw = unwrap_near(point.yaw, previous_yaw);
       reference.states.emplace_back(point.x, point.y, previous_yaw, point.speed);
@@ -693,7 +694,8 @@ template<MotionModel Model>
 void MpcController<Model>::observe_turn(const VehicleState& measured, const ControlRequest& request)
 {
   if (not request.imu or not request.measured_turn) { return; }
-  const double commanded = model_.derivative(measured, { .acceleration = 0.0, .turn = *request.measured_turn })[yaw_index];
+  const double commanded =
+    model_.derivative(measured, { .acceleration = 0.0, .turn = request.measured_turn->value })[yaw_index];
   turn_response_.update(commanded, request.imu->yaw_rate, request.elapsed);
 }
 
@@ -812,7 +814,7 @@ auto MpcController<Model>::grip_forces(const VehicleState& measured,
 template<MotionModel Model>
 auto MpcController<Model>::at_rest(const VehicleState& measured, const ControlRequest& request) const -> bool
 {
-  const double wheel_speed = request.wheel_speed.value_or(measured.speed);
+  const double wheel_speed = request.wheel_speed ? request.wheel_speed->value : measured.speed;
   return std::max(std::abs(measured.speed), std::abs(wheel_speed)) < config_.slip_min_speed;
 }
 
@@ -828,9 +830,11 @@ auto MpcController<Model>::slip_reading(const VehicleState& measured,
   double drive) const -> std::optional<double>
 {
   if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate or not request.wheel_speed) { return std::nullopt; }
-  if (std::max(std::abs(measured.speed), std::abs(*request.wheel_speed)) < config_.slip_min_speed) { return std::nullopt; }
+  if (std::max(std::abs(measured.speed), std::abs(request.wheel_speed->value)) < config_.slip_min_speed) {
+    return std::nullopt;
+  }
   if (steered_axle_corners_harder(imu, drive)) { return std::nullopt; }
-  return request.wheel_speed;
+  return request.wheel_speed->value;
 }
 
 // True when the wheel speed includes the steered (front) axle and that axle passes more force across the body than
@@ -856,7 +860,7 @@ template<MotionModel Model>
 auto MpcController<Model>::wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool
 {
   if (not request.wheel_speed) { return false; }
-  const double slip = std::abs(*request.wheel_speed - measured.speed);
+  const double slip = std::abs(request.wheel_speed->value - measured.speed);
   return slip > config_.wheel_slip_threshold + config_.wheel_slip_ratio_threshold * std::abs(measured.speed);
 }
 
@@ -867,7 +871,8 @@ auto MpcController<Model>::demanded_yaw_rate(const VehicleState& measured, const
 {
   const double gyro = request.imu->yaw_rate;
   if (not request.measured_turn) { return gyro; }
-  const double steered = model_.derivative(measured, { .acceleration = 0.0, .turn = *request.measured_turn })[yaw_index];
+  const double steered =
+    model_.derivative(measured, { .acceleration = 0.0, .turn = request.measured_turn->value })[yaw_index];
   const double discounted = (1.0 - config_.steering_model_tolerance) * steered;
   return std::abs(discounted) > std::abs(gyro) ? discounted : gyro;
 }
@@ -878,7 +883,8 @@ template<MotionModel Model>
 auto MpcController<Model>::understeering(const VehicleState& measured, const ControlRequest& request) const -> bool
 {
   if (not request.measured_turn or measured.speed < config_.understeer_min_speed) { return false; }
-  const double steered = model_.derivative(measured, { .acceleration = 0.0, .turn = *request.measured_turn })[yaw_index];
+  const double steered =
+    model_.derivative(measured, { .acceleration = 0.0, .turn = request.measured_turn->value })[yaw_index];
   if (std::abs(steered) < config_.understeer_min_yaw_rate) { return false; }
   const double turned = request.imu->yaw_rate * (steered > 0.0 ? 1.0 : -1.0);
   return turned < (1.0 - config_.steering_model_tolerance) * std::abs(steered);
@@ -924,7 +930,7 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   const auto coupled_limits = model_.coupled_limits();
   const HorizonLayout layout{ .steps = config_.horizon_steps, .has_coupled_slacks = not coupled_limits.empty() };
   const auto turn_limits = model_.turn_limits();
-  const auto measured = clamp_speed(request.state, config_.longitudinal);
+  const auto measured = clamp_speed(request.estimate.state, config_.longitudinal);
   observe(measured, request);
   if (request.reference.tracking == TrackingMode::hold) { return hold(measured, request, compute_start_ms); }
   // Plan with the load and the turn response that the controller observed: the dynamics predict them and the

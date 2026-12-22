@@ -46,7 +46,7 @@ auto heading_reference(double heading, double speed, int steps) -> control::Refe
 
 auto request_for(const control::VehicleState& state, control::ReferenceTrajectory reference) -> control::ControlRequest
 {
-  return control::ControlRequest{ .state = state, .reference = std::move(reference), .previous_command = {}, .elapsed = 0.05 };
+  return control::ControlRequest{ .estimate = control::exact_estimate(state, 0.0), .reference = std::move(reference), .previous_command = {}, .elapsed = 0.05 };
 }
 }// namespace
 
@@ -170,7 +170,7 @@ TEST_CASE("MPC holds a commanded speed against a road load it does not model", "
   control::ControlInput command{};
 
   for (int cycle = 0; cycle < 200; ++cycle) {
-    const auto output = controller.compute({ .state = state,
+    const auto output = controller.compute({ .estimate = control::exact_estimate(state, 0.0),
       .reference = heading_reference(0.0, 2.0, controller.horizon_steps()),
       .previous_command = command,
       .elapsed = dt });
@@ -190,7 +190,7 @@ auto drive_against_load(AckermannMpc& controller, double load, int cycles) -> vo
   control::VehicleState state{ .speed = 2.0 };
   control::ControlInput command{};
   for (int cycle = 0; cycle < cycles; ++cycle) {
-    const auto output = controller.compute({ .state = state,
+    const auto output = controller.compute({ .estimate = control::exact_estimate(state, 0.0),
       .reference = heading_reference(0.0, 2.0, controller.horizon_steps()),
       .previous_command = command,
       .elapsed = dt });
@@ -300,7 +300,7 @@ TEST_CASE("MPC learns the grip from an understeering slide, where the steering a
   control::VehicleState state{ .speed = 6.0 };
   for (int cycle = 0; cycle < 40; ++cycle) {
     auto request = request_for(state, heading_reference(state.yaw + std::numbers::pi / 2.0, 6.0, controller.horizon_steps()));
-    request.measured_turn = 0.25;
+    request.measured_turn = control::Reading{ .value = 0.25 };
     request.imu =
       control::ImuReading{ .longitudinal_acceleration = 0.0, .lateral_acceleration = 1.0, .yaw_rate = delivered_yaw_rate };
     controller.compute(request);
@@ -325,7 +325,7 @@ TEST_CASE("MPC learns the grip from understeer at low speed, where the cornering
   for (int cycle = 0; cycle < 40; ++cycle) {
     auto request = request_for(state, heading_reference(state.yaw + std::numbers::pi / 2.0, 3.0, controller.horizon_steps()));
     request.previous_command = { .acceleration = 1.2, .turn = 0.5 };
-    request.measured_turn = 0.5;
+    request.measured_turn = control::Reading{ .value = 0.5 };
     request.imu = control::ImuReading{ .longitudinal_acceleration = 1.0,
       .lateral_acceleration = state.speed * gyro_yaw_rate,
       .yaw_rate = gyro_yaw_rate };
@@ -352,7 +352,7 @@ TEST_CASE("MPC does not take its steering model's error for a slide", "[mpc][gri
   const double gyro_yaw_rate = state.speed * std::tan(steering) / (1.15 * model.wheelbase);
   for (int cycle = 0; cycle < 40; ++cycle) {
     auto request = request_for(state, heading_reference(state.yaw + std::numbers::pi / 2.0, 6.0, controller.horizon_steps()));
-    request.measured_turn = steering;
+    request.measured_turn = control::Reading{ .value = steering };
     request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0,
       .lateral_acceleration = state.speed * gyro_yaw_rate,
       .yaw_rate = gyro_yaw_rate };
@@ -378,8 +378,8 @@ auto grip_after_straight_drive(double wheel_lead) -> double
   for (int cycle = 0; cycle < 40; ++cycle) {
     auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
     request.previous_command = { .acceleration = 2.5, .turn = 0.0 };
-    request.measured_turn = 0.0;
-    request.wheel_speed = state.speed + wheel_lead;
+    request.measured_turn = control::Reading{ .value = 0.0 };
+    request.wheel_speed = control::Reading{ .value = state.speed + wheel_lead };
     request.imu = control::ImuReading{ .longitudinal_acceleration = 1.0, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
     controller.compute(request);
     state.x += state.speed * dt;
@@ -424,8 +424,8 @@ auto grip_after_slipping_on_ice(double imu_drive,
   for (int cycle = 0; cycle < 10; ++cycle) {
     auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
     request.previous_command = { .acceleration = slip_test_drive, .turn = 0.0 };
-    request.measured_turn = 0.0;
-    request.wheel_speed = state.speed * (1.0 + slip_ratio);
+    request.measured_turn = control::Reading{ .value = 0.0 };
+    request.wheel_speed = control::Reading{ .value = state.speed * (1.0 + slip_ratio) };
     request.drive = measured;
     request.imu = control::ImuReading{ .longitudinal_acceleration = imu_drive, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
     controller.compute(request);
@@ -452,8 +452,8 @@ TEST_CASE("MPC reads the slip of driven wheels against their own speed, as tires
   const control::VehicleState state{ .speed = 3.0 };
   auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
   request.previous_command = { .acceleration = drive, .turn = 0.0 };
-  request.measured_turn = 0.0;
-  request.wheel_speed = state.speed / (1.0 - slip_ratio);
+  request.measured_turn = control::Reading{ .value = 0.0 };
+  request.wheel_speed = control::Reading{ .value = state.speed / (1.0 - slip_ratio) };
   request.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.0 };
   request.imu = control::ImuReading{ .longitudinal_acceleration = drive, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
 
@@ -481,7 +481,7 @@ TEST_CASE("MPC does not read for grip the slip of a vehicle that turns faster th
   const control::VehicleState state{ .speed = 3.0 };
   auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
   request.previous_command = { .acceleration = drive, .turn = 0.0 };
-  request.wheel_speed = state.speed / (1.0 - slip_ratio);
+  request.wheel_speed = control::Reading{ .value = state.speed / (1.0 - slip_ratio) };
   request.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.0 };
   request.imu = control::ImuReading{
     .longitudinal_acceleration = drive, .lateral_acceleration = state.speed * yaw_rate, .yaw_rate = yaw_rate
@@ -787,7 +787,7 @@ TEST_CASE("MPC of a skid-steer that understeers on mud learns the grip that its 
   const double yaw_rate = 0.3;
   auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = hold, .turn = 0.8 };
-  request.measured_turn = 0.8;
+  request.measured_turn = control::Reading{ .value = 0.8 };
   request.imu = control::ImuReading{ .lateral_acceleration = speed * yaw_rate, .yaw_rate = yaw_rate };
 
   controller.compute(request);
@@ -810,7 +810,7 @@ TEST_CASE("MPC of a skid-steer in a yaw reversal on ice learns the grip that its
   const double lateral = 0.06;
   auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = 0.0, .turn = -0.083 };
-  request.measured_turn = -0.083;
+  request.measured_turn = control::Reading{ .value = -0.083 };
   request.imu = control::ImuReading{ .lateral_acceleration = lateral, .yaw_rate = gyro, .yaw_acceleration = yaw_acceleration };
 
   controller.compute(request);
@@ -853,7 +853,7 @@ TEST_CASE("MPC of a skid-steer at a crawl reads the slip of its sides as a fract
   const double drive = 1.5;
   auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = drive, .turn = 0.0 };
-  request.wheel_speed = side_speed_for(speed, drive, 0.75);
+  request.wheel_speed = control::Reading{ .value = side_speed_for(speed, drive, 0.75) };
   request.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.05 };
   request.imu = control::ImuReading{ .longitudinal_acceleration = drive };
 
@@ -872,7 +872,7 @@ TEST_CASE("MPC of a skid-steer at rest reads no grip from the slip of its sides,
   // The body creeps 0.1 mm/s past the stopped sides, as at the start of a launch.
   auto request = request_for({ .speed = 1e-4 }, straight_reference(0.0, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = -0.6, .turn = 0.0 };
-  request.wheel_speed = 0.0;
+  request.wheel_speed = control::Reading{ .value = 0.0 };
   request.drive = control::DriveMeasurement{ .value = -0.6, .tolerance = 0.05 };
   request.imu = control::ImuReading{};
 
@@ -890,8 +890,8 @@ auto request_at_rest_with_opposed_sides(const SkidSteerMpc& controller) -> contr
   auto request =
     request_for({ .speed = 0.005 }, straight_reference(0.0, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = 0.0, .turn = 0.0002 };
-  request.measured_turn = 0.0002;
-  request.wheel_speed = 0.005;
+  request.measured_turn = control::Reading{ .value = 0.0002 };
+  request.wheel_speed = control::Reading{ .value = 0.005 };
   request.drive =
     control::DriveMeasurement{ .value = drives.left + drives.right, .tolerance = 0.05, .sides = drives };
   request.imu = control::ImuReading{};
@@ -931,7 +931,7 @@ TEST_CASE("MPC of a skid-steer whose sides spin under a body at rest learns the 
   SkidSteerMpc controller{ control::SkidSteerModel{}, side_slip_config() };
   auto request = request_for({ .speed = 0.0 }, straight_reference(0.0, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = 2.0, .turn = 0.0 };
-  request.wheel_speed = 0.6;
+  request.wheel_speed = control::Reading{ .value = 0.6 };
   request.imu = control::ImuReading{ .longitudinal_acceleration = 0.3 };
 
   controller.compute(request);
@@ -953,7 +953,7 @@ TEST_CASE("MPC of a skid-steer with a torque sensor on each side motor learns th
   const control::SideDrives drives{ .left = -0.3, .right = 0.9 };
   auto request = request_for({ .speed = speed }, straight_reference(speed, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = 0.6, .turn = 0.8 };
-  request.measured_turn = 0.8;
+  request.measured_turn = control::Reading{ .value = 0.8 };
   request.drive = control::DriveMeasurement{ .value = drives.left + drives.right, .tolerance = 0.05, .sides = drives };
   request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0, .lateral_acceleration = speed * yaw_rate, .yaw_rate = yaw_rate };
 
@@ -975,7 +975,7 @@ TEST_CASE("MPC of a skid-steer whose sides spin on ice learns the grip from the 
   SkidSteerMpc controller{ control::SkidSteerModel{}, config };
   auto request = request_for({ .speed = 1.4 }, straight_reference(1.4, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = 0.1, .turn = 0.0 };
-  request.wheel_speed = 1.9;
+  request.wheel_speed = control::Reading{ .value = 1.9 };
   request.imu = control::ImuReading{ .longitudinal_acceleration = 1.0 };
 
   controller.compute(request);
@@ -1021,7 +1021,7 @@ void teach_turn_response(SkidSteerMpc& controller, double commanded, double meas
 {
   auto request = request_for({ .speed = 2.0 }, straight_reference(2.0, controller.horizon_steps(), controller.step_dt()));
   request.previous_command = { .acceleration = 0.0, .turn = commanded };
-  request.measured_turn = commanded;
+  request.measured_turn = control::Reading{ .value = commanded };
   request.imu = control::ImuReading{ .yaw_rate = measured };
   for (int cycle = 0; cycle < 100; ++cycle) { controller.compute(request); }
 }
@@ -1049,7 +1049,7 @@ auto heading_error_with_weak_turn(SkidSteerMpc& controller, double seconds) -> d
   for (double t = 0.0; t < seconds; t += dt) {
     auto request = request_for(state, heading_reference(heading, 2.0, controller.horizon_steps()));
     request.previous_command = command;
-    request.measured_turn = command.turn;
+    request.measured_turn = control::Reading{ .value = command.turn };
     request.imu = control::ImuReading{ .yaw_rate = response * command.turn };
     command = controller.compute(request).command;
     state.yaw += response * command.turn * dt;
@@ -1088,8 +1088,8 @@ auto grip_after_slip_while_yaw_slows(control::DrivenAxles driven_axles, double y
   const control::VehicleState state{ .speed = 3.0 };
   auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
   request.previous_command = { .acceleration = drive, .turn = 0.0 };
-  request.measured_turn = 0.0;
-  request.wheel_speed = state.speed / (1.0 - slip_ratio);
+  request.measured_turn = control::Reading{ .value = 0.0 };
+  request.wheel_speed = control::Reading{ .value = state.speed / (1.0 - slip_ratio) };
   request.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.0 };
   request.imu = control::ImuReading{ .longitudinal_acceleration = drive,
     .lateral_acceleration = 0.0,

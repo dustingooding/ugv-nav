@@ -89,7 +89,7 @@ flowchart TD
   G["<b>GUIDANCE</b><br/>GuidanceRunner + WaypointMission<br/>Course = Path (Catmull-Rom) + speed v(s)"]
   C["<b>CONTROLLER</b> — MpcController&lt;Model&gt;<br/>compute(): linearize nominal → assemble QP →<br/>warm-start → apply u0 (fallback if unusable)"]
   Q["QpSolver<br/>persistent, in-place OSQP"]
-  HK["local_grade_hook<br/>prediction terrain = current local gradient<br/>+ easing grade trend (IMU), no map"]
+  HK["local_ground_hook<br/>prediction terrain = estimated local slope<br/>+ easing slope trend, no map"]
   PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>Ackermann: two-axle rigid body · skid-steer: two-side rigid body<br/>brush-model tire slip"]
   GT["Terrain h(x,y) + SurfaceField μ(x,y)<br/><i>ground truth — controller never sees these</i>"]
   TEL["telemetry JSON → SSE /api/stream → browser / CSV"]
@@ -136,7 +136,7 @@ flowchart TD
   end
   subgraph sim["src/simulation — namespace sim"]
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
-    SIM["closed_loop_simulation · local_grade"]
+    SIM["closed_loop_simulation · ground_truth_slope"]
   end
   CFG["src/config — namespace config<br/>fields (strict JSON) · control_fields · document"]
   MAV["src/mavlink — namespace mavlink_link<br/>codec · telemetry_receiver"]
@@ -242,8 +242,18 @@ plant. The QP code stays the same.
   yaw rate of that step. The autopilot closes its own loops on the throttle and the steering.
 - **`TrackingController`** (`tracking_controller.hpp`) turns a `ControlRequest` into a `ControllerOutput`. It requires
   `compute(request)`, `reset()`, `horizon_steps()` and `step_dt()`. The request carries the time of the control cycle
-  (`time`) and the time at which the sensors read its measurements (`measured_at`). The difference is the age of the
-  measurement. The controller does not use the two times yet: delay compensation will.
+  (`time`) and the state estimate (`StateEstimate`, `state_estimate.hpp`), with the time that it is for (`valid_at`).
+  The difference is the age of the estimate. The controller does not use the two times yet: delay compensation will.
+  The turn, the wheel speed, the drive and the IMU readings each carry their standard deviation and the time at which
+  the sensor read them.
+- **`StateEstimate`** is the state of the vehicle as the control side knows it: the pose and the speed with their
+  covariance, a status for the position, the heading and the speed, the source of the position, and the ground slope
+  (the gradient in the map frame, with its covariance) and its trend, when the producer gives them. A navigation filter,
+  an adapter for the solution of another filter, or the simulation's truth fills it. A producer states what its source
+  does not give as missing (an empty optional, or the status invalid), and never states a smaller covariance than its
+  source has. In the simulation, the truth provider gives the measured state with the noise of the simulation as its
+  covariance, and the true slope and trend under the true pose of the measurement (`ground_truth_slope.hpp`). Over
+  MAVLink, the slope comes from the autopilot's attitude (`slope_from_gravity`), with no trend.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
 `SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes
@@ -474,7 +484,7 @@ its cruise speed, and stops when no setpoint has come for `GUID_TIMEOUT` (3 s, a
 | `HEARTBEAT` | 1 Hz | nothing (guided mode, armed) |
 | `ATTITUDE` | 40 Hz | the heading, and the gravity components from the roll and the pitch |
 | `SCALED_IMU` | 40 Hz | the specific force (mG) and the rates (mrad/s), at the IMU mount, FRD; gravity removed |
-| `LOCAL_POSITION_NED` | 25 Hz | the position and the speed along the heading; its time is `measured_at` |
+| `LOCAL_POSITION_NED` | 25 Hz | the position and the speed along the heading; its time is the estimate's `valid_at` |
 | `WHEEL_DISTANCE` | 10 Hz | the wheel speed, from the change of the distance |
 | `SERVO_OUTPUT_RAW` | 10 Hz | the drive: the throttle output times the drive limits |
 
@@ -682,10 +692,10 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
 ## 8. Guidance
 
 - **Guidance runner** (`guidance_runner.hpp`): it holds the guidance command (a heading and a speed, or a route of
-  waypoints). At each control cycle it takes a `GuidanceObservation`: the time of the measurement (`measured_at`), the
-  measured state, the IMU reading when there is one, and the grip and the resistance that the controller learned. It
-  gives the reference trajectory. It times the waypoints, the arrival dwell and the impasse evidence from
-  `measured_at`, because that is when the vehicle was where the measurement says. It uses no plant, no simulated sensor
+  waypoints). At each control cycle it takes a `GuidanceObservation`: the state estimate, the IMU reading when there is
+  one, and the grip and the resistance that the controller learned. It gives the reference trajectory. It times the
+  waypoints, the arrival dwell and the impasse evidence from the estimate's `valid_at`, because that is when the vehicle
+  was where the estimate says. It uses no plant, no simulated sensor
   and no simulation clock, so a vehicle runtime uses it as the simulation does.
   - `GuidanceParams` holds its settings: the waypoint tolerance, the cross-track deadband (1 m), the projection window
     (5 m), the recovery distance (4 m) and floor (0.15), the arrival settings and the impasse settings. Each vehicle
@@ -1064,15 +1074,17 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
 **The MPC uses only local measurements. It holds no terrain map and no surface map.** The global planner uses the map.
 This is the usual split between planner and controller.
 
-Grade reaches the controller through `local_grade_hook` (`local_grade.hpp`). `ClosedLoopSimulation::set_control_hook`
-installs it. Each control cycle, the hook sets the terrain of the prediction model to a **constant-gradient plane**. The
-plane matches only the *current* local gradient, a surrogate for the IMU pitch and roll. This is adaptive MPC: it
-predicts the consequences of the present conditions.
+Grade reaches the controller through the state estimate and `local_ground_hook` (`local_ground.hpp`).
+`ClosedLoopSimulation::set_control_hook` installs it, and the hook gets the controller and the estimate, and no plant.
+Each control cycle, the hook sets the terrain of the prediction model to a **constant-gradient plane**: the ground slope
+of the estimate. An estimate with no slope gives level ground. This is adaptive MPC: it predicts the consequences of the
+present conditions.
 
 A grade held constant over the horizon gives a wrong prediction over a crest, and the controller keeps driving into the
-descent. The hook thus also passes the **grade trend**: the rate of change of the grade along the heading. The IMU pitch
-rate divided by the speed measures it. The hook applies the trend only while it eases the grade toward level, and only
-as far as level. Over a crest, the climb eases. Only a map can tell how far a steepening grade continues.
+descent. The hook thus also passes the **slope trend** of the estimate: the rate of change of the slope along the
+heading. The pitch rate divided by the speed measures it. The hook applies the trend only while it eases the slope
+toward level, only as far as level, and only when the trend is larger than its standard deviation. Over a crest, the
+climb eases. Only a map can tell how far a steepening grade continues.
 
 The controller learns the surface. The grip estimator (§7) reads it from the IMU, the wheel speeds, the steering position
 and the measured drive. Each sensor has a stated tolerance: `MpcConfig::slip_ratio_tolerance`,
@@ -1472,8 +1484,8 @@ This section records why the design is as it is, and which approaches it replace
   compensation the tracking depends only on their sum. Delay compensation must know which part is which: it predicts
   the measured state forward over the age of the measurement and the actuation delay, with the commands that are
   already in flight.
-- **Each observation carries the time of its measurement, and nothing checks its age.** `ControlRequest::measured_at`
-  and `GuidanceObservation::measured_at` give the time at which the sensors read the state. The guidance times the
+- **Each observation carries the time of its estimate, and nothing checks its age.** `StateEstimate::valid_at` in
+  `ControlRequest` and `GuidanceObservation` gives the time that the estimate is for. The guidance times the
   waypoints, the arrival dwell and the impasse evidence from it: with the time of the cycle and a sensing delay of
   0.2 s, it timed a waypoint at 3.5 s against a true 3.26 s. A stale check needs a policy for an old observation
   (hold, stop, or predict forward), and that policy depends on the vehicle, so it waits for the vehicle.
@@ -1609,7 +1621,7 @@ This section records why the design is as it is, and which approaches it replace
 6. In this order:
    - `geodesy` and the waypoint frames
    - `terrain`, `vehicle_body`, `terrain_aware_model`, the grade-aware profile and the local-measurement
-     `local_grade_hook`
+     `local_ground_hook`
    - `surface` and `surface_contact`
    - `grip_estimator` and the friction polygon
    - presets and visualization.

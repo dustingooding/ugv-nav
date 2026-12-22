@@ -19,12 +19,12 @@
 #include "control/ground_costmap.hpp"
 #include "control/guided_drive.hpp"
 #include "control/ground_recorder.hpp"
+#include "control/local_ground.hpp"
 #include "control/surface.hpp"
 #include "costmap/learned_ground.hpp"
 #include "control/terrain_aware_model.hpp"
 #include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
-#include "sim/local_grade.hpp"
 
 namespace app {
 
@@ -48,7 +48,6 @@ using sim::AckermannPlant;
 using sim::AckermannPlantParams;
 using sim::AutopilotPlant;
 using sim::ClosedLoopSimulation;
-using sim::local_grade_hook;
 using sim::SimulationConfig;
 using sim::SkidSteerPlant;
 using sim::SkidSteerPlantParams;
@@ -352,12 +351,12 @@ template<typename Simulation> void install_ground_recorder(Simulation& simulatio
   simulation.set_ground_recorder(ground_recorder_params(settings, setup_for<Simulation>(settings)));
 }
 
-// Installs the hook that gives the controller only the current local gradient (grade anticipation with no map).
+// Installs the hook that gives the controller the local ground of each estimate (grade anticipation with no map).
 template<typename Simulation> void install_control_hook(Simulation& simulation, const AppSettings& settings)
 {
   using Controller = std::decay_t<decltype(simulation.controller())>;
-  using Plant = std::decay_t<decltype(simulation.plant())>;
-  simulation.set_control_hook(local_grade_hook<Controller, Plant>(settings.terrain_aware_prediction));
+  simulation.set_control_hook(
+    control::local_ground_hook<Controller>({ .terrain_aware = settings.terrain_aware_prediction }));
 }
 
 // Applies the current settings to a running simulation of either type.

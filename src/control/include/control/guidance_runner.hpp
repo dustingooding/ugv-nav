@@ -9,6 +9,7 @@
 #include "control/impasse_monitor.hpp"
 #include "control/recovery_governor.hpp"
 #include "control/reference.hpp"
+#include "control/state_estimate.hpp"
 #include "control/vehicle_state.hpp"
 #include "control/waypoint_mission.hpp"
 #include "control/zone_guard.hpp"
@@ -64,8 +65,7 @@ auto mission_params(const GuidanceParams& params) -> WaypointMissionParams;
 
 struct GuidanceObservation
 {
-  double measured_at{};// [s] time at which the sensors read the measurements
-  VehicleState measured;
+  StateEstimate estimate;// the state of the vehicle, at the time that the sensors read it
   std::optional<ImuReading> imu{};
   LearnedGround learned{};// the grip and the resistance that the controller learned
   // What the controller measured of the ground in the cycle before, at the measurement of that cycle.
@@ -268,6 +268,7 @@ private:
   std::optional<double> parked_since_;// [s] in Park: when the vehicle last became slower than stopped_speed
   WaypointLog log_;
   std::optional<VehicleState> last_measured_;
+  double last_position_deviation_{};// [m] of the estimate of last_measured_
   bool commanded_{ false };
   std::shared_ptr<costmap::Costmap> local_costmap_;
   ZoneGuard zones_;

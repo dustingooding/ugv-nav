@@ -75,7 +75,7 @@ struct PositionRecordingController
 
   auto compute(const control::ControlRequest& request) -> control::ControllerOutput
   {
-    seen_x.push_back(request.state.x);
+    seen_x.push_back(request.estimate.state.x);
     return control::ControllerOutput{ .command = { .acceleration = 0.5, .turn = 0.1 } };
   }
   void reset() { seen_x.clear(); }
@@ -97,7 +97,7 @@ struct TimeRecordingController
 
   auto compute(const control::ControlRequest& request) -> control::ControllerOutput
   {
-    requests.push_back({ .time = request.time, .measured_at = request.measured_at });
+    requests.push_back({ .time = request.time, .measured_at = request.estimate.valid_at });
     return control::ControllerOutput{ .command = { .acceleration = 0.5, .turn = 0.0 } };
   }
   void reset() { requests.clear(); }
@@ -105,6 +105,22 @@ struct TimeRecordingController
   [[nodiscard]] auto step_dt() const -> double { return 0.1; }
 };
 static_assert(control::TrackingController<TimeRecordingController>);
+
+// Keeps the last request whole.
+struct RequestRecordingController
+{
+  std::optional<control::ControlRequest> last;
+
+  auto compute(const control::ControlRequest& request) -> control::ControllerOutput
+  {
+    last = request;
+    return control::ControllerOutput{ .command = { .acceleration = 1.0, .turn = 0.2 } };
+  }
+  void reset() { last.reset(); }
+  [[nodiscard]] auto horizon_steps() const -> int { return 5; }
+  [[nodiscard]] auto step_dt() const -> double { return 0.1; }
+};
+static_assert(control::TrackingController<RequestRecordingController>);
 
 struct TruePosition
 {
@@ -416,4 +432,94 @@ TEST_CASE("The simulation gives the controller the drive of each side of a plant
   REQUIRE(drive->sides.has_value());
   CHECK(drive->sides->left + drive->sides->right == Catch::Approx(drive->value).margin(1e-9));
   CHECK(drive->sides->right > drive->sides->left);
+}
+
+TEST_CASE("The estimate of the simulation states the measurement noise as its covariance", "[simulation][estimate]")
+{
+  sim::SimulationConfig config;
+  config.noise = { .position = 0.1, .yaw = 0.02, .speed = 0.05 };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+
+  while (simulation.time() < 0.2 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.controller().last.has_value());
+  const auto& estimate = simulation.controller().last->estimate;
+  CHECK(estimate.pose_covariance(0, 0) == Catch::Approx(0.01));
+  CHECK(estimate.pose_covariance(1, 1) == Catch::Approx(0.01));
+  CHECK(estimate.pose_covariance(2, 2) == Catch::Approx(0.0004));
+  CHECK(estimate.speed_variance == Catch::Approx(0.0025));
+  CHECK(estimate.position_source == control::PositionSource::ground_truth);
+}
+
+TEST_CASE("The estimate of the simulation gives the ground slope under the vehicle and its trend",
+  "[simulation][estimate]")
+{
+  sim::SimulationConfig config;
+  sim::AckermannPlant plant{ {}, {} };
+  // A hill to the east: the climb along the heading steepens toward its flank.
+  plant.set_terrain({ .grade_east = 0.05, .hills = { { .x = 15.0, .y = 0.0, .height = 2.0, .radius = 10.0 } } });
+  const auto terrain = plant.terrain();
+  sim::ClosedLoopSimulation simulation{ config, std::move(plant), RequestRecordingController{} };
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+
+  while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.controller().last.has_value());
+  const auto& estimate = simulation.controller().last->estimate;
+  REQUIRE(estimate.slope.has_value());
+  const auto gradient = terrain.gradient(estimate.state.x, estimate.state.y);
+  CHECK(estimate.slope->east == gradient.east);
+  CHECK(estimate.slope->north == gradient.north);
+  CHECK(estimate.slope->covariance.isZero());
+  REQUIRE(estimate.slope_trend.has_value());
+  CHECK(estimate.slope_trend->change_per_meter > 0.0);
+  CHECK(estimate.slope_trend->standard_deviation == 0.0);
+}
+
+TEST_CASE("The control hook gets the estimate of the cycle", "[simulation][estimate]")
+{
+  sim::SimulationConfig config;
+  config.sensing_delay = 0.02;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+  std::vector<double> hook_valid_at;
+  simulation.set_control_hook([&](RequestRecordingController&, const control::StateEstimate& estimate) {
+    hook_valid_at.push_back(estimate.valid_at);
+  });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+
+  while (simulation.time() < 0.2 - 1e-9) { simulation.step(); }
+
+  REQUIRE(hook_valid_at.size() == 4);
+  CHECK(hook_valid_at.back() == Catch::Approx(0.13));
+  CHECK(simulation.controller().last->estimate.valid_at == Catch::Approx(0.13));
+}
+
+TEST_CASE("Each reading of the simulation states its standard deviation and the time it was read",
+  "[simulation][estimate]")
+{
+  sim::SimulationConfig config;
+  config.sensing_delay = 0.02;
+  config.noise = { .acceleration = 0.03, .yaw_rate = 0.002, .wheel_speed = 0.04 };
+  config.drive_sensor_tolerance = 0.1;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+
+  while (simulation.time() < 0.2 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.controller().last.has_value());
+  const auto& request = *simulation.controller().last;
+  REQUIRE(request.wheel_speed.has_value());
+  CHECK(request.wheel_speed->standard_deviation == 0.04);
+  CHECK(request.wheel_speed->measured_at == Catch::Approx(0.13));
+  REQUIRE(request.measured_turn.has_value());
+  CHECK(request.measured_turn->standard_deviation == 0.0);
+  CHECK(request.measured_turn->measured_at == Catch::Approx(0.13));
+  REQUIRE(request.drive.has_value());
+  CHECK(request.drive->tolerance == 0.1);
+  CHECK(request.drive->measured_at == Catch::Approx(0.13));
+  REQUIRE(request.imu.has_value());
+  CHECK(request.imu->acceleration_standard_deviation == 0.03);
+  CHECK(request.imu->angular_rate_standard_deviation == 0.002);
+  CHECK(request.imu->measured_at == Catch::Approx(0.13));
 }

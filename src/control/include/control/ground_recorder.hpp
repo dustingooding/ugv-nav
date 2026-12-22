@@ -22,7 +22,8 @@ struct GroundReadings
 struct GroundRecorderParams
 {
   double stretch{ 0.5 };// [m] of drive that gives one reading of each kind
-  // [m] The standard deviation of the position. It is a declared value until a state estimator gives a covariance.
+  // [m] The least standard deviation of the position that a reading states. A reading states the standard deviation of
+  // the estimate when it is larger.
   double position_tolerance{ 0.05 };
   double nominal_grip{ std::numeric_limits<double>::infinity() };// [m/s²] the vehicle's grip on good ground, μ·g
   double rolling_load{ 0.0 };// [m/s²] the vehicle's rolling resistance on good ground, C_rr·g. Zero: no drag reading.
@@ -42,7 +43,9 @@ class GroundRecorder
 public:
   explicit GroundRecorder(GroundRecorderParams params) : params_{ params } {}
 
+  // `position_deviation` [m] is the standard deviation of the estimate of `pose`.
   void observe(const costmap::Pose& pose,
+    double position_deviation,
     const std::optional<GripReading>& grip,
     const std::optional<ResistanceReading>& resistance);
   // The readings of the stretches that ended since the last call.
@@ -54,6 +57,7 @@ public:
 private:
   void end_stretch();
   [[nodiscard]] auto reading_of(const costmap::Pose& pose,
+    double position_deviation,
     costmap::GroundProperty property,
     double value,
     double tolerance,

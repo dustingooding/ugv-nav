@@ -229,8 +229,9 @@ approval, so the way around fits also when it comes late. `costmap.search` sets 
 tires gives the grip there, grip that the tires delivered without a slide gives a least grip, and the rolling
 resistance beyond the vehicle's model gives the drag. Each reading has a standard deviation from the declared
 tolerances of its sensors (`acceleration_tolerance`, `grade_tolerance` and the speed and slip tolerances in the vehicle's
-`mpc` section, and `costmap.learned.position_tolerance`). The confidence on the map comes from it, so the planner trusts a
-precise reading more than a rough one. The planner then judges routes and searches on the learned ground. A slide reads
+`mpc` section, and the position standard deviation of the state estimate, at least
+`costmap.learned.position_tolerance`). The confidence on the map comes from it, so the planner trusts a precise reading
+more than a rough one. The planner then judges routes and searches on the learned ground. A slide reads
 the grip of a sliding tire, which is less than its peak, so the map can be more cautious than the ground. The learned
 ground stays for the session, also when the zones change, and goes when the vehicle, terrain or surface changes.
 `map_surface` gives the planner a wrong map, to see the vehicle learn the difference:
@@ -308,9 +309,10 @@ Ackermann vehicle is a rigid body on two axles, and the skid-steer is a point ma
 | At rest on a slope | the brakes hold the vehicle if they can grip | a soft `v ≥ 0` keeps the QP feasible |
 
 **The controller holds no terrain map.** The global planner uses the map. The local MPC uses only local measurements.
-Each control cycle, `local_grade_hook` sets the terrain of the prediction model to a *constant-gradient plane*. The
-plane matches only the gradient below the vehicle at that time, a surrogate for the IMU pitch and roll. The hook also
-passes the grade trend from the IMU pitch rate, and the model follows that trend only toward level. This is adaptive
+Each control cycle, `local_ground_hook` sets the terrain of the prediction model to a *constant-gradient plane*. The
+plane is the ground slope of the state estimate (`StateEstimate::slope`), which comes from the attitude. The hook also
+passes the slope trend of the estimate (the pitch rate over the speed), and the model follows that trend only toward
+level. This is adaptive
 MPC: it predicts the consequences of the present conditions. On a constant incline the prediction is exact. Over a
 crest, the trend lets the controller see the climb ease off. As a descent steepens, the controller brakes a little
 late, because only a map can show how far the steepening continues.
@@ -462,6 +464,8 @@ src/control/              library control::control (namespace control): guidance
   mpc_controller          MpcController<MotionModel>: QP assembly, SQP iterations, warm start, safe fallback
   waypoint_mission        progress along the course, laps, closest approach to each waypoint
   tracking_controller     ControlRequest/ControllerOutput and the TrackingController concept
+  state_estimate          StateEstimate: the state with its covariance, status and age, and the ground slope
+  local_ground            local_ground_hook: gives the controller the estimated slope and its trend, and no map
 src/mavlink/              library mavlink_link::link (namespace mavlink_link): the MAVLink messages of guided mode
   codec                   encoder, parser and decoders: guided setpoint, HEARTBEAT, ATTITUDE, SCALED_IMU,
                           LOCAL_POSITION_NED, WHEEL_DISTANCE, SERVO_OUTPUT_RAW; NED/FRD to ENU/FLU
@@ -478,7 +482,7 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   mavlink_guided_link     the MAVLink link between the controller and the autopilot, with its CPU time
   closed_loop_simulation  ClosedLoopSimulation<VehiclePlant, TrackingController, Drive, Link>: ZOH control, plant at
                           physics rate; a direct link or MAVLink
-  local_grade             local_grade_hook: gives the controller only the current gradient and its trend (IMU)
+  ground_truth_slope      the truth provider's slope and slope trend under the vehicle, for the state estimate
 src/config/                vehicle_config (namespace config): strict JSON documents for the control-side parameters
 src/app/                  app::support and the vehicle_sim executable (namespace app): settings loaded from config/,
                           knobs, scenarios, terrain + surface presets, waypoint input (map/wgs84), telemetry JSON,

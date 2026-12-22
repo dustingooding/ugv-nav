@@ -22,7 +22,8 @@ TEST_CASE("A heading command gives a heading reference that starts at the measur
   runner.command_heading_speed({ .heading = heading, .speed = 3.0 });
 
   const auto reference =
-    runner.update({ .measured_at = 0.0, .measured = { .x = 5.0, .y = -2.0, .yaw = 0.3, .speed = 1.0 } }, steps, dt);
+    runner.update(
+      { .estimate = control::exact_estimate({ .x = 5.0, .y = -2.0, .yaw = 0.3, .speed = 1.0 }, 0.0) }, steps, dt);
 
   REQUIRE(reference.tracking == control::TrackingMode::heading_speed);
   REQUIRE(reference.points.size() == steps + 1);
@@ -44,7 +45,7 @@ auto follow_straight_route(control::GuidanceRunner& runner) -> void
 
 auto at(double x, double y, double yaw, double speed = 0.0) -> control::GuidanceObservation
 {
-  return { .measured_at = 0.0, .measured = { .x = x, .y = y, .yaw = yaw, .speed = speed } };
+  return { .estimate = control::exact_estimate({ .x = x, .y = y, .yaw = yaw, .speed = speed }, 0.0) };
 }
 }// namespace
 
@@ -147,7 +148,7 @@ void hold_still(control::GuidanceRunner& runner, double duration, const control:
 {
   for (double time = 0.0; time <= duration; time += dt) {
     const control::GuidanceObservation observation{
-      .measured_at = time, .measured = { .x = 10.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 }, .learned = learned
+      .estimate = control::exact_estimate({ .x = 10.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 }, time), .learned = learned
     };
     (void)runner.update(observation, steps, dt);
   }
@@ -194,7 +195,8 @@ namespace {
 void observe_over(control::GuidanceRunner& runner, double start, double end, double x, double y, double speed)
 {
   for (double time = start; time <= end + 1e-9; time += dt) {
-    (void)runner.update({ .measured_at = time, .measured = { .x = x, .y = y, .yaw = 0.0, .speed = speed } }, steps, dt);
+    (void)runner.update(
+      { .estimate = control::exact_estimate({ .x = x, .y = y, .yaw = 0.0, .speed = speed }, time) }, steps, dt);
   }
 }
 }// namespace
@@ -294,7 +296,7 @@ auto hardest_braking(const control::ReferenceTrajectory& reference) -> double
 
 auto at_time(double time, double x, double y, double yaw, double speed) -> control::GuidanceObservation
 {
-  return { .measured_at = time, .measured = { .x = x, .y = y, .yaw = yaw, .speed = speed } };
+  return { .estimate = control::exact_estimate({ .x = x, .y = y, .yaw = yaw, .speed = speed }, time) };
 }
 }// namespace
 
@@ -663,7 +665,7 @@ void follow_known_ground_route(control::GuidanceRunner& runner)
 
 auto moving_on_known_ground(double x, double speed) -> control::GuidanceObservation
 {
-  return { .measured_at = 0.0, .measured = { .x = x, .y = 0.0, .yaw = 0.0, .speed = speed }, .learned = { .grip = 4.0 } };
+  return { .estimate = control::exact_estimate({ .x = x, .y = 0.0, .yaw = 0.0, .speed = speed }, 0.0), .learned = { .grip = 4.0 } };
 }
 }// namespace
 

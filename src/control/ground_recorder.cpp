@@ -7,6 +7,7 @@
 namespace control {
 
 void GroundRecorder::observe(const costmap::Pose& pose,
+  double position_deviation,
   const std::optional<GripReading>& grip,
   const std::optional<ResistanceReading>& resistance)
 {
@@ -22,6 +23,7 @@ void GroundRecorder::observe(const costmap::Pose& pose,
   last_pose_ = pose;
   if (grip and std::isfinite(params_.nominal_grip) and params_.nominal_grip > 0.0) {
     const auto reading = reading_of(pose,
+      position_deviation,
       costmap::GroundProperty::grip,
       grip->value / params_.nominal_grip,
       grip->tolerance / params_.nominal_grip,
@@ -32,6 +34,7 @@ void GroundRecorder::observe(const costmap::Pose& pose,
   }
   if (resistance and params_.rolling_load > 0.0) {
     const auto reading = reading_of(pose,
+      position_deviation,
       costmap::GroundProperty::drag,
       std::max(0.0, 1.0 + resistance->value / params_.rolling_load),
       resistance->tolerance / params_.rolling_load,
@@ -66,6 +69,7 @@ void GroundRecorder::end_stretch()
 }
 
 auto GroundRecorder::reading_of(const costmap::Pose& pose,
+  double position_deviation,
   costmap::GroundProperty property,
   double value,
   double tolerance,
@@ -73,7 +77,7 @@ auto GroundRecorder::reading_of(const costmap::Pose& pose,
 {
   return { .sequence = sequence_,
     .pose = pose,
-    .position_tolerance = params_.position_tolerance,
+    .position_tolerance = std::max(params_.position_tolerance, position_deviation),
     .property = property,
     .value = value,
     .tolerance = tolerance,

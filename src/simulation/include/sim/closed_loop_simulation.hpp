@@ -20,8 +20,10 @@
 #include "control/guidance_runner.hpp"
 #include "control/imu_mount.hpp"
 #include "control/reference.hpp"
+#include "control/state_estimate.hpp"
 #include "control/tracking_controller.hpp"
 #include "control/waypoint_mission.hpp"
+#include "sim/ground_truth_slope.hpp"
 #include "sim/mavlink_guided_link.hpp"
 #include "sim/vehicle_plant.hpp"
 
@@ -40,9 +42,11 @@ using control::ImpasseReport;
 using control::ImuReading;
 using control::MountedImuReading;
 using control::PathClosure;
+using control::Reading;
 using control::ReferenceTrajectory;
 using control::SpeedProfileParams;
 using control::SideDrives;
+using control::StateEstimate;
 using control::TrackingController;
 using control::Waypoint;
 using control::WaypointMission;
@@ -84,6 +88,10 @@ struct SimulationConfig
   // [s] Filter of the gyro derivative (see YawAccelerationFilter). The filter runs at the IMU rate, every physics step.
   double yaw_acceleration_time_constant{ 0.03 };
 };
+
+// The standard deviation of each component of the ground slope that the companion reads from the autopilot's attitude.
+// It is a declared value: the autopilot's own variances are not read.
+inline constexpr double autopilot_slope_deviation{ 0.01 };
 
 // [s] The shortest physics step that physics_step_for gives.
 inline constexpr double min_physics_dt{ 1e-4 };
@@ -318,39 +326,57 @@ public:
     return guidance_.status().impasse_reports;
   }
 
-  // Optional callback that runs at each control cycle before the controller solves. It receives the controller, the
-  // plant and the measured state. It gives the controller conditions that it can measure locally (for example the IMU
-  // grade), and no terrain map.
-  using ControlHook = std::function<void(Controller&, const Plant&, const VehicleState&)>;
+  // Optional callback that runs at each control cycle before the controller solves. It receives the controller and the
+  // estimate of the cycle, and no plant. It gives the controller what the estimate holds (for example the local ground
+  // slope, see control::local_ground_hook), and no terrain map.
+  using ControlHook = std::function<void(Controller&, const StateEstimate&)>;
   void set_control_hook(ControlHook hook) { control_hook_ = std::move(hook); }
 
 private:
   // What the controller measures at one control cycle.
   struct Measurement
   {
-    double measured_at{};
-    VehicleState state;
+    StateEstimate estimate;
     std::optional<ImuReading> imu;
-    std::optional<double> turn;
-    std::optional<double> wheel_speed;
+    std::optional<Reading> turn;
+    std::optional<Reading> wheel_speed;
     std::optional<DriveMeasurement> drive;
   };
 
-  // The sensors of the simulation, one sensing delay old, with their noise.
+  // The sensors of the simulation, one sensing delay old, with their noise. The truth provider gives the estimate: the
+  // measured state, with the noise of the simulation as its covariance, and the true slope under the vehicle.
+  // - The turn is the true position of the actuator, with no noise.
   auto measure_directly() -> Measurement
   {
     auto& record = delayed_record();
-    const auto state = measure(record);
+    auto estimate = truth_estimate(measure(record), record.time);
+    if constexpr (requires { plant_.terrain(); }) {
+      const auto truth = ground_truth_slope(plant_.terrain(), record.state);
+      estimate.slope = truth.slope;
+      estimate.slope_trend = truth.trend;
+    }
     const auto imu = measure_imu(record);
-    return Measurement{ .measured_at = record.time,
-      .state = state,
+    return Measurement{ .estimate = estimate,
       .imu = imu,
-      .turn = record.turn,
+      .turn = Reading{ .value = record.turn, .standard_deviation = 0.0, .measured_at = record.time },
       .wheel_speed = measure_wheel_speed(record),
       .drive = measure_drive(record) };
   }
 
+  // The measured state as an estimate of the ground truth, with the noise of the simulation as its covariance.
+  [[nodiscard]] auto truth_estimate(const VehicleState& measured, double measured_at) const -> StateEstimate
+  {
+    auto estimate = control::exact_estimate(measured, measured_at);
+    const auto& noise = config_.noise;
+    estimate.pose_covariance.diagonal() =
+      Eigen::Vector3d{ noise.position * noise.position, noise.position * noise.position, noise.yaw * noise.yaw };
+    estimate.speed_variance = noise.speed * noise.speed;
+    return estimate;
+  }
+
   // What the companion parsed from the telemetry of the autopilot. Nothing until it has a position and a heading.
+  // - The estimate is the autopilot's solution, with the noise of the simulation as its covariance. The slope comes
+  //   from the attitude, with autopilot_slope_deviation. The attitude gives no trend.
   // - No turn: the vehicle has no steering-angle sensor. The steering output of the autopilot leads the wheels by the
   //   steering lag and rate limit, and as a turn it teaches the controller a wrong turn response.
   // - The drive is the throttle output of the autopilot: what it commands, before the drive lag and any wheel spin. Its
@@ -360,19 +386,34 @@ private:
   {
     const auto companion = link_.receive();
     if (not companion.state) { return std::nullopt; }
+    auto estimate = truth_estimate(*companion.state, companion.measured_at);
+    estimate.position_source = control::PositionSource::external_filter;
     std::optional<ImuReading> imu;
-    if (companion.imu) { imu = to_base_link(*companion.imu, config_.imu_mount, companion.yaw_acceleration); }
+    if (companion.imu) {
+      imu = to_base_link(*companion.imu, config_.imu_mount, companion.yaw_acceleration);
+      imu->measured_at = companion.measured_at;
+      imu->acceleration_standard_deviation = config_.noise.acceleration;
+      imu->angular_rate_standard_deviation = config_.noise.yaw_rate;
+      auto slope = control::slope_from_gravity(*imu, estimate.state.yaw);
+      constexpr double variance = autopilot_slope_deviation * autopilot_slope_deviation;
+      slope.covariance = variance * Eigen::Matrix2d::Identity();
+      estimate.slope = slope;
+    }
     std::optional<DriveMeasurement> drive;
     if (companion.throttle) {
       drive = DriveMeasurement{ .value = link_.drive(*companion.throttle),
-        .tolerance = std::numeric_limits<double>::infinity() };
+        .tolerance = std::numeric_limits<double>::infinity(),
+        .measured_at = companion.measured_at };
     }
-    return Measurement{ .measured_at = companion.measured_at,
-      .state = *companion.state,
-      .imu = imu,
-      .turn = std::nullopt,
-      .wheel_speed = companion.wheel_speed,
-      .drive = drive };
+    std::optional<Reading> wheel_speed;
+    if (companion.wheel_speed) {
+      wheel_speed = Reading{ .value = *companion.wheel_speed,
+        .standard_deviation = config_.noise.wheel_speed,
+        .measured_at = companion.measured_at };
+    }
+    return Measurement{
+      .estimate = estimate, .imu = imu, .turn = std::nullopt, .wheel_speed = wheel_speed, .drive = drive
+    };
   }
 
   // The autopilot streams what it measures: the sensors of the simulation, one sensing delay old, with their noise.
@@ -412,11 +453,10 @@ private:
     } else {
       measurement = measure_directly();
     }
-    const auto& measured = measurement->state;
-    if (control_hook_) { control_hook_(controller_, plant_, measured); }
+    const auto& measured = measurement->estimate.state;
+    if (control_hook_) { control_hook_(controller_, measurement->estimate); }
     reference_ = guidance_.update(
-      { .measured_at = measurement->measured_at,
-        .measured = measured,
+      { .estimate = measurement->estimate,
         .imu = measurement->imu,
         .learned = { .grip = learned_grip(), .resistance = learned_resistance() },
         .readings = ground_readings() },
@@ -427,18 +467,17 @@ private:
     last_control_step_ = step_count_;
     last_control_time_ = time();
 
-    last_output_ = controller_.compute(ControlRequest{ .state = measured,
+    last_output_ = controller_.compute(ControlRequest{ .estimate = measurement->estimate,
       .reference = reference_,
       .previous_command = command_,
       .elapsed = elapsed,
       .time = time(),
-      .measured_at = measurement->measured_at,
       .imu = measurement->imu,
       .measured_turn = measurement->turn,
       .wheel_speed = measurement->wheel_speed,
       .drive = measurement->drive });
     command_ = last_output_.command;
-    guidance_.report_solve(measurement->measured_at, control::is_usable(last_output_.diagnostics.status));
+    guidance_.report_solve(measurement->estimate.valid_at, control::is_usable(last_output_.diagnostics.status));
     CommandInFlight in_flight{ .arrival_step = step_count_ + actuation_delay_steps(),
       .command = drive_.command(
         { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed }) };
@@ -570,12 +609,12 @@ private:
   }
 
   // The surface speed of the driven wheels or sides, when the plant senses it.
-  [[nodiscard]] auto measure_wheel_speed(const SensorRecord& record) -> std::optional<double>
+  [[nodiscard]] auto measure_wheel_speed(const SensorRecord& record) -> std::optional<Reading>
   {
     if (not record.wheel_speed) { return std::nullopt; }
     double reading = *record.wheel_speed;
     add_noise(reading, config_.noise.wheel_speed);
-    return reading;
+    return Reading{ .value = reading, .standard_deviation = config_.noise.wheel_speed, .measured_at = record.time };
   }
 
   // The drive that the motors of the plant apply, with the tolerance of the sensors, when the plant senses it. A plant
@@ -587,13 +626,16 @@ private:
       auto sides = *record.side_drives;
       add_noise(sides.left, config_.noise.drive);
       add_noise(sides.right, config_.noise.drive);
-      return DriveMeasurement{
-        .value = sides.left + sides.right, .tolerance = *config_.drive_sensor_tolerance, .sides = sides
-      };
+      return DriveMeasurement{ .value = sides.left + sides.right,
+        .tolerance = *config_.drive_sensor_tolerance,
+        .sides = sides,
+        .measured_at = record.time };
     }
     double reading = *record.drive;
     add_noise(reading, config_.noise.drive);
-    return DriveMeasurement{ .value = reading, .tolerance = *config_.drive_sensor_tolerance };
+    return DriveMeasurement{
+      .value = reading, .tolerance = *config_.drive_sensor_tolerance, .measured_at = record.time
+    };
   }
 
   // An IMU at a mount samples every physics step, in its own axes, with its noise there. The yaw acceleration filter
@@ -626,17 +668,27 @@ private:
           record.imu_sample = imu_sample_;
           record.yaw_acceleration = yaw_acceleration_estimate_;
         }
-        return to_base_link(*record.imu_sample, config_.imu_mount, record.yaw_acceleration);
+        return with_deviations(
+          to_base_link(*record.imu_sample, config_.imu_mount, record.yaw_acceleration), record.time);
       } else {
         auto reading = *record.imu;
         add_noise(reading.longitudinal_acceleration, config_.noise.acceleration);
         add_noise(reading.lateral_acceleration, config_.noise.acceleration);
         add_noise(reading.yaw_rate, config_.noise.yaw_rate);
-        return reading;
+        return with_deviations(reading, record.time);
       }
     } else {
       return std::nullopt;
     }
+  }
+
+  // The reading with the time of its sample and the noise of the simulation as its standard deviations.
+  [[nodiscard]] auto with_deviations(ImuReading reading, double measured_at) const -> ImuReading
+  {
+    reading.measured_at = measured_at;
+    reading.acceleration_standard_deviation = config_.noise.acceleration;
+    reading.angular_rate_standard_deviation = config_.noise.yaw_rate;
+    return reading;
   }
 
   void add_noise(double& value, double standard_deviation)

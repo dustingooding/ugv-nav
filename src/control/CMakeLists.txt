@@ -1,6 +1,8 @@
 add_library(
   vehicle_control
   vehicle_state.cpp
+  state_estimate.cpp
+  local_ground.cpp
   geodesy.cpp
   terrain.cpp
   surface.cpp

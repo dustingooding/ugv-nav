@@ -53,7 +53,7 @@ auto runner_east(std::vector<costmap::Zone> zones, double from_x = 0.0) -> contr
 
 auto at(double x, double speed, double y = 0.0, double yaw = 0.0) -> control::GuidanceObservation
 {
-  return { .measured_at = 0.0, .measured = { .x = x, .y = y, .yaw = yaw, .speed = speed } };
+  return { .estimate = control::exact_estimate({ .x = x, .y = y, .yaw = yaw, .speed = speed }, 0.0) };
 }
 
 auto comes_to_rest(const control::ReferenceTrajectory& reference) -> bool

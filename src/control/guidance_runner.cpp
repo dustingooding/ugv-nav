@@ -258,18 +258,20 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
 {
   if (ground_recorder_ and last_measured_) {
     const costmap::Pose pose{ .x = last_measured_->x, .y = last_measured_->y, .yaw = last_measured_->yaw };
-    ground_recorder_->observe(pose, observation.readings.grip, observation.readings.resistance);
+    ground_recorder_->observe(
+      pose, last_position_deviation_, observation.readings.grip, observation.readings.resistance);
   }
-  last_measured_ = observation.measured;
+  last_measured_ = observation.estimate.state;
+  last_position_deviation_ = observation.estimate.position_standard_deviation();
   last_grip_ = observation.learned.grip;
   status_.blocked.reset();
   status_.held_short = false;
   status_.urgent_stop = false;
   stop_at_.reset();
-  watch_for_breach(observation.measured);
+  watch_for_breach(observation.estimate.state);
   const bool stop_in_zone = status_.zone_breach and not leaving_zone_.value_or(false);
   if (status_.mode == GuidanceMode::waypoints and mission_) {
-    mission_->update(observation.measured, observation.measured_at);
+    mission_->update(observation.estimate.state, observation.estimate.valid_at);
     report_progress();
     watch_for_arrival(observation);
     ReferenceTrajectory reference;
@@ -280,13 +282,13 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
       reference = stop_reference(observation, StopKind::urgent, steps, dt);
     } else if (status_.arrived) {
       recovery_.reset();
-      reference = hold_reference(observation.measured, steps);
+      reference = hold_reference(observation.estimate.state, steps);
     } else {
-      watch_course_ahead(observation.measured);
-      if (held_short_of_block(observation.measured)) {
+      watch_course_ahead(observation.estimate.state);
+      if (held_short_of_block(observation.estimate.state)) {
         status_.held_short = true;
         recovery_.reset();
-        reference = hold_reference(observation.measured, steps);
+        reference = hold_reference(observation.estimate.state, steps);
       } else {
         held_yaw_.reset();
         reference = waypoint_reference(observation, steps, dt);
@@ -300,12 +302,12 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
   // An operator nudges the vehicle out of a zone from a stop. A vehicle that is still fast stops first.
   constexpr double nudge_overspeed = 0.5;// [m/s]
   const bool too_fast_to_nudge =
-    status_.zone_breach and std::abs(observation.measured.speed) > params_.nudge_speed + nudge_overspeed;
+    status_.zone_breach and std::abs(observation.estimate.state.speed) > params_.nudge_speed + nudge_overspeed;
   if (stop_in_zone or too_fast_to_nudge) {
     status_.urgent_stop = true;
     return stop_reference(observation, StopKind::urgent, steps, dt);
   }
-  if (not commanded_) { return hold_reference(observation.measured, steps); }
+  if (not commanded_) { return hold_reference(observation.estimate.state, steps); }
   return heading_reference(observation, heading_command_, steps, dt);
 }
 
@@ -331,7 +333,7 @@ auto GuidanceRunner::heading_reference(const GuidanceObservation& observation,
   int steps,
   double dt) -> ReferenceTrajectory
 {
-  const auto& measured = observation.measured;
+  const auto& measured = observation.estimate.state;
   const auto& grip = observation.learned.grip;
   constexpr double least_braking = 0.5;// [m/s²] for the distance to look ahead
   constexpr double least_reach = 10.0;// [m]
@@ -396,13 +398,13 @@ auto GuidanceRunner::hold_reference(const VehicleState& measured, int steps) -> 
 
 void GuidanceRunner::watch_for_parked(const GuidanceObservation& observation)
 {
-  if (std::abs(observation.measured.speed) >= params_.stopped_speed) {
+  if (std::abs(observation.estimate.state.speed) >= params_.stopped_speed) {
     parked_since_.reset();
     status_.parked = false;
     return;
   }
-  if (not parked_since_) { parked_since_ = observation.measured_at; }
-  status_.parked = observation.measured_at - *parked_since_ >= params_.arrival_dwell - 1e-9;
+  if (not parked_since_) { parked_since_ = observation.estimate.valid_at; }
+  status_.parked = observation.estimate.valid_at - *parked_since_ >= params_.arrival_dwell - 1e-9;
 }
 
 // In Park: a comfortable stop, or an urgent one during an emergency stop, then a hold.
@@ -420,7 +422,7 @@ auto GuidanceRunner::stop_reference(const GuidanceObservation& observation, Stop
   -> ReferenceTrajectory
 {
   recovery_.reset();
-  const auto& measured = observation.measured;
+  const auto& measured = observation.estimate.state;
   if (held_yaw_ or std::abs(measured.speed) < params_.stopped_speed) { return hold_reference(measured, steps); }
 
   const VehicleCondition condition{ .measured_speed = measured.speed, .learned_grip = observation.learned.grip };
@@ -455,7 +457,7 @@ void GuidanceRunner::watch_for_arrival(const GuidanceObservation& observation)
   constexpr double end_margin = 1e-3;// [m]
   status_.path_end_reached = status_.path_end_reached or mission_->progress() >= path.length() - end_margin;
 
-  const auto& measured = observation.measured;
+  const auto& measured = observation.estimate.state;
   const auto& end = mission_->course().waypoints().back();
   const bool stopped_at_end = std::hypot(measured.x - end.x, measured.y - end.y) <= params_.waypoint_tolerance
                               and std::abs(measured.speed) < params_.stopped_speed;
@@ -463,14 +465,14 @@ void GuidanceRunner::watch_for_arrival(const GuidanceObservation& observation)
     stopped_since_.reset();
     return;
   }
-  if (not stopped_since_) { stopped_since_ = observation.measured_at; }
-  status_.arrived = status_.arrived or observation.measured_at - *stopped_since_ >= params_.arrival_dwell - 1e-9;
+  if (not stopped_since_) { stopped_since_ = observation.estimate.valid_at; }
+  status_.arrived = status_.arrived or observation.estimate.valid_at - *stopped_since_ >= params_.arrival_dwell - 1e-9;
 }
 
 auto GuidanceRunner::waypoint_reference(const GuidanceObservation& observation, int steps, double dt)
   -> ReferenceTrajectory
 {
-  const auto& measured = observation.measured;
+  const auto& measured = observation.estimate.state;
   const auto& course = mission_->course();
   const double start = mission_->progress();
   const auto nearest = course.path().sample(start);
@@ -506,7 +508,7 @@ auto GuidanceRunner::way_back_to_course(const GuidanceObservation& observation,
   int steps,
   double dt) -> std::optional<WayBack>
 {
-  const auto& measured = observation.measured;
+  const auto& measured = observation.estimate.state;
   const auto& grip = observation.learned.grip;
   constexpr double least_braking = 0.5;// [m/s²] for the distance to look ahead
   constexpr double least_reach = 10.0;// [m]
@@ -683,13 +685,13 @@ auto GuidanceRunner::facing_away_from_path(const VehicleState& measured, const P
 // Gives the impasse monitor what the guidance measured in this cycle.
 void GuidanceRunner::watch_for_impasse(const GuidanceObservation& observation, const ReferenceTrajectory& reference)
 {
-  const auto& measured = observation.measured;
+  const auto& measured = observation.estimate.state;
   const auto nearest = mission_->course().path().sample(mission_->progress());
   double asked_speed = 0.0;
   for (const auto& point : reference.points) { asked_speed = std::max(asked_speed, point.speed); }
   const auto& imu = observation.imu;
   const double grade = imu and imu->normal_gravity > 0.0 ? -imu->longitudinal_gravity / imu->normal_gravity : 0.0;
-  const auto evidence = impasse_.observe({ .time = observation.measured_at,
+  const auto evidence = impasse_.observe({ .time = observation.estimate.valid_at,
     .traveled = mission_->traveled(),
     .cross_track = std::hypot(measured.x - nearest.x, measured.y - nearest.y),
     .asked_speed = asked_speed,

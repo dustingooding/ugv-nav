@@ -46,7 +46,7 @@ auto runner_on_route(std::shared_ptr<costmap::Costmap> map) -> control::Guidance
 
 auto at(double x, double speed, double time = 0.0) -> control::GuidanceObservation
 {
-  return { .measured_at = time, .measured = { .x = x, .y = 0.0, .yaw = 0.0, .speed = speed } };
+  return { .estimate = control::exact_estimate({ .x = x, .y = 0.0, .yaw = 0.0, .speed = speed }, time) };
 }
 }// namespace
 

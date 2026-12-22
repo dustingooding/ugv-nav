@@ -14,7 +14,7 @@
 #include "control/surface.hpp"
 #include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
-#include "sim/local_grade.hpp"
+#include "control/local_ground.hpp"
 #include "sim/mavlink_guided_link.hpp"
 #include "shipped_vehicles.hpp"
 
@@ -73,9 +73,9 @@ void set_terrain(Simulation& simulation,
   bool follow_grade_trend = true)
 {
   using Controller = std::decay_t<decltype(simulation.controller())>;
-  using Plant = std::decay_t<decltype(simulation.plant())>;
   simulation.plant().set_terrain(terrain);
-  simulation.set_control_hook(sim::local_grade_hook<Controller, Plant>(terrain_aware, follow_grade_trend));
+  simulation.set_control_hook(control::local_ground_hook<Controller>(
+    { .terrain_aware = terrain_aware, .follow_grade_trend = follow_grade_trend }));
   auto config = simulation.config();
   if (terrain_aware) {
     config.speed_profile.ground = control::GroundCapability{
@@ -283,6 +283,25 @@ auto make_mavlink_guided_simulation(sim::TelemetryRates rates = {}) -> MavlinkGu
       .max_deceleration = plant.longitudinal.max_deceleration } } };
 }
 }// namespace
+
+TEST_CASE("X-Maxx closed loop: over MAVLink, the estimate takes the ground slope from the attitude and has no trend",
+  "[closed_loop][x_maxx][mavlink][estimate]")
+{
+  auto simulation = make_mavlink_guided_simulation();
+  simulation.plant().set_terrain({ .grade_east = 0.06, .grade_north = -0.02 });
+  std::optional<control::StateEstimate> last;
+  simulation.set_control_hook(
+    [&](AckermannController&, const control::StateEstimate& estimate) { last = estimate; });
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 0.0 });
+
+  run_for(simulation, 2.0);
+
+  REQUIRE(last.has_value());
+  REQUIRE(last->slope.has_value());
+  CHECK(last->slope->east == Approx(0.06).margin(1e-4));
+  CHECK(last->slope->north == Approx(-0.02).margin(1e-4));
+  CHECK_FALSE(last->slope_trend.has_value());
+}
 
 TEST_CASE("X-Maxx closed loop: behind its autopilot over MAVLink, reaches every waypoint of an open S-curve",
   "[closed_loop][x_maxx][mavlink]")
@@ -947,7 +966,7 @@ TEST_CASE("Closed loop: solves that keep failing engage the emergency stop, whic
   simulation.follow_waypoints({ { 0, 0 }, { 300, 0 } }, control::PathClosure::open);
   run_for(simulation, 6.0);
   // From now on, the acceleration limit is below the deceleration limit: no input fits, and every solve fails.
-  simulation.set_control_hook([](AckermannController& controller, const sim::AckermannPlant&, const control::VehicleState&) {
+  simulation.set_control_hook([](AckermannController& controller, const control::StateEstimate&) {
     auto config = controller.config();
     config.longitudinal.max_acceleration = -2.0 * config.longitudinal.max_deceleration;
     controller.set_config(config);

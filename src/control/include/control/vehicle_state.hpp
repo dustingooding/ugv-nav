@@ -40,6 +40,11 @@ struct ImuReading
   double lateral_gravity{};
   // [m/s²] Gravity that pushes the vehicle onto the ground: all of it on level ground, less on a slope.
   double normal_gravity{ standard_gravity };
+  // [s] The time at which the unit read the sample.
+  double measured_at{};
+  // The standard deviation of each acceleration [m/s²] and of each angular rate [rad/s].
+  double acceleration_standard_deviation{};
+  double angular_rate_standard_deviation{};
 };
 
 // `turn` is the model's turning input: steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.
