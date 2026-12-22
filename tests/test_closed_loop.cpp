@@ -14,7 +14,6 @@
 #include "control/surface.hpp"
 #include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
-#include "control/local_ground.hpp"
 #include "sim/mavlink_guided_link.hpp"
 #include "shipped_vehicles.hpp"
 
@@ -64,18 +63,16 @@ auto make_skid_steer_simulation(sim::SkidSteerPlantParams plant = shipped::warth
     control::SideSpeedDrive{ setup.drive } };
 }
 
-// Puts the terrain under the plant. The controller learns only the current local grade, through the local-grade hook
-// (an IMU surrogate). It gets no terrain map. The planner keeps the map.
+// Puts the terrain under the plant. The controller learns only the current local grade, from the slope of the
+// estimate. It gets no terrain map. The planner keeps the map.
 template<typename Simulation>
 void set_terrain(Simulation& simulation,
   const control::Terrain& terrain,
   bool terrain_aware = true,
   bool follow_grade_trend = true)
 {
-  using Controller = std::decay_t<decltype(simulation.controller())>;
   simulation.plant().set_terrain(terrain);
-  simulation.set_control_hook(control::local_ground_hook<Controller>(
-    { .terrain_aware = terrain_aware, .follow_grade_trend = follow_grade_trend }));
+  simulation.set_local_ground({ .terrain_aware = terrain_aware, .follow_grade_trend = follow_grade_trend });
   auto config = simulation.config();
   if (terrain_aware) {
     config.speed_profile.ground = control::GroundCapability{
@@ -289,13 +286,11 @@ TEST_CASE("X-Maxx closed loop: over MAVLink, the estimate takes the ground slope
 {
   auto simulation = make_mavlink_guided_simulation();
   simulation.plant().set_terrain({ .grade_east = 0.06, .grade_north = -0.02 });
-  std::optional<control::StateEstimate> last;
-  simulation.set_control_hook(
-    [&](AckermannController&, const control::StateEstimate& estimate) { last = estimate; });
   simulation.command_heading_speed({ .heading = 0.0, .speed = 0.0 });
 
   run_for(simulation, 2.0);
 
+  const auto& last = simulation.last_estimate();
   REQUIRE(last.has_value());
   REQUIRE(last->slope.has_value());
   CHECK(last->slope->east == Approx(0.06).margin(1e-4));
@@ -966,11 +961,9 @@ TEST_CASE("Closed loop: solves that keep failing engage the emergency stop, whic
   simulation.follow_waypoints({ { 0, 0 }, { 300, 0 } }, control::PathClosure::open);
   run_for(simulation, 6.0);
   // From now on, the acceleration limit is below the deceleration limit: no input fits, and every solve fails.
-  simulation.set_control_hook([](AckermannController& controller, const control::StateEstimate&) {
-    auto config = controller.config();
-    config.longitudinal.max_acceleration = -2.0 * config.longitudinal.max_deceleration;
-    controller.set_config(config);
-  });
+  auto config = simulation.controller().config();
+  config.longitudinal.max_acceleration = -2.0 * config.longitudinal.max_deceleration;
+  simulation.controller().set_config(config);
 
   run_for(simulation, 20.0);
 

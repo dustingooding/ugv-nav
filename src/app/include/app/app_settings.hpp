@@ -290,8 +290,8 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
   return config;
 }
 
-// The prediction model of the controller: its kinematic model and the body of the plant, on a flat plane. The
-// local-grade hook (an IMU surrogate) sets the grade at each control cycle. The controller holds no terrain map.
+// The prediction model of the controller: its kinematic model and the body of the plant, on a flat plane. The control
+// runtime sets the grade of the estimate at each control cycle. The controller holds no terrain map.
 template<typename Setup> auto prediction_model(const Setup& setup)
 {
   return TerrainAwareModel{ .kinematics = setup.controller_model, .terrain = Terrain{}, .body = setup.plant.body };
@@ -362,12 +362,10 @@ template<typename Simulation> void install_ground_recorder(Simulation& simulatio
   simulation.set_ground_recorder(ground_recorder_params(settings, setup_for<Simulation>(settings)));
 }
 
-// Installs the hook that gives the controller the local ground of each estimate (grade anticipation with no map).
-template<typename Simulation> void install_control_hook(Simulation& simulation, const AppSettings& settings)
+// Makes the controller predict on the local ground of each estimate (grade anticipation with no map).
+template<typename Simulation> void install_local_ground(Simulation& simulation, const AppSettings& settings)
 {
-  using Controller = std::decay_t<decltype(simulation.controller())>;
-  simulation.set_control_hook(
-    control::local_ground_hook<Controller>({ .terrain_aware = settings.terrain_aware_prediction }));
+  simulation.set_local_ground({ .terrain_aware = settings.terrain_aware_prediction });
 }
 
 // Applies the current settings to a running simulation of either type.
@@ -385,7 +383,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   simulation.controller().set_model(prediction_model(setup));
   simulation.controller().set_config(controller_config(setup));
   if constexpr (requires { simulation.drive().set_params(setup.drive); }) { simulation.drive().set_params(setup.drive); }
-  install_control_hook(simulation, settings);
+  install_local_ground(simulation, settings);
   install_local_costmap(simulation, settings);
   install_zones(simulation, settings);
   install_ground_recorder(simulation, settings);

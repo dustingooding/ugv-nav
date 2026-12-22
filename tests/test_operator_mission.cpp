@@ -313,14 +313,11 @@ TEST_CASE("A mission GNSS outage leaves the estimate on the last fix", "[operato
     { "wait_s": 5 },
     { "gnss_fault": { "outage": true, "duration_s": 3 } },
     { "wait_s": 2 } ] })");
-  double estimate_age = 0.0;
-  simulation.set_control_hook([&](auto&, const control::StateEstimate& estimate) {
-    estimate_age = simulation.time() - estimate.valid_at;
-  });
 
   run_mission(runner, simulation, 7.0);
 
   REQUIRE(runner.outcomes().size() == 5);
   CHECK(runner.outcomes()[3].met);
-  CHECK(estimate_age > 1.5);
+  REQUIRE(simulation.last_estimate().has_value());
+  CHECK(simulation.time() - simulation.last_estimate()->valid_at > 1.5);
 }

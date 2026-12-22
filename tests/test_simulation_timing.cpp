@@ -477,21 +477,18 @@ TEST_CASE("The estimate of the simulation gives the ground slope under the vehic
   CHECK(estimate.slope_trend->standard_deviation == 0.0);
 }
 
-TEST_CASE("The control hook gets the estimate of the cycle", "[simulation][estimate]")
+TEST_CASE("The simulation reports the estimate of the last control cycle", "[simulation][estimate]")
 {
   sim::SimulationConfig config;
   config.sensing_delay = 0.02;
   sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
-  std::vector<double> hook_valid_at;
-  simulation.set_control_hook([&](RequestRecordingController&, const control::StateEstimate& estimate) {
-    hook_valid_at.push_back(estimate.valid_at);
-  });
+  CHECK_FALSE(simulation.last_estimate().has_value());
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
   while (simulation.time() < 0.2 - 1e-9) { simulation.step(); }
 
-  REQUIRE(hook_valid_at.size() == 4);
-  CHECK(hook_valid_at.back() == Catch::Approx(0.13));
+  REQUIRE(simulation.last_estimate().has_value());
+  CHECK(simulation.last_estimate()->valid_at == Catch::Approx(0.13));
   CHECK(simulation.controller().last->estimate.valid_at == Catch::Approx(0.13));
 }
 

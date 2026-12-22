@@ -93,14 +93,14 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
           .max_acceleration = setup.plant.longitudinal.max_acceleration,
           .max_deceleration = setup.plant.longitudinal.max_deceleration,
           .yaw_acceleration_time_constant = settings.simulation.yaw_acceleration_time_constant } } };
-      install_control_hook(simulation, settings);
+      install_local_ground(simulation, settings);
       install_local_costmap(simulation, settings);
       install_zones(simulation, settings);
       install_ground_recorder(simulation, settings);
       return simulation;
     }
     AckermannSimulation simulation{ simulation_config(settings, setup), std::move(plant), std::move(controller) };
-    install_control_hook(simulation, settings);
+    install_local_ground(simulation, settings);
     install_local_costmap(simulation, settings);
     install_zones(simulation, settings);
     install_ground_recorder(simulation, settings);
@@ -111,7 +111,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
     SkidSteerPlant{ setup.plant, pose, active_terrain(settings), active_surface(settings) },
     SkidSteerController{ prediction_model(setup), setup.mpc },
     SideSpeedDrive{ setup.drive } };
-  install_control_hook(simulation, settings);
+  install_local_ground(simulation, settings);
   install_local_costmap(simulation, settings);
   install_zones(simulation, settings);
   install_ground_recorder(simulation, settings);

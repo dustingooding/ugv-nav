@@ -1,0 +1,258 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "control/ackermann_model.hpp"
+#include "control/control_runtime.hpp"
+#include "control/motion_model.hpp"
+#include "control/mpc_controller.hpp"
+#include "control/side_speed_drive.hpp"
+#include "control/terrain_aware_model.hpp"
+
+using Catch::Approx;
+
+namespace {
+
+struct GroundModel
+{
+  control::Terrain terrain{};
+  control::GradeTrend grade_trend{};
+};
+
+// Keeps each request and the ground that its model had for it, and issues an acceleration that counts the requests.
+struct RecordingController
+{
+  std::vector<control::ControlRequest> requests;
+  std::vector<control::Terrain> terrains;
+  control::QpStatus status{ control::QpStatus::solved };
+  double felt_disturbance{ 0.0 };
+  int resets{ 0 };
+  GroundModel ground{};
+
+  auto compute(const control::ControlRequest& request) -> control::ControllerOutput
+  {
+    requests.push_back(request);
+    terrains.push_back(ground.terrain);
+    control::ControllerOutput output{ .command = { .acceleration = static_cast<double>(requests.size()), .turn = 0.1 } };
+    output.diagnostics.status = status;
+    return output;
+  }
+  void reset() { ++resets; }
+  [[nodiscard]] auto horizon_steps() const -> int { return 5; }
+  [[nodiscard]] auto step_dt() const -> double { return 0.1; }
+  [[nodiscard]] auto model() const -> const GroundModel& { return ground; }
+  void set_model(const GroundModel& model) { ground = model; }
+  [[nodiscard]] auto grip() const -> double { return 3.5; }
+  [[nodiscard]] auto disturbance() const -> double { return felt_disturbance; }
+};
+static_assert(control::TrackingController<RecordingController>);
+
+using RecordingRuntime = control::ControlRuntime<RecordingController>;
+
+auto runtime_with(RecordingController controller = {}) -> RecordingRuntime
+{
+  RecordingRuntime runtime{ control::GuidanceParams{}, std::move(controller) };
+  runtime.guidance().command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+  return runtime;
+}
+
+auto cycle_at(double time, control::VehicleState state = {}) -> control::ControlCycleInput
+{
+  return { .time = time, .elapsed = 0.05, .estimate = control::exact_estimate(state, time) };
+}
+
+}// namespace
+
+TEST_CASE("Control runtime: a cycle gives the command of the drive for the controller's output", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+
+  const auto command = runtime.cycle(cycle_at(0.0));
+
+  REQUIRE(command.has_value());
+  CHECK(command->acceleration == 1.0);
+  CHECK(command->turn == 0.1);
+  CHECK(runtime.command().acceleration == 1.0);
+}
+
+TEST_CASE("Control runtime: the drive gets the measured state, the period and the step of the plan", "[control_runtime]")
+{
+  control::ControlRuntime runtime{
+    control::GuidanceParams{}, RecordingController{}, control::SideSpeedDrive{ { .slip_lead = 1.0 } }
+  };
+  runtime.guidance().command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+
+  const auto command = runtime.cycle(cycle_at(0.0, { .speed = 2.0 }));
+
+  REQUIRE(command.has_value());
+  CHECK(command->speed > 1.0);
+  CHECK(command->speed < 3.0 + 1e-9);
+}
+
+TEST_CASE("Control runtime: the controller gets the times and the readings of the cycle", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+  auto input = cycle_at(2.0, { .x = 3.0, .speed = 4.0 });
+  input.estimate.valid_at = 1.9;
+  input.elapsed = 0.02;
+  input.imu = control::ImuReading{ .longitudinal_acceleration = 0.7 };
+  input.turn = control::Reading{ .value = 0.2 };
+  input.wheel_speed = control::Reading{ .value = 4.1 };
+  input.drive = control::DriveMeasurement{ .value = 0.9, .tolerance = 0.05 };
+
+  REQUIRE(runtime.cycle(input).has_value());
+
+  const auto& request = runtime.controller().requests.back();
+  CHECK(request.time == 2.0);
+  CHECK(request.elapsed == 0.02);
+  CHECK(request.estimate.valid_at == 1.9);
+  CHECK(request.estimate.state.x == 3.0);
+  CHECK(request.imu->longitudinal_acceleration == 0.7);
+  CHECK(request.measured_turn->value == 0.2);
+  CHECK(request.wheel_speed->value == 4.1);
+  CHECK(request.drive->value == 0.9);
+  CHECK(request.reference.points.size() == 6);
+}
+
+TEST_CASE("Control runtime: the controller gets the command of the cycle before", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+
+  REQUIRE(runtime.cycle(cycle_at(0.0)).has_value());
+  REQUIRE(runtime.cycle(cycle_at(0.05)).has_value());
+
+  CHECK(runtime.controller().requests[0].previous_command.acceleration == 0.0);
+  CHECK(runtime.controller().requests[1].previous_command.acceleration == 1.0);
+}
+
+TEST_CASE("Control runtime: an estimate with no position gives no command and says so", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+  REQUIRE(runtime.cycle(cycle_at(0.0)).has_value());
+
+  const auto command = runtime.cycle({ .time = 0.05, .elapsed = 0.05, .estimate = {} });
+
+  REQUIRE_FALSE(command.has_value());
+  CHECK(command.error() == control::NoCommand::position_invalid);
+  CHECK(runtime.controller().requests.size() == 1);
+  CHECK(runtime.command().acceleration == 1.0);
+}
+
+TEST_CASE("Control runtime: an estimate with no heading or no speed gives no command and says so", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+  auto no_heading = cycle_at(0.0);
+  no_heading.estimate.status.heading = control::EstimateStatus::invalid;
+  auto no_speed = cycle_at(0.0);
+  no_speed.estimate.status.speed = control::EstimateStatus::invalid;
+
+  const auto without_heading = runtime.cycle(no_heading);
+  const auto without_speed = runtime.cycle(no_speed);
+
+  REQUIRE_FALSE(without_heading.has_value());
+  CHECK(without_heading.error() == control::NoCommand::heading_invalid);
+  REQUIRE_FALSE(without_speed.has_value());
+  CHECK(without_speed.error() == control::NoCommand::speed_invalid);
+  CHECK(runtime.controller().requests.empty());
+}
+
+TEST_CASE("Control runtime: the controller predicts on the slope of the estimate", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+  auto input = cycle_at(0.0);
+  input.estimate.slope = control::GroundSlope{ .east = 0.08, .north = 0.03 };
+
+  REQUIRE(runtime.cycle(input).has_value());
+
+  CHECK(runtime.controller().terrains.back().grade_east == 0.08);
+  CHECK(runtime.controller().terrains.back().grade_north == 0.03);
+}
+
+TEST_CASE("Control runtime: a controller that does not predict terrain gets level ground", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+  runtime.set_local_ground({ .terrain_aware = false });
+  auto input = cycle_at(0.0);
+  input.estimate.slope = control::GroundSlope{ .east = 0.08 };
+
+  REQUIRE(runtime.cycle(input).has_value());
+
+  CHECK(runtime.controller().terrains.back() == control::Terrain{});
+}
+
+TEST_CASE("Control runtime: it reports the grip and the resistance that the controller learned", "[control_runtime]")
+{
+  const auto heavy = runtime_with({ .felt_disturbance = 0.4 });
+  const auto easy = runtime_with({ .felt_disturbance = -0.4 });
+
+  CHECK(heavy.learned_ground().grip == 3.5);
+  CHECK(heavy.learned_ground().resistance == 0.4);
+  CHECK(easy.learned_ground().resistance == 0.0);
+}
+
+TEST_CASE("Control runtime: solves that keep failing engage the emergency stop", "[control_runtime]")
+{
+  auto runtime = runtime_with({ .status = control::QpStatus::failed });
+
+  for (int cycle = 0; cycle <= 12; ++cycle) { REQUIRE(runtime.cycle(cycle_at(0.05 * cycle)).has_value()); }
+
+  const auto& status = std::as_const(runtime).guidance().status();
+  CHECK(status.emergency_stopped);
+  CHECK(status.emergency_stop_cause == control::EmergencyStopCause::solver_failures);
+}
+
+TEST_CASE("Control runtime: a new route starts the controller's plan again", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+
+  runtime.follow_waypoints({ { 0.0, 0.0 }, { 50.0, 0.0 } }, control::PathClosure::open, {});
+
+  CHECK(runtime.controller().resets == 1);
+  CHECK(std::as_const(runtime).guidance().status().mode == control::GuidanceMode::waypoints);
+}
+
+TEST_CASE("Control runtime: a reset forgets the last cycle", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+  REQUIRE(runtime.cycle(cycle_at(0.0)).has_value());
+  REQUIRE(runtime.last_estimate().has_value());
+
+  runtime.reset();
+
+  CHECK(runtime.command().acceleration == 0.0);
+  CHECK(runtime.reference().points.empty());
+  CHECK_FALSE(runtime.last_estimate().has_value());
+  CHECK(runtime.controller().resets == 1);
+}
+
+// The vehicle here is the kinematic model of the controller, so the test needs nothing but the control library.
+TEST_CASE("Control runtime: it drives a vehicle along a route to its end", "[control_runtime]")
+{
+  using Model = control::TerrainAwareModel<control::AckermannModel>;
+  const Model vehicle{};
+  constexpr double period = 0.05;
+  control::ControlRuntime runtime{ control::GuidanceParams{}, control::MpcController<Model>{ vehicle, {} } };
+  runtime.follow_waypoints({ { 0.0, 0.0 }, { 25.0, 0.0 }, { 45.0, 15.0 }, { 65.0, 15.0 } },
+    control::PathClosure::open,
+    control::SpeedProfileParams{ .cruise_speed = 5.0 });
+
+  control::VehicleState state;
+  double largest_lateral_error = 0.0;
+  const auto& status = std::as_const(runtime).guidance().status();
+  for (double time = 0.0; time < 60.0 and not status.arrived; time += period) {
+    const auto command = runtime.cycle(cycle_at(time, state));
+    REQUIRE(command.has_value());
+    largest_lateral_error = std::max(largest_lateral_error, std::abs(status.lateral_error));
+    state = control::step(vehicle, state, *command, period);
+    state.speed = std::max(0.0, state.speed);
+  }
+
+  CHECK(status.arrived);
+  CHECK(status.waypoint_log.size() == 4);
+  CHECK(largest_lateral_error < 0.5);
+}

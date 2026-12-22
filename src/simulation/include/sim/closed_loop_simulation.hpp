@@ -5,7 +5,6 @@
 #include <concepts>
 #include <cstdint>
 #include <deque>
-#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <memory>
@@ -16,6 +15,7 @@
 #include <vector>
 
 #include "control/angles.hpp"
+#include "control/control_runtime.hpp"
 #include "control/drive_interface.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/imu_mount.hpp"
@@ -38,8 +38,9 @@
 
 namespace sim {
 
+using control::ControlCycleInput;
 using control::ControllerOutput;
-using control::ControlRequest;
+using control::ControlRuntime;
 using control::DirectDrive;
 using control::DriveInterface;
 using control::DriveMeasurement;
@@ -165,9 +166,9 @@ struct TrackingErrors
   double speed{};
 };
 
-// Plant, controller, drive interface and guidance. The guidance, the controller and the drive interface run every
-// control period, with zero-order hold, on the measured state. The plant integrates every physics step. The waypoint
-// score (mission()) uses the true state of the plant at every physics step. Any VehiclePlant, TrackingController and
+// The plant, its sensors and the control runtime (the guidance, the controller and the drive interface). The runtime
+// runs every control period, with zero-order hold, on the measured state. The plant integrates every physics step. The
+// waypoint score (mission()) uses the true state of the plant at every physics step. Any VehiclePlant, TrackingController and
 // DriveInterface can be injected. The link between the controller and the plant is direct, or a MAVLink link to an
 // autopilot (MavlinkGuidedLink): the autopilot then streams what the controller measures, and the setpoint goes to it
 // as a frame.
@@ -183,13 +184,13 @@ class ClosedLoopSimulation
 public:
   ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller, Drive drive = {}, Link link = {})
     : config_{ config }, physics_dt_{ physics_step_for(config) },
-      plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
+      plant_{ std::move(plant) }, runtime_{ config.guidance, std::move(controller), std::move(drive) },
       link_{ std::move(link) },
       random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant },
       gnss_adapter_{ config.gnss_antenna }, wheel_motion_{ config.wheel_motion },
-      body_attitude_{ config.suspension }, guidance_{ config.guidance }
+      body_attitude_{ config.suspension }
   {
-    guidance_.set_speed_profile(config.speed_profile);
+    runtime_.guidance().set_speed_profile(config.speed_profile);
     start_receiver();
     start_imu_unit();
     start_scalar_sensors();
@@ -214,9 +215,7 @@ public:
   void reset(const VehicleState& state)
   {
     plant_.reset(state);
-    controller_.reset();
-    drive_.reset();
-    command_ = {};
+    runtime_.reset();
     drive_command_ = {};
     commands_in_flight_.clear();
     sensor_history_.clear();
@@ -227,7 +226,6 @@ public:
     time_at_step_change_ = 0.0;
     last_control_step_.reset();
     last_control_time_.reset();
-    last_output_ = {};
     yaw_acceleration_.reset();
     yaw_acceleration_estimate_ = 0.0;
     imu_sample_.reset();
@@ -235,7 +233,6 @@ public:
     gnss_adapter_.reset();
     start_imu_unit();
     start_scalar_sensors();
-    guidance_.reset();
     score_log_ = control::WaypointLog{};
     if (mission_) {
       // Copy the course first: emplace destroys the current mission and its course before it constructs the new one.
@@ -246,45 +243,47 @@ public:
   }
 
   // Park stops the vehicle and holds it. Drive follows the command again (see GuidanceRunner::set_gear).
-  void set_gear(control::Gear gear) { guidance_.set_gear(gear); }
+  void set_gear(control::Gear gear) { runtime_.guidance().set_gear(gear); }
   // See GuidanceRunner::wait_at.
-  void wait_at(std::optional<double> distance) { guidance_.wait_at(distance); }
-  void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { guidance_.set_local_costmap(std::move(costmap)); }
+  void wait_at(std::optional<double> distance) { runtime_.guidance().wait_at(distance); }
+  void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap)
+  {
+    runtime_.guidance().set_local_costmap(std::move(costmap));
+  }
   // See GuidanceRunner::set_ground_recorder.
   void set_ground_recorder(std::optional<control::GroundRecorderParams> params)
   {
-    guidance_.set_ground_recorder(std::move(params));
+    runtime_.guidance().set_ground_recorder(std::move(params));
   }
   // The readings of the ground for the planner's map, since the last call (see GuidanceRunner::take_ground_readings).
-  auto take_ground_readings() -> std::vector<costmap::GroundReading> { return guidance_.take_ground_readings(); }
+  auto take_ground_readings() -> std::vector<costmap::GroundReading> { return runtime_.guidance().take_ground_readings(); }
   void set_zones(std::vector<costmap::Zone> zones, costmap::Footprint footprint)
   {
-    guidance_.set_zones(std::move(zones), std::move(footprint));
+    runtime_.guidance().set_zones(std::move(zones), std::move(footprint));
   }
   // Stops the vehicle as an urgent stop brakes and latches in Park (see GuidanceRunner::emergency_stop).
-  void emergency_stop() { guidance_.emergency_stop(); }
-  void release_emergency_stop() { guidance_.release_emergency_stop(); }
+  void emergency_stop() { runtime_.guidance().emergency_stop(); }
+  void release_emergency_stop() { runtime_.guidance().release_emergency_stop(); }
 
   void command_heading_speed(const HeadingSpeedCommand& command)
   {
-    guidance_.command_heading_speed(command);
+    runtime_.guidance().command_heading_speed(command);
     mission_.reset();
   }
 
   // Drops the route or the heading command of a vehicle at rest (see GuidanceRunner::clear_command).
   void clear_command()
   {
-    guidance_.clear_command();
+    runtime_.guidance().clear_command();
     mission_.reset();
   }
 
   // Throws std::invalid_argument when there are fewer than two distinct waypoints.
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure)
   {
-    guidance_.follow_waypoints(waypoints, closure, config_.speed_profile);
-    mission_.emplace(guidance_.mission()->course(), control::mission_params(config_.guidance));
+    runtime_.follow_waypoints(waypoints, closure, config_.speed_profile);
+    mission_.emplace(runtime_.guidance().mission()->course(), control::mission_params(config_.guidance));
     start_score();
-    controller_.reset();
   }
 
   // Adds waypoints after the end of the open route (see GuidanceRunner::append_waypoints). The controller keeps its
@@ -292,8 +291,8 @@ public:
   // log keeps the waypoints passed before.
   void append_waypoints(const std::vector<Waypoint>& waypoints)
   {
-    guidance_.append_waypoints(waypoints);
-    mission_.emplace(guidance_.mission()->course(), control::mission_params(config_.guidance));
+    runtime_.guidance().append_waypoints(waypoints);
+    mission_.emplace(runtime_.guidance().mission()->course(), control::mission_params(config_.guidance));
     start_score();
   }
 
@@ -315,8 +314,8 @@ public:
     if (config.yaw_acceleration_time_constant != config_.yaw_acceleration_time_constant) {
       yaw_acceleration_ = YawAccelerationFilter{ config.yaw_acceleration_time_constant };
     }
-    guidance_.set_params(config.guidance);
-    if (profile_changed) { guidance_.set_speed_profile(config.speed_profile); }
+    runtime_.guidance().set_params(config.guidance);
+    if (profile_changed) { runtime_.guidance().set_speed_profile(config.speed_profile); }
     const bool sensors_changed =
       config.sensors != config_.sensors or not config.gnss_antenna.isApprox(config_.gnss_antenna);
     const auto previous_sensors = config_.sensors;
@@ -352,67 +351,54 @@ public:
     return std::llround(config_.control_period / physics_dt_);
   }
   [[nodiscard]] auto config() const -> const SimulationConfig& { return config_; }
-  [[nodiscard]] auto controller() -> Controller& { return controller_; }
-  [[nodiscard]] auto controller() const -> const Controller& { return controller_; }
+  [[nodiscard]] auto controller() -> Controller& { return runtime_.controller(); }
+  [[nodiscard]] auto controller() const -> const Controller& { return runtime_.controller(); }
   [[nodiscard]] auto plant() -> Plant& { return plant_; }
   [[nodiscard]] auto plant() const -> const Plant& { return plant_; }
-  [[nodiscard]] auto drive() -> Drive& { return drive_; }
-  [[nodiscard]] auto drive() const -> const Drive& { return drive_; }
+  [[nodiscard]] auto drive() -> Drive& { return runtime_.drive(); }
+  [[nodiscard]] auto drive() const -> const Drive& { return runtime_.drive(); }
   [[nodiscard]] auto link() const -> const Link& { return link_; }
   // The drive command that the plant applies now. With an actuation delay, it is the command that the controller issued
   // one delay ago.
   [[nodiscard]] auto drive_command() const -> const typename Drive::Command& { return drive_command_; }
-  [[nodiscard]] auto command() const -> const ControlInput& { return command_; }
-  [[nodiscard]] auto last_output() const -> const ControllerOutput& { return last_output_; }
-  [[nodiscard]] auto reference() const -> const ReferenceTrajectory& { return reference_; }
+  [[nodiscard]] auto command() const -> const ControlInput& { return runtime_.command(); }
+  [[nodiscard]] auto last_output() const -> const ControllerOutput& { return runtime_.last_output(); }
+  [[nodiscard]] auto reference() const -> const ReferenceTrajectory& { return runtime_.reference(); }
   // The waypoint score, from the true state of the plant.
   [[nodiscard]] auto mission() const -> const std::optional<WaypointMission>& { return mission_; }
   // The waypoints passed on every route since the reset, scored from the true state of the plant.
   [[nodiscard]] auto score_log() const -> const std::vector<control::LoggedWaypoint>& { return score_log_.entries(); }
-  [[nodiscard]] auto guidance() const -> const GuidanceRunner& { return guidance_; }
-  [[nodiscard]] auto mode() const -> GuidanceMode { return guidance_.status().mode; }
-  [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return guidance_.heading_command(); }
+  [[nodiscard]] auto guidance() const -> const GuidanceRunner& { return runtime_.guidance(); }
+  [[nodiscard]] auto mode() const -> GuidanceMode { return runtime_.guidance().status().mode; }
+  [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return runtime_.guidance().heading_command(); }
   [[nodiscard]] auto errors() const -> const TrackingErrors& { return errors_; }
   // The grip and the resistance that the controller learned, as guidance and the planner receive them.
-  [[nodiscard]] auto learned_ground() const -> control::LearnedGround
-  {
-    return { .grip = learned_grip(), .resistance = learned_resistance() };
-  }
+  [[nodiscard]] auto learned_ground() const -> control::LearnedGround { return runtime_.learned_ground(); }
+  // The estimate of the last control cycle that gave a command. Empty before the first one.
+  [[nodiscard]] auto last_estimate() const -> const std::optional<StateEstimate>& { return runtime_.last_estimate(); }
   // The state of the vehicle as the control side knows it: the measurement of the last control cycle. Before the first
   // cycle, it is the state at the start.
   [[nodiscard]] auto measured_state() const -> VehicleState
   {
-    return last_control_step_ ? guidance_.last_measured().value_or(plant_.state()) : plant_.state();
+    const auto& estimate = runtime_.last_estimate();
+    return estimate ? estimate->state : plant_.state();
   }
   [[nodiscard]] auto impasse_reports() const -> const std::vector<ImpasseReport>&
   {
-    return guidance_.status().impasse_reports;
+    return runtime_.guidance().status().impasse_reports;
   }
 
-  // Optional callback that runs at each control cycle before the controller solves. It receives the controller and the
-  // estimate of the cycle, and no plant. It gives the controller what the estimate holds (for example the local ground
-  // slope, see control::local_ground_hook), and no terrain map.
-  using ControlHook = std::function<void(Controller&, const StateEstimate&)>;
-  void set_control_hook(ControlHook hook) { control_hook_ = std::move(hook); }
+  // How the controller predicts the ground (see control::local_ground).
+  void set_local_ground(const control::LocalGroundOptions& options) { runtime_.set_local_ground(options); }
 
 private:
-  // What the controller measures at one control cycle.
-  struct Measurement
-  {
-    StateEstimate estimate;
-    std::optional<ImuReading> imu;
-    std::optional<Reading> turn;
-    std::optional<Reading> wheel_speed;
-    std::optional<DriveMeasurement> drive;
-  };
-
   // The sensors of the simulation, one sensing delay old, with their noise, and the estimate.
   // - The truth provider gives the estimate without a GNSS receiver: the measured state, with the noise of the
   //   simulation as its covariance. With a receiver, the latest-value adapter gives it from the newest fix, and nothing
   //   until the first fix arrives.
   // - The slope is the true slope under the vehicle.
   // - The turn is the true position of the actuator, with no noise.
-  auto measure_directly() -> std::optional<Measurement>
+  auto measure_directly() -> ControlCycleInput
   {
     auto& record = delayed_record();
     const auto measured = measure(record);
@@ -428,10 +414,10 @@ private:
     if (gnss_) {
       for (const auto& reading : gnss_->arrived(time())) { gnss_adapter_.receive(reading); }
       const auto heading = read_heading(measured, record.time);
-      if (not heading) { return std::nullopt; }
+      if (not heading) { return {}; }
       const auto from_fix =
         gnss_adapter_.estimate(*heading, imu ? std::optional{ imu->yaw_rate } : std::nullopt);
-      if (not from_fix) { return std::nullopt; }
+      if (not from_fix) { return {}; }
       estimate = *from_fix;
     }
     if constexpr (requires { plant_.terrain(); }) {
@@ -441,7 +427,7 @@ private:
     }
     last_estimate_ = estimate;
     if (not raw_imu_) { wheel_speed = read_wheel_speed(record); }
-    return Measurement{ .estimate = estimate,
+    return { .estimate = estimate,
       .imu = imu,
       .turn = read_turn(record),
       .wheel_speed = wheel_speed,
@@ -467,10 +453,10 @@ private:
   // - The drive is the throttle output of the autopilot: what it commands, before the drive lag and any wheel spin. Its
   //   value carries the drive into the prediction of a speed-driven controller. It does not show what the tires pass,
   //   so its tolerance is unbounded, and the slip reading does not judge the grip from it.
-  auto measure_over_link() -> std::optional<Measurement>
+  auto measure_over_link() -> ControlCycleInput
   {
     const auto companion = link_.receive();
-    if (not companion.state) { return std::nullopt; }
+    if (not companion.state) { return {}; }
     auto estimate = truth_estimate(*companion.state, companion.measured_at);
     estimate.position_source = control::PositionSource::external_filter;
     std::optional<ImuReading> imu;
@@ -498,9 +484,7 @@ private:
         .standard_deviation = config_.noise.wheel_speed,
         .measured_at = companion.measured_at };
     }
-    return Measurement{
-      .estimate = estimate, .imu = imu, .turn = std::nullopt, .wheel_speed = wheel_speed, .drive = drive
-    };
+    return { .estimate = estimate, .imu = imu, .turn = std::nullopt, .wheel_speed = wheel_speed, .drive = drive };
   }
 
   // The autopilot streams what it measures: the sensors of the simulation, one sensing delay old, with their noise.
@@ -526,52 +510,35 @@ private:
   // The score of a new course: its waypoints take their routes from the guidance.
   void start_score()
   {
-    score_log_.start_course(guidance_.course_origins());
+    score_log_.start_course(runtime_.guidance().course_origins());
     mission_->update(plant_.state(), time());
     score_log_.record(mission_->history());
   }
 
   void run_controller()
   {
-    std::optional<Measurement> measurement;
-    if constexpr (over_mavlink) {
-      measurement = measure_over_link();
-      if (not measurement) { return; }
-    } else {
-      measurement = measure_directly();
-      if (not measurement) { return; }
-    }
-    const auto& measured = measurement->estimate.state;
-    if (control_hook_) { control_hook_(controller_, measurement->estimate); }
-    reference_ = guidance_.update(
-      { .estimate = measurement->estimate,
-        .imu = measurement->imu,
-        .learned = { .grip = learned_grip(), .resistance = learned_resistance() },
-        .readings = ground_readings() },
-      controller_.horizon_steps(),
-      controller_.step_dt());
-
-    const double elapsed = time_since_last_control();
+    auto input = read_cycle_input();
+    input.time = time();
+    input.elapsed = time_since_last_control();
+    const auto command = runtime_.cycle(input);
+    if (not command) { return; }
     last_control_step_ = step_count_;
     last_control_time_ = time();
 
-    last_output_ = controller_.compute(ControlRequest{ .estimate = measurement->estimate,
-      .reference = reference_,
-      .previous_command = command_,
-      .elapsed = elapsed,
-      .time = time(),
-      .imu = measurement->imu,
-      .measured_turn = measurement->turn,
-      .wheel_speed = measurement->wheel_speed,
-      .drive = measurement->drive });
-    command_ = last_output_.command;
-    guidance_.report_solve(measurement->estimate.valid_at, control::is_usable(last_output_.diagnostics.status));
-    CommandInFlight in_flight{ .arrival_step = step_count_ + actuation_delay_steps(),
-      .command = drive_.command(
-        { .output = last_output_, .measured = measured, .plan_step = controller_.step_dt(), .period = elapsed }) };
+    CommandInFlight in_flight{ .arrival_step = step_count_ + actuation_delay_steps(), .command = *command };
     if constexpr (over_mavlink) { in_flight.frame = link_.transmit(in_flight.command, time()); }
     commands_in_flight_.push_back(std::move(in_flight));
     update_errors();
+  }
+
+  // The estimate and the readings of this control cycle. Without an estimate yet, its statuses are invalid.
+  auto read_cycle_input() -> ControlCycleInput
+  {
+    if constexpr (over_mavlink) {
+      return measure_over_link();
+    } else {
+      return measure_directly();
+    }
   }
 
   [[nodiscard]] auto actuation_delay_steps() const -> std::int64_t
@@ -672,38 +639,6 @@ private:
       return static_cast<double>(step_count_ - *last_control_step_) * physics_dt_;
     }
     return time() - *last_control_time_;
-  }
-
-  // What the controller measured of the ground in its last cycle, when it measures it.
-  [[nodiscard]] auto ground_readings() const -> control::GroundReadings
-  {
-    control::GroundReadings readings;
-    if constexpr (requires { controller_.grip_reading(); }) { readings.grip = controller_.grip_reading(); }
-    if constexpr (requires { controller_.resistance_reading(); }) {
-      readings.resistance = controller_.resistance_reading();
-    }
-    return readings;
-  }
-
-  // The grip that the controller learned, when it learns one. The reference plans within it.
-  [[nodiscard]] auto learned_grip() const -> std::optional<double>
-  {
-    if constexpr (requires { controller_.grip(); }) {
-      return controller_.grip();
-    } else {
-      return std::nullopt;
-    }
-  }
-
-  // The deceleration beyond its model that the controller felt, when it learns one. A deceleration lower than the
-  // model gives zero: the planner does not plan with ground that is easier than its map.
-  [[nodiscard]] auto learned_resistance() const -> double
-  {
-    if constexpr (requires { controller_.disturbance(); }) {
-      return std::max(0.0, controller_.disturbance());
-    } else {
-      return 0.0;
-    }
   }
 
   // The surface speed of the driven wheels or sides, when the plant senses it.
@@ -931,7 +866,7 @@ private:
   void update_errors()
   {
     const auto& state = plant_.state();
-    const auto& target = reference_.points.front();
+    const auto& target = runtime_.reference().points.front();
     errors_ = TrackingErrors{ .lateral = mission_ ? mission_->lateral_error() : 0.0,
       .heading = wrap_angle(state.yaw - target.yaw),
       .speed = state.speed - target.speed };
@@ -940,8 +875,7 @@ private:
   SimulationConfig config_;
   double physics_dt_;
   Plant plant_;
-  Controller controller_;
-  Drive drive_;
+  ControlRuntime<Controller, Drive> runtime_;
   Link link_;
   double wheel_distance_{};
   std::mt19937 random_;
@@ -959,12 +893,8 @@ private:
   std::optional<ScalarSensor> wheel_sensor_;
   std::optional<ScalarSensor> compass_;
   std::optional<ScalarSensor> steering_sensor_;
-  GuidanceRunner guidance_;
   std::optional<WaypointMission> mission_;
   control::WaypointLog score_log_;
-  ReferenceTrajectory reference_;
-  ControllerOutput last_output_;
-  ControlInput command_{};
   typename Drive::Command drive_command_{};
   TrackingErrors errors_{};
   struct CommandInFlight
@@ -980,7 +910,6 @@ private:
   std::optional<double> last_control_time_;
   std::int64_t step_at_step_change_{ 0 };
   double time_at_step_change_{ 0.0 };
-  ControlHook control_hook_;
 };
 
 }// namespace sim

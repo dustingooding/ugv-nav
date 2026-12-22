@@ -313,8 +313,8 @@ Ackermann vehicle is a rigid body on two axles, and the skid-steer is a point ma
 | At rest on a slope | the brakes hold the vehicle if they can grip | a soft `v ≥ 0` keeps the QP feasible |
 
 **The controller holds no terrain map.** The global planner uses the map. The local MPC uses only local measurements.
-Each control cycle, `local_ground_hook` sets the terrain of the prediction model to a *constant-gradient plane*. The
-plane is the ground slope of the state estimate (`StateEstimate::slope`), which comes from the attitude. The hook also
+Each control cycle, the control runtime sets the terrain of the prediction model to a *constant-gradient plane*. The
+plane is the ground slope of the state estimate (`StateEstimate::slope`), which comes from the attitude. It also
 passes the slope trend of the estimate (the pitch rate over the speed), and the model follows that trend only toward
 level. This is adaptive
 MPC: it predicts the consequences of the present conditions. On a constant incline the prediction is exact. Over a
@@ -469,7 +469,8 @@ src/control/              library control::control (namespace control): guidance
   waypoint_mission        progress along the course, laps, closest approach to each waypoint
   tracking_controller     ControlRequest/ControllerOutput and the TrackingController concept
   state_estimate          StateEstimate: the state with its covariance, status and age, and the ground slope
-  local_ground            local_ground_hook: gives the controller the estimated slope and its trend, and no map
+  local_ground            the estimated slope and its trend for the prediction model of the controller, and no map
+  control_runtime         ControlRuntime: one control cycle of the guidance, the controller and the drive interface
 src/mavlink/              library mavlink_link::link (namespace mavlink_link): the MAVLink messages of guided mode
   codec                   encoder, parser and decoders: guided setpoint, HEARTBEAT, ATTITUDE, SCALED_IMU,
                           LOCAL_POSITION_NED, WHEEL_DISTANCE, SERVO_OUTPUT_RAW; NED/FRD to ENU/FLU

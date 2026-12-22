@@ -89,7 +89,7 @@ flowchart TD
   G["<b>GUIDANCE</b><br/>GuidanceRunner + WaypointMission<br/>Course = Path (Catmull-Rom) + speed v(s)"]
   C["<b>CONTROLLER</b> — MpcController&lt;Model&gt;<br/>compute(): linearize nominal → assemble QP →<br/>warm-start → apply u0 (fallback if unusable)"]
   Q["QpSolver<br/>persistent, in-place OSQP"]
-  HK["local_ground_hook<br/>prediction terrain = estimated local slope<br/>+ easing slope trend, no map"]
+  HK["local_ground<br/>prediction terrain = estimated local slope<br/>+ easing slope trend, no map"]
   PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>Ackermann: two-axle rigid body · skid-steer: two-side rigid body<br/>brush-model tire slip"]
   GT["Terrain h(x,y) + SurfaceField μ(x,y)<br/><i>ground truth — controller never sees these</i>"]
   TEL["telemetry JSON → SSE /api/stream → browser / CSV"]
@@ -131,6 +131,7 @@ flowchart TD
     MODELS["motion_model (concept, step, linearize)<br/>ackermann_model · skid_steer_model"]
     PHYS["terrain · surface · vehicle_body<br/>chassis · drivetrain · imu_mount<br/>axle_grip · side_grip · terrain_aware_model"]
     QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;<br/>grip_estimator · disturbance_estimator"]
+    RT["control_runtime — ControlRuntime&lt;Controller, Drive&gt;"]
     GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission · impasse_monitor · guidance_runner<br/>geodesy (MapFrame)"]
     DRIVE["drive_interface · side_speed_drive · guided_drive"]
   end
@@ -149,11 +150,12 @@ flowchart TD
   QP --> PHYS
   GUID --> VS
   DRIVE --> QP
+  RT --> GUID
+  RT --> QP
+  RT --> DRIVE
   PLANT --> PHYS
   SIM --> PLANT
-  SIM --> QP
-  SIM --> GUID
-  SIM --> DRIVE
+  SIM --> RT
   SIM --> MAV
   MAV --> VS
   APP --> SIM
@@ -187,8 +189,9 @@ classDiagram
 
   MpcController~Model~ ..> MotionModel : templated on
   ClosedLoopSimulation ..> VehiclePlant : templated on
-  ClosedLoopSimulation ..> TrackingController : templated on
-  ClosedLoopSimulation ..> DriveInterface : templated on
+  ClosedLoopSimulation ..> ControlRuntime : owns one
+  ControlRuntime ..> TrackingController : templated on
+  ControlRuntime ..> DriveInterface : templated on
   TerrainAwareModel~Kinematics~ ..> MotionModel : wraps + is one
 ```
 
@@ -246,6 +249,18 @@ plant. The QP code stays the same.
   The difference is the age of the estimate. The controller does not use the two times yet: delay compensation will.
   The turn, the wheel speed, the drive and the IMU readings each carry their standard deviation and the time at which
   the sensor read them.
+- **`ControlRuntime<Controller, Drive>`** (`control_runtime.hpp`) is the control side of one vehicle. It owns the
+  guidance, the controller, the drive interface and the previous command. It has no I/O and no clock, so a vehicle and
+  the simulation run the same code. The caller reads the sensors, calls `cycle(input)` at the control rate and sends
+  the command.
+  - The input (`ControlCycleInput`) has the time, the time since the last command, the `StateEstimate` and the readings
+    of the sensors.
+  - Each cycle does these steps in order: it gives the model of the controller the local ground (§9), updates the
+    guidance, runs the controller, tells the guidance whether the command was usable, and runs the drive interface.
+  - The result is the command of the drive, or the reason that there is none (`NoCommand`): the position, the heading or
+    the speed of the estimate has the status invalid. An estimate that a producer did not fill yet has these statuses.
+    A cycle with no command changes nothing. The caller decides what the drive does then. The simulation keeps the last
+    command.
 - **`StateEstimate`** is the state of the vehicle as the control side knows it: the pose and the speed with their
   covariance, a status for the position, the heading and the speed, the source of the position, and the ground slope
   (the gradient in the map frame, with its covariance) and its trend, when the producer gives them. A navigation filter,
@@ -303,7 +318,7 @@ plant. The QP code stays the same.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
 `SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes
-any plant with any controller and the drive interface between them.
+any plant with the control runtime of any controller and drive interface.
 
 ## 5. State and models
 
@@ -630,7 +645,7 @@ Each control cycle has these steps:
    fallback: `fallback_turn`, a gentle brake, and no warm start for the next solve.
 
 **Offset-free tracking** (`disturbance_estimator.*`): the estimator learns an unmodeled longitudinal load from the
-speed error. Examples are mud, or a grade that the hook did not capture. The plan includes the learned load. The
+speed error. Examples are mud, or a grade that the estimate did not capture. The plan includes the learned load. The
 prediction for the speed error uses the applied drive. A speed drive applies the force that holds its speed whatever
 the load, so its speed shows no load. For a speed drive (`MpcConfig::speed_driven`) with a drive sensor, the applied
 drive is the drive that the sensor reads.
@@ -1134,15 +1149,14 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
 **The MPC uses only local measurements. It holds no terrain map and no surface map.** The global planner uses the map.
 This is the usual split between planner and controller.
 
-Grade reaches the controller through the state estimate and `local_ground_hook` (`local_ground.hpp`).
-`ClosedLoopSimulation::set_control_hook` installs it, and the hook gets the controller and the estimate, and no plant.
-Each control cycle, the hook sets the terrain of the prediction model to a **constant-gradient plane**: the ground slope
-of the estimate. An estimate with no slope gives level ground. This is adaptive MPC: it predicts the consequences of the
-present conditions.
+Grade reaches the controller through the state estimate and `local_ground` (`local_ground.hpp`). Each control cycle,
+the control runtime (§4) sets the terrain of the prediction model to a **constant-gradient plane**: the ground slope of
+the estimate. An estimate with no slope gives level ground. This is adaptive MPC: it predicts the consequences of the
+present conditions. `ControlRuntime::set_local_ground` can turn it off, and the controller then predicts level ground.
 
 A grade held constant over the horizon gives a wrong prediction over a crest, and the controller keeps driving into the
-descent. The hook thus also passes the **slope trend** of the estimate: the rate of change of the slope along the
-heading. The pitch rate divided by the speed measures it. The hook applies the trend only while it eases the slope
+descent. The runtime thus also passes the **slope trend** of the estimate: the rate of change of the slope along the
+heading. The pitch rate divided by the speed measures it. The model follows the trend only while it eases the slope
 toward level, only as far as level, and only when the trend is larger than its standard deviation. Over a crest, the
 climb eases. Only a map can tell how far a steepening grade continues.
 
@@ -1164,7 +1178,7 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
 
 `ClosedLoopSimulation<Plant, Controller>` (`closed_loop_simulation.hpp`) has these parts:
 
-- The controller runs with ZOH every `control_period`, at any rate (for example 20 Hz to 1 kHz).
+- The control runtime (`ControlRuntime`, §4) runs with ZOH every `control_period`, at any rate (for example 20 Hz to 1 kHz).
 - The plant integrates at the physics step: the longest step that is not longer than `max_physics_dt` (10 ms) and that
   divides the control period and each delay into whole steps (`physics_step_for`, not shorter than 0.1 ms). With
   no delay, 50 ms control gives 10 ms steps, 25 ms control gives 8.33 ms steps, and 1 ms control gives 1 ms steps. A
@@ -1193,15 +1207,15 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
 - The link (`Link`, `DirectLink` by default) is direct or MAVLink (`MavlinkGuidedLink`, §6). Over MAVLink the
   autopilot streams the delayed, noisy sensor record as telemetry, the controller measures only what it parsed, and
   each setpoint goes through the actuation delay as a frame that the autopilot parses when it arrives.
-- A `GuidanceRunner` (§8) gives the reference at each control cycle, from the measured state. The guidance modes are
+- The `GuidanceRunner` (§8) of the runtime gives the reference at each control cycle, from the measured state. The guidance modes are
   `heading_speed` and `waypoints`, in the gear Park or Drive (`set_gear`). `follow_waypoints` replaces the route and
   resets the controller. `append_waypoints` adds to it and keeps the controller's plan.
-- After each solve, the harness tells the guidance whether the command was usable (`report_solve`, §8).
+- After each solve, the runtime tells the guidance whether the command was usable (`report_solve`, §8).
 - The waypoint score (`mission()`) is a second `WaypointMission` on the same course. It follows the true state of the
   plant every physics step, and it gives the closest approach to each waypoint and pass or fail. The guidance does not
   read it. It starts again on each new course; `score_log()` keeps the scored waypoints of every route since the
   reset, with the route and index that the guidance gives each waypoint (`GuidanceRunner::course_origins`).
-- The control hook (§9) is optional.
+- The harness keeps the plant, the sensors, the sensor adapters, the delays, the link and the score.
 - The recovery governor and the rejoining path (§8) apply in waypoint mode.
 - **Impasse evidence** (`ImpasseMonitor`, `impasse_monitor.hpp`): in waypoint mode, the guidance runner watches the
   drive for evidence that the route cannot be made, from local measurements only. It only reports
@@ -1290,9 +1304,10 @@ These open items lower the mean or improve determinism:
     `drive` holds the parameters of the drive interface (`SideSpeedDriveParams` for the skid-steer,
     `AckermannDriveParams` with the autopilot overrides for the Ackermann).
   - `make_simulation` returns `std::variant<AckermannSimulation, SkidSteerSimulation>` (`AnySimulation`).
-  - `apply_settings` pushes settings into a running simulation. `install_control_hook` connects the local-grade hook.
-  - This module fills the `GroundCapability` of the planner. The planner gets the map, and the hook gives the
-    controller only the local gradient.
+  - `apply_settings` pushes settings into a running simulation. `install_local_ground` sets how the controller
+    predicts the ground.
+  - This module fills the `GroundCapability` of the planner. The planner gets the map, and the control
+    runtime gives the controller only the local gradient.
 - **`knobs.*`:** `KnobRegistry` builds the set of live-tunable knobs for each vehicle. Shared knobs act on the active
   setup. Vehicle-specific knobs set geometry, limits, body, terrain and surface. Physical limits set both the plant and
   the MPC.
@@ -1489,8 +1504,11 @@ This section records why the design is as it is, and which approaches it replace
   a reference that it can reach by driving forward. The Dubins path is not used for every cross-track error. Its
   full-lock arcs brake a vehicle that is only wide of its line, so guidance uses it only where the ordinary reference
   fails.
-- **The grade trend only toward level.** An earlier hook also extrapolated a steepening grade. The skid-steer then
+- **The grade trend only toward level.** An earlier version also extrapolated a steepening grade. The skid-steer then
   swerved around a hill that it could not climb, because the predicted wall made a turn away cheaper.
+- **The control cycle in the control library, not in the simulation.** The harness once owned the order of the guidance,
+  the controller and the drive interface, so a vehicle could not run it without the simulator. A callback in the harness
+  gave the controller its local ground. That step is now a part of the cycle, so a vehicle cannot leave it out.
 - **The controller holds no map.** It gets only the current local gradient. The planner has the map. This is adaptive
   MPC.
 - **Two contacts for each side, not a fitted scrub moment.** A lateral constraint at one point per side lets the
@@ -1684,7 +1702,7 @@ This section records why the design is as it is, and which approaches it replace
 6. In this order:
    - `geodesy` and the waypoint frames
    - `terrain`, `vehicle_body`, `terrain_aware_model`, the grade-aware profile and the local-measurement
-     `local_ground_hook`
+     `local_ground`
    - `surface` and `surface_contact`
    - `grip_estimator` and the friction polygon
    - presets and visualization.

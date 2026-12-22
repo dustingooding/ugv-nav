@@ -1,5 +1,7 @@
 #pragma once
 
+#include <concepts>
+
 #include "control/state_estimate.hpp"
 #include "control/terrain.hpp"
 #include "control/terrain_aware_model.hpp"
@@ -28,17 +30,20 @@ struct LocalGround
 //   deviation is not followed.
 auto local_ground(const StateEstimate& estimate, const LocalGroundOptions& options) -> LocalGround;
 
-// A control hook that gives the controller the local ground of each estimate. The model of the controller must have
-// `.terrain` and `.grade_trend`, through model()/set_model().
-template<typename Controller> auto local_ground_hook(LocalGroundOptions options)
+// A controller whose prediction model has a ground: `.terrain` and `.grade_trend`, through model()/set_model().
+template<typename Controller>
+concept PredictsOnGround = requires(Controller controller) {
+  controller.set_model(controller.model());
+  { controller.model().terrain } -> std::convertible_to<Terrain>;
+  { controller.model().grade_trend } -> std::convertible_to<GradeTrend>;
+};
+
+template<PredictsOnGround Controller> void set_local_ground_of(Controller& controller, const LocalGround& ground)
 {
-  return [options](Controller& controller, const StateEstimate& estimate) {
-    const auto ground = local_ground(estimate, options);
-    auto model = controller.model();
-    model.terrain = ground.terrain;
-    model.grade_trend = ground.grade_trend;
-    controller.set_model(model);
-  };
+  auto model = controller.model();
+  model.terrain = ground.terrain;
+  model.grade_trend = ground.grade_trend;
+  controller.set_model(model);
 }
 
 }// namespace control
