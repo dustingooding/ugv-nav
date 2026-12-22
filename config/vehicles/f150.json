@@ -6,14 +6,15 @@
 // values for system identification.
 //
 // A vehicle file has these sections, each optional except "type":
-//   plant          the true vehicle that the simulation drives
-//   model          the controller's kinematic model
-//   mpc            the controller tuning and the controller's own copies of plant values
-//   speed_profile  the planner's speed limits
-//   guidance       path following, arrival and impasse evidence
-//   drive          the drive interface
-// A value that a section does not state keeps its library default, or is derived from the plant (see "model" and
-// "mpc"). `vehicle_sim --dump-config` prints every value.
+//   plant             the true vehicle that the simulation drives
+//   model             the controller's kinematic model
+//   mpc               the controller tuning and the controller's own copies of plant values
+//   ground_estimator  how the vehicle learns the grip, the road load and the turn response of the ground
+//   speed_profile     the planner's speed limits
+//   guidance          path following, arrival and impasse evidence
+//   drive             the drive interface
+// A value that a section does not state keeps its library default, or is derived from the plant (see "model",
+// "mpc" and "ground_estimator"). `vehicle_sim --dump-config` prints every value.
 {
   "type": "ackermann",
   "label": "Ford F-150 (full-size pickup)",
@@ -76,17 +77,21 @@
   // Derived from the plant when not stated: the wheelbase and the steering limits.
   "model": {},
 
-  // Derived from the plant when not stated: longitudinal (the limits), grip.nominal (μ·g), grip.tire_stiffness and
-  // axle_grip (the controller's copy of the axle layout). State one of them here to give the controller a belief that
-  // differs from the plant.
+  // Derived from the plant when not stated: longitudinal (the limits) and axle_grip (the controller's copy of the
+  // axle layout). State one of them here to give the controller a belief that differs from the plant.
   "mpc": {
     // Damp input oscillation for a smoother ride:
     // - The turn-rate weight is the main control on steering weave.
     // - The jerk (acceleration-rate) weight softens the longitudinal push and pull.
     // - The speed weight increases with it, so the vehicle reaches a commanded speed quickly
     //   (tests/test_closed_loop.cpp).
-    "weights": { "turn_rate": 6.0, "acceleration_rate": 1.0, "speed": 6.0 },
-    // The grip that the controller assumes on ground that it did not feel yet, and the rates at which it increases it
+    "weights": { "turn_rate": 6.0, "acceleration_rate": 1.0, "speed": 6.0 }
+  },
+
+  // Derived from the plant when not stated: grip.nominal (μ·g) and grip.tire_stiffness. The estimator takes the limits
+  // and the axle layout of the mpc section.
+  "ground_estimator": {
+    // The grip that the vehicle assumes on ground that it did not feel yet, and the rates at which it increases it
     // while the ground holds.
     "grip": { "initial": 1.5, "probe_rate": 1.0, "caution_rate": 0.5, "slip_min_drive": 0.2 },
     "slip_ratio_tolerance": 0.0005,// from the tire rolling radius

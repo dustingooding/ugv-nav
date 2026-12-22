@@ -5,19 +5,11 @@
 #include <optional>
 #include <vector>
 
-#include "control/disturbance_estimator.hpp"
-#include "control/grip_estimator.hpp"
+#include "control/ground_estimate.hpp"
 #include "costmap/costmap.hpp"
 #include "costmap/learned_ground.hpp"
 
 namespace control {
-
-// What the controller measured of the ground in one control cycle.
-struct GroundReadings
-{
-  std::optional<GripReading> grip{};
-  std::optional<ResistanceReading> resistance{};
-};
 
 struct GroundRecorderParams
 {
@@ -32,7 +24,7 @@ struct GroundRecorderParams
   auto operator==(const GroundRecorderParams&) const -> bool = default;
 };
 
-// Turns what the controller measures of the ground into readings for the planner's map (costmap::GroundReading), as
+// Turns what the vehicle measures of the ground into readings for the planner's map (costmap::GroundReading), as
 // multipliers of the vehicle's own grip and rolling resistance. It holds no map.
 // - Over each stretch of drive, it keeps the best reading of each kind: the grip measurement and the road load of the
 //   least tolerance, and the highest least grip. Each reading keeps the pose where the vehicle measured it.

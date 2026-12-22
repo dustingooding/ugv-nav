@@ -153,6 +153,7 @@ void report_learned_ground(const Supervisor& supervisor)
     const auto& points = simulation.reference().points;
     const auto target = points.empty() ? control::ReferencePoint{} : points.front();
     const auto& diagnostics = simulation.last_output().diagnostics;
+    const auto ground = simulation.ground();
     const auto& terrain = vehicle_of(simulation).terrain();
     csv << std::format(
       "{:.3f},{:.4f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:"
@@ -177,12 +178,12 @@ void report_learned_ground(const Supervisor& supervisor)
       terrain.height(state.x, state.y),
       terrain.slope_along(state.x, state.y, state.yaw),
       vehicle_of(simulation).net_acceleration(),
-      simulation.controller().disturbance(),
-      simulation.controller().grip(),
+      ground.resistance,
+      ground.grip.value_or(std::numeric_limits<double>::infinity()),
       vehicle_of(simulation).wheel_speed(),
       axle_contact_columns(vehicle_of(simulation)),
       speed_setpoint_column(simulation),
-      simulation.controller().turn_response());
+      ground.turn_response);
   }
 
   // The planner's verdict on a route, as a phrase.

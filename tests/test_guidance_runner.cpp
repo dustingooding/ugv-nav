@@ -144,11 +144,11 @@ TEST_CASE("Progress moves at most the projection window per update", "[guidance]
 
 namespace {
 // Holds the vehicle at rest 10 m along the route for `duration` [s], at the control rate, with `learned` ground.
-void hold_still(control::GuidanceRunner& runner, double duration, const control::LearnedGround& learned = {})
+void hold_still(control::GuidanceRunner& runner, double duration, const control::GroundEstimate& ground = {})
 {
   for (double time = 0.0; time <= duration; time += dt) {
     const control::GuidanceObservation observation{
-      .estimate = control::exact_estimate({ .x = 10.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 }, time), .learned = learned
+      .estimate = control::exact_estimate({ .x = 10.0, .y = 0.0, .yaw = 0.0, .speed = 0.0 }, time), .ground = ground
     };
     (void)runner.update(observation, steps, dt);
   }
@@ -665,7 +665,7 @@ void follow_known_ground_route(control::GuidanceRunner& runner)
 
 auto moving_on_known_ground(double x, double speed) -> control::GuidanceObservation
 {
-  return { .estimate = control::exact_estimate({ .x = x, .y = 0.0, .yaw = 0.0, .speed = speed }, 0.0), .learned = { .grip = 4.0 } };
+  return { .estimate = control::exact_estimate({ .x = x, .y = 0.0, .yaw = 0.0, .speed = speed }, 0.0), .ground = { .grip = 4.0 } };
 }
 }// namespace
 
@@ -873,7 +873,7 @@ TEST_CASE("A vehicle beside its course stops on its own heading, not on the cour
 namespace {
 auto with_slide(control::GuidanceObservation observation, double grip) -> control::GuidanceObservation
 {
-  observation.readings.grip = control::GripReading{ .value = grip, .tolerance = 0.1, .least = false };
+  observation.ground.readings.grip = control::GripReading{ .value = grip, .tolerance = 0.1, .least = false };
   return observation;
 }
 

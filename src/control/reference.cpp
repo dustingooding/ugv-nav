@@ -388,6 +388,11 @@ auto Course::stops_in_time(double start_distance, const VehicleCondition& condit
   return envelope.back() > profile_.cruise_speed or *condition.measured_speed <= envelope.back();
 }
 
+auto learned_ground(const GroundEstimate& estimate) -> LearnedGround
+{
+  return { .grip = estimate.grip, .resistance = std::max(0.0, estimate.resistance) };
+}
+
 auto within_learned(SpeedProfileParams profile, const LearnedGround& learned) -> SpeedProfileParams
 {
   if (profile.ground) {

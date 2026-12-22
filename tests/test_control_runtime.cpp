@@ -30,7 +30,6 @@ struct RecordingController
   std::vector<control::ControlRequest> requests;
   std::vector<control::Terrain> terrains;
   control::QpStatus status{ control::QpStatus::solved };
-  double felt_disturbance{ 0.0 };
   int resets{ 0 };
   GroundModel ground{};
 
@@ -47,12 +46,35 @@ struct RecordingController
   [[nodiscard]] auto step_dt() const -> double { return 0.1; }
   [[nodiscard]] auto model() const -> const GroundModel& { return ground; }
   void set_model(const GroundModel& model) { ground = model; }
-  [[nodiscard]] auto grip() const -> double { return 3.5; }
-  [[nodiscard]] auto disturbance() const -> double { return felt_disturbance; }
 };
 static_assert(control::TrackingController<RecordingController>);
 
-using RecordingRuntime = control::ControlRuntime<RecordingController>;
+// Gives a grip that counts its updates, and keeps what each update got.
+struct CountingGroundEstimator
+{
+  std::vector<control::ControlCycleInput> inputs{};
+  std::vector<control::ControlInput> commands{};
+  std::vector<control::Terrain> terrains{};
+  int resets{ 0 };
+  GroundModel ground{};
+
+  void update(const control::ControlCycleInput& input, const control::ControlInput& command)
+  {
+    inputs.push_back(input);
+    commands.push_back(command);
+    terrains.push_back(ground.terrain);
+  }
+  void reset() { ++resets; }
+  [[nodiscard]] auto estimate() const -> control::GroundEstimate
+  {
+    return { .grip = 1.0 + static_cast<double>(inputs.size()) };
+  }
+  [[nodiscard]] auto model() const -> const GroundModel& { return ground; }
+  void set_model(const GroundModel& model) { ground = model; }
+};
+static_assert(control::LearnsGround<CountingGroundEstimator>);
+
+using RecordingRuntime = control::ControlRuntime<RecordingController, CountingGroundEstimator>;
 
 auto runtime_with(RecordingController controller = {}) -> RecordingRuntime
 {
@@ -83,7 +105,10 @@ TEST_CASE("Control runtime: a cycle gives the command of the drive for the contr
 TEST_CASE("Control runtime: the drive gets the measured state, the period and the step of the plan", "[control_runtime]")
 {
   control::ControlRuntime runtime{
-    control::GuidanceParams{}, RecordingController{}, control::SideSpeedDrive{ { .slip_lead = 1.0 } }
+    control::GuidanceParams{},
+    RecordingController{},
+    control::NoGroundEstimator{},
+    control::SideSpeedDrive{ { .slip_lead = 1.0 } }
   };
   runtime.guidance().command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
@@ -94,7 +119,7 @@ TEST_CASE("Control runtime: the drive gets the measured state, the period and th
   CHECK(command->speed < 3.0 + 1e-9);
 }
 
-TEST_CASE("Control runtime: the controller gets the times and the readings of the cycle", "[control_runtime]")
+TEST_CASE("Control runtime: the ground estimator and the controller get the times and the readings of the cycle", "[control_runtime]")
 {
   auto runtime = runtime_with();
   auto input = cycle_at(2.0, { .x = 3.0, .speed = 4.0 });
@@ -113,10 +138,14 @@ TEST_CASE("Control runtime: the controller gets the times and the readings of th
   CHECK(request.estimate.valid_at == 1.9);
   CHECK(request.estimate.state.x == 3.0);
   CHECK(request.imu->longitudinal_acceleration == 0.7);
-  CHECK(request.measured_turn->value == 0.2);
-  CHECK(request.wheel_speed->value == 4.1);
-  CHECK(request.drive->value == 0.9);
   CHECK(request.reference.points.size() == 6);
+  const auto& read = runtime.ground_estimator().inputs.back();
+  CHECK(read.elapsed == 0.02);
+  CHECK(read.estimate.valid_at == 1.9);
+  CHECK(read.imu->longitudinal_acceleration == 0.7);
+  CHECK(read.turn->value == 0.2);
+  CHECK(read.wheel_speed->value == 4.1);
+  CHECK(read.drive->value == 0.9);
 }
 
 TEST_CASE("Control runtime: the controller gets the command of the cycle before", "[control_runtime]")
@@ -185,14 +214,47 @@ TEST_CASE("Control runtime: a controller that does not predict terrain gets leve
   CHECK(runtime.controller().terrains.back() == control::Terrain{});
 }
 
-TEST_CASE("Control runtime: it reports the grip and the resistance that the controller learned", "[control_runtime]")
+TEST_CASE("Control runtime: the ground estimator predicts on the slope of the estimate", "[control_runtime]")
 {
-  const auto heavy = runtime_with({ .felt_disturbance = 0.4 });
-  const auto easy = runtime_with({ .felt_disturbance = -0.4 });
+  auto runtime = runtime_with();
+  auto input = cycle_at(0.0);
+  input.estimate.slope = control::GroundSlope{ .east = 0.08, .north = 0.03 };
 
-  CHECK(heavy.learned_ground().grip == 3.5);
-  CHECK(heavy.learned_ground().resistance == 0.4);
-  CHECK(easy.learned_ground().resistance == 0.0);
+  REQUIRE(runtime.cycle(input).has_value());
+
+  CHECK(runtime.ground_estimator().terrains.back().grade_east == 0.08);
+  CHECK(runtime.ground_estimator().terrains.back().grade_north == 0.03);
+}
+
+TEST_CASE("Control runtime: the ground estimator gets the command of the cycle before", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+
+  REQUIRE(runtime.cycle(cycle_at(0.0)).has_value());
+  REQUIRE(runtime.cycle(cycle_at(0.05)).has_value());
+
+  CHECK(runtime.ground_estimator().commands[0].acceleration == 0.0);
+  CHECK(runtime.ground_estimator().commands[1].acceleration == 1.0);
+}
+
+TEST_CASE("Control runtime: the controller plans with the ground of the same cycle, which the runtime reports",
+  "[control_runtime]")
+{
+  auto runtime = runtime_with();
+
+  REQUIRE(runtime.cycle(cycle_at(0.0)).has_value());
+
+  CHECK(runtime.controller().requests.back().ground.grip == 2.0);
+  CHECK(runtime.ground().grip == 2.0);
+}
+
+TEST_CASE("Control runtime: a vehicle that learns nothing of the ground reports no grip and no resistance",
+  "[control_runtime]")
+{
+  const control::ControlRuntime runtime{ control::GuidanceParams{}, RecordingController{} };
+
+  CHECK_FALSE(runtime.ground().grip.has_value());
+  CHECK(runtime.ground().resistance == 0.0);
 }
 
 TEST_CASE("Control runtime: solves that keep failing engage the emergency stop", "[control_runtime]")
@@ -213,6 +275,7 @@ TEST_CASE("Control runtime: a new route starts the controller's plan again", "[c
   runtime.follow_waypoints({ { 0.0, 0.0 }, { 50.0, 0.0 } }, control::PathClosure::open, {});
 
   CHECK(runtime.controller().resets == 1);
+  CHECK(runtime.ground_estimator().resets == 1);
   CHECK(std::as_const(runtime).guidance().status().mode == control::GuidanceMode::waypoints);
 }
 
@@ -228,6 +291,7 @@ TEST_CASE("Control runtime: a reset forgets the last cycle", "[control_runtime]"
   CHECK(runtime.reference().points.empty());
   CHECK_FALSE(runtime.last_estimate().has_value());
   CHECK(runtime.controller().resets == 1);
+  CHECK(runtime.ground_estimator().resets == 1);
 }
 
 // The vehicle here is the kinematic model of the controller, so the test needs nothing but the control library.

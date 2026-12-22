@@ -68,9 +68,8 @@ struct GuidanceObservation
 {
   StateEstimate estimate;// the state of the vehicle, at the time that the sensors read it
   std::optional<ImuReading> imu{};
-  LearnedGround learned{};// the grip and the resistance that the controller learned
-  // What the controller measured of the ground in the cycle before, at the measurement of that cycle.
-  GroundReadings readings{};
+  // What the vehicle learned of the ground up to the cycle before. Its readings are at the measurement of that cycle.
+  GroundEstimate ground{};
 };
 
 // Impasse evidence from the drive, and the planner's verdict on the rest of the route from there. The planner judges

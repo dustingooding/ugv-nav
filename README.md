@@ -124,7 +124,7 @@ a file, and run again: no rebuild. The files are JSON with `//` and `/* */` comm
 
 ```
 config/settings.json      the session (vehicle, terrain, surface, datum, ...) and the simulation (timing, noise, seed)
-config/vehicles/NAME.json one vehicle: plant, model, mpc, speed_profile, guidance, drive (see ackermann.json)
+config/vehicles/NAME.json one vehicle: plant, model, mpc, ground_estimator, speed_profile, guidance, drive (see f150.json)
 config/terrains/NAME.json one height field          config/surfaces/NAME.json  one friction field
 config/scenarios/NAME.json one course, in the waypoint file format
 config/zone_sets/NAME.json one set of keep-in and keep-out zones
@@ -234,7 +234,7 @@ approval, so the way around fits also when it comes late. `costmap.search` sets 
 tires gives the grip there, grip that the tires delivered without a slide gives a least grip, and the rolling
 resistance beyond the vehicle's model gives the drag. Each reading has a standard deviation from the declared
 tolerances of its sensors (`acceleration_tolerance`, `grade_tolerance` and the speed and slip tolerances in the vehicle's
-`mpc` section, and the position standard deviation of the state estimate, at least
+`ground_estimator` section, and the position standard deviation of the state estimate, at least
 `costmap.learned.position_tolerance`). The confidence on the map comes from it, so the planner trusts a precise reading
 more than a rough one. The planner then judges routes and searches on the learned ground. A slide reads
 the grip of a sliding tire, which is less than its peak, so the map can be more cautious than the ground. The learned
@@ -366,7 +366,7 @@ moments of the axle forces. Both use the same tire behavior:
   turns less than its steering asks. A rear axle that locks, spins or passes its grip slides out, and the vehicle turns
   more. The vehicle geometry (center of mass, inertia, IMU mount, axle contacts) is a set of poses in `base_link`.
 
-The controller learns the surface from local sensors (`control::GripEstimator`):
+The vehicle learns the surface from local sensors (`control::GroundEstimator`):
 
 - On ground that it did not feel yet, it starts with a low grip estimate and raises it while the ground holds.
 - The wheel slip shows the grip before a slide occurs, because the slip grows faster than the drive near the limit.
@@ -461,6 +461,7 @@ src/control/              library control::control (namespace control): guidance
   disturbed_model         a MotionModel with a learned constant longitudinal load
   grip_estimator          learns the grip from slides and wheel slip, with caution on new ground
   disturbance_estimator   learns the unmodeled longitudinal load from the speed error
+  ground_estimator        GroundEstimator<MotionModel>: the grip, the load and the turn response in one GroundEstimate
   path                    centripetal Catmull-Rom spline through waypoints, arc-length sampled; projection
   dubins                  shortest forward path between two poses at a turning radius
   speed_profile           v(s) from cruise speed, lateral accel, grade, grip, drive swing; impasse check
@@ -470,8 +471,8 @@ src/control/              library control::control (namespace control): guidance
   waypoint_mission        progress along the course, laps, closest approach to each waypoint
   tracking_controller     ControlRequest/ControllerOutput and the TrackingController concept
   state_estimate          StateEstimate: the state with its covariance, status and age, and the ground slope
-  local_ground            the estimated slope and its trend for the prediction model of the controller, and no map
-  control_runtime         ControlRuntime: one control cycle of the guidance, the controller and the drive interface
+  local_ground            the estimated slope and its trend for the prediction models, and no map
+  control_runtime         ControlRuntime: one cycle of guidance, ground estimator, controller and drive
 src/mavlink/              library mavlink_link::link (namespace mavlink_link): the MAVLink messages of guided mode
   codec                   encoder, parser and decoders: guided setpoint, HEARTBEAT, ATTITUDE, SCALED_IMU,
                           LOCAL_POSITION_NED, WHEEL_DISTANCE, SERVO_OUTPUT_RAW; NED/FRD to ENU/FLU
@@ -510,8 +511,8 @@ Concepts compose all the parts:
   the coupled linear limits, the curvature feedforward and the fallback turn command.
 - `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel` and
   `SkidSteerModel` and their wrappers. To add a vehicle type, write a new model and plant. The QP code stays the same.
-- `ClosedLoopSimulation` takes any `VehiclePlant` and `TrackingController`. `tests/test_simulation_timing.cpp` injects
-  a counting test double to verify the schedule of the control rate.
+- `ClosedLoopSimulation` takes any `VehiclePlant`, `TrackingController` and ground estimator.
+  `tests/test_simulation_timing.cpp` injects a counting test double to verify the schedule of the control rate.
 
 ## MPC formulation
 

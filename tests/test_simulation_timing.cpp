@@ -31,20 +31,28 @@ struct CountingController
 static_assert(control::TrackingController<CountingController>);
 
 // Turns while it speeds up, and keeps the drive that each request carries.
-struct DriveRecordingController
+struct TurningController
 {
-  std::optional<control::DriveMeasurement> last_drive;
-
-  auto compute(const control::ControlRequest& request) -> control::ControllerOutput
+  auto compute(const control::ControlRequest&) -> control::ControllerOutput
   {
-    last_drive = request.drive;
     return control::ControllerOutput{ .command = { .acceleration = 1.0, .turn = 0.5 } };
   }
-  void reset() { last_drive.reset(); }
+  void reset() {}
   [[nodiscard]] auto horizon_steps() const -> int { return 5; }
   [[nodiscard]] auto step_dt() const -> double { return 0.1; }
 };
-static_assert(control::TrackingController<DriveRecordingController>);
+static_assert(control::TrackingController<TurningController>);
+
+// Keeps the last input of the control cycle, with all its readings.
+struct InputRecordingEstimator
+{
+  std::optional<control::ControlCycleInput> last;
+
+  void update(const control::ControlCycleInput& input, const control::ControlInput&) { last = input; }
+  void reset() { last.reset(); }
+  [[nodiscard]] auto estimate() const -> control::GroundEstimate { return {}; }
+};
+static_assert(control::LearnsGround<InputRecordingEstimator>);
 
 // Issues an acceleration that names the command: 100 times the count of resets, plus the count of calls since the last
 // reset. It shows when each command reaches the plant.
@@ -415,19 +423,21 @@ TEST_CASE("Before one sensing delay has passed, the controller reads the first m
   CHECK(seen[3] == Catch::Approx(true_position_at(true_positions, 0.03)));
 }
 
-TEST_CASE("The simulation gives the controller the drive of each side of a plant that senses them", "[simulation]")
+TEST_CASE("The simulation gives the ground estimator the drive of each side of a plant that senses them", "[simulation]")
 {
   sim::SimulationConfig config;
   config.noise.drive = 0.0;
   sim::ClosedLoopSimulation simulation{ config,
     sim::SkidSteerPlant{ {}, {} },
-    DriveRecordingController{},
+    TurningController{},
+    InputRecordingEstimator{},
     control::SideSpeedDrive{ {} } };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 2.0 });
 
   while (simulation.time() < 2.0 - 1e-9) { simulation.step(); }
 
-  const auto& drive = simulation.controller().last_drive;
+  REQUIRE(simulation.ground_estimator().last.has_value());
+  const auto& drive = simulation.ground_estimator().last->drive;
   REQUIRE(drive.has_value());
   REQUIRE(drive->sides.has_value());
   CHECK(drive->sides->left + drive->sides->right == Catch::Approx(drive->value).margin(1e-9));
@@ -499,19 +509,19 @@ TEST_CASE("Each reading of the simulation states its standard deviation and the 
   config.sensing_delay = 0.02;
   config.noise = { .acceleration = 0.03, .yaw_rate = 0.002, .wheel_speed = 0.04 };
   config.drive_sensor_tolerance = 0.1;
-  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, TurningController{}, InputRecordingEstimator{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
 
   while (simulation.time() < 0.2 - 1e-9) { simulation.step(); }
 
-  REQUIRE(simulation.controller().last.has_value());
-  const auto& request = *simulation.controller().last;
+  REQUIRE(simulation.ground_estimator().last.has_value());
+  const auto& request = *simulation.ground_estimator().last;
   REQUIRE(request.wheel_speed.has_value());
   CHECK(request.wheel_speed->standard_deviation == 0.04);
   CHECK(request.wheel_speed->measured_at == Catch::Approx(0.13));
-  REQUIRE(request.measured_turn.has_value());
-  CHECK(request.measured_turn->standard_deviation == 0.0);
-  CHECK(request.measured_turn->measured_at == Catch::Approx(0.13));
+  REQUIRE(request.turn.has_value());
+  CHECK(request.turn->standard_deviation == 0.0);
+  CHECK(request.turn->measured_at == Catch::Approx(0.13));
   REQUIRE(request.drive.has_value());
   CHECK(request.drive->tolerance == 0.1);
   CHECK(request.drive->measured_at == Catch::Approx(0.13));
@@ -618,16 +628,16 @@ TEST_CASE("With a raw IMU, driving on level ground reads only the tilt of the bo
   CHECK(largest_across < 0.4);
 }
 
-TEST_CASE("With a sensor set and no steering sensor, the controller gets no turn", "[simulation][estimate]")
+TEST_CASE("With a sensor set and no steering sensor, the ground estimator gets no turn", "[simulation][estimate]")
 {
   auto config = config_with_receiver(0.0);
   config.sensors.steering.timing.rate = 0.0;
-  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, TurningController{}, InputRecordingEstimator{} };
 
   while (simulation.time() < 0.5 - 1e-9) { simulation.step(); }
 
-  REQUIRE(simulation.controller().last.has_value());
-  CHECK_FALSE(simulation.controller().last->measured_turn.has_value());
+  REQUIRE(simulation.ground_estimator().last.has_value());
+  CHECK_FALSE(simulation.ground_estimator().last->turn.has_value());
 }
 
 TEST_CASE("With a compass, the estimate's heading is the compass reading", "[simulation][estimate]")
@@ -646,16 +656,16 @@ TEST_CASE("With a compass, the estimate's heading is the compass reading", "[sim
   CHECK(std::abs(error) < 0.2);
 }
 
-TEST_CASE("With a motor-speed sensor, the controller gets no wheel speed below its least speed", "[simulation][estimate]")
+TEST_CASE("With a motor-speed sensor, the ground estimator gets no wheel speed below its least speed", "[simulation][estimate]")
 {
   auto config = config_with_receiver(0.0);
   config.sensors.wheel_speed.timing = { .rate = 50.0 };
   config.sensors.wheel_speed.min_speed = 100.0;
-  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, TurningController{}, InputRecordingEstimator{} };
 
   while (simulation.time() < 2.0 - 1e-9) { simulation.step(); }
 
-  REQUIRE(simulation.controller().last.has_value());
+  REQUIRE(simulation.ground_estimator().last.has_value());
   CHECK(simulation.plant().state().speed > 1.0);
-  CHECK_FALSE(simulation.controller().last->wheel_speed.has_value());
+  CHECK_FALSE(simulation.ground_estimator().last->wheel_speed.has_value());
 }

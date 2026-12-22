@@ -89,6 +89,7 @@ flowchart TD
   G["<b>GUIDANCE</b><br/>GuidanceRunner + WaypointMission<br/>Course = Path (Catmull-Rom) + speed v(s)"]
   C["<b>CONTROLLER</b> — MpcController&lt;Model&gt;<br/>compute(): linearize nominal → assemble QP →<br/>warm-start → apply u0 (fallback if unusable)"]
   Q["QpSolver<br/>persistent, in-place OSQP"]
+  GE["<b>GROUND ESTIMATOR</b> — GroundEstimator&lt;Model&gt;<br/>grip, road load and turn response<br/>from the local sensors"]
   HK["local_ground<br/>prediction terrain = estimated local slope<br/>+ easing slope trend, no map"]
   PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>Ackermann: two-axle rigid body · skid-steer: two-side rigid body<br/>brush-model tire slip"]
   GT["Terrain h(x,y) + SurfaceField μ(x,y)<br/><i>ground truth — controller never sees these</i>"]
@@ -99,9 +100,13 @@ flowchart TD
   G -->|"ReferenceTrajectory<br/>(project pose → path, N+1 pts @ profiled v,<br/>reachable-speed ramp + recovery governor)"| C
   C <-->|"QpProblem / QpResult (warm-started)"| Q
   HK -. "each control cycle" .-> C
+  HK -. "each control cycle" .-> GE
+  GE -->|"GroundEstimate (this cycle)"| C
+  GE -->|"GroundEstimate (cycle before)"| G
   C -->|"ControllerOutput: ControlInput command,<br/>predicted states, SolverDiagnostics<br/>zero-order hold @ control_period"| PL
   GT -. "ground truth" .-> PL
   PL -->|"VehicleState (true) → measure() + noise"| C
+  PL -->|"ControlCycleInput: estimate + readings"| GE
   PL --> TEL
 ```
 
@@ -130,8 +135,9 @@ flowchart TD
     VS["vehicle_state · angles<br/>shared types"]
     MODELS["motion_model (concept, step, linearize)<br/>ackermann_model · skid_steer_model"]
     PHYS["terrain · surface · vehicle_body<br/>chassis · drivetrain · imu_mount<br/>axle_grip · side_grip · terrain_aware_model"]
-    QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;<br/>grip_estimator · disturbance_estimator"]
-    RT["control_runtime — ControlRuntime&lt;Controller, Drive&gt;"]
+    QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;"]
+    GEST["ground_estimator — GroundEstimator&lt;Model&gt;<br/>grip_estimator · disturbance_estimator · turn_response"]
+    RT["control_runtime — ControlRuntime&lt;Controller, Ground, Drive&gt;"]
     GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission · impasse_monitor · guidance_runner<br/>geodesy (MapFrame)"]
     DRIVE["drive_interface · side_speed_drive · guided_drive"]
   end
@@ -187,16 +193,21 @@ classDiagram
   DriveInterface <|.. DirectDrive
   DriveInterface <|.. SideSpeedDrive
 
+  LearnsGround <|.. GroundEstimator~Model~
+
   MpcController~Model~ ..> MotionModel : templated on
+  GroundEstimator~Model~ ..> MotionModel : templated on
   ClosedLoopSimulation ..> VehiclePlant : templated on
   ClosedLoopSimulation ..> ControlRuntime : owns one
   ControlRuntime ..> TrackingController : templated on
+  ControlRuntime ..> LearnsGround : templated on
   ControlRuntime ..> DriveInterface : templated on
   TerrainAwareModel~Kinematics~ ..> MotionModel : wraps + is one
 ```
 
-The app instantiates `ClosedLoopSimulation<AckermannPlant, MpcController<TerrainAwareModel<AckermannModel>>>` and the
-skid-steer equivalent with `SideSpeedDrive`. `AnySimulation` holds the two in a `std::variant`, and `std::visit` dispatches to them.
+The app instantiates `ClosedLoopSimulation<AckermannPlant, MpcController<M>, GroundEstimator<M>>` with
+`M = TerrainAwareModel<AckermannModel>`, and the skid-steer equivalent with `SideSpeedDrive`. `AnySimulation` holds the
+two in a `std::variant`, and `std::visit` dispatches to them.
 
 ### 3d. Runtime (app / server / web)
 
@@ -247,16 +258,23 @@ plant. The QP code stays the same.
   `compute(request)`, `reset()`, `horizon_steps()` and `step_dt()`. The request carries the time of the control cycle
   (`time`) and the state estimate (`StateEstimate`, `state_estimate.hpp`), with the time that it is for (`valid_at`).
   The difference is the age of the estimate. The controller does not use the two times yet: delay compensation will.
-  The turn, the wheel speed, the drive and the IMU readings each carry their standard deviation and the time at which
-  the sensor read them.
-- **`ControlRuntime<Controller, Drive>`** (`control_runtime.hpp`) is the control side of one vehicle. It owns the
-  guidance, the controller, the drive interface and the previous command. It has no I/O and no clock, so a vehicle and
-  the simulation run the same code. The caller reads the sensors, calls `cycle(input)` at the control rate and sends
-  the command.
+  It also carries the `GroundEstimate` that the controller plans with. The controller learns nothing itself.
+- **`LearnsGround`** (`ground_estimator.hpp`) learns the ground under the vehicle. It requires
+  `update(input, previous_command)`, `reset()` and `estimate()`. The `GroundEstimate` has the grip, the resistance
+  beyond the model, the turn response, whether the tires slide, and what the cycle measured (`GroundReadings`).
+  `GroundEstimator<Model>` (§7) is the estimator of the vehicles. `NoGroundEstimator` learns nothing: no grip, no
+  resistance and a full turn response.
+- **`ControlRuntime<Controller, Ground, Drive>`** (`control_runtime.hpp`) is the control side of one vehicle. It owns
+  the guidance, the ground estimator, the controller, the drive interface and the previous command. It has no I/O and no
+  clock, so a vehicle and the simulation run the same code. The caller reads the sensors, calls `cycle(input)` at the
+  control rate and sends the command.
   - The input (`ControlCycleInput`) has the time, the time since the last command, the `StateEstimate` and the readings
-    of the sensors.
-  - Each cycle does these steps in order: it gives the model of the controller the local ground (§9), updates the
-    guidance, runs the controller, tells the guidance whether the command was usable, and runs the drive interface.
+    of the sensors. The turn, the wheel speed, the drive and the IMU readings each carry their standard deviation and
+    the time at which the sensor read them.
+  - Each cycle does these steps in order: it gives the models of the ground estimator and the controller the local
+    ground (§9), updates the guidance, updates the ground estimator, runs the controller, tells the guidance whether the
+    command was usable, and runs the drive interface. The guidance gets the ground estimate of the cycle before, and the
+    controller gets that of the same cycle. `ControlRuntime::ground` reports it.
   - The result is the command of the drive, or the reason that there is none (`NoCommand`): the position, the heading or
     the speed of the estimate has the status invalid. An estimate that a producer did not fill yet has these statuses.
     A cycle with no command changes nothing. The caller decides what the drive does then. The simulation keeps the last
@@ -317,8 +335,9 @@ plant. The QP code stays the same.
   (`ClosedLoopSimulation::add_gnss_fault`); without a receiver the step is not met.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
-`SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes
-any plant with the control runtime of any controller and drive interface.
+`SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `GroundEstimator<Model>` has the same instances.
+`ClosedLoopSimulation<Plant, Controller, Ground, Drive>` composes any plant with the control runtime of any controller,
+ground estimator and drive interface.
 
 ## 5. State and models
 
@@ -368,7 +387,7 @@ body as it behaves locally (`μ·grip`, `C_rr·drag`). The surface field and the
 - flat ground can be slick
 - mud is sticky (high drag) and slippery (low grip).
 
-The surface is ground truth in the plant. The controller learns it (§7).
+The surface is ground truth in the plant. The ground estimator learns it (§7).
 
 **Surface contact** (`surface_contact.hpp`): `contact_frame` gives the surface normal and the heading in the
 surface. Both plants are rigid bodies on `step_wheeled_body` (below), and its tests are the tests of the tire curves.
@@ -526,12 +545,12 @@ steering lag ahead. With the setpoint one plan step ahead, the speed error that 
 a·0.1 s, and it brakes for a bend with about a fifth of the planned deceleration. Both the leads and the tuned gains
 are needed: with either one alone, slalom and hairpins on flat dry ground fail.
 
-The speed loop of the autopilot applies the drive, so a controller behind it is speed-driven (`MpcConfig::speed_driven`)
-and predicts with the drive that the sensor reads. Without it, the disturbance estimator learns the gap between its
-own acceleration command and the drive as a load, and the plan crawls: 1 of 6 waypoints of the S-curve in 60 s. With
-it, the S-curve of the closed-loop test completes. On the flat dry scenarios the largest lateral error behind the
-tuned autopilot is 0.07 to 1.8 m, against 0.12 to 1.4 m with direct drive; the largest speed error is about 1.5 m/s,
-against 0.2 to 0.8 m/s.
+The speed loop of the autopilot applies the drive, so a vehicle behind it is speed-driven
+(`GroundEstimatorConfig::speed_driven`), and the ground estimator predicts with the drive that the sensor reads. Without
+it, the disturbance estimator learns the gap between its own acceleration command and the drive as a load, and the plan
+crawls: 1 of 6 waypoints of the S-curve in 60 s. With it, the S-curve of the closed-loop test completes. On the flat dry
+scenarios the largest lateral error behind the tuned autopilot is 0.07 to 1.8 m, against 0.12 to 1.4 m with direct
+drive; the largest speed error is about 1.5 m/s, against 0.2 to 0.8 m/s.
 
 In guided mode the controller talks to the autopilot over **MAVLink** (`src/mavlink`, `sim::MavlinkGuidedLink`), with
 the real messages of ArduRover and no transport. The companion computer encodes the setpoint each control cycle, as
@@ -639,19 +658,25 @@ Each control cycle has these steps:
      is at the rear axle. Thus the front axle carries `(b² + k²)·ṙ / L`, with `b` the distance from the rear axle to
      the center of mass. A quick steering change thus uses the grip of the front axle. On ice at 4 m/s, the steering
      rate that the front axle carries is about 0.25 rad/s.
-   - With a side layout (`MpcConfig::side_grip`, `side_grip.hpp`), the prediction keeps one polygon. The layout
-     is for the grip reading only (see Grip estimation).
+   - A skid-steer has one polygon for the whole vehicle. Its side layout is for the grip reading only (see Side grip
+     reading).
 6. **Solve** (§12) with a warm start, and apply `u_0` (ZOH). When the solve is unusable, the controller uses the
    fallback: `fallback_turn`, a gentle brake, and no warm start for the next solve.
+
+**Ground estimator** (`ground_estimator.*`): `GroundEstimator<Model>` learns the road load, the grip and the turn
+response in each control cycle, before the solve. It has its own copy of the prediction model, on the same local ground.
+Its settings are the `ground_estimator` section of a vehicle file. It takes the longitudinal limits and the axle layout
+of the `mpc` section (`ground_estimator_config`), so the two agree. The controller gets one `GroundEstimate`. The next
+paragraphs describe its parts.
 
 **Offset-free tracking** (`disturbance_estimator.*`): the estimator learns an unmodeled longitudinal load from the
 speed error. Examples are mud, or a grade that the estimate did not capture. The plan includes the learned load. The
 prediction for the speed error uses the applied drive. A speed drive applies the force that holds its speed whatever
-the load, so its speed shows no load. For a speed drive (`MpcConfig::speed_driven`) with a drive sensor, the applied
-drive is the drive that the sensor reads.
+the load, so its speed shows no load. For a speed drive (`GroundEstimatorConfig::speed_driven`) with a drive sensor, the
+applied drive is the drive that the sensor reads.
 
 **Side speed drive** (`side_speed_drive.*`, skid-steer): each control cycle, the speed setpoint moves by the net
-acceleration of the first step of the plan. The plan includes the road load that the controller estimates. A setpoint
+acceleration of the first step of the plan. The plan includes the learned road load. A setpoint
 ahead of the ground speed gives the sides the slip that their force needs. The setpoint stays within `slip_lead`
 (1.0 m/s) of the measured ground speed, and at or above zero. This limits the windup while the sides spin or lock, and
 thus how far they spin or lock. The command asks the drive to reach the setpoint in one control period. The knob
@@ -665,8 +690,8 @@ lower of two ceilings:
   drops at once to the grip that the IMU shows the tires delivered. A filter applies a cornering shortfall alone
   gradually. While no slide occurs, the estimate recovers slowly toward nominal. A shortfall is a slide only when it is
   more than `shortfall_threshold` (0.15 m/s²) and more than `noise_deviations` (3) standard deviations of its noise.
-  The controller gives that noise from what the readings state: the lateral acceleration of the IMU, the speed times
-  the gyro deviation, and the yaw rate times the speed deviation. Wheels spin or lock only past
+  The ground estimator gives that noise from what the readings state: the lateral acceleration of the IMU, the speed
+  times the gyro deviation, and the yaw rate times the speed deviation. Wheels spin or lock only past
   `wheel_slip_threshold` and past `speed_noise_deviations` (3) standard deviations of the speed difference.
 - **Caution** for ground that the vehicle did not feel yet: it starts low and increases with time. It increases faster
   while the vehicle uses most of it without a slide. A driver does the same: pull away gently, then push harder while
@@ -738,18 +763,17 @@ a small change of motion would move it to the other half, with its force pointin
 patches 1.1 m apart) at 3.5 m/s, a commanded yaw rate 0.005 rad/s below the delivered one would read as a 0.6 m/s²
 shortfall: a false slide, which lowers the learned grip.
 
-**Turn response** (`MpcConfig::turn_response`, `TurnResponseEstimator`): sides that slip turn the body less than the
-difference of their speeds. The controller learns the fraction of the commanded yaw rate that the body turns: the
-gyro yaw rate over the yaw rate of the measured turn actuator, low-pass filtered (1 s for the skid-steer), between
+**Turn response** (`GroundEstimatorConfig::turn_response`, `TurnResponseEstimator`): sides that slip turn the body less
+than the difference of their speeds. The estimator learns the fraction of the commanded yaw rate that the body turns:
+the gyro yaw rate over the yaw rate of the measured turn actuator, low-pass filtered (1 s for the skid-steer), between
 0.1 and 1. It learns nothing while the command is below 0.05 rad/s, or while the body turns against the command. In a
 yaw reversal on ice the body lags the sides and then overshoots. The reading takes the overshoot up to twice the
-command, so the overshoot balances the lag. The prediction (`WithTurnResponse`) scales the yaw rate and its Jacobians
-by the estimate, and the feedforward turn divides the curvature by it. The turn weights weigh the yaw rate of the
-body, so they scale with the square of the estimate. The estimate is on the headless CSV (`turn_response`). The
-Ackermann does not use it: there an understeer is a slide that the grip reading takes, and more steering makes it
-worse.
+command, so the overshoot balances the lag. The prediction (`WithTurnResponse`) scales the yaw rate and its Jacobians by
+the estimate, and the feedforward turn divides the curvature by it. The turn weights weigh the yaw rate of the body, so
+they scale with the square of the estimate. The estimate is on the headless CSV (`turn_response`). The Ackermann does
+not use it: there an understeer is a slide that the grip reading takes, and more steering makes it worse.
 
-**Speed-driven sides** (`MpcConfig::speed_driven`): the sides hold a speed, so they can push harder than the
+**Speed-driven sides** (`GroundEstimatorConfig::speed_driven`): the sides hold a speed, so they can push harder than the
 commanded drive. The reading then does not clamp the drive to the command. Without this, spinning sides on ice read
 as a low grip, and the estimate locked low.
 
@@ -758,14 +782,15 @@ reports its best source (torque sensor, motor current, or a CAN torque estimate)
 has no source, the estimator infers the drive from the IMU and the learned load, with an unbounded tolerance. It then
 does not read the slip against that drive.
 
-**Tuning:** `MpcWeights` and `MpcConfig` hold the main tuning. The vehicle files in `config/vehicles/` hold the starting
-point for each vehicle (section 13). The skid-steer uses a lower cruise speed, and lower turn weights because its turn input is a yaw rate.
+**Tuning:** `MpcWeights`, `MpcConfig` and `GroundEstimatorConfig` hold the main tuning. The vehicle files in
+`config/vehicles/` hold the starting point for each vehicle (section 13). The skid-steer uses a lower cruise speed, and
+lower turn weights because its turn input is a yaw rate.
 
 ## 8. Guidance
 
 - **Guidance runner** (`guidance_runner.hpp`): it holds the guidance command (a heading and a speed, or a route of
   waypoints). At each control cycle it takes a `GuidanceObservation`: the state estimate, the IMU reading when there is
-  one, and the grip and the resistance that the controller learned. It gives the reference trajectory. It times the
+  one, and the ground estimate of the cycle before. It gives the reference trajectory. It times the
   waypoints, the arrival dwell and the impasse evidence from the estimate's `valid_at`, because that is when the vehicle
   was where the estimate says. It uses no plant, no simulated sensor
   and no simulation clock, so a vehicle runtime uses it as the simulation does.
@@ -1083,8 +1108,8 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     answer goes through the approval gate. The guidance finds the block as far ahead as its local map reaches, so the
     vehicle is still driving and has room to turn. A vehicle held at its stop is often too close to turn away, because
     the vehicles drive only forward. The headless report counts the replans.
-  - **Learned ground** (`GripEstimator::reading`, `MpcController::resistance_reading`, `GroundRecorder`,
-    `costmap::LearnedGround`): the controller gives what each cycle measured of the ground, with a standard
+  - **Learned ground** (`GripEstimator::reading`, `GroundEstimate::readings`, `GroundRecorder`,
+    `costmap::LearnedGround`): the ground estimator gives what each cycle measured of the ground, with a standard
     deviation from declared tolerances (never from the simulation):
     - a slide gives the delivered grip, with the acceleration tolerance (the IMU, and g × the grade tolerance of the
       attitude) and `sliding_tolerance` × the value (a sliding tire gives less than its peak). When the command limits
@@ -1157,9 +1182,10 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
 This is the usual split between planner and controller.
 
 Grade reaches the controller through the state estimate and `local_ground` (`local_ground.hpp`). Each control cycle,
-the control runtime (§4) sets the terrain of the prediction model to a **constant-gradient plane**: the ground slope of
-the estimate. An estimate with no slope gives level ground. This is adaptive MPC: it predicts the consequences of the
-present conditions. `ControlRuntime::set_local_ground` can turn it off, and the controller then predicts level ground.
+the control runtime (§4) sets the terrain of the prediction models of the controller and the ground estimator to a
+**constant-gradient plane**: the ground slope of the estimate. An estimate with no slope gives level ground. This is
+adaptive MPC: it predicts the consequences of the present conditions. `ControlRuntime::set_local_ground` can turn it
+off, and the controller then predicts level ground.
 
 A grade held constant over the horizon gives a wrong prediction over a crest, and the controller keeps driving into the
 descent. The runtime thus also passes the **slope trend** of the estimate: the rate of change of the slope along the
@@ -1167,11 +1193,11 @@ heading. The pitch rate divided by the speed measures it. The model follows the 
 toward level, only as far as level, and only when the trend is larger than its standard deviation. Over a crest, the
 climb eases. Only a map can tell how far a steepening grade continues.
 
-The controller learns the surface. The grip estimator (§7) reads it from the IMU, the wheel speeds, the steering position
+The vehicle learns the surface. The ground estimator (§7) reads it from the IMU, the wheel speeds, the steering position
 and the measured drive. Each reading states its standard deviation (the IMU in `base_link` through its lever arm, the
-speeds, the drive), and the configured tolerances (`MpcConfig::acceleration_tolerance`, `speed_sensing_tolerance`,
-`slip_ratio_tolerance`) are the least that the controller assumes. The controller ignores a reading that the noise can
-explain, and the grip readings for the planner's map use the same deviations.
+speeds, the drive), and the configured tolerances (`GroundEstimatorConfig::acceleration_tolerance`,
+`speed_sensing_tolerance`, `slip_ratio_tolerance`) are the least that it assumes. It ignores a reading that the noise
+can explain, and the grip readings for the planner's map use the same deviations.
 
 ## 10. Coordinate frames
 
@@ -1306,13 +1332,14 @@ These open items lower the mean or improve determinism:
   - `vehicle_config` links only the control library: a deployed vehicle reads its controller description with it.
 - **`app_settings.*`:**
   - `VehicleKind` (the dynamics type: ackermann or skid_steer), the per-vehicle
-    `VehicleSetup{controller_model, plant, mpc, speed_profile, guidance, drive}`, a named `Vehicle` (a label and the
-    setup variant), and `AppSettings` (the vehicles by name, the terrain, surface and scenario presets, the session).
+    `VehicleSetup{controller_model, plant, mpc, ground_estimator, speed_profile, guidance, drive}`, a named
+    `Vehicle` (a label and the setup variant), and `AppSettings` (the vehicles by name, the terrain, surface and
+    scenario presets, the session).
     `drive` holds the parameters of the drive interface (`SideSpeedDriveParams` for the skid-steer,
     `AckermannDriveParams` with the autopilot overrides for the Ackermann).
   - `make_simulation` returns `std::variant<AckermannSimulation, SkidSteerSimulation>` (`AnySimulation`).
   - `apply_settings` pushes settings into a running simulation. `install_local_ground` sets how the controller
-    predicts the ground.
+    and the ground estimator predict the ground.
   - This module fills the `GroundCapability` of the planner. The planner gets the map, and the control
     runtime gives the controller only the local gradient.
 - **`knobs.*`:** `KnobRegistry` builds the set of live-tunable knobs for each vehicle. Shared knobs act on the active
@@ -1577,6 +1604,10 @@ This section records why the design is as it is, and which approaches it replace
   waypoints, the arrival dwell and the impasse evidence from it: with the time of the cycle and a sensing delay of
   0.2 s, it timed a waypoint at 3.5 s against a true 3.26 s. A stale check needs a policy for an old observation
   (hold, stop, or predict forward), and that policy depends on the vehicle, so it waits for the vehicle.
+- **The vehicle learns the ground beside the controller, not in it.** The guidance, the controller and the planner's map
+  all use what the vehicle learned. One `GroundEstimator` thus gives one `GroundEstimate` to all of them, and another
+  controller can use it. The limits and the axle layout have one place in the configuration, the `mpc` section,
+  because the estimator and the QP must agree on them.
 - **The autopilot plant follows the loops of ArduRover, not an ideal first-order response.** An ideal response hides
   what guided mode costs: the rate and acceleration limits, a steering loop that has no speed scaling, an I term that
   carries the grade load and winds up in wheel spin, and a speed setpoint that is the only way to brake. The default

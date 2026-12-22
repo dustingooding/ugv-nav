@@ -59,9 +59,13 @@
   // Derived from the plant when not stated: track_width, max_side_speed and max_yaw_rate.
   "model": { "max_yaw_acceleration": 3.0 },// [rad/s²]
 
-  // Derived from the plant when not stated: longitudinal, grip.nominal, grip.tire_stiffness and side_grip.
+  // Derived from the plant when not stated: longitudinal.
   "mpc": {
-    "weights": { "turn": 0.5, "turn_rate": 0.5 },
+    "weights": { "turn": 0.5, "turn_rate": 0.5 }
+  },
+
+  // Derived from the plant when not stated: grip.nominal, grip.tire_stiffness and side_grip.
+  "ground_estimator": {
     "grip": { "initial": 1.5, "probe_rate": 1.0, "caution_rate": 0.5, "slip_min_drive": 0.2 },
     // [rad/s] A skid-steer turns with opposite wheel forces that scrub the ground. Past this yaw rate the mean slip of
     // its sides does not show its net drive.

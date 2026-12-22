@@ -63,7 +63,10 @@
   "model": {},
 
   "mpc": {
-    "weights": { "turn_rate": 6.0, "acceleration_rate": 1.0, "speed": 6.0 },
+    "weights": { "turn_rate": 6.0, "acceleration_rate": 1.0, "speed": 6.0 }
+  },
+
+  "ground_estimator": {
     "grip": { "initial": 1.5, "probe_rate": 1.0, "caution_rate": 0.5, "slip_min_drive": 0.2 },
     "slip_ratio_tolerance": 0.0005,
     "speed_sensing_tolerance": 0.0

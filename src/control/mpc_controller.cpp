@@ -25,7 +25,6 @@ namespace {
   }
 
   constexpr int turn_index = 1;
-  constexpr int yaw_index = 2;
   constexpr int speed_index = 3;
 
   // Decision vector: [z_0..z_N, u_0..u_{N-1}, speed slacks for z_1..z_N, friction-limit slacks for k = 0..N-1,
@@ -594,41 +593,14 @@ namespace {
     for (const auto& input : inputs) { states.push_back(step(model, states.back(), input, dt)); }
     return states;
   }
-
-  auto disturbance_bound(const LongitudinalLimits& limits) -> double
-  {
-    // A load larger than the full range from drive to brake has no effect on the command.
-    return limits.max_acceleration + limits.max_deceleration;
-  }
-
-  auto clamp_speed(VehicleState state, const LongitudinalLimits& limits) -> VehicleState
-  {
-    state.speed = std::clamp(state.speed, 0.0, limits.max_speed);
-    return state;
-  }
 }// namespace
 
 template<MotionModel Model>
 MpcController<Model>::MpcController(Model model, MpcConfig config)
-  : model_{ std::move(model) }, config_{ std::move(config) },
-    disturbance_{ config_.disturbance_time_constant, disturbance_bound(config_.longitudinal) }, grip_{ config_.grip },
-    turn_response_{ config_.turn_response }
+  : model_{ std::move(model) }, config_{ std::move(config) }
 {}
 
-template<MotionModel Model> void MpcController<Model>::reset()
-{
-  forget_plan();
-  disturbance_.reset();
-  grip_.reset();
-  turn_response_.reset();
-  lateral_gravity_ = 0.0;
-  disturbance_settled_ = 0.0;
-  last_elapsed_ = 0.0;
-  last_measured_.reset();
-  wheel_speed_history_.reset();
-  wheel_speed_.reset();
-  last_slip_valid_at_.reset();
-}
+template<MotionModel Model> void MpcController<Model>::reset() { forget_plan(); }
 
 template<MotionModel Model> void MpcController<Model>::forget_plan()
 {
@@ -640,326 +612,21 @@ template<MotionModel Model> void MpcController<Model>::forget_plan()
 template<MotionModel Model> void MpcController<Model>::set_config(const MpcConfig& config)
 {
   const bool dimensions_changed = config.horizon_steps != config_.horizon_steps or config.step_dt != config_.step_dt;
-  const bool estimator_changed = config.disturbance_time_constant != config_.disturbance_time_constant
-                                 or disturbance_bound(config.longitudinal) != disturbance_bound(config_.longitudinal);
-  const bool grip_changed = config.grip != config_.grip;
-  const bool turn_response_changed = config.turn_response != config_.turn_response;
   config_ = config;
-  if (grip_changed) { grip_ = GripEstimator{ config_.grip }; }
-  if (turn_response_changed) { turn_response_ = TurnResponseEstimator{ config_.turn_response }; }
-  if (estimator_changed) {
-    disturbance_ = LongitudinalDisturbanceEstimator{ config_.disturbance_time_constant,
-      disturbance_bound(config_.longitudinal) };
-  }
   if (dimensions_changed) { reset(); }
 }
 
-// The load that the model does not include: the speed that the model predicted over the last interval, minus the
-// measured speed. The prediction starts from the previous measurement and uses the applied drive:
-// - a torque drive applies the command. The ground transmits no more drive or braking than its grip, so the prediction
-//   uses the command limited to the grip. Thus the estimator does not learn a traction-limited command as a load.
-// - a speed drive applies the force that holds its speed, whatever the load. With a drive sensor, the prediction uses
-//   the drive that the sensor reads.
-template<MotionModel Model>
-void MpcController<Model>::observe(const VehicleState& measured, const ControlRequest& request)
-{
-  speed_deviation_ = std::sqrt(request.estimate.speed_variance);
-  align_wheel_speed(request);
-  observe_grip(measured, request);
-  observe_turn(measured, request);
-  // While the tires slide, the grip explains the missing drive. The estimator does not learn it as a load.
-  if (last_measured_ and request.elapsed > 0.0 and not grip_.sliding()) {
-    auto applied = clamp_to_limits(request.previous_command);
-    applied.acceleration = config_.speed_driven and request.drive
-                             ? request.drive->value
-                             : std::clamp(applied.acceleration, -grip_.estimate(), grip_.estimate());
-    const auto predicted = step(model_, *last_measured_, applied, request.elapsed);
-    disturbance_.update(std::max(0.0, predicted.speed), measured.speed, request.elapsed);
-    last_elapsed_ = request.elapsed;
-    if (not at_rest(measured)) { disturbance_settled_ += request.elapsed; }
-  } else if (grip_.sliding()) {
-    disturbance_settled_ = 0.0;
-  }
-  last_measured_ = measured;
-}
-
-// The wheel speed at the time of the estimate, so that the slip compares two speeds of one time. The estimate can be
-// older than the wheel speed by the sensing delay of its source.
-template<MotionModel Model> void MpcController<Model>::align_wheel_speed(const ControlRequest& request)
-{
-  if (not request.wheel_speed) {
-    wheel_speed_.reset();
-    return;
-  }
-  wheel_speed_history_.add(*request.wheel_speed);
-  wheel_speed_ = wheel_speed_history_.at(request.estimate.valid_at);
-}
-
-// The road load: the grade from the attitude, the speed noise through the estimator's filter, and the model's own load.
-template<MotionModel Model> auto MpcController<Model>::resistance_reading() const -> std::optional<ResistanceReading>
-{
-  const double time_constant = config_.disturbance_time_constant;
-  if (time_constant <= 0.0 or disturbance_settled_ < 3.0 * time_constant or last_elapsed_ <= 0.0) { return std::nullopt; }
-  const double grade = standard_gravity * config_.grade_tolerance;
-  const double speed =
-    std::max(config_.speed_sensing_tolerance, speed_deviation_) / std::sqrt(last_elapsed_ * time_constant);
-  return ResistanceReading{ .value = disturbance_.estimate(),
-    .tolerance = std::sqrt(grade * grade + speed * speed + config_.resistance_model_tolerance * config_.resistance_model_tolerance) };
-}
-
-// The gyro yaw rate against the yaw rate that the measured turn actuator commands (see TurnResponseEstimator).
-template<MotionModel Model>
-void MpcController<Model>::observe_turn(const VehicleState& measured, const ControlRequest& request)
-{
-  if (not request.imu or not request.measured_turn) { return; }
-  const double commanded =
-    model_.derivative(measured, { .acceleration = 0.0, .turn = request.measured_turn->value })[yaw_index];
-  turn_response_.update(commanded, request.imu->yaw_rate, request.elapsed);
-}
-
-// Compares the tire force that the cornering demands with the force that the IMU measures.
-// - Demanded: speed times the steered yaw rate, minus the pull of the side slope.
-// - A longitudinal shortfall alone is not a slide, because a load or actuator lag can cause it.
-// - The wheel-speed sensors and the steering show when the tires are at their grip (see wheels_slipping and
-//   understeering).
-// - While the tires grip, their slip shows how near the grip the drive is.
-// - The drive in the friction circle is the IMU acceleration plus the modeled and learned road load. A torque drive
-//   limits it to the commanded drive. A speed drive does not (see MpcConfig::speed_driven).
-template<MotionModel Model>
-void MpcController<Model>::observe_grip(const VehicleState& measured, const ControlRequest& request)
-{
-  lateral_gravity_ = request.imu ? request.imu->lateral_gravity : 0.0;
-  if (not request.imu or request.elapsed <= 0.0) { return; }
-  if (at_rest(measured)) {
-    // The ground holds the vehicle. The estimator sees no force and no slide, so its caution rises with time.
-    grip_.update({}, request.elapsed);
-    return;
-  }
-  const auto& imu = *request.imu;
-  const auto command = clamp_to_limits(request.previous_command);
-  const double nominal_rate = model_.derivative(measured, { .acceleration = 0.0, .turn = command.turn })[speed_index];
-  const double tire_drive = imu.longitudinal_acceleration - nominal_rate + disturbance_.estimate();
-  const double drive = config_.speed_driven
-                         ? tire_drive
-                         : std::clamp(tire_drive, std::min(0.0, command.acceleration), std::max(0.0, command.acceleration));
-  const double steered_yaw_rate = demanded_yaw_rate(measured, request);
-  // The drive that the wheel torque applies: measured if a sensor is present, else inferred.
-  const auto drive_applied =
-    request.drive.value_or(DriveMeasurement{ .value = tire_drive, .tolerance = config_.inferred_drive_tolerance });
-  // The tires supply the cornering force minus the force that the side-slope gravity supplies.
-  const auto [demanded, delivered] = grip_forces(measured,
-    imu,
-    request.drive ? request.drive->sides : std::nullopt,
-    { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
-    steered_yaw_rate,
-    { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity });
-  // The noise of the shortfall: across, the IMU acceleration, the speed times the gyro and the yaw rate times the
-  // speed; along, the IMU acceleration.
-  const auto& noise = imu.deviations;
-  const double lateral_noise =
-    std::hypot(noise.lateral_acceleration, measured.speed * noise.yaw_rate, steered_yaw_rate * speed_deviation_);
-  const double acceleration_noise = std::max(
-    { config_.acceleration_tolerance, noise.longitudinal_acceleration, noise.lateral_acceleration });
-  // The command limits a torque drive's reading. The IMU shows the drive without that limit.
-  std::optional<PlanarAcceleration> delivered_unlimited;
-  if (drive != tire_drive) {
-    delivered_unlimited = grip_forces(measured,
-      imu,
-      request.drive ? request.drive->sides : std::nullopt,
-      { .longitudinal = tire_drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
-      steered_yaw_rate,
-      { .longitudinal = tire_drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity })
-                            .second;
-  }
-  grip_.update({ .demanded = demanded,
-                 .delivered = delivered,
-                 .saturated = wheels_slipping(measured) or understeering(measured, request),
-                 .slip = slip_reading(measured, imu, drive_applied.value).transform([&](double wheel_speed) {
-                   const double reference_speed = slip_reference_speed(measured.speed, wheel_speed);
-                   return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
-                     .ratio_tolerance =
-                       config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
-                     .ratio_deviation = speed_difference_deviation() / reference_speed,
-                     .drive = drive_applied.value,
-                     .drive_tolerance = drive_applied.tolerance,
-                     .normal_gravity = imu.normal_gravity,
-                     .repeat = last_slip_valid_at_ and request.estimate.valid_at <= *last_slip_valid_at_ };
-                 }),
-                 .acceleration_tolerance = std::hypot(acceleration_noise, standard_gravity * config_.grade_tolerance),
-                 .shortfall_tolerance = std::max(lateral_noise, noise.longitudinal_acceleration),
-                 .delivered_unlimited = delivered_unlimited },
-    request.elapsed);
-  last_slip_valid_at_ = request.estimate.valid_at;
-}
-
-// The demanded and delivered force, as the grip estimator compares them. A vehicle on sides also uses grip for the
-// scrub of a turn and for the yaw acceleration of the body, and one side reaches its grip first.
-// - With the drive of each side sensed, both forces are as the half of a side patch that works hardest feels them,
-//   both on the half and the split of the delivered reading (see hardest_half_forces). The drives and the gyro show the
-//   scrub, so the reading assumes no grip.
-// - Otherwise both forces are as the side that works hardest feels them (see hardest_side_force), at the grip at
-//   which the delivered force puts that side at its grip.
-// Both use the measured yaw acceleration: the sides carry it, whatever the command asks.
-template<MotionModel Model>
-auto MpcController<Model>::grip_forces(const VehicleState& measured,
-  const ImuReading& imu,
-  const std::optional<SideDrives>& side_drives,
-  const PlanarAcceleration& demanded,
-  double demanded_yaw_rate,
-  const PlanarAcceleration& delivered) const -> std::pair<PlanarAcceleration, PlanarAcceleration>
-{
-  if (not config_.side_grip) { return { demanded, delivered }; }
-  const auto& vehicle = *config_.side_grip;
-  if (side_drives) {
-    const auto reading = [&](double lateral, double yaw_rate) {
-      return SideForceReading{ .drives = *side_drives,
-        .longitudinal = imu.longitudinal_acceleration - imu.longitudinal_gravity,
-        .lateral = lateral,
-        .yaw_rate = yaw_rate,
-        .yaw_acceleration = imu.yaw_acceleration,
-        .normal_gravity = imu.normal_gravity };
-    };
-    const auto forces =
-      hardest_half_forces(vehicle, reading(demanded.lateral, demanded_yaw_rate), reading(delivered.lateral, imu.yaw_rate));
-    const auto planar = [](const Eigen::Vector2d& felt) {
-      return PlanarAcceleration{ .longitudinal = felt.x(), .lateral = felt.y() };
-    };
-    return { planar(forces.demanded), planar(forces.delivered) };
-  }
-  const auto motion = [&](double yaw_rate) {
-    return TurnMotion{ .speed = measured.speed, .yaw_rate = yaw_rate, .yaw_acceleration = imu.yaw_acceleration };
-  };
-  const auto felt = [&](double grip, const PlanarAcceleration& force, double yaw_rate) {
-    const Eigen::Vector2d hardest =
-      hardest_side_force(vehicle, grip, { force.longitudinal, force.lateral }, motion(yaw_rate));
-    return PlanarAcceleration{ .longitudinal = hardest.x(), .lateral = hardest.y() };
-  };
-  const double grip = grip_at_side_limit(vehicle, { delivered.longitudinal, delivered.lateral }, motion(imu.yaw_rate));
-  return { felt(grip, demanded, demanded_yaw_rate), felt(grip, delivered, imu.yaw_rate) };
-}
-
-// True when the ground speed and the wheel or side speed are both below the least speed for a slip reading. Wheels
-// that spin or lock under a vehicle at rest move faster than that speed, so they do not count as at rest.
-template<MotionModel Model>
-auto MpcController<Model>::at_rest(const VehicleState& measured) const -> bool
-{
-  const double wheel_speed = wheel_speed_ ? wheel_speed_->value : measured.speed;
-  return std::max(std::abs(measured.speed), std::abs(wheel_speed)) < config_.slip_min_speed;
-}
-
-// The wheel speed for the slip reading. There is none:
-// - while the vehicle turns faster than the slip reading allows,
-// - below the least speed for a slip reading,
-// - while the steered axle, when the wheel speed includes it, corners harder than it drives. A tire that slides sideways
-//   does not roll along its heading, so its wheel speed shows a slip that is not there.
-template<MotionModel Model>
-auto MpcController<Model>::slip_reading(const VehicleState& measured,
-  const ImuReading& imu,
-  double drive) const -> std::optional<double>
-{
-  if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate or not wheel_speed_) { return std::nullopt; }
-  if (std::max(std::abs(measured.speed), std::abs(wheel_speed_->value)) < config_.slip_min_speed) {
-    return std::nullopt;
-  }
-  if (steered_axle_corners_harder(imu, drive)) { return std::nullopt; }
-  return wheel_speed_->value;
-}
-
-// True when the wheel speed includes the steered (front) axle and that axle passes more force across the body than
-// along it: the cornering of the vehicle and the change of its yaw rate against its share of the drive.
-template<MotionModel Model>
-auto MpcController<Model>::steered_axle_corners_harder(const ImuReading& imu, double drive) const -> bool
-{
-  if (not config_.axle_grip or config_.axle_grip->drivetrain.driven_axles == DrivenAxles::rear) { return false; }
-  const auto front = axle_shares(*config_.axle_grip, drive, grip_.estimate()).front;
-  const double across = front.lateral * (imu.lateral_acceleration - imu.lateral_gravity) + front.yaw * imu.yaw_acceleration;
-  return std::abs(across) > std::abs(front.longitudinal * drive);
-}
-
-// The speed that the slip ratio uses: the faster of the ground speed and the wheel speed, and at least the floor.
-template<MotionModel Model>
-auto MpcController<Model>::slip_reference_speed(double ground_speed, double wheel_speed) const -> double
-{
-  return std::max({ std::abs(ground_speed), std::abs(wheel_speed), config_.slip_reference_floor, 1e-9 });
-}
-
-// Wheels that spin or lock show that the tires pass all their grip. This overrides the IMU.
-template<MotionModel Model>
-auto MpcController<Model>::wheels_slipping(const VehicleState& measured) const -> bool
-{
-  if (not wheel_speed_) { return false; }
-  const double slip = std::abs(wheel_speed_->value - measured.speed);
-  const double stated_noise = config_.speed_noise_deviations * speed_difference_deviation();
-  const double threshold = std::max(config_.wheel_slip_threshold, stated_noise);
-  return slip > threshold + config_.wheel_slip_ratio_threshold * std::abs(measured.speed);
-}
-
-// [m/s] The standard deviation of the difference of the wheel speed and the ground speed that their readings state.
-template<MotionModel Model>
-auto MpcController<Model>::speed_difference_deviation() const -> double
-{
-  const double wheel_deviation = wheel_speed_ ? wheel_speed_->standard_deviation : 0.0;
-  return std::hypot(wheel_deviation, speed_deviation_);
-}
-
-// The yaw rate that the turn actuator demands. In an understeer slide the gyro shows only the turn that the tires
-// carry. Thus the sensed steering counts when it surely demands more (see surely_steered_yaw_rate).
-template<MotionModel Model>
-auto MpcController<Model>::demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double
-{
-  const double gyro = request.imu->yaw_rate;
-  if (not request.measured_turn) { return gyro; }
-  const double steered = surely_steered_yaw_rate(measured, request);
-  return std::abs(steered) > std::abs(gyro) ? steered : gyro;
-}
-
-// The least yaw rate that the measured turn surely commands: the commanded yaw rate, reduced by the error of the
-// kinematic model and by noise_deviations standard deviations of the turn reading (through the model) and of the gyro.
-template<MotionModel Model>
-auto MpcController<Model>::surely_steered_yaw_rate(const VehicleState& measured, const ControlRequest& request) const
-  -> double
-{
-  const auto& turn = *request.measured_turn;
-  const auto yaw_rate_for = [&](double value) {
-    return model_.derivative(measured, { .acceleration = 0.0, .turn = value })[yaw_index];
-  };
-  const double steered = yaw_rate_for(turn.value);
-  const double deviation = std::hypot(
-    std::abs(yaw_rate_for(turn.value + turn.standard_deviation) - steered), request.imu->deviations.yaw_rate);
-  const double surely =
-    std::max(0.0, (1.0 - config_.steering_model_tolerance) * std::abs(steered) - config_.grip.noise_deviations * deviation);
-  return steered < 0.0 ? -surely : surely;
-}
-
-// True when the steering surely demands a turn and the vehicle turns much less. Then the tires cannot carry the turn,
-// also at low speed where the cornering force is small.
-template<MotionModel Model>
-auto MpcController<Model>::understeering(const VehicleState& measured, const ControlRequest& request) const -> bool
-{
-  if (not request.measured_turn or measured.speed < config_.understeer_min_speed) { return false; }
-  const double steered =
-    model_.derivative(measured, { .acceleration = 0.0, .turn = request.measured_turn->value })[yaw_index];
-  if (std::abs(steered) < config_.understeer_min_yaw_rate) { return false; }
-  const double turned = request.imu->yaw_rate * (steered > 0.0 ? 1.0 : -1.0);
-  const double surely = std::abs(surely_steered_yaw_rate(measured, request));
-  return surely > 0.0 and turned < surely;
-}
-
 // Distance from the center to the faces of the friction polygon of the QP. The corners of the polygon are on the circle
-// of the grip margin times the estimated grip.
-template<MotionModel Model> auto MpcController<Model>::friction_limit() const -> double
+// of the grip margin times the grip.
+template<MotionModel Model> auto MpcController<Model>::friction_limit(double grip) const -> double
 {
   constexpr double polygon_inradius = 0.9807852804032304;// cos(π/16)
-  return config_.grip_margin * grip_.estimate() * polygon_inradius;
+  return config_.grip_margin * grip * polygon_inradius;
 }
 
 template<MotionModel Model> auto MpcController<Model>::clamp_to_limits(ControlInput input) const -> ControlInput
 {
-  const auto& longitudinal = config_.longitudinal;
-  const auto turn = model_.turn_limits();
-  input.acceleration = std::clamp(input.acceleration, -longitudinal.max_deceleration, longitudinal.max_acceleration);
-  input.turn = std::clamp(input.turn, -turn.max_turn, turn.max_turn);
-  return input;
+  return within_limits(input, config_.longitudinal, model_.turn_limits());
 }
 
 template<MotionModel Model>
@@ -969,7 +636,7 @@ auto MpcController<Model>::initial_nominal_inputs(const ControlRequest& request,
   if (std::cmp_equal(previous_inputs_.size(), config_.horizon_steps)) {
     return shift_inputs(previous_inputs_, request.elapsed / config_.step_dt);
   }
-  const WithTurnResponse turned{ .model = model_, .response = turn_response_.estimate() };
+  const WithTurnResponse turned{ .model = model_, .response = request.ground.turn_response };
   std::vector<ControlInput> inputs;
   for (int k = 0; k < config_.horizon_steps; ++k) {
     const auto& point = reference[static_cast<std::size_t>(k)];
@@ -985,16 +652,17 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   const auto coupled_limits = model_.coupled_limits();
   const HorizonLayout layout{ .steps = config_.horizon_steps, .has_coupled_slacks = not coupled_limits.empty() };
   const auto turn_limits = model_.turn_limits();
-  const auto measured = clamp_speed(request.estimate.state, config_.longitudinal);
-  observe(measured, request);
+  const auto measured = within_limits(request.estimate.state, config_.longitudinal);
   if (request.reference.tracking == TrackingMode::hold) { return hold(measured, request, compute_start_ms); }
-  // Plan with the load and the turn response that the controller observed: the dynamics predict them and the
-  // references feed them forward.
-  const WithTurnResponse turned{ .model = model_, .response = turn_response_.estimate() };
-  const WithLongitudinalDisturbance predictor{ .model = turned, .deceleration = disturbance_.estimate() };
+  // Plan with the load and the turn response of the ground estimate: the dynamics predict them and the references feed
+  // them forward.
+  const auto& ground = request.ground;
+  const double grip = ground.grip.value_or(std::numeric_limits<double>::infinity());
+  const WithTurnResponse turned{ .model = model_, .response = ground.turn_response };
+  const WithLongitudinalDisturbance predictor{ .model = turned, .deceleration = ground.resistance };
   // The turn weights weigh the yaw rate of the body, so they scale with the square of the turn response.
   auto weights = config_.weights;
-  const double response_squared = turn_response_.estimate() * turn_response_.estimate();
+  const double response_squared = ground.turn_response * ground.turn_response;
   weights.turn *= response_squared;
   weights.turn_rate *= response_squared;
   const auto previous_command = clamp_to_limits(request.previous_command);
@@ -1021,13 +689,13 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
     add_turn_rate_bounds(constraints, layout, turn_limits, previous_command.turn, first_dt, config_.step_dt);
     add_speed_bounds(constraints, layout, config_.longitudinal);
     add_coupled_limits(constraints, layout, coupled_limits);
-    const FrictionSetting friction{ .limit = friction_limit(),
-      .lateral_gravity = lateral_gravity_,
+    const FrictionSetting friction{ .limit = friction_limit(grip),
+      .lateral_gravity = request.imu ? request.imu->lateral_gravity : 0.0,
       .previous_command = previous_command,
       .first_dt = first_dt,
       .step_dt = config_.step_dt,
       .axle_grip = config_.axle_grip ? &*config_.axle_grip : nullptr };
-    add_friction_limit(constraints, layout, predictor, nominal_states, nominal_inputs, friction, grip_.estimate());
+    add_friction_limit(constraints, layout, predictor, nominal_states, nominal_inputs, friction, grip);
 
     const QpProblem problem{ .hessian = cost.hessian.build(layout.variable_count(), layout.variable_count()),
       .gradient = cost.gradient,
@@ -1055,8 +723,7 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   diagnostics.assembly_time_ms = (thread_cpu_ms() - compute_start_ms) - diagnostics.solve_time_ms;
 
   if (not solved_once) {
-    // Fallback: brake gently with the safe turn input of the model. Clear the old warm start. Keep the observed load,
-    // because it is still true for the ground.
+    // Fallback: brake gently with the safe turn input of the model. Clear the old warm start.
     forget_plan();
     const ControlInput fallback{ .acceleration = -0.5 * config_.longitudinal.max_deceleration,
       .turn = model_.fallback_turn(previous_command.turn) };

@@ -1,5 +1,7 @@
 #include "control/vehicle_state.hpp"
 
+#include <algorithm>
+
 namespace control {
 
 auto to_vector(const VehicleState& state) -> StateVector
@@ -17,6 +19,19 @@ auto to_state(const StateVector& vector) -> VehicleState
 auto to_input(const InputVector& vector) -> ControlInput
 {
   return ControlInput{ .acceleration = vector[0], .turn = vector[1] };
+}
+
+auto within_limits(VehicleState state, const LongitudinalLimits& limits) -> VehicleState
+{
+  state.speed = std::clamp(state.speed, 0.0, limits.max_speed);
+  return state;
+}
+
+auto within_limits(ControlInput input, const LongitudinalLimits& limits, const TurnLimits& turn) -> ControlInput
+{
+  input.acceleration = std::clamp(input.acceleration, -limits.max_deceleration, limits.max_acceleration);
+  input.turn = std::clamp(input.turn, -turn.max_turn, turn.max_turn);
+  return input;
 }
 
 }// namespace control

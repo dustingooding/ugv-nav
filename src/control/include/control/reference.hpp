@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "control/dubins.hpp"
+#include "control/ground_estimate.hpp"
 #include "control/path.hpp"
 #include "control/speed_profile.hpp"
 #include "control/vehicle_state.hpp"
@@ -98,6 +99,10 @@ struct LearnedGround
   std::optional<double> grip{};
   double resistance{ 0.0 };
 };
+
+// The learned ground of an estimate. A deceleration lower than the model gives zero resistance: the plan does not use
+// ground that is easier than its map.
+auto learned_ground(const GroundEstimate& estimate) -> LearnedGround;
 
 // The profile on the ground that the vehicle learned. A profile without a ground capability stays as it is.
 auto within_learned(SpeedProfileParams profile, const LearnedGround& learned) -> SpeedProfileParams;

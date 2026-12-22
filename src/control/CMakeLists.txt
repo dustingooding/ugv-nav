@@ -30,6 +30,7 @@ add_library(
   turn_response.cpp
   impasse_monitor.cpp
   grip_estimator.cpp
+  ground_estimator.cpp
   mpc_controller.cpp
   waypoint_mission.cpp
   zone_guard.cpp

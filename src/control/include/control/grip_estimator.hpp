@@ -35,7 +35,7 @@ struct TireSlip
   bool repeat{};
 };
 
-// What the controller asked of the ground over one control interval, and what it measurably got.
+// What the vehicle asked of the ground over one control interval, and what it measurably got.
 struct GripObservation
 {
   PlanarAcceleration demanded;

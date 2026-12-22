@@ -92,4 +92,10 @@ struct CoupledLimit
   double upper{};
 };
 
+// The state with its speed from zero to the highest speed.
+auto within_limits(VehicleState state, const LongitudinalLimits& limits) -> VehicleState;
+
+// The input that the drive, the brakes and the turn actuator can give.
+auto within_limits(ControlInput input, const LongitudinalLimits& limits, const TurnLimits& turn) -> ControlInput;
+
 }// namespace control

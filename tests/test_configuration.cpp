@@ -43,7 +43,7 @@ TEST_CASE("The controller's copies of plant values follow the plant")
 
   REQUIRE(setup.mpc.axle_grip.has_value());
   CHECK(setup.mpc.axle_grip->mass == Approx(1000.0));
-  CHECK(setup.mpc.grip.nominal == Approx(setup.plant.body.traction_coefficient * control::standard_gravity));
+  CHECK(setup.ground_estimator.grip.nominal == Approx(setup.plant.body.traction_coefficient * control::standard_gravity));
   CHECK(setup.mpc.longitudinal.max_speed == Approx(setup.plant.longitudinal.max_speed));
   CHECK(setup.controller_model.wheelbase == Approx(control::wheelbase(setup.plant.axles)));
 }
@@ -59,6 +59,26 @@ TEST_CASE("A stated controller value wins over the one derived from the plant")
   CHECK(setup.mpc.axle_grip->mass == Approx(800.0));
   CHECK(setup.mpc.axle_grip->front_brake_share == Approx(setup.plant.front_brake_share));
   CHECK(setup.controller_model.wheelbase == Approx(2.5));
+}
+
+TEST_CASE("The ground estimator takes the limits and the axle layout of the MPC")
+{
+  auto document = minimal_car();
+  document["mpc"] = Json::parse(R"({ "axle_grip": { "mass": 800.0 }, "longitudinal": { "max_acceleration": 1.25 } })");
+
+  const auto config = app::ground_estimator_config(car_setup(document));
+
+  REQUIRE(config.axle_grip.has_value());
+  CHECK(config.axle_grip->mass == Approx(800.0));
+  CHECK(config.longitudinal.max_acceleration == Approx(1.25));
+}
+
+TEST_CASE("The MPC section refuses a key of the ground estimator")
+{
+  auto document = minimal_car();
+  document["mpc"] = Json::parse(R"({ "grip": { "initial": 1.5 } })");
+
+  CHECK_THROWS_WITH(car_setup(document), ContainsSubstring("mpc.grip") and ContainsSubstring("unknown key"));
 }
 
 TEST_CASE("The rejoining turn radius of an Ackermann vehicle follows its model unless stated")
@@ -105,8 +125,8 @@ TEST_CASE("The skid-steer model follows the sides of the plant")
   const auto& setup = std::get<app::SkidSteerSetup>(vehicle.setup);
 
   CHECK(setup.controller_model.track_width == Approx(1.6));
-  REQUIRE(setup.mpc.side_grip.has_value());
-  CHECK(control::track_width(setup.mpc.side_grip->sides) == Approx(1.6));
+  REQUIRE(setup.ground_estimator.side_grip.has_value());
+  CHECK(control::track_width(setup.ground_estimator.side_grip->sides) == Approx(1.6));
 }
 
 TEST_CASE("A vehicle needs a known type")

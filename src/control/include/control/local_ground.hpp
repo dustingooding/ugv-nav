@@ -30,20 +30,21 @@ struct LocalGround
 //   deviation is not followed.
 auto local_ground(const StateEstimate& estimate, const LocalGroundOptions& options) -> LocalGround;
 
-// A controller whose prediction model has a ground: `.terrain` and `.grade_trend`, through model()/set_model().
-template<typename Controller>
-concept PredictsOnGround = requires(Controller controller) {
-  controller.set_model(controller.model());
-  { controller.model().terrain } -> std::convertible_to<Terrain>;
-  { controller.model().grade_trend } -> std::convertible_to<GradeTrend>;
+// A controller or an estimator whose prediction model has a ground: `.terrain` and `.grade_trend`, through
+// model()/set_model().
+template<typename Predictor>
+concept PredictsOnGround = requires(Predictor predictor) {
+  predictor.set_model(predictor.model());
+  { predictor.model().terrain } -> std::convertible_to<Terrain>;
+  { predictor.model().grade_trend } -> std::convertible_to<GradeTrend>;
 };
 
-template<PredictsOnGround Controller> void set_local_ground_of(Controller& controller, const LocalGround& ground)
+template<PredictsOnGround Predictor> void set_local_ground_of(Predictor& predictor, const LocalGround& ground)
 {
-  auto model = controller.model();
+  auto model = predictor.model();
   model.terrain = ground.terrain;
   model.grade_trend = ground.grade_trend;
-  controller.set_model(model);
+  predictor.set_model(model);
 }
 
 }// namespace control

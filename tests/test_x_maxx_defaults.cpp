@@ -23,8 +23,9 @@ TEST_CASE("The X-Maxx controller plans within the limits, the grip and the axle 
   const auto mpc = shipped::x_maxx().mpc;
 
   CHECK(mpc.longitudinal == plant.longitudinal);
-  CHECK(mpc.grip.nominal == Approx(plant.body.traction_coefficient * control::standard_gravity));
-  CHECK(mpc.grip.tire_stiffness == Approx(plant.tires.longitudinal_stiffness));
+  const auto& estimator = shipped::x_maxx().ground_estimator;
+  CHECK(estimator.grip.nominal == Approx(plant.body.traction_coefficient * control::standard_gravity));
+  CHECK(estimator.grip.tire_stiffness == Approx(plant.tires.longitudinal_stiffness));
   REQUIRE(mpc.axle_grip.has_value());
   CHECK(mpc.axle_grip->mass == Approx(plant.body.mass));
   CHECK(control::wheelbase(mpc.axle_grip->axles) == Approx(control::wheelbase(plant.axles)));

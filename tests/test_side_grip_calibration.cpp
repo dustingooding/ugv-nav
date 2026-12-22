@@ -27,7 +27,7 @@ auto steady_turn(double traction, double speed, double yaw_rate) -> SteadyTurn
 {
   auto params = shipped::warthog().plant;
   params.body.traction_coefficient = traction;
-  const auto layout = *shipped::warthog().mpc.side_grip;
+  const auto layout = *shipped::warthog().ground_estimator.side_grip;
   sim::SkidSteerPlant plant{ params, {} };
   constexpr double dt = 0.01;
   const double turn_start = 2.0 * speed;

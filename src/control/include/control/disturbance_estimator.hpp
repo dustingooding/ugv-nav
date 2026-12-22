@@ -2,7 +2,7 @@
 
 namespace control {
 
-// A road load that the controller measured [m/s²], with its standard deviation.
+// A road load that the vehicle measured [m/s²], with its standard deviation.
 struct ResistanceReading
 {
   double value{};
@@ -16,7 +16,7 @@ struct ResistanceReading
 // - At each control interval: the speed that the model predicted from the last measurement and the applied command,
 //   minus the measured speed, per second. A low-pass filter with the given time constant smooths it.
 // - Positive values are an unmodeled deceleration. The prediction uses the estimate, so speed tracking has no offset.
-// - It uses only the speed measurement of the controller (wheel speed). It uses no map and no surface model.
+// - It uses only the measured speed of the vehicle. It uses no map and no surface model.
 class LongitudinalDisturbanceEstimator
 {
 public:

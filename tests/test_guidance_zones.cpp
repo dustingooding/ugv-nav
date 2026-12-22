@@ -341,7 +341,7 @@ TEST_CASE("A heading command turns no tighter than the learned grip allows", "[g
   auto observation = at(0.0, 6.0);
   (void)runner.update(observation, steps, dt);
   CHECK_FALSE(runner.status().blocked.has_value());
-  observation.learned.grip = 1.0;
+  observation.ground.grip = 1.0;
   (void)runner.update(observation, steps, dt);
   CHECK(runner.status().blocked.has_value());
 }

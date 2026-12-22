@@ -192,8 +192,10 @@ TEST_CASE("Every control-side structure round-trips through its document")
   control::Terrain terrain;
   terrain.hills = { { .x = 1, .y = 2, .height = 3, .radius = 4 } };
   control::MpcConfig mpc;
-  mpc.side_grip = control::SideGripLayout{};
-  mpc.turn_response.time_constant = 1.0;
+  mpc.axle_grip = control::AxleGripLayout{};
+  control::GroundEstimatorConfig ground_estimator;
+  ground_estimator.side_grip = control::SideGripLayout{};
+  ground_estimator.turn_response.time_constant = 1.0;
 
   const auto round_trips = [](const auto& value) {
     auto read_back = std::remove_cvref_t<decltype(value)>{};
@@ -206,6 +208,7 @@ TEST_CASE("Every control-side structure round-trips through its document")
   CHECK(round_trips(control::AckermannModel{}));
   CHECK(round_trips(terrain));
   CHECK(round_trips(mpc));
+  CHECK(round_trips(ground_estimator));
   CHECK(round_trips(control::SideSpeedDriveParams{ .slip_lead = 0.5 }));
 }
 

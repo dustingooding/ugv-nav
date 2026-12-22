@@ -225,8 +225,6 @@ namespace {
   {
     MpcConfig mpc;
     mpc.longitudinal = plant.longitudinal;
-    mpc.grip.nominal = plant.body.traction_coefficient * control::standard_gravity;
-    mpc.grip.tire_stiffness = plant.tires.longitudinal_stiffness;
     mpc.axle_grip = control::AxleGripLayout{ .chassis = plant.chassis,
       .axles = plant.axles,
       .mass = plant.body.mass,
@@ -239,13 +237,27 @@ namespace {
   {
     MpcConfig mpc;
     mpc.longitudinal = plant.longitudinal;
-    mpc.grip.nominal = plant.body.traction_coefficient * control::standard_gravity;
-    mpc.grip.tire_stiffness = plant.traction.longitudinal_stiffness;
-    mpc.side_grip = control::SideGripLayout{ .chassis = plant.chassis,
+    return mpc;
+  }
+
+  auto derived_ground_estimator(const AckermannPlantParams& plant) -> GroundEstimatorConfig
+  {
+    GroundEstimatorConfig estimator;
+    estimator.grip.nominal = plant.body.traction_coefficient * control::standard_gravity;
+    estimator.grip.tire_stiffness = plant.tires.longitudinal_stiffness;
+    return estimator;
+  }
+
+  auto derived_ground_estimator(const SkidSteerPlantParams& plant) -> GroundEstimatorConfig
+  {
+    GroundEstimatorConfig estimator;
+    estimator.grip.nominal = plant.body.traction_coefficient * control::standard_gravity;
+    estimator.grip.tire_stiffness = plant.traction.longitudinal_stiffness;
+    estimator.side_grip = control::SideGripLayout{ .chassis = plant.chassis,
       .sides = plant.sides,
       .mass = plant.body.mass,
       .cornering_stiffness = plant.traction.cornering_stiffness };
-    return mpc;
+    return estimator;
   }
 
   auto derived_speed_profile(const AckermannModel& model) -> SpeedProfileParams
@@ -266,6 +278,8 @@ namespace {
     read_member(document, "model", setup.controller_model, path);
     setup.mpc = derived_mpc(setup.plant);
     read_member(document, "mpc", setup.mpc, path);
+    setup.ground_estimator = derived_ground_estimator(setup.plant);
+    read_member(document, "ground_estimator", setup.ground_estimator, path);
     read_member(document, "guidance", setup.guidance, path);
     setup.speed_profile = derived_speed_profile(setup.controller_model);
     setup.speed_profile.turn_tolerance = setup.guidance.waypoint_tolerance;
@@ -314,7 +328,9 @@ auto resolve_vehicle(const Json& document, const std::string& path) -> Vehicle
 {
   require_object(document, path);
   refuse_other_keys(
-    document, { "type", "label", "description", "plant", "model", "mpc", "speed_profile", "guidance", "drive" }, path);
+    document,
+    { "type", "label", "description", "plant", "model", "mpc", "ground_estimator", "speed_profile", "guidance", "drive" },
+    path);
   if (not document.contains("type")) { throw ConfigError(member_path(path, "type") + ": missing (ackermann or skid_steer)"); }
   std::string type;
   config::read_onto(document.at("type"), type, member_path(path, "type"));
@@ -360,6 +376,7 @@ namespace {
     return Json{ { "plant", config::to_json(setup.plant) },
       { "model", config::to_json(setup.controller_model) },
       { "mpc", config::to_json(setup.mpc) },
+      { "ground_estimator", config::to_json(setup.ground_estimator) },
       { "speed_profile", config::to_json(setup.speed_profile) },
       { "guidance", config::to_json(setup.guidance) },
       { "drive", config::to_json(setup.drive) } };

@@ -11,6 +11,7 @@
 #include "control/drivetrain.hpp"
 #include "control/ground_costmap.hpp"
 #include "control/guidance_runner.hpp"
+#include "control/ground_estimator.hpp"
 #include "control/mpc_controller.hpp"
 #include "control/path.hpp"
 #include "control/skid_steer_model.hpp"
@@ -190,28 +191,33 @@ template<typename Visitor> void describe(Visitor& visitor, control::MpcConfig& m
   visitor.field("longitudinal", mpc.longitudinal);
   visitor.field("solver", mpc.solver);
   visitor.field("real_time_budget_ms", mpc.real_time_budget_ms);
-  visitor.field("disturbance_time_constant", mpc.disturbance_time_constant);
-  visitor.field("grip", mpc.grip);
   visitor.field("grip_margin", mpc.grip_margin);
   visitor.field("axle_grip", mpc.axle_grip);
-  visitor.field("side_grip", mpc.side_grip);
-  visitor.field("speed_driven", mpc.speed_driven);
-  visitor.field("turn_response", mpc.turn_response);
-  visitor.field("inferred_drive_tolerance", mpc.inferred_drive_tolerance);
-  visitor.field("slip_ratio_tolerance", mpc.slip_ratio_tolerance);
-  visitor.field("speed_sensing_tolerance", mpc.speed_sensing_tolerance);
-  visitor.field("speed_noise_deviations", mpc.speed_noise_deviations);
-  visitor.field("acceleration_tolerance", mpc.acceleration_tolerance);
-  visitor.field("grade_tolerance", mpc.grade_tolerance);
-  visitor.field("resistance_model_tolerance", mpc.resistance_model_tolerance);
-  visitor.field("slip_reference_floor", mpc.slip_reference_floor);
-  visitor.field("slip_min_speed", mpc.slip_min_speed);
-  visitor.field("slip_max_yaw_rate", mpc.slip_max_yaw_rate);
-  visitor.field("steering_model_tolerance", mpc.steering_model_tolerance);
-  visitor.field("wheel_slip_threshold", mpc.wheel_slip_threshold);
-  visitor.field("wheel_slip_ratio_threshold", mpc.wheel_slip_ratio_threshold);
-  visitor.field("understeer_min_speed", mpc.understeer_min_speed);
-  visitor.field("understeer_min_yaw_rate", mpc.understeer_min_yaw_rate);
+}
+
+// The limits and the axle layout are not configuration here: they are those of the MPC.
+template<typename Visitor> void describe(Visitor& visitor, control::GroundEstimatorConfig& estimator)
+{
+  visitor.field("disturbance_time_constant", estimator.disturbance_time_constant);
+  visitor.field("grip", estimator.grip);
+  visitor.field("side_grip", estimator.side_grip);
+  visitor.field("speed_driven", estimator.speed_driven);
+  visitor.field("turn_response", estimator.turn_response);
+  visitor.field("inferred_drive_tolerance", estimator.inferred_drive_tolerance);
+  visitor.field("slip_ratio_tolerance", estimator.slip_ratio_tolerance);
+  visitor.field("speed_sensing_tolerance", estimator.speed_sensing_tolerance);
+  visitor.field("speed_noise_deviations", estimator.speed_noise_deviations);
+  visitor.field("acceleration_tolerance", estimator.acceleration_tolerance);
+  visitor.field("grade_tolerance", estimator.grade_tolerance);
+  visitor.field("resistance_model_tolerance", estimator.resistance_model_tolerance);
+  visitor.field("slip_reference_floor", estimator.slip_reference_floor);
+  visitor.field("slip_min_speed", estimator.slip_min_speed);
+  visitor.field("slip_max_yaw_rate", estimator.slip_max_yaw_rate);
+  visitor.field("steering_model_tolerance", estimator.steering_model_tolerance);
+  visitor.field("wheel_slip_threshold", estimator.wheel_slip_threshold);
+  visitor.field("wheel_slip_ratio_threshold", estimator.wheel_slip_ratio_threshold);
+  visitor.field("understeer_min_speed", estimator.understeer_min_speed);
+  visitor.field("understeer_min_yaw_rate", estimator.understeer_min_yaw_rate);
 }
 
 // The ground capability is not configuration: the planner builds it from the map and the vehicle.

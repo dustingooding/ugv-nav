@@ -17,6 +17,7 @@
 #include "control/angles.hpp"
 #include "control/control_runtime.hpp"
 #include "control/drive_interface.hpp"
+#include "control/ground_estimator.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/imu_mount.hpp"
 #include "control/latest_value_adapter.hpp"
@@ -51,7 +52,9 @@ using control::HeadingSpeedCommand;
 using control::ImpasseReport;
 using control::base_link_deviations;
 using control::ImuReading;
+using control::LearnsGround;
 using control::MountedImuReading;
+using control::NoGroundEstimator;
 using control::PathClosure;
 using control::Reading;
 using control::ReferenceTrajectory;
@@ -166,14 +169,15 @@ struct TrackingErrors
   double speed{};
 };
 
-// The plant, its sensors and the control runtime (the guidance, the controller and the drive interface). The runtime
-// runs every control period, with zero-order hold, on the measured state. The plant integrates every physics step. The
-// waypoint score (mission()) uses the true state of the plant at every physics step. Any VehiclePlant, TrackingController and
-// DriveInterface can be injected. The link between the controller and the plant is direct, or a MAVLink link to an
-// autopilot (MavlinkGuidedLink): the autopilot then streams what the controller measures, and the setpoint goes to it
-// as a frame.
+// The plant, its sensors and the control runtime (the guidance, the ground estimator, the controller and the drive
+// interface). The runtime runs every control period, with zero-order hold, on the measured state. The plant integrates
+// every physics step. The waypoint score (mission()) uses the true state of the plant at every physics step. Any
+// VehiclePlant, TrackingController, ground estimator and DriveInterface can be injected. The link between the
+// controller and the plant is direct, or a MAVLink link to an autopilot (MavlinkGuidedLink): the autopilot then streams
+// what the controller measures, and the setpoint goes to it as a frame.
 template<typename Plant,
   TrackingController Controller,
+  LearnsGround Ground = NoGroundEstimator,
   DriveInterface Drive = DirectDrive,
   typename Link = DirectLink>
   requires VehiclePlant<Plant, typename Drive::Command>
@@ -182,9 +186,14 @@ class ClosedLoopSimulation
   static constexpr bool over_mavlink = std::same_as<Link, MavlinkGuidedLink>;
 
 public:
-  ClosedLoopSimulation(SimulationConfig config, Plant plant, Controller controller, Drive drive = {}, Link link = {})
+  ClosedLoopSimulation(SimulationConfig config,
+    Plant plant,
+    Controller controller,
+    Ground ground = {},
+    Drive drive = {},
+    Link link = {})
     : config_{ config }, physics_dt_{ physics_step_for(config) },
-      plant_{ std::move(plant) }, runtime_{ config.guidance, std::move(controller), std::move(drive) },
+      plant_{ std::move(plant) }, runtime_{ config.guidance, std::move(controller), std::move(ground), std::move(drive) },
       link_{ std::move(link) },
       random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant },
       gnss_adapter_{ config.gnss_antenna }, wheel_motion_{ config.wheel_motion },
@@ -353,6 +362,8 @@ public:
   [[nodiscard]] auto config() const -> const SimulationConfig& { return config_; }
   [[nodiscard]] auto controller() -> Controller& { return runtime_.controller(); }
   [[nodiscard]] auto controller() const -> const Controller& { return runtime_.controller(); }
+  [[nodiscard]] auto ground_estimator() -> Ground& { return runtime_.ground_estimator(); }
+  [[nodiscard]] auto ground_estimator() const -> const Ground& { return runtime_.ground_estimator(); }
   [[nodiscard]] auto plant() -> Plant& { return plant_; }
   [[nodiscard]] auto plant() const -> const Plant& { return plant_; }
   [[nodiscard]] auto drive() -> Drive& { return runtime_.drive(); }
@@ -372,8 +383,8 @@ public:
   [[nodiscard]] auto mode() const -> GuidanceMode { return runtime_.guidance().status().mode; }
   [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return runtime_.guidance().heading_command(); }
   [[nodiscard]] auto errors() const -> const TrackingErrors& { return errors_; }
-  // The grip and the resistance that the controller learned, as guidance and the planner receive them.
-  [[nodiscard]] auto learned_ground() const -> control::LearnedGround { return runtime_.learned_ground(); }
+  // What the vehicle learned of the ground, with the readings of the last control cycle.
+  [[nodiscard]] auto ground() const -> control::GroundEstimate { return runtime_.ground(); }
   // The estimate of the last control cycle that gave a command. Empty before the first one.
   [[nodiscard]] auto last_estimate() const -> const std::optional<StateEstimate>& { return runtime_.last_estimate(); }
   // The state of the vehicle as the control side knows it: the measurement of the last control cycle. Before the first
@@ -388,7 +399,7 @@ public:
     return runtime_.guidance().status().impasse_reports;
   }
 
-  // How the controller predicts the ground (see control::local_ground).
+  // How the controller and the ground estimator predict the ground (see control::local_ground).
   void set_local_ground(const control::LocalGroundOptions& options) { runtime_.set_local_ground(options); }
 
 private:
@@ -875,7 +886,7 @@ private:
   SimulationConfig config_;
   double physics_dt_;
   Plant plant_;
-  ControlRuntime<Controller, Drive> runtime_;
+  ControlRuntime<Controller, Ground, Drive> runtime_;
   Link link_;
   double wheel_distance_{};
   std::mt19937 random_;

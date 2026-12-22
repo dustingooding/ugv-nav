@@ -4,25 +4,13 @@
 #include <optional>
 #include <vector>
 
+#include "control/ground_estimate.hpp"
 #include "control/qp_solver.hpp"
 #include "control/reference.hpp"
-#include "control/side_drive_command.hpp"
 #include "control/state_estimate.hpp"
 #include "control/vehicle_state.hpp"
 
 namespace control {
-
-// [m/s²] Drive that the driven wheels or sides apply, as force per unit vehicle mass (positive forward), and its
-// tolerance. The vehicle interface gives its best source: a torque sensor, motor current, or the torque estimate of the
-// engine on CAN. Each source has its own tolerance. A vehicle on sides with a motor for each side also reads the
-// drive of each side. Then `value` is their sum.
-struct DriveMeasurement
-{
-  double value{};
-  double tolerance{};
-  std::optional<SideDrives> sides{};
-  double measured_at{};// [s]
-};
 
 struct ControlRequest
 {
@@ -33,13 +21,7 @@ struct ControlRequest
   double elapsed{};// [s] time since the controller issued previous_command
   double time{};// [s] time of this control cycle
   std::optional<ImuReading> imu{};// inertial measurement, when the vehicle has one
-  // Measured position of the turn actuator (steering angle, or the yaw rate from the side speed difference), when
-  // sensed.
-  std::optional<Reading> measured_turn{};
-  // [m/s] Surface speed of the driven wheels or sides, from their speed sensors, when sensed.
-  std::optional<Reading> wheel_speed{};
-  // Drive that the wheels or sides apply, when sensed.
-  std::optional<DriveMeasurement> drive{};
+  GroundEstimate ground{};// what the vehicle learned of the ground, with the readings of this cycle
 };
 
 struct SolverDiagnostics

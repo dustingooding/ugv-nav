@@ -35,6 +35,8 @@ using control::GroundCapability;
 using control::GuidedDrive;
 using control::GuidanceParams;
 using control::HeightGrid;
+using control::GroundEstimator;
+using control::GroundEstimatorConfig;
 using control::MpcConfig;
 using control::MpcController;
 using control::SkidSteerModel;
@@ -61,13 +63,14 @@ auto to_string(VehicleKind kind) -> const char*;
 auto is_ackermann(VehicleKind kind) -> bool;
 
 // All settings for one vehicle: the kinematic model of the controller (its model of the geometry), the true plant,
-// the MPC tuning, the speed profile, the guidance settings and the drive interface for it. The controller knows the
-// body of the plant (mass, rolling resistance, drag).
+// the MPC tuning, the ground estimator, the speed profile, the guidance settings and the drive interface for it. The
+// controller knows the body of the plant (mass, rolling resistance, drag).
 template<typename Model, typename PlantParams, typename DriveParams> struct VehicleSetup
 {
   Model controller_model;
   PlantParams plant;
   MpcConfig mpc;
+  GroundEstimatorConfig ground_estimator;// see ground_estimator_config
   SpeedProfileParams speed_profile;
   GuidanceParams guidance;
   DriveParams drive;
@@ -223,10 +226,16 @@ template<typename Settings, typename Function> decltype(auto) with_active_setup(
 
 using AckermannController = MpcController<TerrainAwareModel<AckermannModel>>;
 using SkidSteerController = MpcController<TerrainAwareModel<SkidSteerModel>>;
-using AckermannSimulation = ClosedLoopSimulation<AckermannPlant, AckermannController>;
-using GuidedAckermannSimulation =
-  ClosedLoopSimulation<AutopilotPlant, AckermannController, GuidedDrive, sim::MavlinkGuidedLink>;
-using SkidSteerSimulation = ClosedLoopSimulation<SkidSteerPlant, SkidSteerController, SideSpeedDrive>;
+using AckermannGroundEstimator = GroundEstimator<TerrainAwareModel<AckermannModel>>;
+using SkidSteerGroundEstimator = GroundEstimator<TerrainAwareModel<SkidSteerModel>>;
+using AckermannSimulation = ClosedLoopSimulation<AckermannPlant, AckermannController, AckermannGroundEstimator>;
+using GuidedAckermannSimulation = ClosedLoopSimulation<AutopilotPlant,
+  AckermannController,
+  AckermannGroundEstimator,
+  GuidedDrive,
+  sim::MavlinkGuidedLink>;
+using SkidSteerSimulation =
+  ClosedLoopSimulation<SkidSteerPlant, SkidSteerController, SkidSteerGroundEstimator, SideSpeedDrive>;
 using AnySimulation = std::variant<AckermannSimulation, GuidedAckermannSimulation, SkidSteerSimulation>;
 
 // The simulated vehicle itself: the plant, or the vehicle behind the autopilot of a guided plant.
@@ -284,24 +293,28 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
       .surface = mapped_surface(settings),
       .drive_grip_margin = setup.mpc.grip_margin,
       .axles = setup.mpc.axle_grip,
-      .sides = setup.mpc.side_grip,
+      .sides = setup.ground_estimator.side_grip,
       .tipping = tipping_geometry(setup.plant) };
   }
   return config;
 }
 
-// The prediction model of the controller: its kinematic model and the body of the plant, on a flat plane. The control
-// runtime sets the grade of the estimate at each control cycle. The controller holds no terrain map.
+// The prediction model of the controller and the ground estimator: its kinematic model and the body of the plant, on a
+// flat plane. The control runtime sets the grade of the estimate at each control cycle. The controller holds no terrain
+// map.
 template<typename Setup> auto prediction_model(const Setup& setup)
 {
   return TerrainAwareModel{ .kinematics = setup.controller_model, .terrain = Terrain{}, .body = setup.plant.body };
 }
 
-// The MPC settings of the setup. Behind an autopilot, the speed loop of the autopilot applies the drive, so the
-// controller is speed-driven: it predicts with the drive that the sensor reads.
-template<typename Setup> auto controller_config(const Setup& setup) -> MpcConfig
+// The ground estimator settings of the setup. The limits and the axle layout are those of the MPC. Behind an autopilot,
+// the speed loop of the autopilot applies the drive, so the vehicle is speed-driven: the estimator predicts with the
+// drive that the sensor reads.
+template<typename Setup> auto ground_estimator_config(const Setup& setup) -> GroundEstimatorConfig
 {
-  auto config = setup.mpc;
+  auto config = setup.ground_estimator;
+  config.longitudinal = setup.mpc.longitudinal;
+  config.axle_grip = setup.mpc.axle_grip;
   if constexpr (std::is_same_v<Setup, AckermannSetup>) {
     if (setup.drive.kind == AckermannDrive::guided) { config.speed_driven = true; }
   }
@@ -352,7 +365,7 @@ auto ground_recorder_params(const AppSettings& settings, const Setup& setup) -> 
   const auto& learned = settings.costmap.learned;
   return control::GroundRecorderParams{ .stretch = learned.stretch,
     .position_tolerance = learned.position_tolerance,
-    .nominal_grip = controller_config(setup).grip.nominal,
+    .nominal_grip = setup.ground_estimator.grip.nominal,
     .rolling_load = setup.plant.body.rolling_resistance * control::standard_gravity };
 }
 
@@ -362,7 +375,8 @@ template<typename Simulation> void install_ground_recorder(Simulation& simulatio
   simulation.set_ground_recorder(ground_recorder_params(settings, setup_for<Simulation>(settings)));
 }
 
-// Makes the controller predict on the local ground of each estimate (grade anticipation with no map).
+// Makes the controller and the ground estimator predict on the local ground of each estimate (grade anticipation with
+// no map).
 template<typename Simulation> void install_local_ground(Simulation& simulation, const AppSettings& settings)
 {
   simulation.set_local_ground({ .terrain_aware = settings.terrain_aware_prediction });
@@ -381,7 +395,9 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   simulation.plant().set_terrain(active_terrain(settings));
   simulation.plant().set_surface(active_surface(settings));
   simulation.controller().set_model(prediction_model(setup));
-  simulation.controller().set_config(controller_config(setup));
+  simulation.controller().set_config(setup.mpc);
+  simulation.ground_estimator().set_model(prediction_model(setup));
+  simulation.ground_estimator().set_config(ground_estimator_config(setup));
   if constexpr (requires { simulation.drive().set_params(setup.drive); }) { simulation.drive().set_params(setup.drive); }
   install_local_ground(simulation, settings);
   install_local_costmap(simulation, settings);

@@ -23,11 +23,18 @@ using Catch::Approx;
 namespace {
 using AckermannController = control::MpcController<control::TerrainAwareModel<control::AckermannModel>>;
 using SkidSteerController = control::MpcController<control::TerrainAwareModel<control::SkidSteerModel>>;
-using AckermannSimulation = sim::ClosedLoopSimulation<sim::AckermannPlant, AckermannController>;
+using AckermannGroundEstimator = control::GroundEstimator<control::TerrainAwareModel<control::AckermannModel>>;
+using SkidSteerGroundEstimator = control::GroundEstimator<control::TerrainAwareModel<control::SkidSteerModel>>;
+using AckermannSimulation =
+  sim::ClosedLoopSimulation<sim::AckermannPlant, AckermannController, AckermannGroundEstimator>;
 using SkidSteerSimulation =
-  sim::ClosedLoopSimulation<sim::SkidSteerPlant, SkidSteerController, control::SideSpeedDrive>;
+  sim::ClosedLoopSimulation<sim::SkidSteerPlant, SkidSteerController, SkidSteerGroundEstimator, control::SideSpeedDrive>;
 using MavlinkGuidedSimulation =
-  sim::ClosedLoopSimulation<sim::AutopilotPlant, AckermannController, control::GuidedDrive, sim::MavlinkGuidedLink>;
+  sim::ClosedLoopSimulation<sim::AutopilotPlant,
+    AckermannController,
+    AckermannGroundEstimator,
+    control::GuidedDrive,
+    sim::MavlinkGuidedLink>;
 
 constexpr double two_degrees = 2.0 * std::numbers::pi / 180.0;
 
@@ -44,7 +51,8 @@ auto make_ackermann_simulation(const app::AckermannSetup& setup, sim::AckermannP
   config.imu_mount = plant.chassis.imu;
   return AckermannSimulation{ config,
     sim::AckermannPlant{ plant, {} },
-    AckermannController{ { .kinematics = setup.controller_model, .terrain = {}, .body = setup.plant.body }, setup.mpc } };
+    AckermannController{ app::prediction_model(setup), setup.mpc },
+    AckermannGroundEstimator{ app::prediction_model(setup), app::ground_estimator_config(setup) } };
 }
 
 auto make_ackermann_simulation(const app::AckermannSetup& setup = shipped::f150()) -> AckermannSimulation
@@ -60,7 +68,8 @@ auto make_skid_steer_simulation(sim::SkidSteerPlantParams plant = shipped::warth
   config.imu_mount = plant.chassis.imu;
   return SkidSteerSimulation{ config,
     sim::SkidSteerPlant{ plant, {} },
-    SkidSteerController{ { .kinematics = setup.controller_model, .terrain = {}, .body = setup.plant.body }, setup.mpc },
+    SkidSteerController{ app::prediction_model(setup), setup.mpc },
+    SkidSteerGroundEstimator{ app::prediction_model(setup), app::ground_estimator_config(setup) },
     control::SideSpeedDrive{ setup.drive } };
 }
 
@@ -265,15 +274,16 @@ auto make_mavlink_guided_simulation(sim::TelemetryRates rates = {}) -> MavlinkGu
   config.speed_profile = setup.speed_profile;
   config.guidance = setup.guidance;
   config.imu_mount = plant.chassis.imu;
-  auto mpc = setup.mpc;
-  mpc.speed_driven = true;
+  auto ground_estimator = app::ground_estimator_config(setup);
+  ground_estimator.speed_driven = true;
   const auto autopilot = sim::tuned_autopilot(plant, setup.speed_profile.cruise_speed);
   const control::GuidedDriveParams leads{ .speed_lead =
                                             1.0 / (autopilot.speed.p * plant.longitudinal.max_acceleration),
     .yaw_rate_lead = plant.steering_time_constant };
   return MavlinkGuidedSimulation{ config,
     sim::AutopilotPlant{ sim::AckermannPlant{ plant, {} }, autopilot },
-    AckermannController{ { .kinematics = setup.controller_model, .terrain = {}, .body = plant.body }, mpc },
+    AckermannController{ app::prediction_model(setup), setup.mpc },
+    AckermannGroundEstimator{ app::prediction_model(setup), ground_estimator },
     control::GuidedDrive{ leads },
     sim::MavlinkGuidedLink{ { .rates = rates,
       .imu_mount = plant.chassis.imu,
@@ -412,10 +422,10 @@ TEST_CASE(
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
   simulation.set_config(config);
-  // The controller knows the tolerance of its noisy speed measurement (three standard deviations).
-  auto controller_config = simulation.controller().config();
-  controller_config.speed_sensing_tolerance = 0.15;
-  simulation.controller().set_config(controller_config);
+  // The ground estimator knows the tolerance of its noisy speed measurement (three standard deviations).
+  auto estimator_config = simulation.ground_estimator().config();
+  estimator_config.speed_sensing_tolerance = 0.15;
+  simulation.ground_estimator().set_config(estimator_config);
   simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   run_for(simulation, 60.0);
@@ -534,10 +544,10 @@ TEST_CASE(
   auto config = simulation.config();
   config.noise = { .position = 0.05, .yaw = 0.01, .speed = 0.05 };
   simulation.set_config(config);
-  // The controller knows the tolerance of its noisy speed measurement (three standard deviations).
-  auto controller_config = simulation.controller().config();
-  controller_config.speed_sensing_tolerance = 0.15;
-  simulation.controller().set_config(controller_config);
+  // The ground estimator knows the tolerance of its noisy speed measurement (three standard deviations).
+  auto estimator_config = simulation.ground_estimator().config();
+  estimator_config.speed_sensing_tolerance = 0.15;
+  simulation.ground_estimator().set_config(estimator_config);
   simulation.follow_waypoints(s_curve, control::PathClosure::open);
 
   run_for(simulation, 90.0);
@@ -647,7 +657,7 @@ TEST_CASE("Ackermann closed loop: learns the grip of unexpected ice from its whe
   run_for(simulation, 3.0);
 
   const double ice_grip = shipped::f150().plant.body.traction_coefficient * 0.12 * control::standard_gravity;
-  CHECK(simulation.controller().grip() < 1.3 * ice_grip);
+  CHECK(simulation.ground().grip.value() < 1.3 * ice_grip);
 }
 
 TEST_CASE("Ackermann closed loop: on ice, after it learns the grip, it swings its heading left and back right with its "
@@ -670,7 +680,7 @@ TEST_CASE("Ackermann closed loop: on ice, after it learns the grip, it swings it
 
   const double ice_grip = shipped::f150().plant.body.traction_coefficient * 0.12 * control::standard_gravity;
   CHECK(front_slide_steps == 0);
-  CHECK(simulation.controller().grip() > 0.9 * ice_grip);
+  CHECK(simulation.ground().grip.value() > 0.9 * ice_grip);
   CHECK(simulation.plant().state().yaw == Approx(-0.6).margin(0.1));
 }
 
@@ -693,7 +703,7 @@ TEST_CASE("Ackermann closed loop: with its drive sensed, learns the grip of slic
 
   const double slick_grip = shipped::f150().plant.body.traction_coefficient * 0.2 * control::standard_gravity;
   CHECK_FALSE(spun);
-  CHECK(simulation.controller().grip() == Approx(slick_grip).epsilon(0.02));
+  CHECK(simulation.ground().grip.value() == Approx(slick_grip).epsilon(0.02));
 }
 
 TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its sides spinning at launch",
@@ -706,7 +716,7 @@ TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its si
   run_for(simulation, 3.0);
 
   const double ice_grip = shipped::warthog().plant.body.traction_coefficient * 0.12 * control::standard_gravity;
-  CHECK(simulation.controller().grip() < 1.3 * ice_grip);
+  CHECK(simulation.ground().grip.value() < 1.3 * ice_grip);
 }
 
 TEST_CASE("Skid-steer closed loop: reports a stall on a slope that it cannot climb, with the grade there",

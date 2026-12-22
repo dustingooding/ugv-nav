@@ -628,3 +628,14 @@ TEST_CASE("A vehicle at its stop point is held at rest", "[reference][stop_at]")
 
   for (const auto& point : reference.points) { CHECK(point.speed == Approx(0.0).margin(1e-9)); }
 }
+
+TEST_CASE("The plan takes the learned grip and resistance, and no resistance where the ground is easier than the model",
+  "[reference]")
+{
+  const auto heavy = control::learned_ground({ .grip = 3.5, .resistance = 0.4 });
+  const auto easy = control::learned_ground({ .grip = 3.5, .resistance = -0.4 });
+
+  CHECK(heavy.grip == 3.5);
+  CHECK(heavy.resistance == 0.4);
+  CHECK(easy.resistance == 0.0);
+}

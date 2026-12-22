@@ -237,7 +237,7 @@ private:
       .profile = simulation.config().speed_profile,
       .vehicle = vehicle,
       .vehicle_route = status.route,
-      .learned = simulation.learned_ground(),
+      .learned = control::learned_ground(simulation.ground()),
       .sensed_lethal = {} });
   }
 
@@ -287,7 +287,7 @@ private:
       .profile = drawn.profile(),
       .vehicle = vehicle,
       .vehicle_route = simulation.guidance().status().route,
-      .learned = simulation.learned_ground(),
+      .learned = control::learned_ground(simulation.ground()),
       .sensed_lethal = {} });
   }
 

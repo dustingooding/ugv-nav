@@ -83,11 +83,13 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
   if (is_ackermann(active_kind(settings))) {
     const auto& setup = active_ackermann_setup(settings);
     AckermannPlant plant{ setup.plant, pose, active_terrain(settings), active_surface(settings) };
-    AckermannController controller{ prediction_model(setup), controller_config(setup) };
+    AckermannController controller{ prediction_model(setup), setup.mpc };
+    AckermannGroundEstimator ground_estimator{ prediction_model(setup), ground_estimator_config(setup) };
     if (setup.drive.kind == AckermannDrive::guided) {
       GuidedAckermannSimulation simulation{ simulation_config(settings, setup),
         AutopilotPlant{ std::move(plant), autopilot_params(setup) },
         std::move(controller),
+        std::move(ground_estimator),
         GuidedDrive{ guided_drive_params(setup) },
         sim::MavlinkGuidedLink{ { .imu_mount = setup.plant.chassis.imu,
           .max_acceleration = setup.plant.longitudinal.max_acceleration,
@@ -99,7 +101,9 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
       install_ground_recorder(simulation, settings);
       return simulation;
     }
-    AckermannSimulation simulation{ simulation_config(settings, setup), std::move(plant), std::move(controller) };
+    AckermannSimulation simulation{
+      simulation_config(settings, setup), std::move(plant), std::move(controller), std::move(ground_estimator)
+    };
     install_local_ground(simulation, settings);
     install_local_costmap(simulation, settings);
     install_zones(simulation, settings);
@@ -110,6 +114,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
   SkidSteerSimulation simulation{ simulation_config(settings, setup),
     SkidSteerPlant{ setup.plant, pose, active_terrain(settings), active_surface(settings) },
     SkidSteerController{ prediction_model(setup), setup.mpc },
+    SkidSteerGroundEstimator{ prediction_model(setup), ground_estimator_config(setup) },
     SideSpeedDrive{ setup.drive } };
   install_local_ground(simulation, settings);
   install_local_costmap(simulation, settings);
