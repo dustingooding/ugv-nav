@@ -903,20 +903,36 @@ auto MpcController<Model>::speed_difference_deviation() const -> double
 }
 
 // The yaw rate that the turn actuator demands. In an understeer slide the gyro shows only the turn that the tires
-// carry. Thus the sensed steering, reduced by the error of the kinematic model, counts when it demands more.
+// carry. Thus the sensed steering counts when it surely demands more (see surely_steered_yaw_rate).
 template<MotionModel Model>
 auto MpcController<Model>::demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double
 {
   const double gyro = request.imu->yaw_rate;
   if (not request.measured_turn) { return gyro; }
-  const double steered =
-    model_.derivative(measured, { .acceleration = 0.0, .turn = request.measured_turn->value })[yaw_index];
-  const double discounted = (1.0 - config_.steering_model_tolerance) * steered;
-  return std::abs(discounted) > std::abs(gyro) ? discounted : gyro;
+  const double steered = surely_steered_yaw_rate(measured, request);
+  return std::abs(steered) > std::abs(gyro) ? steered : gyro;
 }
 
-// True when the vehicle turns much less than the steering demands. Then the tires cannot carry the turn, also at low
-// speed where the cornering force is small.
+// The least yaw rate that the measured turn surely commands: the commanded yaw rate, reduced by the error of the
+// kinematic model and by noise_deviations standard deviations of the turn reading (through the model) and of the gyro.
+template<MotionModel Model>
+auto MpcController<Model>::surely_steered_yaw_rate(const VehicleState& measured, const ControlRequest& request) const
+  -> double
+{
+  const auto& turn = *request.measured_turn;
+  const auto yaw_rate_for = [&](double value) {
+    return model_.derivative(measured, { .acceleration = 0.0, .turn = value })[yaw_index];
+  };
+  const double steered = yaw_rate_for(turn.value);
+  const double deviation = std::hypot(
+    std::abs(yaw_rate_for(turn.value + turn.standard_deviation) - steered), request.imu->deviations.yaw_rate);
+  const double surely =
+    std::max(0.0, (1.0 - config_.steering_model_tolerance) * std::abs(steered) - config_.grip.noise_deviations * deviation);
+  return steered < 0.0 ? -surely : surely;
+}
+
+// True when the steering surely demands a turn and the vehicle turns much less. Then the tires cannot carry the turn,
+// also at low speed where the cornering force is small.
 template<MotionModel Model>
 auto MpcController<Model>::understeering(const VehicleState& measured, const ControlRequest& request) const -> bool
 {
@@ -925,7 +941,8 @@ auto MpcController<Model>::understeering(const VehicleState& measured, const Con
     model_.derivative(measured, { .acceleration = 0.0, .turn = request.measured_turn->value })[yaw_index];
   if (std::abs(steered) < config_.understeer_min_yaw_rate) { return false; }
   const double turned = request.imu->yaw_rate * (steered > 0.0 ? 1.0 : -1.0);
-  return turned < (1.0 - config_.steering_model_tolerance) * std::abs(steered);
+  const double surely = std::abs(surely_steered_yaw_rate(measured, request));
+  return surely > 0.0 and turned < surely;
 }
 
 // Distance from the center to the faces of the friction polygon of the QP. The corners of the polygon are on the circle

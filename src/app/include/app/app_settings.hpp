@@ -274,6 +274,7 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
     config.suspension = setup.plant.chassis.suspension;
   }
   config.sensors = active_sensor_set(settings);
+  config.full_drive = setup.plant.longitudinal.max_acceleration;
   // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling
   // resistance of the surface, and the axle or side layout of the vehicle.
   if (settings.terrain_aware_prediction) {

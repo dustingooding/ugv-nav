@@ -52,6 +52,7 @@ add_executable(
   test_raw_imu_adapter.cpp
   test_wheel_speed_motion.cpp
   test_imu_unit.cpp
+  test_scalar_sensors.cpp
   test_local_ground.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp

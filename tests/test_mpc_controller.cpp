@@ -402,6 +402,60 @@ TEST_CASE("MPC does not take its steering model's error for a slide", "[mpc][gri
   CHECK(controller.grip() == Approx(8.8));
 }
 
+TEST_CASE("MPC does not take a steering reading within its stated deviation for understeer", "[mpc][grip]")
+{
+  // The steering sensor reads 0.05 rad more than the wheels turn and states that deviation. The gyro shows the true
+  // turn.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  const control::AckermannModel model{};
+  AckermannMpc controller{ model, config };
+  constexpr double dt = 0.05;
+  constexpr double steering = 0.1;
+  constexpr double sensor_error = 0.05;
+  control::VehicleState state{ .speed = 6.0 };
+  const double yaw_rate = state.speed * std::tan(steering) / model.wheelbase;
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    auto request = request_for(state, heading_reference(state.yaw + std::numbers::pi / 2.0, 6.0, controller.horizon_steps()));
+    request.measured_turn = control::Reading{ .value = steering + sensor_error, .standard_deviation = sensor_error };
+    request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0,
+      .lateral_acceleration = state.speed * yaw_rate,
+      .yaw_rate = yaw_rate };
+    controller.compute(request);
+    state.x += state.speed * std::cos(state.yaw) * dt;
+    state.y += state.speed * std::sin(state.yaw) * dt;
+    state.yaw += yaw_rate * dt;
+  }
+
+  CHECK(controller.grip() == Approx(8.8));
+}
+
+TEST_CASE("MPC does not take a gyro that turns against a steering reading near zero for understeer", "[mpc][grip]")
+{
+  // The steering sensor reads −0.05 rad and states that deviation: the wheels can point straight ahead. The vehicle
+  // turns gently to the left.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  const control::AckermannModel model{};
+  AckermannMpc controller{ model, config };
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 6.0 };
+  constexpr double yaw_rate = 0.05;
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    auto request = request_for(state, heading_reference(state.yaw + 0.1, 6.0, controller.horizon_steps()));
+    request.measured_turn = control::Reading{ .value = -0.05, .standard_deviation = 0.05 };
+    request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0,
+      .lateral_acceleration = state.speed * yaw_rate,
+      .yaw_rate = yaw_rate };
+    controller.compute(request);
+    state.x += state.speed * std::cos(state.yaw) * dt;
+    state.y += state.speed * std::sin(state.yaw) * dt;
+    state.yaw += yaw_rate * dt;
+  }
+
+  CHECK(controller.grip() == Approx(8.8));
+}
+
 namespace {
 // Drives straight ahead for two seconds with a demand of 2.5 m/s². The IMU measures 1.0, and the wheels read
 // `wheel_lead` faster than the ground.

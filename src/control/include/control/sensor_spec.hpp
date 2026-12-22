@@ -93,11 +93,17 @@ struct CompassSpec
   auto operator==(const CompassSpec&) const -> bool = default;
 };
 
-// The wheel speed from the motor speed (ESC ERPM) or from wheel encoders.
+// The wheel speed from the motor speed (ESC ERPM) or from wheel encoders. The motor turns the wheels through the
+// differentials, so its speed is the average of the driven wheels.
 struct WheelSpeedSpec
 {
   StreamTiming timing;
   ErrorModel speed;// [m/s]
+  // [m/s] Below this speed a sensorless motor controller cannot read the motor speed and reads zero.
+  double min_speed{};
+  // [per (m/s)²] The rolling radius grows by this times the speed squared, as a soft tire grows at speed. The reading
+  // uses the radius at rest, so it reads low.
+  double tire_growth{};
 
   auto operator==(const WheelSpeedSpec&) const -> bool = default;
 };

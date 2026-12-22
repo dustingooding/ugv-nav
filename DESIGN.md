@@ -285,6 +285,16 @@ plant. The QP code stays the same.
   speed agree at the estimate's time; while the wheels spin, lock or slide, the gyro alone carries the tilt. The tilt
   cannot tell the slope of the ground from the pitch and roll of the body, so the gravity terms include the body's
   tilt.
+- **Compass, motor-speed wheel speed and steering sensor** (`scalar_sensor.hpp`). With a sensor set that is not
+  `perfect`, in direct drive, each is a `ScalarSensor`: the errors of its channel through its timing, dated at its
+  arrival less the nominal latency, stating the steady deviation of its errors. The compass gives the heading of the
+  latest-value adapter; the field of the motor current turns it by `drive_coupling` at full drive, with the sign of the
+  drive, and the reading states that coupling as well. The wheel speed is the motor speed (`motor_wheel_speed`): the
+  tire's growth makes it read low at speed, and below the `min_speed` of a sensorless motor controller it reads zero,
+  which the vehicle interface passes as no reading. The turn is the steering sensor's reading; without one there is no
+  turn, as over MAVLink. The understeer check and the demanded yaw rate take the turn that the steering surely
+  demands: the model discount less `grip.noise_deviations` standard deviations of the turn reading and of the gyro;
+  with none surely demanded, there is no understeer.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
 `SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes

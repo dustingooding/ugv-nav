@@ -39,9 +39,12 @@
     "drive_coupling": 0.05
   },
   // ESC telemetry (VESC-class ERPM). The tire radius is known to about 2%; the speed is rounded to the ERPM step.
+  // Sensorless: below about 0.3 m/s the controller cannot read the motor speed. Soft RC tires grow about 2% at 10 m/s.
   "wheel_speed": {
     "timing": { "rate": 50, "latency": 0.02, "jitter": 0.005 },
-    "speed": { "white": 0.02, "scale": 0.02, "resolution": 0.01 }
+    "speed": { "white": 0.02, "scale": 0.02, "resolution": 0.01 },
+    "min_speed": 0.3,
+    "tire_growth": 2e-4
   },
   // A potentiometer on the steering servo output.
   "steering": {

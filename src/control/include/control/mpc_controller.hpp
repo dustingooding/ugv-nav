@@ -106,8 +106,9 @@ struct MpcConfig
   // the speed. The margin allows for tire creep under drive and for noise in both speeds.
   double wheel_slip_threshold{ 0.2 };// [m/s]
   double wheel_slip_ratio_threshold{ 0.05 };
-  // The controller compares the gyro with the steering (within steering_model_tolerance) to find understeer. It does
-  // this only when the speed and the commanded yaw rate are at least these values.
+  // The controller compares the gyro with the steering (within steering_model_tolerance and grip.noise_deviations
+  // standard deviations of the steering reading and the gyro) to find understeer. It does this only when the speed and
+  // the commanded yaw rate are at least these values.
   double understeer_min_speed{ 0.5 };// [m/s]
   double understeer_min_yaw_rate{ 0.05 };// [rad/s]
 };
@@ -168,6 +169,8 @@ private:
     double demanded_yaw_rate,
     const PlanarAcceleration& delivered) const -> std::pair<PlanarAcceleration, PlanarAcceleration>;
   [[nodiscard]] auto understeering(const VehicleState& measured, const ControlRequest& request) const -> bool;
+  [[nodiscard]] auto surely_steered_yaw_rate(const VehicleState& measured, const ControlRequest& request) const
+    -> double;
   [[nodiscard]] auto friction_limit() const -> double;
   void forget_plan();
 

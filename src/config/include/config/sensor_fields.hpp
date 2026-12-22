@@ -79,6 +79,8 @@ template<typename Visitor> void describe(Visitor& visitor, control::WheelSpeedSp
 {
   visitor.field("timing", wheel_speed.timing);
   visitor.field("speed", wheel_speed.speed);
+  visitor.field("min_speed", wheel_speed.min_speed);
+  visitor.field("tire_growth", wheel_speed.tire_growth);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::SteeringSpec& steering)

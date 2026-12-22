@@ -30,6 +30,7 @@
 #include "sim/body_attitude.hpp"
 #include "sim/gnss_receiver.hpp"
 #include "sim/imu_unit.hpp"
+#include "sim/scalar_sensor.hpp"
 #include "sim/ground_truth_slope.hpp"
 #include "sim/mavlink_guided_link.hpp"
 #include "sim/vehicle_plant.hpp"
@@ -96,8 +97,10 @@ struct SimulationConfig
   // [s] Filter of the gyro derivative (see YawAccelerationFilter). The filter runs at the IMU rate, every physics step.
   double yaw_acceleration_time_constant{ 0.03 };
   // The sensors of the vehicle. With ground_truth, the truth provider gives the estimate. Otherwise, in direct drive:
-  // - the latest-value adapter gives the position and the speed from the GNSS receiver, and the heading is the
-  //   measured yaw;
+  // - the latest-value adapter gives the position and the speed from the GNSS receiver, with the heading of the
+  //   compass (or the measured yaw without one);
+  // - the wheel speed is the motor speed (see motor_wheel_speed), and the turn is the steering sensor's reading, or
+  //   none without one;
   // - an IMU at a mount reads raw, and the raw IMU adapter removes gravity with its tilt filter, which the wheel speed
   //   corrects (see control::WheelSpeedMotion).
   // Over MAVLink, the autopilot's solution is the estimate.
@@ -108,6 +111,8 @@ struct SimulationConfig
   control::SuspensionResponse suspension{};
   // [s] The tilt filter of the raw IMU adapter (see control::TiltFilter).
   double tilt_time_constant{ 3.0 };
+  // [m/s²] The full drive of the plant, against which the compass's drive coupling scales.
+  double full_drive{ 2.5 };
   // When the wheel speed gives the motion for the tilt filter.
   control::WheelSpeedMotionSettings wheel_motion{ .derivative_time_constant = 0.1,
     .slip_threshold = 0.3,
@@ -185,6 +190,7 @@ public:
     guidance_.set_speed_profile(config.speed_profile);
     start_receiver();
     start_imu_unit();
+    start_scalar_sensors();
   }
 
   void step()
@@ -226,6 +232,7 @@ public:
     if (gnss_) { gnss_->reset(); }
     gnss_adapter_.reset();
     start_imu_unit();
+    start_scalar_sensors();
     guidance_.reset();
     score_log_ = control::WaypointLog{};
     if (mission_) {
@@ -301,6 +308,8 @@ public:
     if (profile_changed) { guidance_.set_speed_profile(config.speed_profile); }
     const bool sensors_changed =
       config.sensors != config_.sensors or not config.gnss_antenna.isApprox(config_.gnss_antenna);
+    const auto previous_sensors = config_.sensors;
+    const double previous_full_drive = config_.full_drive;
     const bool imu_changed = config.sensors != config_.sensors or not config.imu_mount.isApprox(config_.imu_mount)
                              or config.suspension != config_.suspension
                              or config.tilt_time_constant != config_.tilt_time_constant
@@ -309,6 +318,7 @@ public:
     config_ = config;
     if (sensors_changed) { start_receiver(); }
     if (imu_changed) { start_imu_unit(); }
+    if (config.sensors != previous_sensors or config.full_drive != previous_full_drive) { start_scalar_sensors(); }
     if (physics_dt != physics_dt_) {
       time_at_step_change_ = time();
       step_at_step_change_ = step_count_;
@@ -399,16 +409,17 @@ private:
     std::optional<ImuReading> imu;
     std::optional<Reading> wheel_speed;
     if (raw_imu_) {
-      wheel_speed = measure_wheel_speed(record);
+      wheel_speed = read_wheel_speed(record);
       imu = measure_raw_imu(wheel_speed);
     } else {
       imu = measure_imu(record);
     }
     if (gnss_) {
       for (const auto& reading : gnss_->arrived(time())) { gnss_adapter_.receive(reading); }
-      const auto from_fix = gnss_adapter_.estimate(
-        Reading{ .value = measured.yaw, .standard_deviation = config_.noise.yaw, .measured_at = record.time },
-        imu ? std::optional{ imu->yaw_rate } : std::nullopt);
+      const auto heading = read_heading(measured, record.time);
+      if (not heading) { return std::nullopt; }
+      const auto from_fix =
+        gnss_adapter_.estimate(*heading, imu ? std::optional{ imu->yaw_rate } : std::nullopt);
       if (not from_fix) { return std::nullopt; }
       estimate = *from_fix;
     }
@@ -418,10 +429,10 @@ private:
       estimate.slope_trend = truth.trend;
     }
     last_estimate_ = estimate;
-    if (not raw_imu_) { wheel_speed = measure_wheel_speed(record); }
+    if (not raw_imu_) { wheel_speed = read_wheel_speed(record); }
     return Measurement{ .estimate = estimate,
       .imu = imu,
-      .turn = Reading{ .value = record.turn, .standard_deviation = 0.0, .measured_at = record.time },
+      .turn = read_turn(record),
       .wheel_speed = wheel_speed,
       .drive = measure_drive(record) };
   }
@@ -590,11 +601,20 @@ private:
     if constexpr (requires { plant_.wheel_speed(); }) { record.wheel_speed = plant_.wheel_speed(); }
     if constexpr (requires { plant_.lateral_slip(); }) { record.lateral_velocity = plant_.lateral_slip(); }
     if (gnss_) { gnss_->update(record.state, record.lateral_velocity, record.time); }
+    if (wheel_sensor_ and record.wheel_speed) {
+      wheel_sensor_->update(motor_wheel_speed(config_.sensors.wheel_speed, *record.wheel_speed), record.time);
+    }
+    if (steering_sensor_) { steering_sensor_->update(record.turn, record.time); }
     if constexpr (requires { plant_.steering(); }) { record.steering_output = plant_.steering(); }
     if constexpr (requires { plant_.throttle(); }) { record.throttle_output = plant_.throttle(); }
     record.wheel_distance = wheel_distance_;
     if constexpr (requires { plant_.applied_drive(); }) {
       record.drive = plant_.applied_drive();
+      if (compass_) {
+        const double fraction = config_.full_drive > 0.0 ? *record.drive / config_.full_drive : 0.0;
+        compass_->update(
+          compass_heading(record.state.yaw, config_.sensors.compass.drive_coupling, fraction), record.time);
+      }
       if constexpr (requires { plant_.applied_side_drives(); }) {
         record.side_drives = plant_.applied_side_drives();
       }
@@ -780,6 +800,64 @@ private:
     return raw_imu_reading_;
   }
 
+  // The wheel speed from the motor-speed sensor of the sensor set, or the plant's wheel speed with the noise of the
+  // simulation. The vehicle interface knows the least speed of its motor controller: a reading below it is no reading.
+  [[nodiscard]] auto read_wheel_speed(const SensorRecord& record) -> std::optional<Reading>
+  {
+    if (not wheel_sensor_) { return measure_wheel_speed(record); }
+    auto reading = wheel_sensor_->latest(time());
+    if (reading and std::abs(reading->value) < config_.sensors.wheel_speed.min_speed) { return std::nullopt; }
+    return reading;
+  }
+
+  // The heading for the latest-value adapter: the compass, which states the error of its drive coupling too, or the
+  // measured yaw. Empty before the first compass reading.
+  [[nodiscard]] auto read_heading(const VehicleState& measured, double measured_at) -> std::optional<Reading>
+  {
+    if (not compass_) {
+      return Reading{ .value = measured.yaw, .standard_deviation = config_.noise.yaw, .measured_at = measured_at };
+    }
+    auto heading = compass_->latest(time());
+    if (heading) {
+      heading->standard_deviation = std::hypot(heading->standard_deviation, config_.sensors.compass.drive_coupling);
+    }
+    return heading;
+  }
+
+  // The turn: the true position of the actuator for the truth provider, the steering sensor's reading with a sensor
+  // set, and none without a steering sensor.
+  [[nodiscard]] auto read_turn(const SensorRecord& record) -> std::optional<Reading>
+  {
+    if (config_.sensors.ground_truth) {
+      return Reading{ .value = record.turn, .standard_deviation = 0.0, .measured_at = record.time };
+    }
+    if (steering_sensor_) { return steering_sensor_->latest(time()); }
+    return std::nullopt;
+  }
+
+  // The wheel-speed, compass and steering sensors of the sensor set, each when its rate is above 0 and the truth
+  // provider does not give the estimate. Over MAVLink, the autopilot reads its own sensors.
+  void start_scalar_sensors()
+  {
+    wheel_sensor_.reset();
+    compass_.reset();
+    steering_sensor_.reset();
+    const auto& sensors = config_.sensors;
+    if (over_mavlink or sensors.ground_truth) { return; }
+    constexpr std::uint32_t wheel_seed_offset{ 3000 };
+    constexpr std::uint32_t compass_seed_offset{ 4000 };
+    constexpr std::uint32_t steering_seed_offset{ 5000 };
+    if (sensors.wheel_speed.timing.rate > 0.0) {
+      wheel_sensor_.emplace(sensors.wheel_speed.timing, sensors.wheel_speed.speed, config_.seed + wheel_seed_offset);
+    }
+    if (sensors.compass.timing.rate > 0.0) {
+      compass_.emplace(sensors.compass.timing, sensors.compass.heading, config_.seed + compass_seed_offset);
+    }
+    if (sensors.steering.timing.rate > 0.0) {
+      steering_sensor_.emplace(sensors.steering.timing, sensors.steering.angle, config_.seed + steering_seed_offset);
+    }
+  }
+
   // A raw IMU unit when the sensor set has an IMU, the truth provider does not give the estimate, and the plant has an
   // IMU at a mount. Over MAVLink, the autopilot reads its own IMU.
   void start_imu_unit()
@@ -858,6 +936,9 @@ private:
   std::optional<StateEstimate> last_estimate_;// for the wheel speed's motion
   control::WheelSpeedMotion wheel_motion_;
   BodyAttitude body_attitude_;
+  std::optional<ScalarSensor> wheel_sensor_;
+  std::optional<ScalarSensor> compass_;
+  std::optional<ScalarSensor> steering_sensor_;
   GuidanceRunner guidance_;
   std::optional<WaypointMission> mission_;
   control::WaypointLog score_log_;

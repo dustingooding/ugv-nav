@@ -620,3 +620,45 @@ TEST_CASE("With a raw IMU, driving on level ground reads only the tilt of the bo
   CHECK(largest_along < 0.1);
   CHECK(largest_across < 0.4);
 }
+
+TEST_CASE("With a sensor set and no steering sensor, the controller gets no turn", "[simulation][estimate]")
+{
+  auto config = config_with_receiver(0.0);
+  config.sensors.steering.timing.rate = 0.0;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+
+  while (simulation.time() < 0.5 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.controller().last.has_value());
+  CHECK_FALSE(simulation.controller().last->measured_turn.has_value());
+}
+
+TEST_CASE("With a compass, the estimate's heading is the compass reading", "[simulation][estimate]")
+{
+  auto config = config_with_receiver(0.0);
+  config.sensors.compass.timing = { .rate = 50.0 };
+  config.sensors.compass.heading = { .bias = 0.1 };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+
+  while (simulation.time() < 0.5 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.controller().last.has_value());
+  const double error = simulation.controller().last->estimate.state.yaw - simulation.plant().state().yaw;
+  // The bias of the compass, less the turn since the last reading.
+  CHECK(std::abs(error) > 0.02);
+  CHECK(std::abs(error) < 0.2);
+}
+
+TEST_CASE("With a motor-speed sensor, the controller gets no wheel speed below its least speed", "[simulation][estimate]")
+{
+  auto config = config_with_receiver(0.0);
+  config.sensors.wheel_speed.timing = { .rate = 50.0 };
+  config.sensors.wheel_speed.min_speed = 100.0;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+
+  while (simulation.time() < 2.0 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.controller().last.has_value());
+  CHECK(simulation.plant().state().speed > 1.0);
+  CHECK_FALSE(simulation.controller().last->wheel_speed.has_value());
+}
