@@ -287,6 +287,43 @@ TEST_CASE("MPC learns the grip from a measured slide and plans its cornering wit
   CHECK(peak_predicted_lateral_acceleration(controller, output) <= controller.grip() + 0.1);
 }
 
+namespace {
+// Corners at 0.3 rad/s at 6 m/s, which demands 1.8 m/s², for two seconds. The IMU measures 1.5 m/s² across, with the
+// stated deviation of its lateral acceleration.
+auto grip_after_cornering_shortfall(double lateral_deviation) -> double
+{
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 6.0 };
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    const auto reference = heading_reference(state.yaw + std::numbers::pi / 2.0, 6.0, controller.horizon_steps());
+    auto request = request_for(state, reference);
+    request.imu = control::ImuReading{ .longitudinal_acceleration = 0.0,
+      .lateral_acceleration = 1.5,
+      .yaw_rate = 0.3,
+      .deviations = { .lateral_acceleration = lateral_deviation } };
+    controller.compute(request);
+    state.x += state.speed * std::cos(state.yaw) * dt;
+    state.y += state.speed * std::sin(state.yaw) * dt;
+    state.yaw += 0.3 * dt;
+  }
+  return controller.grip();
+}
+}// namespace
+
+TEST_CASE("MPC takes a cornering shortfall beyond its threshold for a slide when the IMU states no noise",
+  "[mpc][grip]")
+{
+  CHECK(grip_after_cornering_shortfall(0.0) < 2.0);
+}
+
+TEST_CASE("MPC does not take a cornering shortfall that the stated IMU noise explains for a slide", "[mpc][grip]")
+{
+  CHECK(grip_after_cornering_shortfall(0.12) == Approx(8.8));
+}
+
 TEST_CASE("MPC learns the grip from an understeering slide, where the steering asks more than the gyro turns",
   "[mpc][grip]")
 {
@@ -408,7 +445,8 @@ constexpr double slip_test_drive = 1.1;
 // its peak. The IMU reads `imu_drive`, and the drive sensor (if any) reads `measured`.
 auto grip_after_slipping_on_ice(double imu_drive,
   std::optional<control::DriveMeasurement> measured,
-  double speed_tolerance = 0.0) -> double
+  double speed_tolerance = 0.0,
+  double speed_deviation = 0.0) -> double
 {
   auto config = control::MpcConfig{};
   config.grip.nominal = 8.8;
@@ -425,7 +463,9 @@ auto grip_after_slipping_on_ice(double imu_drive,
     auto request = request_for(state, heading_reference(state.yaw, 10.0, controller.horizon_steps()));
     request.previous_command = { .acceleration = slip_test_drive, .turn = 0.0 };
     request.measured_turn = control::Reading{ .value = 0.0 };
-    request.wheel_speed = control::Reading{ .value = state.speed * (1.0 + slip_ratio) };
+    request.wheel_speed =
+      control::Reading{ .value = state.speed * (1.0 + slip_ratio), .standard_deviation = speed_deviation };
+    request.estimate.speed_variance = speed_deviation * speed_deviation;
     request.drive = measured;
     request.imu = control::ImuReading{ .longitudinal_acceleration = imu_drive, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
     controller.compute(request);
@@ -507,6 +547,13 @@ TEST_CASE("MPC does not read for grip a slip its speed sensors' noise could expl
   const auto measured = control::DriveMeasurement{ .value = 1.1, .tolerance = 0.02 };
 
   CHECK(grip_after_slipping_on_ice(slip_test_drive, measured, 0.2) == Approx(8.8));
+}
+
+TEST_CASE("MPC does not read for grip a slip that the stated deviations of its speeds could explain", "[mpc][grip]")
+{
+  const auto measured = control::DriveMeasurement{ .value = 1.1, .tolerance = 0.02 };
+
+  CHECK(grip_after_slipping_on_ice(slip_test_drive, measured, 0.0, 0.15) == Approx(8.8));
 }
 
 TEST_CASE("MPC without a drive measurement reads the slip only within the wide tolerance of the drive it infers",

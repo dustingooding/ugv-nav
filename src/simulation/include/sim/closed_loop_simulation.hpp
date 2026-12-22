@@ -39,6 +39,7 @@ using control::GuidanceParams;
 using control::GuidanceRunner;
 using control::HeadingSpeedCommand;
 using control::ImpasseReport;
+using control::base_link_deviations;
 using control::ImuReading;
 using control::MountedImuReading;
 using control::PathClosure;
@@ -392,8 +393,10 @@ private:
     if (companion.imu) {
       imu = to_base_link(*companion.imu, config_.imu_mount, companion.yaw_acceleration);
       imu->measured_at = companion.measured_at;
-      imu->acceleration_standard_deviation = config_.noise.acceleration;
-      imu->angular_rate_standard_deviation = config_.noise.yaw_rate;
+      imu->deviations = base_link_deviations(config_.imu_mount,
+        { .acceleration = config_.noise.acceleration, .angular_rate = config_.noise.yaw_rate },
+        control::YawAccelerationFilter{ link_.params().yaw_acceleration_time_constant }.deviation(
+          config_.noise.yaw_rate, 1.0 / link_.params().rates.imu));
       auto slope = control::slope_from_gravity(*imu, estimate.state.yaw);
       constexpr double variance = autopilot_slope_deviation * autopilot_slope_deviation;
       slope.covariance = variance * Eigen::Matrix2d::Identity();
@@ -682,12 +685,14 @@ private:
     }
   }
 
-  // The reading with the time of its sample and the noise of the simulation as its standard deviations.
+  // The reading with the time of its sample and its standard deviations: the noise of the simulation at the mount,
+  // through the lever arm with the deviation of the yaw acceleration filter, which runs every physics step.
   [[nodiscard]] auto with_deviations(ImuReading reading, double measured_at) const -> ImuReading
   {
     reading.measured_at = measured_at;
-    reading.acceleration_standard_deviation = config_.noise.acceleration;
-    reading.angular_rate_standard_deviation = config_.noise.yaw_rate;
+    reading.deviations = base_link_deviations(config_.imu_mount,
+      { .acceleration = config_.noise.acceleration, .angular_rate = config_.noise.yaw_rate },
+      yaw_acceleration_.deviation(config_.noise.yaw_rate, physics_dt_));
     return reading;
   }
 

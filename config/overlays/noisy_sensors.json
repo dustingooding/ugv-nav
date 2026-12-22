@@ -12,7 +12,8 @@
     },
     "seed": 11
   },
-  // The controller states the tolerance of its speed sensors.
+  // The controller declares the part of the speed error that does not average out: the error of a GNSS speed is
+  // correlated over seconds. The white noise above comes with each reading, as its standard deviation.
   "vehicles": {
     "f150": { "mpc": { "speed_sensing_tolerance": 0.05 } },
     "x_maxx": { "mpc": { "speed_sensing_tolerance": 0.05 } },

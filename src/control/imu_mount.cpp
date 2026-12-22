@@ -1,6 +1,7 @@
 #include "control/imu_mount.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace control {
 
@@ -31,6 +32,26 @@ auto to_base_link(const MountedImuReading& reading, const Eigen::Isometry3d& mou
     .longitudinal_gravity = reading.longitudinal_gravity,
     .lateral_gravity = reading.lateral_gravity,
     .normal_gravity = reading.normal_gravity };
+}
+
+auto base_link_deviations(const Eigen::Isometry3d& mount,
+  const MountedImuDeviations& at_mount,
+  double yaw_acceleration_deviation) -> ImuDeviations
+{
+  const Eigen::Vector3d lever = mount.translation();
+  return { .longitudinal_acceleration = std::hypot(at_mount.acceleration, yaw_acceleration_deviation * lever.y()),
+    .lateral_acceleration = std::hypot(at_mount.acceleration, yaw_acceleration_deviation * lever.x()),
+    .yaw_rate = at_mount.angular_rate,
+    .yaw_acceleration = yaw_acceleration_deviation };
+}
+
+// The output is (y_k − f_{k−1}) / (τ + dt), with f the low-pass state of gain g = dt / (τ + dt). For white noise of
+// variance σ², f has the variance σ²·g / (2 − g), and y_k is independent of f_{k−1}.
+auto YawAccelerationFilter::deviation(double yaw_rate_deviation, double dt) const -> double
+{
+  if (dt <= 0.0) { return 0.0; }
+  const double gain = dt / (time_constant_ + dt);
+  return yaw_rate_deviation * std::sqrt(2.0 / (2.0 - gain)) / (time_constant_ + dt);
 }
 
 auto YawAccelerationFilter::update(double yaw_rate, double dt) -> double

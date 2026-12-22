@@ -71,9 +71,15 @@ struct MpcConfig
   double inferred_drive_tolerance{ std::numeric_limits<double>::infinity() };
   // Tolerance of the slip ratio that comes from the tire rolling radius. The speed tolerance is separate.
   double slip_ratio_tolerance{ 0.0 };
-  // [m/s] Tolerance of each of the measured ground speed and wheel speed. At low speed it hides more of the slip.
+  // [m/s] Tolerance of each of the measured ground speed and wheel speed that does not average out. At low speed it
+  // hides more of the slip. The noise that the speed readings state adds to it (see TireSlip::ratio_deviation).
   double speed_sensing_tolerance{ 0.0 };
-  // [m/s²] Standard deviation of the IMU's longitudinal and lateral acceleration.
+  // A difference of the wheel speed and the ground speed within this many standard deviations of the noise that their
+  // readings state does not count as a wheel slip (see wheel_slip_threshold). The grip estimator filters the slip
+  // ratio for its reading (see GripEstimatorParams::slip_change_deviation).
+  double speed_noise_deviations{ 3.0 };
+  // [m/s²] The least standard deviation of the IMU's longitudinal and lateral acceleration. An IMU reading that states
+  // a larger one uses that.
   double acceleration_tolerance{ 0.05 };
   // Standard deviation of the grade and the cross slope (rise over run) that the attitude shows. Gravity comes out of
   // the acceleration readings by the attitude, so it adds g times this to their tolerance.
@@ -144,6 +150,7 @@ private:
   void observe_turn(const VehicleState& measured, const ControlRequest& request);
   [[nodiscard]] auto demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double;
   [[nodiscard]] auto wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool;
+  [[nodiscard]] auto speed_difference_deviation(const ControlRequest& request) const -> double;
   [[nodiscard]] auto at_rest(const VehicleState& measured, const ControlRequest& request) const -> bool;
   [[nodiscard]] auto hold(const VehicleState& measured, const ControlRequest& request, double compute_start_ms)
     -> ControllerOutput;
@@ -172,6 +179,7 @@ private:
   GripEstimator grip_;
   TurnResponseEstimator turn_response_;
   double lateral_gravity_{};// cross-slope pull that the tires also hold, from the latest IMU attitude
+  double speed_deviation_{};// [m/s] the standard deviation of the speed of the latest estimate
   double disturbance_settled_{};// [s] that the disturbance estimator has learned while moving, without a slide
   double last_elapsed_{};// [s] of the last control interval
   std::optional<VehicleState> last_measured_;

@@ -660,6 +660,7 @@ template<MotionModel Model> void MpcController<Model>::set_config(const MpcConfi
 template<MotionModel Model>
 void MpcController<Model>::observe(const VehicleState& measured, const ControlRequest& request)
 {
+  speed_deviation_ = std::sqrt(request.estimate.speed_variance);
   observe_grip(measured, request);
   observe_turn(measured, request);
   // While the tires slide, the grip explains the missing drive. The estimator does not learn it as a load.
@@ -684,7 +685,8 @@ template<MotionModel Model> auto MpcController<Model>::resistance_reading() cons
   const double time_constant = config_.disturbance_time_constant;
   if (time_constant <= 0.0 or disturbance_settled_ < 3.0 * time_constant or last_elapsed_ <= 0.0) { return std::nullopt; }
   const double grade = standard_gravity * config_.grade_tolerance;
-  const double speed = config_.speed_sensing_tolerance / std::sqrt(last_elapsed_ * time_constant);
+  const double speed =
+    std::max(config_.speed_sensing_tolerance, speed_deviation_) / std::sqrt(last_elapsed_ * time_constant);
   return ResistanceReading{ .value = disturbance_.estimate(),
     .tolerance = std::sqrt(grade * grade + speed * speed + config_.resistance_model_tolerance * config_.resistance_model_tolerance) };
 }
@@ -735,6 +737,13 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
     { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
     steered_yaw_rate,
     { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity });
+  // The noise of the shortfall: across, the IMU acceleration, the speed times the gyro and the yaw rate times the
+  // speed; along, the IMU acceleration.
+  const auto& noise = imu.deviations;
+  const double lateral_noise =
+    std::hypot(noise.lateral_acceleration, measured.speed * noise.yaw_rate, steered_yaw_rate * speed_deviation_);
+  const double acceleration_noise = std::max(
+    { config_.acceleration_tolerance, noise.longitudinal_acceleration, noise.lateral_acceleration });
   // The command limits a torque drive's reading. The IMU shows the drive without that limit.
   std::optional<PlanarAcceleration> delivered_unlimited;
   if (drive != tire_drive) {
@@ -752,13 +761,15 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
                  .slip = slip_reading(measured, imu, request, drive_applied.value).transform([&](double wheel_speed) {
                    const double reference_speed = slip_reference_speed(measured.speed, wheel_speed);
                    return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
-                     .ratio_tolerance = config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
+                     .ratio_tolerance =
+                       config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
+                     .ratio_deviation = speed_difference_deviation(request) / reference_speed,
                      .drive = drive_applied.value,
                      .drive_tolerance = drive_applied.tolerance,
                      .normal_gravity = imu.normal_gravity };
                  }),
-                 .acceleration_tolerance =
-                   std::hypot(config_.acceleration_tolerance, standard_gravity * config_.grade_tolerance),
+                 .acceleration_tolerance = std::hypot(acceleration_noise, standard_gravity * config_.grade_tolerance),
+                 .shortfall_tolerance = std::max(lateral_noise, noise.longitudinal_acceleration),
                  .delivered_unlimited = delivered_unlimited },
     request.elapsed);
 }
@@ -861,7 +872,17 @@ auto MpcController<Model>::wheels_slipping(const VehicleState& measured, const C
 {
   if (not request.wheel_speed) { return false; }
   const double slip = std::abs(request.wheel_speed->value - measured.speed);
-  return slip > config_.wheel_slip_threshold + config_.wheel_slip_ratio_threshold * std::abs(measured.speed);
+  const double stated_noise = config_.speed_noise_deviations * speed_difference_deviation(request);
+  const double threshold = std::max(config_.wheel_slip_threshold, stated_noise);
+  return slip > threshold + config_.wheel_slip_ratio_threshold * std::abs(measured.speed);
+}
+
+// [m/s] The standard deviation of the difference of the wheel speed and the ground speed that their readings state.
+template<MotionModel Model>
+auto MpcController<Model>::speed_difference_deviation(const ControlRequest& request) const -> double
+{
+  const double wheel_deviation = request.wheel_speed ? request.wheel_speed->standard_deviation : 0.0;
+  return std::hypot(wheel_deviation, speed_deviation_);
 }
 
 // The yaw rate that the turn actuator demands. In an understeer slide the gyro shows only the turn that the tires

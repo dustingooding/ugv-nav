@@ -23,6 +23,16 @@ struct VehicleState
   double speed{};
 };
 
+// The standard deviation of each part of an inertial reading in base_link: the accelerations [m/s²], the yaw rate
+// [rad/s] and the yaw acceleration [rad/s²].
+struct ImuDeviations
+{
+  double longitudinal_acceleration{};
+  double lateral_acceleration{};
+  double yaw_rate{};
+  double yaw_acceleration{};
+};
+
 // What an inertial unit reports:
 // - the body acceleration in the ground plane (as a navigation filter gives it), along the heading and to its left
 //   [m/s²],
@@ -42,9 +52,7 @@ struct ImuReading
   double normal_gravity{ standard_gravity };
   // [s] The time at which the unit read the sample.
   double measured_at{};
-  // The standard deviation of each acceleration [m/s²] and of each angular rate [rad/s].
-  double acceleration_standard_deviation{};
-  double angular_rate_standard_deviation{};
+  ImuDeviations deviations{};
 };
 
 // `turn` is the model's turning input: steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.

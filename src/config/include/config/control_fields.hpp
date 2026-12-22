@@ -153,11 +153,13 @@ template<typename Visitor> void describe(Visitor& visitor, control::GripEstimato
   visitor.field("drop_time_constant", grip.drop_time_constant);
   visitor.field("recovery_rate", grip.recovery_rate);
   visitor.field("shortfall_threshold", grip.shortfall_threshold);
+  visitor.field("noise_deviations", grip.noise_deviations);
   visitor.field("initial", grip.initial);
   visitor.field("probe_rate", grip.probe_rate);
   visitor.field("probe_fraction", grip.probe_fraction);
   visitor.field("caution_rate", grip.caution_rate);
   visitor.field("tire_stiffness", grip.tire_stiffness);
+  visitor.field("slip_change_deviation", grip.slip_change_deviation);
   visitor.field("slip_min_drive", grip.slip_min_drive);
   visitor.field("sliding_tolerance", grip.sliding_tolerance);
 }
@@ -188,6 +190,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::MpcConfig& m
   visitor.field("inferred_drive_tolerance", mpc.inferred_drive_tolerance);
   visitor.field("slip_ratio_tolerance", mpc.slip_ratio_tolerance);
   visitor.field("speed_sensing_tolerance", mpc.speed_sensing_tolerance);
+  visitor.field("speed_noise_deviations", mpc.speed_noise_deviations);
   visitor.field("acceleration_tolerance", mpc.acceleration_tolerance);
   visitor.field("grade_tolerance", mpc.grade_tolerance);
   visitor.field("resistance_model_tolerance", mpc.resistance_model_tolerance);

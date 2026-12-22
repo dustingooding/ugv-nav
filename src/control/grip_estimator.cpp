@@ -115,12 +115,42 @@ auto GripEstimator::read_grip(const GripObservation& observation, double deliver
   return GripReading{ .value = least, .tolerance = tolerance, .least = true };
 }
 
-void GripEstimator::update(const GripObservation& observation, double elapsed)
+auto GripEstimator::filtered(const TireSlip& slip, double elapsed) -> TireSlip
+{
+  const double noise_variance = slip.ratio_deviation * slip.ratio_deviation;
+  if (noise_variance <= 0.0) {
+    slip_filter_ = SlipFilter{ .ratio = slip.ratio, .drive = slip.drive, .variance = 0.0 };
+  } else if (not slip_filter_) {
+    slip_filter_ = SlipFilter{ .ratio = slip.ratio, .drive = slip.drive, .variance = noise_variance };
+  } else {
+    auto& state = *slip_filter_;
+    const double predicted = state.variance + params_.slip_change_deviation * params_.slip_change_deviation * elapsed;
+    const double gain = predicted / (predicted + noise_variance);
+    state.ratio += gain * (slip.ratio - state.ratio);
+    state.drive += gain * (slip.drive - state.drive);
+    state.variance = (1.0 - gain) * predicted;
+  }
+  auto result = slip;
+  result.ratio = slip_filter_->ratio;
+  result.drive = slip_filter_->drive;
+  result.ratio_tolerance += params_.noise_deviations * std::sqrt(slip_filter_->variance);
+  return result;
+}
+
+void GripEstimator::update(const GripObservation& unfiltered, double elapsed)
 {
   reading_.reset();
   if (elapsed <= 0.0 or not std::isfinite(params_.nominal)) { return; }
+  auto observation = unfiltered;
+  if (unfiltered.slip) {
+    observation.slip = filtered(*unfiltered.slip, elapsed);
+  } else {
+    slip_filter_.reset();
+  }
   const double delivered = magnitude(observation.delivered);
-  const bool sliding = observation.saturated or shortfall(observation) > params_.shortfall_threshold;
+  const double noise =
+    std::max(params_.shortfall_threshold, params_.noise_deviations * observation.shortfall_tolerance);
+  const bool sliding = observation.saturated or shortfall(observation) > noise;
   sliding_ = sliding;
   reading_ = read_grip(observation, delivered, sliding);
   const double estimated = estimate();

@@ -490,3 +490,67 @@ TEST_CASE("A slide whose delivered drive the command limits reads the middle of 
   CHECK(reading->tolerance == Approx(std::hypot(0.1, 1.6 / std::sqrt(12.0), params.sliding_tolerance * 1.0)));
   CHECK(estimator.estimate() == Approx(0.2));
 }
+
+TEST_CASE("The grip estimate ignores a shortfall that the noise of the shortfall can explain", "[grip]")
+{
+  control::GripEstimator estimator{ params };
+  auto observation = sliding(2.0, 1.7);
+  observation.shortfall_tolerance = 0.12;
+
+  for (int cycle = 0; cycle < 40; ++cycle) { estimator.update(observation, dt); }
+
+  CHECK(estimator.estimate() == Approx(nominal));
+  CHECK_FALSE(estimator.sliding());
+}
+
+TEST_CASE("The grip estimate counts a shortfall beyond three standard deviations of its noise as a slide", "[grip]")
+{
+  control::GripEstimator estimator{ params };
+  auto observation = sliding(2.0, 1.4);
+  observation.shortfall_tolerance = 0.12;
+
+  for (int cycle = 0; cycle < 40; ++cycle) { estimator.update(observation, dt); }
+
+  CHECK(estimator.estimate() == Approx(1.4).margin(0.05));
+  CHECK(estimator.sliding());
+}
+
+namespace {
+// Straight driving as `driving`, with the slip ratio stated within `deviation` (one standard deviation of white noise).
+auto driving_noisily(double drive, double slip_ratio, double deviation) -> control::GripObservation
+{
+  auto observation = driving(drive, slip_ratio, 0.02);
+  observation.slip->ratio_deviation = deviation;
+  return observation;
+}
+}// namespace
+
+TEST_CASE("A single slip sample that the slip noise cannot explain does not read the grip", "[grip]")
+{
+  auto params = slip_sensed;
+  params.initial = nominal;
+  control::GripEstimator estimator{ params };
+  const double linear = 1.1 / (control::standard_gravity * stiffness);
+  for (int cycle = 0; cycle < 40; ++cycle) { estimator.update(driving_noisily(1.1, linear, 0.01), dt); }
+
+  estimator.update(driving_noisily(1.1, linear + 0.05, 0.01), dt);
+
+  CHECK(estimator.estimate() > 3.0);
+}
+
+TEST_CASE("Noisy slip samples on the bend of the tire curve read the grip the ground has", "[grip]")
+{
+  auto params = slip_sensed;
+  params.initial = nominal;
+  control::GripEstimator estimator{ params };
+  // Near the peak, the slip is 0.005 more than a linear tire's. Each sample is within 0.001.
+  constexpr double ice = 1.47;
+  const double slip = brush_slip(1.4, ice);
+
+  for (int cycle = 0; cycle < 200; ++cycle) {
+    const double noise = cycle % 2 == 0 ? 0.001 : -0.001;
+    estimator.update(driving_noisily(1.4, slip + noise, 0.001), dt);
+  }
+
+  CHECK(estimator.estimate() == Approx(ice).epsilon(0.1));
+}

@@ -519,7 +519,9 @@ TEST_CASE("Each reading of the simulation states its standard deviation and the 
   CHECK(request.drive->tolerance == 0.1);
   CHECK(request.drive->measured_at == Catch::Approx(0.13));
   REQUIRE(request.imu.has_value());
-  CHECK(request.imu->acceleration_standard_deviation == 0.03);
-  CHECK(request.imu->angular_rate_standard_deviation == 0.002);
+  CHECK(request.imu->deviations.longitudinal_acceleration >= 0.03);
+  CHECK(request.imu->deviations.lateral_acceleration >= 0.03);
+  CHECK(request.imu->deviations.yaw_rate == 0.002);
+  CHECK(request.imu->deviations.yaw_acceleration > 0.0);
   CHECK(request.imu->measured_at == Catch::Approx(0.13));
 }

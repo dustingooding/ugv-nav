@@ -17,13 +17,16 @@ struct PlanarAcceleration
 
 // The slip of the driven wheels or sides during one control interval, and the drive [m/s²] that the tires passed.
 // - ratio: (wheel speed − ground speed) / speed.
-// - ratio_tolerance: comes from the accuracy of the speed sensors and the tire rolling radius.
+// - ratio_tolerance: the bound that does not average out: the tire rolling radius and the declared speed tolerance.
+// - ratio_deviation: the standard deviation of the white noise of the ratio, from the noise that the speed readings
+//   state. Samples average it out (see GripEstimatorParams::slip_change_deviation).
 // - drive_tolerance: small for a drive torque sensor, large for an inferred drive.
 // - normal_gravity: the gravity that pushes the tires onto the ground. On a slope it is less than g.
 struct TireSlip
 {
   double ratio{};
   double ratio_tolerance{};
+  double ratio_deviation{};
   double drive{};
   double drive_tolerance{};// [m/s²]
   double normal_gravity{ standard_gravity };// [m/s²]
@@ -42,6 +45,9 @@ struct GripObservation
   // [m/s²] The standard deviation of the delivered acceleration: from the accelerometer and from the attitude that
   // takes gravity out of it.
   double acceleration_tolerance{};
+  // [m/s²] The standard deviation of the shortfall (demanded − delivered) from the noise of the sensors that give
+  // both. Zero when the sensors state no noise.
+  double shortfall_tolerance{};
   // The delivered acceleration as the IMU shows it, when `delivered` is limited to the command. The tire force then
   // lies between the two. Only the reading uses it (see GripEstimator::reading).
   std::optional<PlanarAcceleration> delivered_unlimited{};
@@ -64,6 +70,9 @@ struct GripEstimatorParams
   double drop_time_constant{ 0.2 };// [s] time constant for a cornering shortfall. A slide lowers the estimate at once.
   double recovery_rate{ 0.05 };// [m/s² per s] the estimate rises to nominal at this rate while no slide occurs
   double shortfall_threshold{ 0.15 };// [m/s²] a shortfall (demanded − delivered) below this value is noise
+  // A shortfall or a slip within this many of its standard deviations is noise (see
+  // GripObservation::shortfall_tolerance and TireSlip::ratio_deviation).
+  double noise_deviations{ 3.0 };
   // Caution is a second ceiling on the estimate, for ground that the vehicle did not feel yet. It starts at `initial`.
   // While the vehicle drives without a slide, caution rises at `caution_rate`. While the drive uses at least
   // `probe_fraction` of the estimate, caution rises at `probe_rate`. A driver does the same: start gently, then push
@@ -78,6 +87,10 @@ struct GripEstimatorParams
   // slip and drive are too uncertain for this, caution rises with time. A value of 0 disables the slip reading.
   double tire_stiffness{ 0.0 };
   double slip_min_drive{ 0.0 };// [m/s²] the smallest drive that the estimator reads for grip
+  // [1/√s] How fast the true slip ratio can change: the standard deviation of its change over one second. The estimator
+  // filters noisy slip samples (a scalar Kalman filter, with the stated ratio deviation as the measurement noise), and
+  // the drive with the same gain. Samples that state no noise pass unfiltered.
+  double slip_change_deviation{ 0.005 };
   // A slide puts the tires past their peak, where they give less than their grip. This is the standard deviation that
   // this adds to the reading of a slide, as a fraction of the delivered acceleration.
   double sliding_tolerance{ 0.15 };
@@ -105,6 +118,7 @@ public:
     sliding_ = false;
     slip_measured_ = false;
     reading_.reset();
+    slip_filter_.reset();
   }
   [[nodiscard]] auto estimate() const -> double { return std::min(evidence_, caution_); }
   // True when the last observation showed that the tires slide.
@@ -120,6 +134,15 @@ private:
   [[nodiscard]] auto read_grip(const GripObservation& observation, double delivered, bool sliding) const
     -> std::optional<GripReading>;
   [[nodiscard]] auto starting_caution() const -> double { return std::min(params_.initial, params_.nominal); }
+  // The slip after the filter, with the noise bound of the filtered ratio in its tolerance.
+  [[nodiscard]] auto filtered(const TireSlip& slip, double elapsed) -> TireSlip;
+
+  struct SlipFilter
+  {
+    double ratio{};
+    double drive{};
+    double variance{};// of the filtered ratio
+  };
 
   GripEstimatorParams params_;
   double evidence_;// the grip that slides showed. It rises slowly to nominal.
@@ -127,6 +150,7 @@ private:
   bool sliding_{};
   bool slip_measured_{};// true after the slip reads the grip. Then caution stops its rise with time.
   std::optional<GripReading> reading_;
+  std::optional<SlipFilter> slip_filter_;
 };
 
 }// namespace control

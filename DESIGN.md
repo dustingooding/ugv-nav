@@ -602,7 +602,11 @@ lower of two ceilings:
 - **Evidence:** a slide that the sensors confirm puts the tires at their grip. Wheels that spin or lock relative to the
   ground speed confirm a slide. A gyro that turns much less than the steering asks also confirms it. The estimate then
   drops at once to the grip that the IMU shows the tires delivered. A filter applies a cornering shortfall alone
-  gradually. While no slide occurs, the estimate recovers slowly toward nominal.
+  gradually. While no slide occurs, the estimate recovers slowly toward nominal. A shortfall is a slide only when it is
+  more than `shortfall_threshold` (0.15 m/s²) and more than `noise_deviations` (3) standard deviations of its noise.
+  The controller gives that noise from what the readings state: the lateral acceleration of the IMU, the speed times
+  the gyro deviation, and the yaw rate times the speed deviation. Wheels spin or lock only past
+  `wheel_slip_threshold` and past `speed_noise_deviations` (3) standard deviations of the speed difference.
 - **Caution** for ground that the vehicle did not feel yet: it starts low and increases with time. It increases faster
   while the vehicle uses most of it without a slide. A driver does the same: pull away gently, then push harder while
   the ground holds.
@@ -615,7 +619,14 @@ lower of two ceilings:
 - **The slip of the wheels** reads the grip before a slide occurs. On the brush curve, a light drive slips in
   proportion to the drive, at the tire stiffness for the normal load that the IMU senses. The extra slip past that
   proportion shows how much of the grip the drive used. Each reading gives an interval of grip, from the tolerances
-  of the slip ratio and the drive:
+  of the slip ratio and the drive. The slip ratio has two tolerances: a bound that does not average out (the rolling
+  radius, `slip_ratio_tolerance`, and twice `speed_sensing_tolerance` over the reference speed) and the white noise
+  that the speed readings state. A scalar Kalman filter averages the noisy samples of the slip ratio, and the drive
+  with the same gain; `slip_change_deviation` sets how fast the true slip can change. The interval then holds
+  `noise_deviations` standard deviations of the filtered ratio. One noisy sample does not read a bend, and samples
+  that state no noise pass unfiltered. With the noise of `noisy_sensors.json`, the slip reading is mostly silent on
+  mud: the noise of the ratio is larger than the bend at the drive of a straight. The grip then rises by caution, and
+  only a slide reads it:
   - A certain bend sets both ceilings to the grip that it reads. A slide shows only the lower sliding grip, and the
     slip reading restores the peak.
   - A reading that can be only proportional proves only a lower bound.
@@ -1087,9 +1098,10 @@ toward level, only as far as level, and only when the trend is larger than its s
 climb eases. Only a map can tell how far a steepening grade continues.
 
 The controller learns the surface. The grip estimator (§7) reads it from the IMU, the wheel speeds, the steering position
-and the measured drive. Each sensor has a stated tolerance: `MpcConfig::slip_ratio_tolerance`,
-`speed_sensing_tolerance`, and the tolerance of the drive measurement. The controller ignores a reading that the noise
-can explain.
+and the measured drive. Each reading states its standard deviation (the IMU in `base_link` through its lever arm, the
+speeds, the drive), and the configured tolerances (`MpcConfig::acceleration_tolerance`, `speed_sensing_tolerance`,
+`slip_ratio_tolerance`) are the least that the controller assumes. The controller ignores a reading that the noise can
+explain, and the grip readings for the planner's map use the same deviations.
 
 ## 10. Coordinate frames
 
@@ -1126,7 +1138,9 @@ to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"m
   removes the lever arm: `a = a_mount − α × r − ω × (ω × r)`. The yaw acceleration `α` is a filtered derivative of the
   gyro (`YawAccelerationFilter`, 0.03 s) at the IMU rate. At the control rate, the filter lag times the lever arm read
   steering transients as slides (the grip estimator's shortfall threshold is 0.15 m/s²). The controller gets the
-  motion of `base_link`.
+  motion of `base_link`, with the deviation of each part: the filter states the deviation of its output for white gyro
+  noise, σ_ω·√(2/(2 − g))/(τ + dt) with g = dt/(τ + dt) (27 σ_ω at τ = 0.03 s and dt = 10 ms), and the lever arm adds
+  it to the acceleration across it (`base_link_deviations`).
 - The link (`Link`, `DirectLink` by default) is direct or MAVLink (`MavlinkGuidedLink`, §6). Over MAVLink the
   autopilot streams the delayed, noisy sensor record as telemetry, the controller measures only what it parsed, and
   each setpoint goes through the actuation delay as a frame that the autopilot parses when it arrives.

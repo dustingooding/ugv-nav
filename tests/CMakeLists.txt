@@ -293,6 +293,18 @@ endfunction()
 add_sweep_tests(sweep_expectations.txt sweep)
 add_sweep_tests(guided_expectations.txt guided)
 
+# Noisy sensors (label "sweep"): every vehicle on the circuit, flat, on dry ground, ice and mud, with the sensor noise
+# of config/overlays/noisy_sensors.json. The grip estimator must tell the noise from a slide and from a slip.
+foreach(vehicle IN ITEMS f150 x_maxx warthog)
+  foreach(surface IN ITEMS dry ice mud)
+    set(name "noisy sensors: ${vehicle} circuit flat ${surface}")
+    add_test(NAME "${name}" COMMAND vehicle_sim --headless --vehicle ${vehicle} --scenario circuit --terrain flat
+      --surface ${surface} --config ${PROJECT_SOURCE_DIR}/config/overlays/noisy_sensors.json)
+    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION
+                                              "route: impassable" LABELS sweep)
+  endforeach()
+endforeach()
+
 # Timing sweep: runs of the headless sweep at other control rates and with an actuation delay (label "timing", run by
 # the timing test preset). A combination expected to pass must complete its mission. Each run writes a summary row to
 # timing/, and the timing_table target collects the rows into timing_table.md.

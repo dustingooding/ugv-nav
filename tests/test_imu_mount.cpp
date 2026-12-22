@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <random>
 
 #include <Eigen/Geometry>
 
@@ -146,4 +147,50 @@ TEST_CASE("IMU mount: after a reset the yaw acceleration filter starts from the 
   filter.reset();
 
   CHECK(filter.update(0.5, 0.05) == Approx(0.0));
+}
+
+TEST_CASE("IMU mount: the yaw acceleration filter states the standard deviation of its output for white gyro noise",
+  "[imu_mount]")
+{
+  constexpr double time_constant = 0.03;
+  constexpr double dt = 0.01;
+  constexpr double gyro_deviation = 0.002;
+  control::YawAccelerationFilter filter{ time_constant };
+  std::mt19937 random{ 3 };
+  std::normal_distribution<double> gyro{ 0.0, gyro_deviation };
+  double sum_of_squares = 0.0;
+  constexpr int samples = 200000;
+  filter.update(0.0, dt);
+
+  for (int i = 0; i < samples; ++i) {
+    const double estimate = filter.update(gyro(random), dt);
+    sum_of_squares += estimate * estimate;
+  }
+
+  const double measured = std::sqrt(sum_of_squares / samples);
+  CHECK(filter.deviation(gyro_deviation, dt) == Approx(measured).epsilon(0.02));
+}
+
+TEST_CASE("IMU mount: the lever arm of the mount adds the yaw acceleration deviation to the acceleration across it",
+  "[imu_mount]")
+{
+  Eigen::Isometry3d mount = Eigen::Isometry3d::Identity();
+  mount.translation() = Eigen::Vector3d{ 1.5, 0.2, 0.8 };
+
+  const auto deviations = control::base_link_deviations(mount, { .acceleration = 0.05, .angular_rate = 0.002 }, 0.06);
+
+  CHECK(deviations.longitudinal_acceleration == Approx(std::hypot(0.05, 0.06 * 0.2)));
+  CHECK(deviations.lateral_acceleration == Approx(std::hypot(0.05, 0.06 * 1.5)));
+  CHECK(deviations.yaw_rate == 0.002);
+  CHECK(deviations.yaw_acceleration == 0.06);
+}
+
+TEST_CASE("IMU mount: an exact unit at base_link states no deviation", "[imu_mount]")
+{
+  const auto deviations = control::base_link_deviations(Eigen::Isometry3d::Identity(), {}, 0.0);
+
+  CHECK(deviations.longitudinal_acceleration == 0.0);
+  CHECK(deviations.lateral_acceleration == 0.0);
+  CHECK(deviations.yaw_rate == 0.0);
+  CHECK(deviations.yaw_acceleration == 0.0);
 }
