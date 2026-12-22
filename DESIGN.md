@@ -791,6 +791,13 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
       `StopKind::comfortable` caps the deceleration at the profile's `max_deceleration` and keeps the planned brake
       margin. `StopKind::urgent` has no cap and uses all the brakes (`brake_margin` 1.0), within the learned grip; with
       no ground map it brakes at the comfortable deceleration. Park uses the comfortable stop.
+    - **Park near a zone or lethal ground:** Park brakes at least as hard as the zone or the block ahead needs. Along the
+      path, the stop keeps `lethal_margin` to the block, as the plan in Drive does. When the block itself is nearer than
+      the planned braking, the stop is urgent (`urgent_stop`). Off the path and on a heading command, the stop is urgent
+      when the planned braking does not keep the margin on the heading that the vehicle has, or on its turn onto the
+      commanded heading. In a zone that the vehicle does not drive out of, the stop is urgent too. Park does not set
+      `blocked`, because a block asks the planner for a way around. From 7.9 m/s with the drive on, the F-150 needs
+      9.8 m to stop with all its brakes: nearer than that, no stop keeps it out of the zone.
     - **Emergency stop** (`emergency_stop`, `release_emergency_stop`, `GuidanceStatus::emergency_stopped`): the gear
       goes to Park with the urgent stop, and it latches. Drive is refused (`std::logic_error`) until the release; the
       release leaves the gear in Park, so the vehicle moves only after an explicit Drive. Routes and heading commands
@@ -1497,7 +1504,7 @@ This section records why the design is as it is, and which approaches it replace
   its brakes at rest. Once stopped, the hold gives the full service brake, and the plant keeps its brakes applied at
   rest.
 - **One stopping reference, two kinds.** The comfortable and the urgent stop differ only in the cap, the brake margin
-  and the grip margin. Park uses the comfortable stop.
+  and the grip margin. Park uses the comfortable stop, unless a zone or lethal ground ahead needs more.
 - **Rejoin forward along a Dubins path, only when facing away.** An earlier reference started at the nearest point of
   the path. For a vehicle facing away, it led the vehicle further off. The MPC found it cheapest to hold still, and the
   vehicle never moved. With the Dubins path, the controller is unchanged and still tracks a reference. Guidance gives it

@@ -53,7 +53,8 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
 ## Operator workflow: gear, routes and approval
 
 - **Gear.** *Drive* follows the route or the heading command. *Park* stops the vehicle along its path at the comfort
-  deceleration, then holds it with the service brake, also on a slope. *Drive* again resumes the route from where the
+  deceleration, then holds it with the service brake, also on a slope. It brakes harder when a zone or lethal ground
+  ahead needs it. *Drive* again resumes the route from where the
   vehicle stands. In Drive, before any command and after it arrives at the end of an open route, the vehicle holds
   with the brakes. The visualizer starts in Park; headless runs start in Drive.
 - **Replace or append.** A route replaces the course, from the vehicle's position. An appended route adds its points

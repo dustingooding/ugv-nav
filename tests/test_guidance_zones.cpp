@@ -462,3 +462,127 @@ TEST_CASE("A vehicle that must stop short of a zone at once stops on the heading
   for (const auto& point : reference.points) { CHECK(point.yaw == Approx(0.0)); }
   CHECK(comes_to_rest(reference));
 }
+
+namespace {
+// The profile on known flat ground, where the brakes give 6 m/s² and a comfortable stop takes 2 m/s².
+auto profile_with_brakes() -> control::SpeedProfileParams
+{
+  auto params = profile();
+  params.ground = control::GroundCapability{ .limits = { .max_deceleration = 6.0 } };
+  return params;
+}
+
+auto parked_runner(std::vector<costmap::Zone> zones) -> control::GuidanceRunner
+{
+  auto runner = runner_with(std::move(zones));
+  runner.set_speed_profile(profile_with_brakes());
+  runner.set_gear(control::Gear::park);
+  return runner;
+}
+
+auto parked_runner_east(std::vector<costmap::Zone> zones) -> control::GuidanceRunner
+{
+  auto runner = parked_runner(std::move(zones));
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 100.0, 0.0 } }, control::PathClosure::open, profile_with_brakes());
+  return runner;
+}
+}// namespace
+
+TEST_CASE("Park stops short of a zone that is nearer than a comfortable stop", "[guidance][zones][gear]")
+{
+  // From 8 m/s a comfortable stop needs 16 m. The outline reaches the zone after 9 m.
+  auto runner = parked_runner_east({ pond });
+
+  const auto reference = runner.update(at(40.0, 8.0), steps, dt);
+
+  CHECK(comes_to_rest(reference));
+  CHECK(reference.points.back().x < 49.0);
+  CHECK(runner.status().urgent_stop);
+}
+
+TEST_CASE("Park far from a zone stays a comfortable stop", "[guidance][zones][gear]")
+{
+  auto runner = parked_runner_east({ pond });
+
+  const auto reference = runner.update(at(20.0, 8.0), steps, dt);
+
+  CHECK(reference.points.back().x == Approx(36.0).margin(0.5));
+  CHECK_FALSE(runner.status().urgent_stop);
+}
+
+TEST_CASE("Park keeps the margin to a zone that a comfortable stop would only just miss", "[guidance][zones][gear]")
+{
+  // A comfortable stop ends near x = 48.5: short of the zone (49), but not by the margin of 1 m.
+  auto runner = parked_runner_east({ pond });
+
+  const auto reference = runner.update(at(32.3, 8.0), steps, dt);
+
+  CHECK(reference.points.back().x <= 48.0 + 0.3);
+  CHECK_FALSE(runner.status().urgent_stop);
+}
+
+TEST_CASE("Park does not report a block, which asks the planner for a way around", "[guidance][zones][gear]")
+{
+  auto runner = parked_runner_east({ pond });
+
+  (void)runner.update(at(40.0, 8.0), steps, dt);
+
+  CHECK_FALSE(runner.status().blocked.has_value());
+}
+
+TEST_CASE("Park in a zone brakes as a breach does", "[guidance][zones][gear]")
+{
+  auto runner = parked_runner_east({});
+  (void)runner.update(at(51.0, 8.0), steps, dt);
+  runner.set_zones({ pond }, two_meter_square);
+
+  const auto reference = runner.update(at(51.0, 8.0), steps, dt);
+
+  CHECK(reference.points.back().x < 58.0);
+  CHECK(runner.status().urgent_stop);
+}
+
+TEST_CASE("Park on a heading command stops short of a zone on its heading", "[guidance][zones][gear]")
+{
+  auto runner = parked_runner({ pond });
+  runner.command_heading_speed({ .heading = 0.0, .speed = 8.0 });
+
+  const auto reference = runner.update(at(40.0, 8.0), steps, dt);
+
+  CHECK(comes_to_rest(reference));
+  CHECK(reference.points.back().x < 49.0);
+  CHECK(runner.status().urgent_stop);
+}
+
+TEST_CASE("Park during a turn stops for a zone on the heading that the vehicle has", "[guidance][zones][gear]")
+{
+  auto runner = parked_runner({ pond });
+  runner.command_heading_speed({ .heading = std::numbers::pi / 2.0, .speed = 8.0 });
+
+  const auto reference = runner.update(at(40.0, 8.0), steps, dt);
+
+  CHECK(reference.points.back().x < 49.0);
+  for (const auto& point : reference.points) { CHECK(point.yaw == Approx(0.0)); }
+  CHECK(runner.status().urgent_stop);
+}
+
+TEST_CASE("Park on a heading command far from a zone stays a comfortable stop", "[guidance][zones][gear]")
+{
+  auto runner = parked_runner({ pond });
+  runner.command_heading_speed({ .heading = 0.0, .speed = 8.0 });
+
+  const auto reference = runner.update(at(20.0, 8.0), steps, dt);
+
+  CHECK(reference.points.back().x == Approx(36.0).margin(0.5));
+  CHECK_FALSE(runner.status().urgent_stop);
+}
+
+TEST_CASE("Park beside the path stops short of a zone ahead of the vehicle", "[guidance][zones][gear]")
+{
+  auto runner = parked_runner_east({ pond });
+
+  const auto reference = runner.update(at(40.0, 8.0, 3.0), steps, dt);
+
+  CHECK(reference.points.back().x < 49.0);
+  CHECK(runner.status().urgent_stop);
+}

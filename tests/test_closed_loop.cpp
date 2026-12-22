@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "control/angles.hpp"
+#include "control/ground_costmap.hpp"
 #include "control/guided_drive.hpp"
 #include "control/path.hpp"
 #include "control/surface.hpp"
@@ -952,6 +953,52 @@ TEST_CASE("Ackermann closed loop: an emergency stop at speed stops in a shorter 
   const double stopped = stopping_distance([](AckermannSimulation& simulation) { simulation.emergency_stop(); });
 
   CHECK(stopped < 0.75 * parked);
+}
+
+namespace {
+// How far short of a keep-out zone the outline stops, when Park and the zone come at `speed` with the outline `gap` [m]
+// from the zone. Negative: in the zone.
+template<typename Simulation>
+auto park_short_of_zone(Simulation simulation, const control::Chassis& chassis, double speed, double gap) -> double
+{
+  set_terrain(simulation, control::Terrain{});
+  simulation.follow_waypoints({ { 0, 0 }, { 300, 0 } }, control::PathClosure::open);
+  while (simulation.plant().state().speed < speed) {
+    simulation.step();
+    REQUIRE(simulation.time() < 60.0);
+  }
+  const auto outline = control::footprint_of(chassis);
+  const double front = std::ranges::max(outline.outline, {}, &costmap::Point::x).x;
+  const double edge = simulation.plant().state().x + front + gap;
+  simulation.set_zones(
+    { { "zone", costmap::ZoneKind::keep_out, { { edge, -10 }, { edge + 20, -10 }, { edge + 20, 10 }, { edge, 10 } } } },
+    outline);
+  simulation.set_gear(control::Gear::park);
+  run_for(simulation, 15.0);
+  REQUIRE(simulation.guidance().status().parked);
+  return edge - front - simulation.plant().state().x;
+}
+}// namespace
+
+// From 7.9 m/s with the drive on, the F-150 needs 9.8 m to stop with all its brakes, and 26 m in comfort.
+TEST_CASE("F-150 closed loop: Park stops short of a keep-out zone nearer than a comfortable stop",
+  "[closed_loop][gear][zones]")
+{
+  const auto& setup = shipped::f150();
+  CHECK(park_short_of_zone(make_ackermann_simulation(setup), setup.plant.chassis, 7.9, 10.5) > 0.0);
+}
+
+TEST_CASE("X-Maxx closed loop: Park stops short of a keep-out zone nearer than a comfortable stop",
+  "[closed_loop][gear][zones]")
+{
+  const auto& setup = shipped::x_maxx();
+  CHECK(park_short_of_zone(make_ackermann_simulation(setup), setup.plant.chassis, 3.9, 4.7) > 0.0);
+}
+
+TEST_CASE("Warthog closed loop: Park stops short of a keep-out zone nearer than a comfortable stop",
+  "[closed_loop][gear][zones]")
+{
+  CHECK(park_short_of_zone(make_skid_steer_simulation(), shipped::warthog().plant.chassis, 3.4, 4.6) > 0.0);
 }
 
 TEST_CASE("Closed loop: solves that keep failing engage the emergency stop, which then holds the vehicle",

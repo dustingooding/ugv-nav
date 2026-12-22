@@ -14,6 +14,14 @@ namespace {
   // the distance that it covers in that time.
   constexpr double brake_reaction_time = 0.7;
 
+  // [m] How far ahead a vehicle at `speed` looks for what it must stop short of.
+  auto look_ahead_distance(double speed) -> double
+  {
+    constexpr double least_braking = 0.5;// [m/s²]
+    constexpr double least_reach = 10.0;// [m]
+    return least_reach + 0.5 * speed * speed / least_braking;
+  }
+
   auto impasse_kind(costmap::ZoneKind kind) -> ImpasseKind
   {
     return kind == costmap::ZoneKind::keep_out ? ImpasseKind::keep_out : ImpasseKind::keep_in;
@@ -269,7 +277,6 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
   status_.urgent_stop = false;
   stop_at_.reset();
   watch_for_breach(observation.estimate.state);
-  const bool stop_in_zone = status_.zone_breach and not leaving_zone_.value_or(false);
   if (status_.mode == GuidanceMode::waypoints and mission_) {
     mission_->update(observation.estimate.state, observation.estimate.valid_at);
     report_progress();
@@ -277,7 +284,7 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
     ReferenceTrajectory reference;
     if (status_.gear == Gear::park) {
       reference = park_reference(observation, steps, dt);
-    } else if (stop_in_zone) {
+    } else if (must_stop_in_zone(observation.estimate.state)) {
       status_.urgent_stop = true;
       reference = stop_reference(observation, StopKind::urgent, steps, dt);
     } else if (status_.arrived) {
@@ -299,11 +306,7 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
   }
   recovery_.reset();
   if (status_.gear == Gear::park) { return park_reference(observation, steps, dt); }
-  // An operator nudges the vehicle out of a zone from a stop. A vehicle that is still fast stops first.
-  constexpr double nudge_overspeed = 0.5;// [m/s]
-  const bool too_fast_to_nudge =
-    status_.zone_breach and std::abs(observation.estimate.state.speed) > params_.nudge_speed + nudge_overspeed;
-  if (stop_in_zone or too_fast_to_nudge) {
+  if (must_stop_in_zone(observation.estimate.state)) {
     status_.urgent_stop = true;
     return stop_reference(observation, StopKind::urgent, steps, dt);
   }
@@ -318,6 +321,26 @@ void GuidanceRunner::watch_for_breach(const VehicleState& measured)
   if (not leaving_zone_ or not status_.zone_breach) {
     leaving_zone_ = status_.zone_breach.has_value();
   }
+}
+
+// [m] The radius of a turn at `speed` within the comfort limit and the learned grip. Zero at rest for a vehicle that
+// pivots.
+auto GuidanceRunner::turn_radius(double speed, const std::optional<double>& grip) const -> double
+{
+  const double cornering = std::min(profile_.max_lateral_acceleration, grip.value_or(profile_.max_lateral_acceleration));
+  const bool pivots = profile_.min_turning_radius <= 0.0;
+  return std::max(pivots ? 0.0 : profile_.turning_radius, speed * speed / cornering);
+}
+
+// In a zone, a vehicle that its command does not drive out must stop. An operator nudges the vehicle out with a heading
+// command from a stop, so a vehicle that is still fast stops first.
+auto GuidanceRunner::must_stop_in_zone(const VehicleState& measured) const -> bool
+{
+  if (not status_.zone_breach) { return false; }
+  constexpr double nudge_overspeed = 0.5;// [m/s]
+  const bool too_fast_to_nudge = status_.mode == GuidanceMode::heading_speed
+                                 and std::abs(measured.speed) > params_.nudge_speed + nudge_overspeed;
+  return not leaving_zone_.value_or(false) or too_fast_to_nudge;
 }
 
 // The reference of a heading command, or of a vehicle that goes back to its course near a zone.
@@ -335,18 +358,13 @@ auto GuidanceRunner::heading_reference(const GuidanceObservation& observation,
 {
   const auto& measured = observation.estimate.state;
   const auto& grip = observation.learned.grip;
-  constexpr double least_braking = 0.5;// [m/s²] for the distance to look ahead
-  constexpr double least_reach = 10.0;// [m]
   constexpr double crawl_speed = 1.0;// [m/s]
   constexpr double exit_reach = 200.0;// [m] how far a command may lead before it is out of a zone
-  const double speed = std::max(std::abs(measured.speed), command.speed);
-  const double reach = least_reach + 0.5 * speed * speed / least_braking;
+  const double reach = look_ahead_distance(std::max(std::abs(measured.speed), command.speed));
   const double reaction_distance = std::abs(measured.speed) * brake_reaction_time;
-  const double cornering = std::min(profile_.max_lateral_acceleration, grip.value_or(profile_.max_lateral_acceleration));
   const bool pivots = profile_.min_turning_radius <= 0.0;
   const double least_speed = pivots ? 0.0 : crawl_speed;
-  const double least_radius = pivots ? 0.0 : profile_.turning_radius;
-  const double radius = std::max(least_radius, measured.speed * measured.speed / cornering);
+  const double radius = turn_radius(measured.speed, grip);
 
   const bool leaving = status_.zone_breach.has_value();
   if (leaving) {
@@ -407,12 +425,70 @@ void GuidanceRunner::watch_for_parked(const GuidanceObservation& observation)
   status_.parked = observation.estimate.valid_at - *parked_since_ >= params_.arrival_dwell - 1e-9;
 }
 
-// In Park: a comfortable stop, or an urgent one during an emergency stop, then a hold.
+// In Park: a stop, then a hold. The stop is comfortable, but it brakes at least as hard as a zone or lethal ground ahead
+// needs. It is urgent during an emergency stop, and in a zone that the vehicle does not drive out of.
 auto GuidanceRunner::park_reference(const GuidanceObservation& observation, int steps, double dt)
   -> ReferenceTrajectory
 {
   watch_for_parked(observation);
-  return stop_reference(observation, status_.emergency_stopped ? StopKind::urgent : StopKind::comfortable, steps, dt);
+  if (status_.emergency_stopped) { return stop_reference(observation, StopKind::urgent, steps, dt); }
+  const auto& measured = observation.estimate.state;
+  const bool leaving = leaving_zone_.value_or(false);
+  const bool stopped = held_yaw_ or std::abs(measured.speed) < params_.stopped_speed;
+  if (stopped) { return stop_reference(observation, StopKind::comfortable, steps, dt); }
+  if (must_stop_in_zone(measured)) {
+    status_.urgent_stop = true;
+    return stop_reference(observation, StopKind::urgent, steps, dt);
+  }
+  if (follows_path(measured)) { return park_on_course(observation, steps, dt); }
+  if (not leaving and must_brake_hard_off_course(observation)) {
+    status_.urgent_stop = true;
+    const VehicleCondition condition{ .measured_speed = measured.speed, .learned_grip = observation.learned.grip };
+    return make_heading_stop_reference(measured, measured.yaw, profile_, condition, StopKind::urgent, steps, dt);
+  }
+  return stop_reference(observation, StopKind::comfortable, steps, dt);
+}
+
+// A comfortable stop along the path that keeps lethal_margin to the block ahead, as the plan in Drive does. When the
+// block itself is nearer than the planned braking, the stop is urgent.
+auto GuidanceRunner::park_on_course(const GuidanceObservation& observation, int steps, double dt)
+  -> ReferenceTrajectory
+{
+  recovery_.reset();
+  const auto& measured = observation.estimate.state;
+  const auto& course = mission_->course();
+  const double start = mission_->progress();
+  VehicleCondition condition{ .measured_speed = measured.speed, .learned_grip = observation.learned.grip };
+  if (const auto block = block_on_course(measured)) {
+    condition.stop_at = block->distance;
+    if (not course.stops_in_time(start, condition)) {
+      status_.urgent_stop = true;
+      condition.stop_at.reset();
+      return course.stopping_reference(start, steps, dt, condition, StopKind::urgent);
+    }
+    condition.stop_at = std::max(start, block->distance - params_.lethal_margin);
+  }
+  return course.stopping_reference(start, steps, dt, condition, StopKind::comfortable);
+}
+
+// Whether a vehicle that does not follow a path needs more than the planned braking to keep lethal_margin to the first
+// zone or lethal ground on the heading that it has, or to the first zone on its turn onto the commanded heading.
+auto GuidanceRunner::must_brake_hard_off_course(const GuidanceObservation& observation) -> bool
+{
+  const auto& measured = observation.estimate.state;
+  const auto& grip = observation.learned.grip;
+  const auto needs_more = [&](double heading, double distance) {
+    const double stop_at = distance - params_.lethal_margin;
+    return measured.speed > stoppable_speed(measured, heading, profile_, grip, stop_at, measured.speed);
+  };
+  if (local_costmap_) { (void)local_costmap_->recenter({ .x = measured.x, .y = measured.y }); }
+  const double reach = look_ahead_distance(measured.speed);
+  const auto ahead = straight_ahead(measured, reach);
+  if (ahead and needs_more(measured.yaw, ahead->distance)) { return true; }
+  if (status_.mode != GuidanceMode::heading_speed) { return false; }
+  const double heading = heading_command_.heading;
+  const auto on_turn = zones_.on_heading(measured, heading, turn_radius(measured.speed, grip), reach, false);
+  return on_turn and needs_more(heading, on_turn->distance);
 }
 
 // A stop of `kind`, then a hold at the heading where the vehicle stopped. On a route the stop follows the path. A
@@ -427,17 +503,22 @@ auto GuidanceRunner::stop_reference(const GuidanceObservation& observation, Stop
 
   const VehicleCondition condition{ .measured_speed = measured.speed, .learned_grip = observation.learned.grip };
   if (status_.mode == GuidanceMode::waypoints and mission_) {
-    const auto& course = mission_->course();
-    const double start = mission_->progress();
-    const auto nearest = course.path().sample(start);
-    const bool beside_path =
-      std::hypot(measured.x - nearest.x, measured.y - nearest.y) > params_.cross_track_deadband;
-    if (not beside_path and not facing_away_from_path(measured, nearest)) {
-      return course.stopping_reference(start, steps, dt, condition, kind);
+    if (follows_path(measured)) {
+      return mission_->course().stopping_reference(mission_->progress(), steps, dt, condition, kind);
     }
     return make_heading_stop_reference(measured, measured.yaw, profile_, condition, kind, steps, dt);
   }
   return make_heading_stop_reference(measured, heading_command_.heading, profile_, condition, kind, steps, dt);
+}
+
+// Whether a stop can follow the path: the vehicle is on a route, not beside its path, and does not face away from it.
+auto GuidanceRunner::follows_path(const VehicleState& measured) const -> bool
+{
+  if (status_.mode != GuidanceMode::waypoints or not mission_) { return false; }
+  const auto nearest = mission_->course().path().sample(mission_->progress());
+  const bool beside_path =
+    std::hypot(measured.x - nearest.x, measured.y - nearest.y) > params_.cross_track_deadband;
+  return not beside_path and not facing_away_from_path(measured, nearest);
 }
 
 void GuidanceRunner::report_progress()
@@ -510,14 +591,12 @@ auto GuidanceRunner::way_back_to_course(const GuidanceObservation& observation,
 {
   const auto& measured = observation.estimate.state;
   const auto& grip = observation.learned.grip;
-  constexpr double least_braking = 0.5;// [m/s²] for the distance to look ahead
-  constexpr double least_reach = 10.0;// [m]
   constexpr double small_turn = std::numbers::pi / 12.0;// 15°
   const double cross_track = std::hypot(measured.x - nearest.x, measured.y - nearest.y);
   const double turn = std::abs(std::remainder(measured.yaw - nearest.yaw, 2.0 * std::numbers::pi));
   const bool on_course = cross_track <= 0.5 * params_.lethal_margin and turn <= small_turn;
   if (on_course or leaving_zone_.value_or(false)) { return std::nullopt; }
-  const auto ahead = straight_ahead(measured, least_reach + 0.5 * measured.speed * measured.speed / least_braking);
+  const auto ahead = straight_ahead(measured, look_ahead_distance(measured.speed));
   if (not ahead) { return std::nullopt; }
 
   const auto stoppable_within = [&](double distance) {
@@ -585,19 +664,26 @@ auto GuidanceRunner::straight_ahead(const VehicleState& measured, double reach) 
 // lethal_margin short of it. A vehicle that waits for a new route stops at its waiting place, if that is nearer.
 void GuidanceRunner::watch_course_ahead(const VehicleState& measured)
 {
-  const auto& path = mission_->course().path();
-  const double start = mission_->progress();
   if (wait_at_) { stop_at_ = ahead_on_course(*wait_at_); }
+  auto block = block_on_course(measured);
+  if (not block) { return; }
+  const double short_of_block = std::max(mission_->progress(), block->distance - params_.lethal_margin);
+  stop_at_ = std::min(short_of_block, stop_at_.value_or(short_of_block));
+  block->distance = mission_->course().path().normalize_distance(block->distance);
+  status_.blocked = block;
+}
+
+// The first of the lethal ground on the local costmap and the zone on the course ahead. Its distance is along the
+// path, not wrapped.
+auto GuidanceRunner::block_on_course(const VehicleState& measured) -> std::optional<Impasse>
+{
   const auto lethal = lethal_ground_ahead(measured);
-  const auto zone = zones_.on_course(start, leaving_zone_.value_or(false));
-  if (not lethal and not zone) { return; }
+  const auto zone = zones_.on_course(mission_->progress(), leaving_zone_.value_or(false));
+  if (not lethal and not zone) { return std::nullopt; }
   const bool zone_first = zone and (not lethal or zone->distance <= *lethal);
-  const double distance = zone_first ? zone->distance : *lethal;
-  status_.blocked = Impasse{ .distance = path.normalize_distance(distance),
+  return Impasse{ .distance = zone_first ? zone->distance : *lethal,
     .grade = 0.0,
     .kind = zone_first ? impasse_kind(zone->kind) : ImpasseKind::lethal_ground };
-  const double short_of_block = std::max(start, distance - params_.lethal_margin);
-  stop_at_ = std::min(short_of_block, stop_at_.value_or(short_of_block));
 }
 
 // `distance` as the mission counts its progress: on a closed course, the next time that the vehicle comes there. A place

@@ -21,7 +21,8 @@ enum class GuidanceMode { heading_speed, waypoints };
 
 // Whether the vehicle may move. The mode tells what the vehicle follows. The gear tells whether it follows it.
 // - park: the vehicle stops as a comfortable stop brakes (see StopKind), and holds where it stopped. The command stays.
-//   During an emergency stop, it stops as an urgent stop brakes.
+//   It brakes harder when a zone or lethal ground ahead needs it. During an emergency stop, it stops as an urgent stop
+//   brakes.
 // - drive: the vehicle follows the command.
 enum class Gear { park, drive };
 
@@ -118,7 +119,8 @@ struct GuidanceStatus
   // urgent stop brakes and holds. Only a route or a heading command that it took while it was in the zone drives it out
   // (a heading command: at nudge_speed at most). It is not latched: it ends when the zones change or the vehicle is out.
   std::optional<costmap::ZoneKind> zone_breach;
-  // The guidance brakes with an urgent stop for a zone breach, or for a block that is nearer than the planned braking.
+  // The guidance brakes with an urgent stop for a zone breach, or for a zone or lethal ground that is nearer than the
+  // planned braking. In Park too, where `blocked` stays empty.
   bool urgent_stop{};
 };
 
@@ -224,8 +226,12 @@ private:
   void watch_for_arrival(const GuidanceObservation& observation);
   void watch_for_parked(const GuidanceObservation& observation);
   void watch_for_breach(const VehicleState& measured);
+  [[nodiscard]] auto must_stop_in_zone(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto park_reference(const GuidanceObservation& observation, int steps, double dt)
     -> ReferenceTrajectory;
+  [[nodiscard]] auto park_on_course(const GuidanceObservation& observation, int steps, double dt)
+    -> ReferenceTrajectory;
+  [[nodiscard]] auto must_brake_hard_off_course(const GuidanceObservation& observation) -> bool;
   [[nodiscard]] auto stop_reference(const GuidanceObservation& observation, StopKind kind, int steps, double dt)
     -> ReferenceTrajectory;
   [[nodiscard]] auto heading_reference(const GuidanceObservation& observation,
@@ -247,6 +253,9 @@ private:
   [[nodiscard]] auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) const -> bool;
   void watch_for_impasse(const GuidanceObservation& observation, const ReferenceTrajectory& reference);
   void watch_course_ahead(const VehicleState& measured);
+  [[nodiscard]] auto block_on_course(const VehicleState& measured) -> std::optional<Impasse>;
+  [[nodiscard]] auto follows_path(const VehicleState& measured) const -> bool;
+  [[nodiscard]] auto turn_radius(double speed, const std::optional<double>& grip) const -> double;
   [[nodiscard]] auto lethal_ground_ahead(const VehicleState& measured) -> std::optional<double>;
   [[nodiscard]] auto ahead_on_course(double distance) const -> double;
   [[nodiscard]] auto held_short_of_block(const VehicleState& measured) const -> bool;

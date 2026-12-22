@@ -153,3 +153,22 @@ TEST_CASE("Guidance names the lethal ground ahead in its impasse report while it
   CHECK(report.route_impasse->kind == control::ImpasseKind::lethal_ground);
   CHECK(report.route_impasse->distance == Approx(48.5).margin(0.3));
 }
+
+TEST_CASE("Park stops short of lethal ground that is nearer than a comfortable stop", "[guidance][lethal][gear]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .lethal_margin = 1.0 } };
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 100.0, 0.0 } },
+    control::PathClosure::open,
+    control::SpeedProfileParams{ .cruise_speed = 8.0,
+      .max_deceleration = 2.0,
+      .turning_radius = 3.0,
+      .ground = control::GroundCapability{ .limits = { .max_deceleration = 6.0 } } });
+  runner.set_local_costmap(local_costmap(ground_with_wall));
+  runner.set_gear(control::Gear::park);
+
+  const auto reference = runner.update(at(39.5, 8.0), steps, dt);
+
+  CHECK(reference.points.back().speed == Approx(0.0).margin(1e-6));
+  CHECK(reference.points.back().x < 48.5);
+  CHECK(runner.status().urgent_stop);
+}
