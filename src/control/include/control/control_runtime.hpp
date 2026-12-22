@@ -9,6 +9,7 @@
 #include "control/drive_interface.hpp"
 #include "control/ground_estimate.hpp"
 #include "control/ground_estimator.hpp"
+#include "control/ground_recorder.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/local_ground.hpp"
 #include "control/state_estimate.hpp"
@@ -39,6 +40,7 @@ public:
   auto cycle(const ControlCycleInput& input) -> std::expected<Command, NoCommand>
   {
     if (const auto reason = unusable(input.estimate)) { return std::unexpected{ *reason }; }
+    record_ground_of_last_cycle();
     last_estimate_ = input.estimate;
     predict_on_local_ground(input.estimate);
     // The guidance plans on the ground of the cycle before, and the controller on the ground of this cycle.
@@ -66,6 +68,7 @@ public:
   {
     guidance_.reset();
     ground_.reset();
+    start_ground_pass();
     controller_.reset();
     drive_.reset();
     command_ = {};
@@ -80,7 +83,32 @@ public:
   {
     guidance_.follow_waypoints(waypoints, closure, profile);
     ground_.reset();
+    start_ground_pass();
     controller_.reset();
+  }
+
+  // Adds waypoints after the end of the open route (see GuidanceRunner::append_waypoints). The controller keeps its
+  // plan and the vehicle keeps the ground that it learned.
+  void append_waypoints(const std::vector<Waypoint>& waypoints)
+  {
+    guidance_.append_waypoints(waypoints);
+    start_ground_pass();
+  }
+
+  // Records what each cycle measured of the ground, for the planner's map (see GroundRecorder). Empty: no recording.
+  void set_ground_recorder(const std::optional<GroundRecorderParams>& params)
+  {
+    if (not params) {
+      ground_recorder_.reset();
+    } else if (not ground_recorder_ or ground_recorder_->params() != *params) {
+      ground_recorder_.emplace(*params);
+    }
+  }
+
+  // The ground readings of the stretches that the vehicle finished since the last call.
+  auto take_ground_readings() -> std::vector<costmap::GroundReading>
+  {
+    return ground_recorder_ ? ground_recorder_->take() : std::vector<costmap::GroundReading>{};
   }
 
   // How the controller and the ground estimator predict the ground (see local_ground).
@@ -120,8 +148,26 @@ private:
     if constexpr (PredictsOnGround<Controller>) { set_local_ground_of(controller_, ground); }
   }
 
+  // The readings of the cycle before, at the pose and with the position deviation of its estimate.
+  void record_ground_of_last_cycle()
+  {
+    if (not ground_recorder_ or not last_estimate_) { return; }
+    const auto& estimate = *last_estimate_;
+    const auto readings = ground_.estimate().readings;
+    ground_recorder_->observe({ .x = estimate.state.x, .y = estimate.state.y, .yaw = estimate.state.yaw },
+      estimate.position_standard_deviation(),
+      readings.grip,
+      readings.resistance);
+  }
+
+  void start_ground_pass()
+  {
+    if (ground_recorder_) { ground_recorder_->reset(); }
+  }
+
   GuidanceRunner guidance_;
   Ground ground_;
+  std::optional<GroundRecorder> ground_recorder_;
   Controller controller_;
   Drive drive_;
   LocalGroundOptions local_ground_{};

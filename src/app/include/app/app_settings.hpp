@@ -369,7 +369,7 @@ auto ground_recorder_params(const AppSettings& settings, const Setup& setup) -> 
     .rolling_load = setup.plant.body.rolling_resistance * control::standard_gravity };
 }
 
-// Gives the guidance of the simulation its ground recorder (see ground_recorder_params).
+// Gives the control runtime of the simulation its ground recorder (see ground_recorder_params).
 template<typename Simulation> void install_ground_recorder(Simulation& simulation, const AppSettings& settings)
 {
   simulation.set_ground_recorder(ground_recorder_params(settings, setup_for<Simulation>(settings)));

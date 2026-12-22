@@ -200,7 +200,6 @@ void GuidanceRunner::start_course(const std::vector<RoutePoint>& points,
   zones_.check_course(mission_->course().path());
   leaving_zone_.reset();
   wait_at_.reset();
-  if (ground_recorder_) { ground_recorder_->reset(); }
   restart_reports();
 }
 
@@ -248,29 +247,9 @@ void GuidanceRunner::set_zones(std::vector<costmap::Zone> zones, costmap::Footpr
   if (leaving_zone_) { leaving_zone_ = false; }
 }
 
-void GuidanceRunner::set_ground_recorder(std::optional<GroundRecorderParams> params)
-{
-  if (not params) {
-    ground_recorder_.reset();
-  } else if (not ground_recorder_ or ground_recorder_->params() != *params) {
-    ground_recorder_.emplace(*params);
-  }
-}
-
-auto GuidanceRunner::take_ground_readings() -> std::vector<costmap::GroundReading>
-{
-  return ground_recorder_ ? ground_recorder_->take() : std::vector<costmap::GroundReading>{};
-}
-
 auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, double dt) -> ReferenceTrajectory
 {
-  if (ground_recorder_ and last_measured_) {
-    const costmap::Pose pose{ .x = last_measured_->x, .y = last_measured_->y, .yaw = last_measured_->yaw };
-    ground_recorder_->observe(
-      pose, last_position_deviation_, observation.ground.readings.grip, observation.ground.readings.resistance);
-  }
   last_measured_ = observation.estimate.state;
-  last_position_deviation_ = observation.estimate.position_standard_deviation();
   last_grip_ = observation.ground.grip;
   status_.blocked.reset();
   status_.held_short = false;

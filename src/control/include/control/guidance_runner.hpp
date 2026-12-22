@@ -5,7 +5,7 @@
 #include <optional>
 #include <vector>
 
-#include "control/ground_recorder.hpp"
+#include "control/ground_estimate.hpp"
 #include "control/impasse_monitor.hpp"
 #include "control/recovery_governor.hpp"
 #include "control/reference.hpp"
@@ -68,8 +68,7 @@ struct GuidanceObservation
 {
   StateEstimate estimate;// the state of the vehicle, at the time that the sensors read it
   std::optional<ImuReading> imu{};
-  // What the vehicle learned of the ground up to the cycle before. Its readings are at the measurement of that cycle.
-  GroundEstimate ground{};
+  GroundEstimate ground{};// what the vehicle learned of the ground up to the cycle before
 };
 
 // Impasse evidence from the drive, and the planner's verdict on the rest of the route from there. The planner judges
@@ -170,11 +169,6 @@ public:
   void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { local_costmap_ = std::move(costmap); }
   // The local costmap, or null without one.
   [[nodiscard]] auto local_costmap() const -> const costmap::Costmap* { return local_costmap_.get(); }
-  // Records the readings of the ground in the observations for the planner's map (see GroundRecorder). Empty: no
-  // recording.
-  void set_ground_recorder(std::optional<GroundRecorderParams> params);
-  // The ground readings of the stretches that the vehicle finished since the last call.
-  auto take_ground_readings() -> std::vector<costmap::GroundReading>;
 
   // The zones that the vehicle keeps its outline out of or in, and that outline. A change of the zones ends the
   // permission of a route to drive out of a zone.
@@ -269,14 +263,12 @@ private:
   std::optional<WaypointMission> mission_;
   RecoveryGovernor recovery_;
   ImpasseMonitor impasse_;
-  std::optional<GroundRecorder> ground_recorder_;
   std::optional<double> stopped_since_;// [s] when the vehicle last stopped within the tolerance of the end
   SpeedProfileParams profile_{};// the braking limits of a stop in Park
   std::optional<double> held_yaw_;// [rad] in a hold: the heading at which the vehicle stopped
   std::optional<double> parked_since_;// [s] in Park: when the vehicle last became slower than stopped_speed
   WaypointLog log_;
   std::optional<VehicleState> last_measured_;
-  double last_position_deviation_{};// [m] of the estimate of last_measured_
   bool commanded_{ false };
   std::shared_ptr<costmap::Costmap> local_costmap_;
   ZoneGuard zones_;

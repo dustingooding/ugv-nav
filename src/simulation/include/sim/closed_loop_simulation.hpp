@@ -259,13 +259,13 @@ public:
   {
     runtime_.guidance().set_local_costmap(std::move(costmap));
   }
-  // See GuidanceRunner::set_ground_recorder.
-  void set_ground_recorder(std::optional<control::GroundRecorderParams> params)
+  // See ControlRuntime::set_ground_recorder.
+  void set_ground_recorder(const std::optional<control::GroundRecorderParams>& params)
   {
-    runtime_.guidance().set_ground_recorder(std::move(params));
+    runtime_.set_ground_recorder(params);
   }
-  // The readings of the ground for the planner's map, since the last call (see GuidanceRunner::take_ground_readings).
-  auto take_ground_readings() -> std::vector<costmap::GroundReading> { return runtime_.guidance().take_ground_readings(); }
+  // The readings of the ground for the planner's map, since the last call (see ControlRuntime::take_ground_readings).
+  auto take_ground_readings() -> std::vector<costmap::GroundReading> { return runtime_.take_ground_readings(); }
   void set_zones(std::vector<costmap::Zone> zones, costmap::Footprint footprint)
   {
     runtime_.guidance().set_zones(std::move(zones), std::move(footprint));
@@ -295,12 +295,12 @@ public:
     start_score();
   }
 
-  // Adds waypoints after the end of the open route (see GuidanceRunner::append_waypoints). The controller keeps its
+  // Adds waypoints after the end of the open route (see ControlRuntime::append_waypoints). The controller keeps its
   // plan, so the vehicle drives on through the join. The waypoint score of the new course starts again, and the score
   // log keeps the waypoints passed before.
   void append_waypoints(const std::vector<Waypoint>& waypoints)
   {
-    runtime_.guidance().append_waypoints(waypoints);
+    runtime_.append_waypoints(waypoints);
     mission_.emplace(runtime_.guidance().mission()->course(), control::mission_params(config_.guidance));
     start_score();
   }

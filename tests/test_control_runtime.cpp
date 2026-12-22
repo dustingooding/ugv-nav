@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -57,17 +58,24 @@ struct CountingGroundEstimator
   std::vector<control::Terrain> terrains{};
   int resets{ 0 };
   GroundModel ground{};
+  control::GroundReadings next_readings{};// what the next update measures
+  control::GroundReadings readings{};
 
   void update(const control::ControlCycleInput& input, const control::ControlInput& command)
   {
     inputs.push_back(input);
     commands.push_back(command);
     terrains.push_back(ground.terrain);
+    readings = next_readings;
   }
-  void reset() { ++resets; }
+  void reset()
+  {
+    readings = {};
+    ++resets;
+  }
   [[nodiscard]] auto estimate() const -> control::GroundEstimate
   {
-    return { .grip = 1.0 + static_cast<double>(inputs.size()) };
+    return { .grip = 1.0 + static_cast<double>(inputs.size()), .readings = readings };
   }
   [[nodiscard]] auto model() const -> const GroundModel& { return ground; }
   void set_model(const GroundModel& model) { ground = model; }
@@ -255,6 +263,96 @@ TEST_CASE("Control runtime: a vehicle that learns nothing of the ground reports 
 
   CHECK_FALSE(runtime.ground().grip.has_value());
   CHECK(runtime.ground().resistance == 0.0);
+}
+
+namespace {
+constexpr control::GroundRecorderParams recorder_params{
+  .stretch = 0.5, .position_tolerance = 0.05, .nominal_grip = 8.0, .rolling_load = 0.15, .jump = 5.0
+};
+
+const control::GroundReadings slide_reading{ .grip = control::GripReading{ .value = 2.0, .tolerance = 0.1, .least = false } };
+
+// One cycle at `x`, whose estimator gives `readings`.
+void measure_ground_at(RecordingRuntime& runtime, double x, const control::GroundReadings& readings)
+{
+  runtime.ground_estimator().next_readings = readings;
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .x = x, .speed = 2.0 })).has_value());
+}
+
+// Drives one stretch from `start` with a grip reading at its start, and gives the number of the stretch.
+auto stretch_number_after_driving_from(RecordingRuntime& runtime, double start) -> std::uint64_t
+{
+  measure_ground_at(runtime, start, slide_reading);
+  measure_ground_at(runtime, start + 0.6, {});
+  measure_ground_at(runtime, start + 0.7, {});
+  const auto readings = runtime.take_ground_readings();
+  REQUIRE(readings.size() == 1);
+  return readings.front().sequence;
+}
+}// namespace
+
+TEST_CASE("Control runtime: without a ground recorder it gives no ground readings", "[control_runtime][ground_readings]")
+{
+  auto runtime = runtime_with();
+
+  measure_ground_at(runtime, 0.0, slide_reading);
+  measure_ground_at(runtime, 1.0, slide_reading);
+  measure_ground_at(runtime, 1.2, slide_reading);
+
+  CHECK(runtime.take_ground_readings().empty());
+}
+
+TEST_CASE("Control runtime: it records the readings of the ground at the pose of the cycle that measured them",
+  "[control_runtime][ground_readings]")
+{
+  auto runtime = runtime_with();
+  runtime.set_ground_recorder(recorder_params);
+
+  measure_ground_at(runtime, 0.0, {});
+  measure_ground_at(runtime, 0.2, slide_reading);
+  measure_ground_at(runtime, 0.4, {});
+  measure_ground_at(runtime, 0.6, {});
+  measure_ground_at(runtime, 0.8, {});
+
+  const auto readings = runtime.take_ground_readings();
+  REQUIRE(readings.size() == 1);
+  CHECK(readings[0].value == Approx(0.25));
+  CHECK(readings[0].pose.x == Approx(0.2));
+  CHECK(runtime.take_ground_readings().empty());
+}
+
+TEST_CASE("Control runtime: a new route, appended waypoints and a reset each start a new pass of ground readings",
+  "[control_runtime][ground_readings]")
+{
+  auto runtime = runtime_with();
+  runtime.set_ground_recorder(recorder_params);
+  const std::vector<control::Waypoint> route{ { 0.0, 0.0 }, { 50.0, 0.0 } };
+
+  const auto first = stretch_number_after_driving_from(runtime, 0.0);
+  runtime.follow_waypoints(route, control::PathClosure::open, {});
+  const auto after_route = stretch_number_after_driving_from(runtime, 1.0);
+  runtime.append_waypoints({ { 60.0, 0.0 } });
+  const auto after_append = stretch_number_after_driving_from(runtime, 2.0);
+  runtime.reset();
+  const auto after_reset = stretch_number_after_driving_from(runtime, 3.0);
+
+  CHECK(after_route > first + 1);
+  CHECK(after_append > after_route + 1);
+  CHECK(after_reset > after_append + 1);
+}
+
+TEST_CASE("Control runtime: appended waypoints keep the controller's plan and the learned ground", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+  runtime.follow_waypoints({ { 0.0, 0.0 }, { 50.0, 0.0 } }, control::PathClosure::open, {});
+  const int controller_resets = runtime.controller().resets;
+  const int ground_resets = runtime.ground_estimator().resets;
+
+  runtime.append_waypoints({ { 60.0, 0.0 } });
+
+  CHECK(runtime.controller().resets == controller_resets);
+  CHECK(runtime.ground_estimator().resets == ground_resets);
+  CHECK(std::as_const(runtime).guidance().mission()->course().waypoints().back().x == 60.0);
 }
 
 TEST_CASE("Control runtime: solves that keep failing engage the emergency stop", "[control_runtime]")

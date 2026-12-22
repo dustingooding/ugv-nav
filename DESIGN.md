@@ -265,16 +265,17 @@ plant. The QP code stays the same.
   `GroundEstimator<Model>` (§7) is the estimator of the vehicles. `NoGroundEstimator` learns nothing: no grip, no
   resistance and a full turn response.
 - **`ControlRuntime<Controller, Ground, Drive>`** (`control_runtime.hpp`) is the control side of one vehicle. It owns
-  the guidance, the ground estimator, the controller, the drive interface and the previous command. It has no I/O and no
-  clock, so a vehicle and the simulation run the same code. The caller reads the sensors, calls `cycle(input)` at the
-  control rate and sends the command.
+  the guidance, the ground estimator, the ground recorder, the controller, the drive interface and the previous command.
+  It has no I/O and no clock, so a vehicle and the simulation run the same code. The caller reads the sensors, calls
+  `cycle(input)` at the control rate and sends the command.
   - The input (`ControlCycleInput`) has the time, the time since the last command, the `StateEstimate` and the readings
     of the sensors. The turn, the wheel speed, the drive and the IMU readings each carry their standard deviation and
     the time at which the sensor read them.
-  - Each cycle does these steps in order: it gives the models of the ground estimator and the controller the local
-    ground (§9), updates the guidance, updates the ground estimator, runs the controller, tells the guidance whether the
-    command was usable, and runs the drive interface. The guidance gets the ground estimate of the cycle before, and the
-    controller gets that of the same cycle. `ControlRuntime::ground` reports it.
+  - Each cycle does these steps in order: it records the ground readings of the cycle before for the planner's map (§8),
+    gives the models of the ground estimator and the controller the local ground (§9), updates the guidance, updates the
+    ground estimator, runs the controller, tells the guidance whether the command was usable, and runs the drive
+    interface. The guidance gets the ground estimate of the cycle before, and the controller gets that of the same
+    cycle. `ControlRuntime::ground` reports it.
   - The result is the command of the drive, or the reason that there is none (`NoCommand`): the position, the heading or
     the speed of the estimate has the status invalid. An estimate that a producer did not fill yet has these statuses.
     A cycle with no command changes nothing. The caller decides what the drive does then. The simulation keeps the last
@@ -1121,7 +1122,7 @@ lower turn weights because its turn input is a yaw rate.
       gives the drag, with g × the grade tolerance, the speed tolerance through the filter and
       `resistance_model_tolerance`. The caution of the estimator and its recovery with time are not measurements, so
       they never make a reading.
-    The guidance keeps the best reading of each kind for each stretch (0.5 m) of the drive, as multipliers of the
+    The control runtime keeps the best reading of each kind for each stretch (0.5 m) of the drive, as multipliers of the
     vehicle's grip and rolling resistance, with the pose of the cycle that measured it. The control side sends the
     readings to the planner as a message stream, at most once a second. `LearnedGround` spreads each reading over the
     cells under the outline, with the chance that each cell is under it for the position tolerance. In one pass over a
