@@ -13,6 +13,7 @@
 #include "control/grip_estimator.hpp"
 #include "control/motion_model.hpp"
 #include "control/qp_solver.hpp"
+#include "control/reading_history.hpp"
 #include "control/skid_steer_model.hpp"
 #include "control/terrain_aware_model.hpp"
 #include "control/tracking_controller.hpp"
@@ -149,14 +150,14 @@ private:
   void observe_grip(const VehicleState& measured, const ControlRequest& request);
   void observe_turn(const VehicleState& measured, const ControlRequest& request);
   [[nodiscard]] auto demanded_yaw_rate(const VehicleState& measured, const ControlRequest& request) const -> double;
-  [[nodiscard]] auto wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool;
-  [[nodiscard]] auto speed_difference_deviation(const ControlRequest& request) const -> double;
-  [[nodiscard]] auto at_rest(const VehicleState& measured, const ControlRequest& request) const -> bool;
+  void align_wheel_speed(const ControlRequest& request);
+  [[nodiscard]] auto wheels_slipping(const VehicleState& measured) const -> bool;
+  [[nodiscard]] auto speed_difference_deviation() const -> double;
+  [[nodiscard]] auto at_rest(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto hold(const VehicleState& measured, const ControlRequest& request, double compute_start_ms)
     -> ControllerOutput;
   [[nodiscard]] auto slip_reading(const VehicleState& measured,
     const ImuReading& imu,
-    const ControlRequest& request,
     double drive) const -> std::optional<double>;
   [[nodiscard]] auto steered_axle_corners_harder(const ImuReading& imu, double drive) const -> bool;
   [[nodiscard]] auto slip_reference_speed(double ground_speed, double wheel_speed) const -> double;
@@ -183,6 +184,8 @@ private:
   double disturbance_settled_{};// [s] that the disturbance estimator has learned while moving, without a slide
   double last_elapsed_{};// [s] of the last control interval
   std::optional<VehicleState> last_measured_;
+  ReadingHistory wheel_speed_history_{ 1.0 };// [s] of wheel speed, longer than the age of an estimate
+  std::optional<Reading> wheel_speed_;// at the time of the latest estimate
 };
 
 extern template class MpcController<AckermannModel>;

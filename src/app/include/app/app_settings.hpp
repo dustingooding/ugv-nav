@@ -267,8 +267,12 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
   auto config = settings.simulation;
   config.speed_profile = setup.speed_profile;
   config.guidance = setup.guidance;
-  // The measurement path has its own copy of the IMU mount, for a vehicle with chassis frames.
-  if constexpr (requires { setup.plant.chassis; }) { config.imu_mount = setup.plant.chassis.imu; }
+  // The measurement path has its own copy of the IMU mount and the GNSS antenna, for a vehicle with chassis frames.
+  if constexpr (requires { setup.plant.chassis; }) {
+    config.imu_mount = setup.plant.chassis.imu;
+    config.gnss_antenna = setup.plant.chassis.gnss_antenna;
+  }
+  config.sensors = active_sensor_set(settings);
   // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling
   // resistance of the surface, and the axle or side layout of the vehicle.
   if (settings.terrain_aware_prediction) {

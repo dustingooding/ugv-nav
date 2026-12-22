@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 namespace control {
 
 // The error of one scalar channel of a sensor: a sum of parts. Each value is a standard deviation. Zero leaves the part
@@ -16,6 +18,13 @@ struct ErrorModel
 
   auto operator==(const ErrorModel&) const -> bool = default;
 };
+
+// The standard deviation of the error of a reading from the white noise, the bias and the Gauss-Markov error. It leaves
+// out the random walk, which grows over a run, the scale factor, which grows with the value, and the resolution.
+[[nodiscard]] inline auto steady_deviation(const ErrorModel& error) -> double
+{
+  return std::sqrt(error.white * error.white + error.bias * error.bias + error.markov_deviation * error.markov_deviation);
+}
 
 // The clock that stamps the samples of a sensor or a device.
 struct ClockModel

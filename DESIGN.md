@@ -261,6 +261,16 @@ plant. The QP code stays the same.
   to simulate the sensors (`sensor_errors.hpp`), and a navigation filter can use it to model them. The mounts are in
   the chassis (`imu`, `gnss_antenna`). The presets are in `config/sensor_sets/` (`sensor_set`, `--sensors`). `perfect`
   states `ground_truth`: the truth provider gives the estimate.
+- **`LatestValueAdapter`** (`latest_value_adapter.hpp`) is the plainest producer of the estimate, with no filter. It
+  keeps the newest GNSS fix by its stamp. It takes the fix to base_link with the heading, and gives the speed as the
+  velocity along the heading, less the turn over the lever arm of the antenna. The covariance has the position, the
+  heading over the lever arm, and the speed. The estimate is for the time of the fix (`valid_at`), and the adapter
+  does not predict it forward. In direct drive with a sensor set that is not `perfect`, the simulation's GNSS receiver
+  (`gnss_receiver.hpp`) feeds it. The heading is the measured yaw, and the controller waits for the first fix.
+- **The controller compares readings of one time.** The estimate can be older than the wheel speed by the sensing
+  delay of its source. The controller keeps one second of wheel speed (`ReadingHistory`, `reading_history.hpp`), and
+  the slip, spin and rest checks use the wheel speed at the estimate's `valid_at`. Before the oldest kept reading there
+  is no slip reading.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
 `SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes

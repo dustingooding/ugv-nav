@@ -45,6 +45,9 @@ add_executable(
   test_imu_mount.cpp
   test_state_estimate.cpp
   test_sensor_errors.cpp
+  test_gnss_receiver.cpp
+  test_latest_value_adapter.cpp
+  test_reading_history.cpp
   test_local_ground.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp

@@ -625,6 +625,8 @@ template<MotionModel Model> void MpcController<Model>::reset()
   disturbance_settled_ = 0.0;
   last_elapsed_ = 0.0;
   last_measured_.reset();
+  wheel_speed_history_.reset();
+  wheel_speed_.reset();
 }
 
 template<MotionModel Model> void MpcController<Model>::forget_plan()
@@ -661,6 +663,7 @@ template<MotionModel Model>
 void MpcController<Model>::observe(const VehicleState& measured, const ControlRequest& request)
 {
   speed_deviation_ = std::sqrt(request.estimate.speed_variance);
+  align_wheel_speed(request);
   observe_grip(measured, request);
   observe_turn(measured, request);
   // While the tires slide, the grip explains the missing drive. The estimator does not learn it as a load.
@@ -672,11 +675,23 @@ void MpcController<Model>::observe(const VehicleState& measured, const ControlRe
     const auto predicted = step(model_, *last_measured_, applied, request.elapsed);
     disturbance_.update(std::max(0.0, predicted.speed), measured.speed, request.elapsed);
     last_elapsed_ = request.elapsed;
-    if (not at_rest(measured, request)) { disturbance_settled_ += request.elapsed; }
+    if (not at_rest(measured)) { disturbance_settled_ += request.elapsed; }
   } else if (grip_.sliding()) {
     disturbance_settled_ = 0.0;
   }
   last_measured_ = measured;
+}
+
+// The wheel speed at the time of the estimate, so that the slip compares two speeds of one time. The estimate can be
+// older than the wheel speed by the sensing delay of its source.
+template<MotionModel Model> void MpcController<Model>::align_wheel_speed(const ControlRequest& request)
+{
+  if (not request.wheel_speed) {
+    wheel_speed_.reset();
+    return;
+  }
+  wheel_speed_history_.add(*request.wheel_speed);
+  wheel_speed_ = wheel_speed_history_.at(request.estimate.valid_at);
 }
 
 // The road load: the grade from the attitude, the speed noise through the estimator's filter, and the model's own load.
@@ -714,7 +729,7 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
 {
   lateral_gravity_ = request.imu ? request.imu->lateral_gravity : 0.0;
   if (not request.imu or request.elapsed <= 0.0) { return; }
-  if (at_rest(measured, request)) {
+  if (at_rest(measured)) {
     // The ground holds the vehicle. The estimator sees no force and no slide, so its caution rises with time.
     grip_.update({}, request.elapsed);
     return;
@@ -757,13 +772,13 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
   }
   grip_.update({ .demanded = demanded,
                  .delivered = delivered,
-                 .saturated = wheels_slipping(measured, request) or understeering(measured, request),
-                 .slip = slip_reading(measured, imu, request, drive_applied.value).transform([&](double wheel_speed) {
+                 .saturated = wheels_slipping(measured) or understeering(measured, request),
+                 .slip = slip_reading(measured, imu, drive_applied.value).transform([&](double wheel_speed) {
                    const double reference_speed = slip_reference_speed(measured.speed, wheel_speed);
                    return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
                      .ratio_tolerance =
                        config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
-                     .ratio_deviation = speed_difference_deviation(request) / reference_speed,
+                     .ratio_deviation = speed_difference_deviation() / reference_speed,
                      .drive = drive_applied.value,
                      .drive_tolerance = drive_applied.tolerance,
                      .normal_gravity = imu.normal_gravity };
@@ -823,9 +838,9 @@ auto MpcController<Model>::grip_forces(const VehicleState& measured,
 // True when the ground speed and the wheel or side speed are both below the least speed for a slip reading. Wheels
 // that spin or lock under a vehicle at rest move faster than that speed, so they do not count as at rest.
 template<MotionModel Model>
-auto MpcController<Model>::at_rest(const VehicleState& measured, const ControlRequest& request) const -> bool
+auto MpcController<Model>::at_rest(const VehicleState& measured) const -> bool
 {
-  const double wheel_speed = request.wheel_speed ? request.wheel_speed->value : measured.speed;
+  const double wheel_speed = wheel_speed_ ? wheel_speed_->value : measured.speed;
   return std::max(std::abs(measured.speed), std::abs(wheel_speed)) < config_.slip_min_speed;
 }
 
@@ -837,15 +852,14 @@ auto MpcController<Model>::at_rest(const VehicleState& measured, const ControlRe
 template<MotionModel Model>
 auto MpcController<Model>::slip_reading(const VehicleState& measured,
   const ImuReading& imu,
-  const ControlRequest& request,
   double drive) const -> std::optional<double>
 {
-  if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate or not request.wheel_speed) { return std::nullopt; }
-  if (std::max(std::abs(measured.speed), std::abs(request.wheel_speed->value)) < config_.slip_min_speed) {
+  if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate or not wheel_speed_) { return std::nullopt; }
+  if (std::max(std::abs(measured.speed), std::abs(wheel_speed_->value)) < config_.slip_min_speed) {
     return std::nullopt;
   }
   if (steered_axle_corners_harder(imu, drive)) { return std::nullopt; }
-  return request.wheel_speed->value;
+  return wheel_speed_->value;
 }
 
 // True when the wheel speed includes the steered (front) axle and that axle passes more force across the body than
@@ -868,20 +882,20 @@ auto MpcController<Model>::slip_reference_speed(double ground_speed, double whee
 
 // Wheels that spin or lock show that the tires pass all their grip. This overrides the IMU.
 template<MotionModel Model>
-auto MpcController<Model>::wheels_slipping(const VehicleState& measured, const ControlRequest& request) const -> bool
+auto MpcController<Model>::wheels_slipping(const VehicleState& measured) const -> bool
 {
-  if (not request.wheel_speed) { return false; }
-  const double slip = std::abs(request.wheel_speed->value - measured.speed);
-  const double stated_noise = config_.speed_noise_deviations * speed_difference_deviation(request);
+  if (not wheel_speed_) { return false; }
+  const double slip = std::abs(wheel_speed_->value - measured.speed);
+  const double stated_noise = config_.speed_noise_deviations * speed_difference_deviation();
   const double threshold = std::max(config_.wheel_slip_threshold, stated_noise);
   return slip > threshold + config_.wheel_slip_ratio_threshold * std::abs(measured.speed);
 }
 
 // [m/s] The standard deviation of the difference of the wheel speed and the ground speed that their readings state.
 template<MotionModel Model>
-auto MpcController<Model>::speed_difference_deviation(const ControlRequest& request) const -> double
+auto MpcController<Model>::speed_difference_deviation() const -> double
 {
-  const double wheel_deviation = request.wheel_speed ? request.wheel_speed->standard_deviation : 0.0;
+  const double wheel_deviation = wheel_speed_ ? wheel_speed_->standard_deviation : 0.0;
   return std::hypot(wheel_deviation, speed_deviation_);
 }
 

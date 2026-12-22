@@ -436,6 +436,33 @@ TEST_CASE("MPC does not take wheel-speed noise for a slip", "[mpc][grip]")
   CHECK(grip_after_straight_drive(0.1) == Approx(8.8));
 }
 
+TEST_CASE("MPC compares the wheel speed with the estimate at the time of the estimate", "[mpc][grip]")
+{
+  // The estimate is 0.3 s old while the vehicle speeds up at 2 m/s². The wheels roll without slip, so their fresh
+  // reading leads the old speed by 0.6 m/s.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dt = 0.05;
+  constexpr double acceleration = 2.0;
+  constexpr double estimate_age = 0.3;
+  const auto speed_at = [](double time) { return 3.0 + acceleration * time; };
+  for (int cycle = 0; cycle < 40; ++cycle) {
+    const double time = 1.0 + dt * cycle;
+    const control::VehicleState estimated{ .speed = speed_at(time - estimate_age) };
+    auto request = request_for(estimated, heading_reference(0.0, 10.0, controller.horizon_steps()));
+    request.estimate.valid_at = time - estimate_age;
+    request.time = time;
+    request.previous_command = { .acceleration = acceleration, .turn = 0.0 };
+    request.measured_turn = control::Reading{ .value = 0.0, .measured_at = time };
+    request.wheel_speed = control::Reading{ .value = speed_at(time), .measured_at = time };
+    request.imu = control::ImuReading{ .longitudinal_acceleration = acceleration, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
+    controller.compute(request);
+  }
+
+  CHECK(controller.grip() == Approx(8.8));
+}
+
 namespace {
 constexpr double slip_test_stiffness = 27.0;
 constexpr double slip_test_ice = 1.47;

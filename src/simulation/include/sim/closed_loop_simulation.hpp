@@ -19,10 +19,13 @@
 #include "control/drive_interface.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/imu_mount.hpp"
+#include "control/latest_value_adapter.hpp"
 #include "control/reference.hpp"
+#include "control/sensor_spec.hpp"
 #include "control/state_estimate.hpp"
 #include "control/tracking_controller.hpp"
 #include "control/waypoint_mission.hpp"
+#include "sim/gnss_receiver.hpp"
 #include "sim/ground_truth_slope.hpp"
 #include "sim/mavlink_guided_link.hpp"
 #include "sim/vehicle_plant.hpp"
@@ -88,6 +91,12 @@ struct SimulationConfig
   Eigen::Isometry3d imu_mount{ Eigen::Isometry3d::Identity() };
   // [s] Filter of the gyro derivative (see YawAccelerationFilter). The filter runs at the IMU rate, every physics step.
   double yaw_acceleration_time_constant{ 0.03 };
+  // The sensors of the vehicle. With ground_truth, the truth provider gives the estimate. Otherwise, in direct drive,
+  // the latest-value adapter gives the position and the speed from the GNSS receiver, and the heading is the measured
+  // yaw. Over MAVLink, the autopilot's solution is the estimate.
+  control::SensorSet sensors{};
+  // The measurement path's own copy of the GNSS antenna pose in base_link.
+  Eigen::Isometry3d gnss_antenna{ Eigen::Isometry3d::Identity() };
 };
 
 // The standard deviation of each component of the ground slope that the companion reads from the autopilot's attitude.
@@ -153,9 +162,11 @@ public:
     : config_{ config }, physics_dt_{ physics_step_for(config) },
       plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
       link_{ std::move(link) },
-      random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant }, guidance_{ config.guidance }
+      random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant },
+      gnss_adapter_{ config.gnss_antenna }, guidance_{ config.guidance }
   {
     guidance_.set_speed_profile(config.speed_profile);
+    start_receiver();
   }
 
   void step()
@@ -194,6 +205,8 @@ public:
     yaw_acceleration_.reset();
     yaw_acceleration_estimate_ = 0.0;
     imu_sample_.reset();
+    if (gnss_) { gnss_->reset(); }
+    gnss_adapter_.reset();
     guidance_.reset();
     score_log_ = control::WaypointLog{};
     if (mission_) {
@@ -267,7 +280,10 @@ public:
     }
     guidance_.set_params(config.guidance);
     if (profile_changed) { guidance_.set_speed_profile(config.speed_profile); }
+    const bool sensors_changed =
+      config.sensors != config_.sensors or not config.gnss_antenna.isApprox(config_.gnss_antenna);
     config_ = config;
+    if (sensors_changed) { start_receiver(); }
     if (physics_dt != physics_dt_) {
       time_at_step_change_ = time();
       step_at_step_change_ = step_count_;
@@ -344,19 +360,31 @@ private:
     std::optional<DriveMeasurement> drive;
   };
 
-  // The sensors of the simulation, one sensing delay old, with their noise. The truth provider gives the estimate: the
-  // measured state, with the noise of the simulation as its covariance, and the true slope under the vehicle.
+  // The sensors of the simulation, one sensing delay old, with their noise, and the estimate.
+  // - The truth provider gives the estimate without a GNSS receiver: the measured state, with the noise of the
+  //   simulation as its covariance. With a receiver, the latest-value adapter gives it from the newest fix, and nothing
+  //   until the first fix arrives.
+  // - The slope is the true slope under the vehicle.
   // - The turn is the true position of the actuator, with no noise.
-  auto measure_directly() -> Measurement
+  auto measure_directly() -> std::optional<Measurement>
   {
     auto& record = delayed_record();
-    auto estimate = truth_estimate(measure(record), record.time);
+    const auto measured = measure(record);
+    auto estimate = truth_estimate(measured, record.time);
+    const auto imu = measure_imu(record);
+    if (gnss_) {
+      for (const auto& reading : gnss_->arrived(time())) { gnss_adapter_.receive(reading); }
+      const auto from_fix = gnss_adapter_.estimate(
+        Reading{ .value = measured.yaw, .standard_deviation = config_.noise.yaw, .measured_at = record.time },
+        imu ? std::optional{ imu->yaw_rate } : std::nullopt);
+      if (not from_fix) { return std::nullopt; }
+      estimate = *from_fix;
+    }
     if constexpr (requires { plant_.terrain(); }) {
       const auto truth = ground_truth_slope(plant_.terrain(), record.state);
       estimate.slope = truth.slope;
       estimate.slope_trend = truth.trend;
     }
-    const auto imu = measure_imu(record);
     return Measurement{ .estimate = estimate,
       .imu = imu,
       .turn = Reading{ .value = record.turn, .standard_deviation = 0.0, .measured_at = record.time },
@@ -455,6 +483,7 @@ private:
       if (not measurement) { return; }
     } else {
       measurement = measure_directly();
+      if (not measurement) { return; }
     }
     const auto& measured = measurement->estimate.state;
     if (control_hook_) { control_hook_(controller_, measurement->estimate); }
@@ -507,7 +536,7 @@ private:
     std::optional<double> wheel_speed{};
     std::optional<double> drive{};
     std::optional<SideDrives> side_drives{};
-    double lateral_velocity{};// [m/s] for the telemetry of an autopilot
+    double lateral_velocity{};// [m/s] for the telemetry of an autopilot and the GNSS receiver
     double wheel_distance{};// [m] rolled since the start, for the telemetry of an autopilot
     double steering_output{};// the steering output of an autopilot, −1 to 1
     double throttle_output{};// the throttle output of an autopilot, −1 to 1
@@ -526,6 +555,7 @@ private:
     }
     if constexpr (requires { plant_.wheel_speed(); }) { record.wheel_speed = plant_.wheel_speed(); }
     if constexpr (requires { plant_.lateral_slip(); }) { record.lateral_velocity = plant_.lateral_slip(); }
+    if (gnss_) { gnss_->update(record.state, record.lateral_velocity, record.time); }
     if constexpr (requires { plant_.steering(); }) { record.steering_output = plant_.steering(); }
     if constexpr (requires { plant_.throttle(); }) { record.throttle_output = plant_.throttle(); }
     record.wheel_distance = wheel_distance_;
@@ -696,6 +726,16 @@ private:
     return reading;
   }
 
+  // A GNSS receiver when the sensor set has one and the truth provider does not give the estimate.
+  void start_receiver()
+  {
+    gnss_.reset();
+    gnss_adapter_ = control::LatestValueAdapter{ config_.gnss_antenna };
+    if (config_.sensors.ground_truth or config_.sensors.gnss.timing.rate <= 0.0) { return; }
+    constexpr std::uint32_t receiver_seed_offset{ 1000 };
+    gnss_.emplace(config_.sensors.gnss, config_.gnss_antenna, config_.seed + receiver_seed_offset);
+  }
+
   void add_noise(double& value, double standard_deviation)
   {
     if (standard_deviation > 0.0) { value += std::normal_distribution<double>{ 0.0, standard_deviation }(random_); }
@@ -731,6 +771,8 @@ private:
   YawAccelerationFilter yaw_acceleration_;
   double yaw_acceleration_estimate_{};
   std::optional<MountedImuReading> imu_sample_;
+  std::optional<GnssReceiver> gnss_;
+  control::LatestValueAdapter gnss_adapter_;
   GuidanceRunner guidance_;
   std::optional<WaypointMission> mission_;
   control::WaypointLog score_log_;

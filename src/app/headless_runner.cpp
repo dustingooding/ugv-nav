@@ -149,7 +149,9 @@ void report_learned_ground(const Supervisor& supervisor)
   {
     const auto& state = vehicle_of(simulation).state();
     const auto& actuators = vehicle_of(simulation).actuators();
-    const auto& target = simulation.reference().points.front();
+    // Before the first control cycle, the reference is empty.
+    const auto& points = simulation.reference().points;
+    const auto target = points.empty() ? control::ReferencePoint{} : points.front();
     const auto& diagnostics = simulation.last_output().diagnostics;
     const auto& terrain = vehicle_of(simulation).terrain();
     csv << std::format(

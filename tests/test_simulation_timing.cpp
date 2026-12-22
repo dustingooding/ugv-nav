@@ -525,3 +525,49 @@ TEST_CASE("Each reading of the simulation states its standard deviation and the 
   CHECK(request.imu->deviations.yaw_acceleration > 0.0);
   CHECK(request.imu->measured_at == Catch::Approx(0.13));
 }
+
+namespace {
+// Sensors with a GNSS receiver that has no errors, its antenna 1 m ahead of base_link and 1 m up.
+auto config_with_receiver(double latency) -> sim::SimulationConfig
+{
+  sim::SimulationConfig config;
+  config.sensors.ground_truth = false;
+  config.sensors.gnss.timing = { .rate = 10.0, .latency = latency };
+  config.sensors.gnss.fix = control::GnssFix::rtk_fixed;
+  config.gnss_antenna = control::pose_at(1.0, 0.0, 1.0);
+  return config;
+}
+}// namespace
+
+TEST_CASE("With a sensor set, the estimate is the newest fix of the receiver at base_link", "[simulation][estimate]")
+{
+  sim::ClosedLoopSimulation simulation{
+    config_with_receiver(0.05), sim::AckermannPlant{ {}, {} }, RequestRecordingController{}
+  };
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+  double true_x_at_fix = 0.0;
+  while (simulation.time() < 1.0 - 1e-9) {
+    if (std::abs(simulation.time() - 0.9) < 1e-9) { true_x_at_fix = simulation.plant().state().x; }
+    simulation.step();
+  }
+
+  REQUIRE(simulation.controller().last.has_value());
+  const auto& estimate = simulation.controller().last->estimate;
+  CHECK(estimate.position_source == control::PositionSource::rtk_fixed);
+  CHECK(estimate.valid_at == Catch::Approx(0.9));
+  CHECK(estimate.state.x == Catch::Approx(true_x_at_fix).margin(1e-3));
+}
+
+TEST_CASE("With a sensor set, the controller waits for the first fix", "[simulation][estimate]")
+{
+  sim::ClosedLoopSimulation simulation{
+    config_with_receiver(0.2), sim::AckermannPlant{ {}, {} }, RequestRecordingController{}
+  };
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+
+  while (simulation.time() < 0.15 - 1e-9) { simulation.step(); }
+  CHECK_FALSE(simulation.controller().last.has_value());
+
+  while (simulation.time() < 0.25 - 1e-9) { simulation.step(); }
+  CHECK(simulation.controller().last.has_value());
+}
