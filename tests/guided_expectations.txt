@@ -13,6 +13,8 @@
 #   not know the rolling resistance of mud (about 1.2 m/s² felt) or the grade, so its slow I term carries them. The
 #   truck lags the plan, then overruns it and slides off, or stalls on a 7 to 10% climb. Direct drive gives the
 #   measured grade to the controller as a load.
+# - mud (s_curve rolling_hills): the truck stops on a 7 to 9% climb near the limit of its grip and waits until the
+#   learned grip recovers. It completes the route in 96 to 144 s, and the run ends at 120 s.
 x_maxx_guided circuit crater dry pass
 x_maxx_guided circuit crater ice marginal
 x_maxx_guided circuit crater ice_patches pass
@@ -148,7 +150,7 @@ x_maxx_guided s_curve ridge wet pass
 x_maxx_guided s_curve rolling_hills dry pass
 x_maxx_guided s_curve rolling_hills ice impassable
 x_maxx_guided s_curve rolling_hills ice_patches pass
-x_maxx_guided s_curve rolling_hills mud pass
+x_maxx_guided s_curve rolling_hills mud marginal
 x_maxx_guided s_curve rolling_hills mud_patches pass
 x_maxx_guided s_curve rolling_hills wet pass
 x_maxx_guided s_curve steep_hill dry impassable

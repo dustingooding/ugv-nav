@@ -50,7 +50,7 @@ struct RecordingController
 };
 static_assert(control::TrackingController<RecordingController>);
 
-// Gives a grip that counts its updates, and keeps what each update got.
+// Gives a grip of 100 m/s² times one more than the count of its updates, and keeps what each update got.
 struct CountingGroundEstimator
 {
   std::vector<control::ControlCycleInput> inputs{};
@@ -58,6 +58,7 @@ struct CountingGroundEstimator
   std::vector<control::Terrain> terrains{};
   int resets{ 0 };
   GroundModel ground{};
+  std::optional<double> measured_grip{};// the grip after an update, in place of the count
   control::GroundReadings next_readings{};// what the next update measures
   control::GroundReadings readings{};
 
@@ -75,7 +76,8 @@ struct CountingGroundEstimator
   }
   [[nodiscard]] auto estimate() const -> control::GroundEstimate
   {
-    return { .grip = 1.0 + static_cast<double>(inputs.size()), .readings = readings };
+    const double count = 1.0 + static_cast<double>(inputs.size());
+    return { .grip = measured_grip and not inputs.empty() ? *measured_grip : 100.0 * count, .readings = readings };
   }
   [[nodiscard]] auto model() const -> const GroundModel& { return ground; }
   void set_model(const GroundModel& model) { ground = model; }
@@ -252,8 +254,28 @@ TEST_CASE("Control runtime: the controller plans with the ground of the same cyc
 
   REQUIRE(runtime.cycle(cycle_at(0.0)).has_value());
 
-  CHECK(runtime.controller().requests.back().ground.grip == 2.0);
-  CHECK(runtime.ground().grip == 2.0);
+  CHECK(runtime.controller().requests.back().ground.grip == 200.0);
+  CHECK(runtime.ground().grip == 200.0);
+}
+
+TEST_CASE("Control runtime: the guidance plans within the grip that the same cycle measured", "[control_runtime]")
+{
+  // On ice, the reference of a stop brakes no harder than the grip. The first cycle already measures the ice.
+  auto runtime = runtime_with();
+  runtime.guidance().set_speed_profile(
+    { .cruise_speed = 8.0,
+      .ground = control::GroundCapability{
+        .body = { .rolling_resistance = 0.0, .drag_area = 0.0, .traction_coefficient = 0.9 } } });
+  runtime.guidance().emergency_stop();
+  runtime.ground_estimator().measured_grip = 1.0;
+
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .speed = 6.0 })).has_value());
+
+  const auto& points = runtime.reference().points;
+  REQUIRE(points.size() > 2);
+  const double braking = (points[0].speed - points[1].speed) / 0.1;
+  CHECK(braking > 0.0);
+  CHECK(braking <= 1.0 + 1e-6);
 }
 
 TEST_CASE("Control runtime: a vehicle that learns nothing of the ground reports no grip and no resistance",
@@ -284,7 +306,6 @@ auto stretch_number_after_driving_from(RecordingRuntime& runtime, double start) 
 {
   measure_ground_at(runtime, start, slide_reading);
   measure_ground_at(runtime, start + 0.6, {});
-  measure_ground_at(runtime, start + 0.7, {});
   const auto readings = runtime.take_ground_readings();
   REQUIRE(readings.size() == 1);
   return readings.front().sequence;
@@ -312,7 +333,6 @@ TEST_CASE("Control runtime: it records the readings of the ground at the pose of
   measure_ground_at(runtime, 0.2, slide_reading);
   measure_ground_at(runtime, 0.4, {});
   measure_ground_at(runtime, 0.6, {});
-  measure_ground_at(runtime, 0.8, {});
 
   const auto readings = runtime.take_ground_readings();
   REQUIRE(readings.size() == 1);

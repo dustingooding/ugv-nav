@@ -40,21 +40,21 @@ public:
   auto cycle(const ControlCycleInput& input) -> std::expected<Command, NoCommand>
   {
     if (const auto reason = unusable(input.estimate)) { return std::unexpected{ *reason }; }
-    record_ground_of_last_cycle();
     last_estimate_ = input.estimate;
     predict_on_local_ground(input.estimate);
-    // The guidance plans on the ground of the cycle before, and the controller on the ground of this cycle.
-    reference_ = guidance_.update({ .estimate = input.estimate, .imu = input.imu, .ground = ground_.estimate() },
+    ground_.update(input, command_);
+    const auto ground = ground_.estimate();
+    record_ground(input.estimate, ground.readings);
+    reference_ = guidance_.update({ .estimate = input.estimate, .imu = input.imu, .ground = ground },
       controller_.horizon_steps(),
       controller_.step_dt());
-    ground_.update(input, command_);
     last_output_ = controller_.compute(ControlRequest{ .estimate = input.estimate,
       .reference = reference_,
       .previous_command = command_,
       .elapsed = input.elapsed,
       .time = input.time,
       .imu = input.imu,
-      .ground = ground_.estimate() });
+      .ground = ground });
     command_ = last_output_.command;
     guidance_.report_solve(input.estimate.valid_at, is_usable(last_output_.diagnostics.status));
     return drive_.command({ .output = last_output_,
@@ -148,12 +148,9 @@ private:
     if constexpr (PredictsOnGround<Controller>) { set_local_ground_of(controller_, ground); }
   }
 
-  // The readings of the cycle before, at the pose and with the position deviation of its estimate.
-  void record_ground_of_last_cycle()
+  void record_ground(const StateEstimate& estimate, const GroundReadings& readings)
   {
-    if (not ground_recorder_ or not last_estimate_) { return; }
-    const auto& estimate = *last_estimate_;
-    const auto readings = ground_.estimate().readings;
+    if (not ground_recorder_) { return; }
     ground_recorder_->observe({ .x = estimate.state.x, .y = estimate.state.y, .yaw = estimate.state.yaw },
       estimate.position_standard_deviation(),
       readings.grip,

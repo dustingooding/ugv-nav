@@ -101,8 +101,8 @@ flowchart TD
   C <-->|"QpProblem / QpResult (warm-started)"| Q
   HK -. "each control cycle" .-> C
   HK -. "each control cycle" .-> GE
-  GE -->|"GroundEstimate (this cycle)"| C
-  GE -->|"GroundEstimate (cycle before)"| G
+  GE -->|"GroundEstimate"| C
+  GE -->|"GroundEstimate"| G
   C -->|"ControllerOutput: ControlInput command,<br/>predicted states, SolverDiagnostics<br/>zero-order hold @ control_period"| PL
   GT -. "ground truth" .-> PL
   PL -->|"VehicleState (true) → measure() + noise"| C
@@ -271,11 +271,10 @@ plant. The QP code stays the same.
   - The input (`ControlCycleInput`) has the time, the time since the last command, the `StateEstimate` and the readings
     of the sensors. The turn, the wheel speed, the drive and the IMU readings each carry their standard deviation and
     the time at which the sensor read them.
-  - Each cycle does these steps in order: it records the ground readings of the cycle before for the planner's map (§8),
-    gives the models of the ground estimator and the controller the local ground (§9), updates the guidance, updates the
-    ground estimator, runs the controller, tells the guidance whether the command was usable, and runs the drive
-    interface. The guidance gets the ground estimate of the cycle before, and the controller gets that of the same
-    cycle. `ControlRuntime::ground` reports it.
+  - Each cycle does these steps in order: it gives the models of the ground estimator and the controller the local ground
+    (§9), updates the ground estimator, records its readings for the planner's map (§8), updates the guidance, runs the
+    controller, tells the guidance whether the command was usable, and runs the drive interface. The guidance and the
+    controller plan with the same ground estimate, that of this cycle. `ControlRuntime::ground` reports it.
   - The result is the command of the drive, or the reason that there is none (`NoCommand`): the position, the heading or
     the speed of the estimate has the status invalid. An estimate that a producer did not fill yet has these statuses.
     A cycle with no command changes nothing. The caller decides what the drive does then. The simulation keeps the last
@@ -791,7 +790,7 @@ lower turn weights because its turn input is a yaw rate.
 
 - **Guidance runner** (`guidance_runner.hpp`): it holds the guidance command (a heading and a speed, or a route of
   waypoints). At each control cycle it takes a `GuidanceObservation`: the state estimate, the IMU reading when there is
-  one, and the ground estimate of the cycle before. It gives the reference trajectory. It times the
+  one, and the ground estimate of the same cycle. It gives the reference trajectory. It times the
   waypoints, the arrival dwell and the impasse evidence from the estimate's `valid_at`, because that is when the vehicle
   was where the estimate says. It uses no plant, no simulated sensor
   and no simulation clock, so a vehicle runtime uses it as the simulation does.
@@ -1467,7 +1466,7 @@ the rows into `tests/timing_table.md` in the build directory.
 
 The **guided sweep** (`ctest --preset=gcc-release-guided`) runs every combination of the X-Maxx behind the autopilot
 (`--drive guided`, `tests/guided_expectations.txt`), over MAVLink. Direct drive: 131 of 180 pass, 47 impassable, 2
-marginal. Guided over MAVLink: 118 pass, 47 impassable, 15 marginal. The marginal direct-drive runs are marginal
+marginal. Guided over MAVLink: 117 pass, 47 impassable, 16 marginal. The marginal direct-drive runs are marginal
 behind the autopilot too, except hairpins ridge ice_patches. The others come from two costs of guided mode that the
 controller cannot reach:
 
@@ -1476,6 +1475,9 @@ controller cannot reach:
 - Load on mud (3 runs): the autopilot does not know the grade or the rolling resistance of mud (about 1.2 m/s²), so
   its slow I term carries the load. The truck lags the plan, then overruns it and slides off, or stalls on a 7 to 10%
   climb. Direct drive gives the controller the measured grade and the learned load.
+
+One more run on mud (s_curve rolling_hills) is marginal by time. The truck stops on a climb near the limit of its grip
+until the learned grip recovers, and it completes the route in 96 to 144 s against the run's 120 s.
 
 Where the autopilot has grip and no load to carry, guided mode tracks the path almost as well as direct drive: on flat
 dry ground the truck runs all five courses with a largest lateral error of 0.03 to 0.28 m behind the autopilot,
@@ -1609,6 +1611,10 @@ This section records why the design is as it is, and which approaches it replace
   all use what the vehicle learned. One `GroundEstimator` thus gives one `GroundEstimate` to all of them, and another
   controller can use it. The limits and the axle layout have one place in the configuration, the `mpc` section,
   because the estimator and the QP must agree on them.
+- **The ground estimate updates before the guidance.** The guidance then brakes and slows within the grip of the same
+  measurement as the controller. With the estimate of the cycle before, a vehicle at 6 m/s that first measured ice
+  (1 m/s²) got a stop reference of 5.2 m/s² for one cycle. The change moves 139 of 176 comparison runs, most a little. On
+  perfect sensors no run changes its outcome. On `rtk` the outcomes change only within the spread of the noise seed.
 - **The autopilot plant follows the loops of ArduRover, not an ideal first-order response.** An ideal response hides
   what guided mode costs: the rate and acceleration limits, a steering loop that has no speed scaling, an I term that
   carries the grade load and winds up in wheel spin, and a speed setpoint that is the only way to brake. The default
