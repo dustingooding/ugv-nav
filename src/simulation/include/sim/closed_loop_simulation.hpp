@@ -297,6 +297,15 @@ public:
 
   void disturb(double lateral_offset, double yaw_offset) { plant_.displace(lateral_offset, yaw_offset); }
 
+  // Applies a scripted fault to the GNSS receiver (see GnssReceiver::add_fault). False without a receiver: the truth
+  // provider or the autopilot gives the estimate.
+  auto add_gnss_fault(const GnssFault& fault) -> bool
+  {
+    if (not gnss_) { return false; }
+    gnss_->add_fault(fault);
+    return true;
+  }
+
   void set_config(const SimulationConfig& config)
   {
     const double physics_dt = physics_step_for(config);

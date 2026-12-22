@@ -295,6 +295,9 @@ plant. The QP code stays the same.
   turn, as over MAVLink. The understeer check and the demanded yaw rate take the turn that the steering surely
   demands: the model discount less `grip.noise_deviations` standard deviations of the turn reading and of the gyro;
   with none surely demanded, there is no understeer.
+- **Scripted GNSS faults** (`GnssFault`, `GnssReceiver::add_fault`): from a start to an end, the receiver's fixes jump
+  by an offset, stop, or are of another kind with its errors. The `gnss_fault` step of an operator mission starts one
+  (`ClosedLoopSimulation::add_gnss_fault`); without a receiver the step is not met.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
 `SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes

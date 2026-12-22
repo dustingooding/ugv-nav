@@ -33,7 +33,11 @@ void GnssReceiver::start()
   last_sample_time_.reset();
 }
 
-void GnssReceiver::reset() { start(); }
+void GnssReceiver::reset()
+{
+  start();
+  faults_.clear();
+}
 
 auto GnssReceiver::errors(control::GnssFix fix) const -> const control::GnssFixErrors&
 {
@@ -68,17 +72,34 @@ void GnssReceiver::update(const control::VehicleState& truth, double lateral_vel
 
   const double dt = last_sample_time_ ? time - *last_sample_time_ : 0.0;
   last_sample_time_ = time;
-  auto& channels = processes(spec_.fix).channels;
-  const auto& fix_errors = errors(spec_.fix);
-  stream_->push(control::GnssReading{ .x = channels[0].read(position.x(), dt),
-                  .y = channels[1].read(position.y(), dt),
-                  .velocity_east = channels[2].read(velocity.x(), dt),
-                  .velocity_north = channels[3].read(velocity.y(), dt),
-                  .fix = spec_.fix,
-                  .position_deviation = control::steady_deviation(fix_errors.position),
-                  .velocity_deviation = control::steady_deviation(fix_errors.velocity),
-                  .stamp = clock_.stamp(time) },
-    time);
+  auto fix = spec_.fix;
+  Eigen::Vector2d jump = Eigen::Vector2d::Zero();
+  bool outage = false;
+  for (const auto& fault : faults_) {
+    if (time < fault.start or time >= fault.end) { continue; }
+    switch (fault.kind) {
+    case GnssFaultKind::jump:
+      jump += fault.jump;
+      break;
+    case GnssFaultKind::outage:
+      outage = true;
+      break;
+    case GnssFaultKind::fix:
+      fix = fault.fix;
+      break;
+    }
+  }
+  auto& channels = processes(fix).channels;
+  const auto& fix_errors = errors(fix);
+  const control::GnssReading reading{ .x = channels[0].read(position.x(), dt) + jump.x(),
+    .y = channels[1].read(position.y(), dt) + jump.y(),
+    .velocity_east = channels[2].read(velocity.x(), dt),
+    .velocity_north = channels[3].read(velocity.y(), dt),
+    .fix = fix,
+    .position_deviation = control::steady_deviation(fix_errors.position),
+    .velocity_deviation = control::steady_deviation(fix_errors.velocity),
+    .stamp = clock_.stamp(time) };
+  if (not outage) { stream_->push(reading, time); }
 }
 
 auto GnssReceiver::arrived(double time) -> std::vector<control::GnssReading>

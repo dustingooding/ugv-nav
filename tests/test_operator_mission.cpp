@@ -257,3 +257,70 @@ TEST_CASE("A route step notes the legs that route search changed", "[operator_mi
   REQUIRE(runner.outcomes().size() == 1);
   CHECK(runner.outcomes().front().note.find("route search changed a leg") != std::string::npos);
 }
+
+TEST_CASE("A mission GNSS fault step takes a jump, an outage or a kind of fix, with an optional duration",
+  "[operator_mission][fault]")
+{
+  const auto steps = steps_of(R"({ "steps": [
+    { "gnss_fault": { "jump": [1.0, -2.0], "duration_s": 2 } },
+    { "gnss_fault": { "outage": true, "duration_s": 10 } },
+    { "gnss_fault": { "fix": "rtk_float" } } ] })");
+
+  const auto& jump = std::get<app::GnssFaultStep>(steps[0]);
+  CHECK(jump.kind == sim::GnssFaultKind::jump);
+  CHECK(jump.jump.x() == 1.0);
+  CHECK(jump.jump.y() == -2.0);
+  CHECK(jump.duration == 2.0);
+  CHECK(std::get<app::GnssFaultStep>(steps[1]).kind == sim::GnssFaultKind::outage);
+  const auto& fix = std::get<app::GnssFaultStep>(steps[2]);
+  CHECK(fix.kind == sim::GnssFaultKind::fix);
+  CHECK(fix.fix == control::GnssFix::rtk_float);
+  CHECK_FALSE(fix.duration.has_value());
+}
+
+TEST_CASE("A mission GNSS fault step names one fault", "[operator_mission][fault]")
+{
+  const auto parse = [](const char* text) { return app::parse_operator_mission(json::parse(text)).has_value(); };
+
+  CHECK_FALSE(parse(R"({ "steps": [ { "gnss_fault": {} } ] })"));
+  CHECK_FALSE(parse(R"({ "steps": [ { "gnss_fault": { "outage": true, "fix": "rtk_float" } } ] })"));
+  CHECK_FALSE(parse(R"({ "steps": [ { "gnss_fault": { "jump": [1.0] } } ] })"));
+  CHECK_FALSE(parse(R"({ "steps": [ { "gnss_fault": { "fix": "dgps" } } ] })"));
+  CHECK_FALSE(parse(R"({ "steps": [ { "gnss_fault": { "outage": true, "duration_s": -1 } } ] })"));
+}
+
+TEST_CASE("A mission GNSS fault step fails without a GNSS receiver", "[operator_mission][fault]")
+{
+  // The shipped settings use the perfect sensor set: the truth provider gives the estimate.
+  auto simulation = f150_simulation();
+  auto runner = runner_for(R"({ "steps": [ { "gnss_fault": { "outage": true, "duration_s": 1 } } ] })");
+
+  run_mission(runner, simulation, 1.0);
+
+  REQUIRE(runner.outcomes().size() == 1);
+  CHECK_FALSE(runner.outcomes()[0].met);
+}
+
+TEST_CASE("A mission GNSS outage leaves the estimate on the last fix", "[operator_mission][fault]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.sensor_set = "rtk";
+  auto simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
+  auto runner = runner_for(R"({ "steps": [
+    { "gear": "drive" },
+    { "waypoints": [[0, 0], [100, 0]] },
+    { "wait_s": 5 },
+    { "gnss_fault": { "outage": true, "duration_s": 3 } },
+    { "wait_s": 2 } ] })");
+  double estimate_age = 0.0;
+  simulation.set_control_hook([&](auto&, const control::StateEstimate& estimate) {
+    estimate_age = simulation.time() - estimate.valid_at;
+  });
+
+  run_mission(runner, simulation, 7.0);
+
+  REQUIRE(runner.outcomes().size() == 5);
+  CHECK(runner.outcomes()[3].met);
+  CHECK(estimate_age > 1.5);
+}

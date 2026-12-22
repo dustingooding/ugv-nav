@@ -109,7 +109,10 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
 
   A `waypoints` step takes the keys of a `/api/waypoints` body (`frame`, `closed`, `datum`) and `mode`. `wait` is
   `arrived`, `parked`, `pending` or `blocked` (the vehicle is at rest short of lethal ground). `approve: false` rejects the pending route. `expect_verdict` is `traversable` or
-  `impassable`. `emergency_stop: true` engages the emergency stop and `false` releases it. The report gives each step
+  `impassable`. `emergency_stop: true` engages the emergency stop and `false` releases it. `gnss_fault` starts a fault
+  of the GNSS receiver with a sensor set that has one (`--sensors`): `{ "jump": [east, north] }` moves the fixes,
+  `{ "outage": true }` stops them and `{ "fix": "rtk_float" }` changes their kind, each for an optional `duration_s`
+  (see `tests/missions/gnss_*.json`). The report gives each step
   with its time, and the waypoints of every route. The run passes when every
   step did what it states and every required waypoint is within tolerance.
 

@@ -139,3 +139,54 @@ TEST_CASE("The receiver gives the velocity of the vehicle at the time of the fix
   CHECK(readings[1].velocity_east == Approx(3.0));
   CHECK(readings[1].velocity_north == Approx(0.4));
 }
+
+TEST_CASE("A jump fault moves the fixes by its offset while it lasts", "[gnss][fault]")
+{
+  sim::GnssReceiver receiver{ exact_receiver_spec(), Eigen::Isometry3d::Identity(), 1 };
+  receiver.add_fault({ .kind = sim::GnssFaultKind::jump, .jump = { 1.0, -0.5 }, .start = 0.2, .end = 0.4 });
+
+  const auto readings = drive_straight(receiver, { .speed = 0.0 }, 0.6);
+
+  REQUIRE(readings.size() == 6);
+  CHECK(readings[1].x == Approx(0.0).margin(1e-9));
+  CHECK(readings[2].x == Approx(1.0));
+  CHECK(readings[3].y == Approx(-0.5));
+  CHECK(readings[4].x == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE("An outage fault gives no fixes while it lasts", "[gnss][fault]")
+{
+  sim::GnssReceiver receiver{ exact_receiver_spec(), Eigen::Isometry3d::Identity(), 1 };
+  receiver.add_fault({ .kind = sim::GnssFaultKind::outage, .start = 0.2, .end = 0.5 });
+
+  const auto readings = drive_straight(receiver, { .speed = 0.0 }, 0.8);
+
+  // Fixes at 0.0, 0.1, 0.5, 0.6 and 0.7.
+  CHECK(readings.size() == 5);
+}
+
+TEST_CASE("A fix fault gives fixes of its kind, with its errors, while it lasts", "[gnss][fault]")
+{
+  auto spec = exact_receiver_spec();
+  spec.rtk_float.position = { .white = 0.3 };
+  sim::GnssReceiver receiver{ spec, Eigen::Isometry3d::Identity(), 1 };
+  receiver.add_fault({ .kind = sim::GnssFaultKind::fix, .fix = control::GnssFix::rtk_float, .start = 0.2, .end = 0.4 });
+
+  const auto readings = drive_straight(receiver, { .speed = 0.0 }, 0.6);
+
+  REQUIRE(readings.size() == 6);
+  CHECK(readings[1].fix == control::GnssFix::rtk_fixed);
+  CHECK(readings[2].fix == control::GnssFix::rtk_float);
+  CHECK(readings[2].position_deviation == Approx(0.3));
+  CHECK(readings[4].fix == control::GnssFix::rtk_fixed);
+}
+
+TEST_CASE("The receiver forgets its faults on reset", "[gnss][fault]")
+{
+  sim::GnssReceiver receiver{ exact_receiver_spec(), Eigen::Isometry3d::Identity(), 1 };
+  receiver.add_fault({ .kind = sim::GnssFaultKind::outage, .start = 0.0, .end = 10.0 });
+
+  receiver.reset();
+
+  CHECK(drive_straight(receiver, { .speed = 0.0 }, 0.3).size() == 3);
+}

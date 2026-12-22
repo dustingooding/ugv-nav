@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <expected>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <format>
@@ -20,6 +21,7 @@
 #include "app/zone_input.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/geodesy.hpp"
+#include "sim/gnss_receiver.hpp"
 
 namespace app {
 
@@ -70,6 +72,16 @@ struct ZonesStep
   ZoneRequest request;
 };
 
+// Starts a scripted fault of the GNSS receiver: a jump of the fixes [m] (east, north), an outage, or a kind of fix.
+// Without a duration [s], it lasts to the end of the run.
+struct GnssFaultStep
+{
+  sim::GnssFaultKind kind{};
+  Eigen::Vector2d jump{ Eigen::Vector2d::Zero() };
+  control::GnssFix fix{};
+  std::optional<double> duration;
+};
+
 // Checks the planner's verdict in the preview of the last route sent.
 struct ExpectVerdictStep
 {
@@ -84,13 +96,16 @@ using MissionStep = std::variant<GearStep,
   ApproveStep,
   ExpectVerdictStep,
   EmergencyStopStep,
-  ZonesStep>;
+  ZonesStep,
+  GnssFaultStep>;
 
 // Reads an operator mission: an object with "steps", a list of objects with one key each that names the step:
 // "gear" ("park" or "drive"), "waypoints" (points as /api/waypoints takes them, with optional "frame", "closed" and
 // "mode" ("replace" or "append")), "zones" (as /api/zones takes them, with an optional "frame"), "wait" ("arrived",
 // "parked", "pending", "blocked", "breach" or "clear" (of the zones)), "wait_s" (seconds), "auto_approve" (a boolean), "approve" (true approves the pending route, false rejects it), "expect_verdict" ("traversable" or
-// "impassable") and "emergency_stop" (true engages the emergency stop, false releases it).
+// "impassable"), "emergency_stop" (true engages the emergency stop, false releases it) and "gnss_fault" (an object
+// with one of "jump" (an east and a north offset [m]), "outage" (true) or "fix" ("code_only", "rtk_float" or
+// "rtk_fixed"), and an optional "duration_s").
 auto parse_operator_mission(const nlohmann::json& mission) -> std::expected<std::vector<MissionStep>, std::string>;
 
 // The step as one line for the report.
@@ -235,6 +250,15 @@ private:
           return supervisor_.reject() ? Result{ true, {} } : Result{ false, "no route waits for approval" };
         } else if constexpr (std::is_same_v<Step, ExpectVerdictStep>) {
           return check_verdict(item);
+        } else if constexpr (std::is_same_v<Step, GnssFaultStep>) {
+          const double now = simulation.time();
+          const sim::GnssFault fault{ .kind = item.kind,
+            .jump = item.jump,
+            .fix = item.fix,
+            .start = now,
+            .end = item.duration ? now + *item.duration : std::numeric_limits<double>::infinity() };
+          if (not simulation.add_gnss_fault(fault)) { return { false, "the sensor set has no GNSS receiver" }; }
+          return { true, {} };
         } else {
           return { false, "a wait does not run" };
         }

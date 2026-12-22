@@ -11,7 +11,8 @@ namespace {
   using StepResult = std::expected<MissionStep, std::string>;
 
   constexpr std::array step_names{
-    "gear", "waypoints", "wait", "wait_s", "auto_approve", "approve", "expect_verdict", "emergency_stop", "zones"
+    "gear", "waypoints", "wait", "wait_s", "auto_approve", "approve", "expect_verdict", "emergency_stop", "zones",
+    "gnss_fault"
   };
 
   auto parse_gear(const json& value) -> StepResult
@@ -67,6 +68,50 @@ namespace {
     return std::unexpected("expect_verdict must be 'traversable' or 'impassable'");
   }
 
+  auto parse_fix(const json& value) -> std::expected<control::GnssFix, std::string>
+  {
+    const auto name = value.is_string() ? value.get<std::string>() : std::string{};
+    if (name == "code_only") { return control::GnssFix::code_only; }
+    if (name == "rtk_float") { return control::GnssFix::rtk_float; }
+    if (name == "rtk_fixed") { return control::GnssFix::rtk_fixed; }
+    return std::unexpected("fix must be 'code_only', 'rtk_float' or 'rtk_fixed'");
+  }
+
+  auto parse_gnss_fault(const json& value) -> StepResult
+  {
+    if (not value.is_object()) { return std::unexpected("gnss_fault must be an object"); }
+    const int named = static_cast<int>(value.contains("jump")) + static_cast<int>(value.contains("outage"))
+                      + static_cast<int>(value.contains("fix"));
+    if (named != 1) { return std::unexpected("gnss_fault names one of: jump, outage, fix"); }
+    GnssFaultStep step;
+    if (value.contains("duration_s")) {
+      const auto& duration = value.at("duration_s");
+      if (not duration.is_number() or duration.get<double>() < 0.0) {
+        return std::unexpected("duration_s must be a number of seconds, 0 or more");
+      }
+      step.duration = duration.get<double>();
+    }
+    if (value.contains("jump")) {
+      const auto& jump = value.at("jump");
+      if (not jump.is_array() or jump.size() != 2 or not jump[0].is_number() or not jump[1].is_number()) {
+        return std::unexpected("jump must be an east and a north offset in metres");
+      }
+      step.kind = sim::GnssFaultKind::jump;
+      step.jump = { jump[0].get<double>(), jump[1].get<double>() };
+      return step;
+    }
+    if (value.contains("outage")) {
+      if (value.at("outage") != true) { return std::unexpected("outage must be true"); }
+      step.kind = sim::GnssFaultKind::outage;
+      return step;
+    }
+    return parse_fix(value.at("fix")).transform([&](control::GnssFix fix) -> MissionStep {
+      step.kind = sim::GnssFaultKind::fix;
+      step.fix = fix;
+      return step;
+    });
+  }
+
   // The name of the step: the one key of the object that names a step.
   auto step_name(const json& step) -> std::expected<std::string, std::string>
   {
@@ -78,7 +123,8 @@ namespace {
     }
     if (found.empty()) {
       return std::unexpected(
-        "a step names none of: gear, waypoints, wait, wait_s, auto_approve, approve, expect_verdict, emergency_stop, zones");
+        "a step names none of: gear, waypoints, wait, wait_s, auto_approve, approve, expect_verdict, emergency_stop, zones, "
+        "gnss_fault");
     }
     return found;
   }
@@ -105,6 +151,7 @@ namespace {
       if (name == "emergency_stop") {
         return parse_flag(value, name).transform([](bool on) -> MissionStep { return EmergencyStopStep{ on }; });
       }
+      if (name == "gnss_fault") { return parse_gnss_fault(value); }
       return parse_verdict(value);
     });
   }
@@ -154,6 +201,19 @@ auto describe_step(const MissionStep& step) -> std::string
         return item.engage ? "emergency stop" : "release emergency stop";
       } else if constexpr (std::is_same_v<Step, ZonesStep>) {
         return std::format("set {} zones", item.request.zones.size());
+      } else if constexpr (std::is_same_v<Step, GnssFaultStep>) {
+        const auto lasting = item.duration ? std::format(" for {:.1f} s", *item.duration) : std::string{};
+        switch (item.kind) {
+        case sim::GnssFaultKind::jump:
+          return std::format("GNSS jump of ({:.1f}, {:.1f}) m{}", item.jump.x(), item.jump.y(), lasting);
+        case sim::GnssFaultKind::outage:
+          return std::format("GNSS outage{}", lasting);
+        case sim::GnssFaultKind::fix: {
+          constexpr std::array names{ "code_only", "rtk_float", "rtk_fixed" };
+          return std::format("GNSS {} fix{}", names.at(static_cast<std::size_t>(item.fix)), lasting);
+        }
+        }
+        return "GNSS fault";
       } else {
         return std::format("expect {}", item.traversable ? "traversable" : "impassable");
       }

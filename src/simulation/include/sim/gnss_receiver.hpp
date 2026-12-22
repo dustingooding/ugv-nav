@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -14,6 +15,19 @@
 #include "sim/sensor_errors.hpp"
 
 namespace sim {
+
+enum class GnssFaultKind { jump, outage, fix };
+
+// A scripted fault of the receiver from true time `start` to `end` [s]: the fixes move by `jump` [m] (east, north), no
+// fix comes, or the fixes are of kind `fix`, with its errors.
+struct GnssFault
+{
+  GnssFaultKind kind{ GnssFaultKind::outage };
+  Eigen::Vector2d jump{ Eigen::Vector2d::Zero() };
+  control::GnssFix fix{ control::GnssFix::code_only };
+  double start{};
+  double end{ std::numeric_limits<double>::infinity() };
+};
 
 // A GNSS receiver with its antenna at a mount of the vehicle. Each fix is the true position and velocity of the antenna
 // with the errors of the kind of fix, stamped on the receiver's clock. It arrives through the timing of the receiver.
@@ -32,7 +46,10 @@ public:
   // The fixes that arrived by `time`, in the order of their arrival.
   [[nodiscard]] auto arrived(double time) -> std::vector<control::GnssReading>;
 
-  // Starts the errors, the clock and the stream again, as at construction.
+  // Applies `fault` from its start to its end. Faults that overlap apply together.
+  void add_fault(const GnssFault& fault) { faults_.push_back(fault); }
+
+  // Starts the errors, the clock and the stream again, as at construction, with no faults.
   void reset();
 
 private:
@@ -55,6 +72,7 @@ private:
   std::optional<double> last_yaw_;
   double last_time_{};
   std::optional<double> last_sample_time_;
+  std::vector<GnssFault> faults_;
 };
 
 }// namespace sim

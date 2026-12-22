@@ -1,0 +1,8 @@
+{ "steps": [
+  { "gear": "drive" },
+  { "waypoints": [[0, 0], [60, 0], [60, 30]] },
+  { "wait_s": 5 },
+  { "gnss_fault": { "fix": "rtk_float", "duration_s": 30 } },
+  { "wait": "arrived" },
+  { "gear": "park" },
+  { "wait": "parked" } ] }
