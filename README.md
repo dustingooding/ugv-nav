@@ -124,6 +124,7 @@ config/vehicles/NAME.json one vehicle: plant, model, mpc, speed_profile, guidanc
 config/terrains/NAME.json one height field          config/surfaces/NAME.json  one friction field
 config/scenarios/NAME.json one course, in the waypoint file format
 config/zone_sets/NAME.json one set of keep-in and keep-out zones
+config/sensor_sets/NAME.json the sensors of the vehicle and their errors (--sensors NAME; default perfect)
 config/overlays/          example overlays (not loaded unless named with --config)
 ```
 

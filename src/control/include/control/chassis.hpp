@@ -32,6 +32,8 @@ struct Chassis
   // Ahead of the rear axle and above it, with the axes of base_link. The measurement path takes the reading to
   // base_link (see to_base_link).
   Eigen::Isometry3d imu{ pose_at(1.2, 0.0, 0.8) };
+  // The phase center of the GNSS antenna, with the axes of base_link.
+  Eigen::Isometry3d gnss_antenna{ pose_at(1.4, 0.0, 1.9) };
   // The body's outline on the ground: a polygon in the x-y plane of base_link, in order around it [m].
   std::vector<Eigen::Vector2d> outline{ { -1.0, -0.95 }, { 3.7, -0.95 }, { 3.7, 0.95 }, { -1.0, 0.95 } };
 };

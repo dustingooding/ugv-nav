@@ -7,6 +7,7 @@
 
 #include "app/simulation_fields.hpp"
 #include "config/document.hpp"
+#include "config/sensor_fields.hpp"
 
 namespace app {
 
@@ -154,7 +155,8 @@ namespace {
     std::string_view{ "terrains" },
     std::string_view{ "surfaces" },
     std::string_view{ "scenarios" },
-    std::string_view{ "zone_sets" } };
+    std::string_view{ "zone_sets" },
+    std::string_view{ "sensor_sets" } };
   // The rejoining turns of an Ackermann vehicle use this fraction of full lock, which leaves the controller room to
   // correct.
   constexpr double rejoin_lock_fraction = 0.8;
@@ -385,7 +387,9 @@ auto settings_from_document(const Json& document) -> AppSettings
       "surfaces",
       "scenarios",
       "zone_set",
-      "zone_sets" },
+      "zone_sets",
+      "sensor_set",
+      "sensor_sets" },
     "");
   AppSettings settings;
   read_member(document, "vehicle", settings.vehicle, "");
@@ -398,6 +402,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   read_member(document, "surface_grip_scale", settings.surface_grip_scale, "");
   read_member(document, "map_surface", settings.map_surface, "");
   read_member(document, "zone_set", settings.zone_set, "");
+  read_member(document, "sensor_set", settings.sensor_set, "");
   read_member(document, "headless", settings.headless, "");
   read_member(document, "costmap", settings.costmap, "");
   read_member(document, "simulation", settings.simulation, "");
@@ -412,6 +417,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   settings.surfaces = resolve_presets<SurfacePreset>(document, "surfaces", resolve_surface);
   settings.scenarios = resolve_presets<Scenario>(document, "scenarios", resolve_scenario);
   settings.zone_sets = resolve_presets<ZoneSet>(document, "zone_sets", resolve_zone_set);
+  settings.sensor_sets = resolve_presets<SensorSetPreset>(document, "sensor_sets", resolve_sensor_set);
 
   if (not settings.vehicles.contains(settings.vehicle)) {
     std::string known;
@@ -422,6 +428,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   require_preset(settings.surfaces, settings.surface, "surface");
   if (settings.map_surface) { require_preset(settings.surfaces, *settings.map_surface, "map_surface"); }
   if (settings.zone_set) { require_preset(settings.zone_sets, *settings.zone_set, "zone_set"); }
+  require_preset(settings.sensor_sets, settings.sensor_set, "sensor_set");
   return settings;
 }
 
@@ -442,6 +449,7 @@ auto settings_to_document(const AppSettings& settings) -> Json
     { "surface_grip_scale", settings.surface_grip_scale },
     { "map_surface", config::to_json(settings.map_surface) },
     { "zone_set", config::to_json(settings.zone_set) },
+    { "sensor_set", settings.sensor_set },
     { "headless", config::to_json(settings.headless) },
     { "costmap", config::to_json(settings.costmap) },
     { "simulation", config::to_json(settings.simulation) } };
@@ -475,6 +483,11 @@ auto settings_to_document(const AppSettings& settings) -> Json
     zone_sets[zone_set.name] =
       config::to_json(ZoneSetDocument{ .description = zone_set.description, .zones = zone_set.zones });
   }
+  Json& sensor_sets = document["sensor_sets"] = Json::object();
+  for (const auto& preset : settings.sensor_sets) {
+    sensor_sets[preset.name] = config::to_json(preset.sensors);
+    sensor_sets[preset.name]["description"] = preset.description;
+  }
   return document;
 }
 
@@ -505,6 +518,17 @@ auto resolve_scenario(const std::string& name, const Json& document, const std::
     .description = scenario.description,
     .waypoints = scenario.points,
     .closure = scenario.closed ? PathClosure::closed : PathClosure::open };
+}
+
+auto resolve_sensor_set(const std::string& name, const Json& document, const std::string& path) -> SensorSetPreset
+{
+  require_object(document, path);
+  SensorSetPreset preset{ .name = name, .description = {}, .sensors = {} };
+  read_member(document, "description", preset.description, path);
+  Json sensors = document;
+  sensors.erase("description");
+  config::read_onto(sensors, preset.sensors, path);
+  return preset;
 }
 
 auto resolve_zone_set(const std::string& name, const Json& document, const std::string& path) -> ZoneSet

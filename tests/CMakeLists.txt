@@ -44,6 +44,7 @@ add_executable(
   test_wheeled_body.cpp
   test_imu_mount.cpp
   test_state_estimate.cpp
+  test_sensor_errors.cpp
   test_local_ground.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp

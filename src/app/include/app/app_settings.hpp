@@ -12,6 +12,7 @@
 
 #include "app/scenarios.hpp"
 #include "app/simulation_fields.hpp"
+#include "app/sensor_sets.hpp"
 #include "app/surfaces.hpp"
 #include "app/terrains.hpp"
 #include "app/zone_sets.hpp"
@@ -157,6 +158,7 @@ struct AppSettings
   std::vector<SurfacePreset> surfaces;
   std::vector<Scenario> scenarios;
   std::vector<ZoneSet> zone_sets;
+  std::vector<SensorSetPreset> sensor_sets;
   HeadlessCriteria headless{};
   CostmapSettings costmap{};
   // Shared timing and noise. The speed_profile and the guidance come from the active setup.
@@ -174,6 +176,7 @@ struct AppSettings
   // the vehicle learns the difference. Empty: the map holds `surface`.
   std::optional<std::string> map_surface;
   std::optional<std::string> zone_set;// name of a zone set. Empty: no zones.
+  std::string sensor_set{ "perfect" };// name of a sensor set preset
   // Optional sampled elevation (a DEM) added to the named terrain preset. Null when not set.
   std::shared_ptr<const HeightGrid> elevation_samples;
 };
@@ -189,6 +192,8 @@ auto mapped_surface(const AppSettings& settings) -> SurfaceField;
 auto mapped_surface_name(const AppSettings& settings) -> const std::string&;
 // The zones of the active zone set. None without one.
 auto active_zones(const AppSettings& settings) -> std::vector<costmap::Zone>;
+// The sensors of the active sensor set. The truth provider when the settings name no loaded sensor set.
+auto active_sensor_set(const AppSettings& settings) -> control::SensorSet;
 
 // The active vehicle. Throws std::out_of_range when the settings name no loaded vehicle.
 template<typename Settings> auto active_vehicle(Settings& settings) -> auto&

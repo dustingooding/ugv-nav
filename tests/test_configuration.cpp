@@ -391,3 +391,55 @@ TEST_CASE("A configuration with zones reads back as it was written")
   CHECK(app::settings_to_document(app::settings_from_document(written)) == written);
   CHECK(written["zone_sets"]["test"]["zones"][0]["kind"] == "keep_out");
 }
+
+TEST_CASE("The shipped settings use the perfect sensor set, which the truth provider gives")
+{
+  const auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  CHECK(settings.sensor_set == "perfect");
+  CHECK(app::active_sensor_set(settings).ground_truth);
+}
+
+TEST_CASE("Each shipped sensor set but perfect states sensors with errors")
+{
+  const auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+
+  for (const auto* name : { "rtk", "rtk_degraded", "low_cost" }) {
+    const auto* preset = app::find_sensor_set(settings.sensor_sets, name);
+    REQUIRE(preset != nullptr);
+    CHECK_FALSE(preset->description.empty());
+    CHECK_FALSE(preset->sensors.ground_truth);
+    CHECK(preset->sensors.imu.timing.rate > 0.0);
+    CHECK(preset->sensors.imu.angular_rate.white > 0.0);
+    CHECK(preset->sensors.gnss.timing.rate > 0.0);
+    CHECK(preset->sensors.compass.heading.white > 0.0);
+  }
+  CHECK(app::find_sensor_set(settings.sensor_sets, "rtk")->sensors.gnss.fix == control::GnssFix::rtk_fixed);
+  CHECK(app::find_sensor_set(settings.sensor_sets, "rtk_degraded")->sensors.gnss.fix == control::GnssFix::rtk_float);
+  CHECK(app::find_sensor_set(settings.sensor_sets, "low_cost")->sensors.gnss.fix == control::GnssFix::code_only);
+}
+
+TEST_CASE("The settings refuse a sensor set that does not exist")
+{
+  auto document = app::load_configuration_document({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  document["sensor_set"] = "lidar_only";
+  CHECK_THROWS_WITH(app::settings_from_document(document), ContainsSubstring("lidar_only"));
+}
+
+TEST_CASE("A sensor set reads back as it was written")
+{
+  auto document = app::load_configuration_document({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  document["sensor_set"] = "rtk";
+  const auto written = app::settings_to_document(app::settings_from_document(document));
+  CHECK(app::settings_to_document(app::settings_from_document(written)) == written);
+  CHECK(written["sensor_set"] == "rtk");
+  CHECK(written["sensor_sets"]["rtk"]["gnss"]["fix"] == "rtk_fixed");
+}
+
+TEST_CASE("A chassis states the mount of the GNSS antenna")
+{
+  auto car = minimal_car();
+  car["plant"]["chassis"] = Json::parse(R"({ "gnss_antenna": { "xyz": [1.5, 0.0, 1.9] } })");
+  const auto antenna = car_setup(car).plant.chassis.gnss_antenna.translation();
+  CHECK(antenna.x() == 1.5);
+  CHECK(antenna.z() == 1.9);
+}

@@ -65,6 +65,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::Chassis& cha
   visitor.field("center_of_mass", chassis.center_of_mass);
   visitor.field("inertia", chassis.inertia);
   visitor.field("imu", chassis.imu);
+  visitor.field("gnss_antenna", chassis.gnss_antenna);
   visitor.field("outline", chassis.outline);
 }
 

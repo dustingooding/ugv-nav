@@ -1,8 +1,9 @@
 // Session and simulation settings. Values are in SI units (m, s, rad).
 //
-// vehicle_sim reads this file, then every file in vehicles/, terrains/, surfaces/, scenarios/ and zone_sets/ (each under the name
-// of its file), then each --config overlay in order, then each --set assignment. An overlay is a document of the same
-// shape that holds only the values it changes. `vehicle_sim --dump-config` prints the result.
+// vehicle_sim reads this file, then every file in vehicles/, terrains/, surfaces/, scenarios/, zone_sets/ and
+// sensor_sets/ (each under the name of its file), then each --config overlay in order, then each --set assignment. An
+// overlay is a document of the same shape that holds only the values it changes. `vehicle_sim --dump-config` prints the
+// result.
 {
   "vehicle": "f150",// name of a file in vehicles/
   "time_scale": 1.0,// real-time multiplier of the visualizer
@@ -18,6 +19,9 @@
   // and learns the difference. null: the map holds `surface`.
   "map_surface": null,
   "zone_set": null,// name of a file in zone_sets/: the keep-in and keep-out zones. null: no zones
+  // Name of a file in sensor_sets/: the sensors of the vehicle and their errors. perfect: the truth provider gives the
+  // estimate.
+  "sensor_set": "perfect",
   // A headless heading and speed command (--heading) passes when its final errors are within these values.
   "headless": { "heading_tolerance": 0.03490658503988659, "speed_tolerance": 0.2 },// [rad] (2°), [m/s]
 

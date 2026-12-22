@@ -28,6 +28,7 @@ struct CommandLine
   std::optional<std::string> terrain;
   bool terrain_unaware{ false };
   std::optional<std::string> surface;
+  std::optional<std::string> sensor_set;
   std::optional<double> control_rate;
   std::optional<app::AckermannDrive> drive;
   std::optional<double> sensing_delay;
@@ -38,7 +39,7 @@ void print_usage()
 {
   std::cout << "usage: vehicle_sim [options]\n"
                "configuration (applied in this order; the options below then win over it):\n"
-               "  --config-dir DIR   directory of settings.json, vehicles/, terrains/, surfaces/ and scenarios/\n"
+               "  --config-dir DIR   directory of settings.json and the preset directories (vehicles/, terrains/, ...)\n"
                "                     (default: config/ of the source tree)\n"
                "  --config FILE      overlay: a document of the same shape, merged over it (repeatable, in order)\n"
                "  --set PATH=VALUE   one value at a dotted path, e.g. vehicles.x_maxx.plant.body.mass=13 (repeatable)\n"
@@ -53,6 +54,7 @@ void print_usage()
                "  --terrain NAME     terrain: the name of a file in terrains/\n"
                "  --terrain-unaware  the controller predicts on flat ground (plant still drives the terrain)\n"
                "  --surface NAME     surface: the name of a file in surfaces/\n"
+               "  --sensors NAME     sensor set: the name of a file in sensor_sets/ (default perfect)\n"
                "  --datum LAT,LON    wgs84 origin of the map (east/north) frame\n"
                "  --control-rate HZ  control rate\n"
                "  --sensing-delay S  age of the measurement when the controller reads it\n"
@@ -171,6 +173,8 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       options.terrain_unaware = true;
     } else if (flag == "--surface") {
       options.surface = std::string{ next_value() };
+    } else if (flag == "--sensors") {
+      options.sensor_set = std::string{ next_value() };
     } else if (flag == "--help" or flag == "-h") {
       print_usage();
       std::exit(0);
@@ -201,6 +205,12 @@ void apply_command_line(const CommandLine& options, app::AppSettings& settings)
       throw std::invalid_argument("unknown surface " + *options.surface);
     }
     settings.surface = *options.surface;
+  }
+  if (options.sensor_set) {
+    if (app::find_sensor_set(settings.sensor_sets, *options.sensor_set) == nullptr) {
+      throw std::invalid_argument("unknown sensor set " + *options.sensor_set);
+    }
+    settings.sensor_set = *options.sensor_set;
   }
   if (options.datum) { settings.datum = *options.datum; }
   if (options.control_rate) { settings.simulation.control_period = 1.0 / *options.control_rate; }

@@ -254,6 +254,13 @@ plant. The QP code stays the same.
   source has. In the simulation, the truth provider gives the measured state with the noise of the simulation as its
   covariance, and the true slope and trend under the true pose of the measurement (`ground_truth_slope.hpp`). Over
   MAVLink, the slope comes from the autopilot's attitude (`slope_from_gravity`), with no trend.
+- **`SensorSet`** (`sensor_spec.hpp`) describes the sensors of a vehicle as plain data: the IMU, the GNSS receiver
+  with the errors of each kind of fix, the compass, the wheel speed and the steering. Each one has its timing (rate,
+  latency, jitter, dropout), the error of each channel as a sum of parts (white noise, turn-on bias, bias random walk,
+  Gauss-Markov error, scale factor, resolution), and, for the IMU and the receiver, its clock. The simulation uses it
+  to simulate the sensors (`sensor_errors.hpp`), and a navigation filter can use it to model them. The mounts are in
+  the chassis (`imu`, `gnss_antenna`). The presets are in `config/sensor_sets/` (`sensor_set`, `--sensors`). `perfect`
+  states `ground_truth`: the truth provider gives the estimate.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
 `SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes

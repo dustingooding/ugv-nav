@@ -15,7 +15,8 @@ namespace app {
 // Where the configuration comes from, in the order that it applies.
 struct ConfigSources
 {
-  // The directory of settings.json and of the vehicles/, terrains/, surfaces/, scenarios/ and zone_sets/ directories.
+  // The directory of settings.json and of the vehicles/, terrains/, surfaces/, scenarios/, zone_sets/ and
+  // sensor_sets/ directories.
   std::filesystem::path root;
   // Documents of the same shape as the configuration document, each merged in order (see config::merge).
   std::vector<std::filesystem::path> overlays;
@@ -26,9 +27,9 @@ struct ConfigSources
 // The configuration directory of the source tree.
 auto shipped_config_root() -> std::filesystem::path;
 
-// The configuration document: settings.json, with each file of vehicles/, terrains/, surfaces/, scenarios/ and
-// zone_sets/ under the member of that name and the stem of the file ("vehicles": { "x_maxx": ... }), then the overlays and the
-// assignments.
+// The configuration document: settings.json, with each file of vehicles/, terrains/, surfaces/, scenarios/,
+// zone_sets/ and sensor_sets/ under the member of that name and the stem of the file ("vehicles": { "x_maxx": ... }),
+// then the overlays and the assignments.
 auto load_configuration_document(const ConfigSources& sources) -> config::Json;
 
 // A vehicle from its document. Values that the document does not state are derived from the plant:
@@ -52,6 +53,8 @@ auto resolve_terrain(const std::string& name, const config::Json& document, cons
 auto resolve_surface(const std::string& name, const config::Json& document, const std::string& path) -> SurfacePreset;
 auto resolve_scenario(const std::string& name, const config::Json& document, const std::string& path) -> Scenario;
 // Refuses a zone whose boundary is not a simple polygon.
+auto resolve_sensor_set(const std::string& name, const config::Json& document, const std::string& path)
+  -> SensorSetPreset;
 auto resolve_zone_set(const std::string& name, const config::Json& document, const std::string& path) -> ZoneSet;
 
 }// namespace app

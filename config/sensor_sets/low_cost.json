@@ -1,0 +1,40 @@
+// Sensor set: a low-cost autopilot with a code-only receiver and no steering sensor. No part is chosen yet: each value
+// is a guess from a likely part, as stated beside it. See rtk.json for the parts of an error and of a timing.
+// The mounts are in the chassis of the vehicle: imu and gnss_antenna.
+{
+  "description": "Low cost: a code-only receiver, an older IMU and an on-board compass, no steering sensor",
+  "ground_truth": false,
+  // MPU-6000 class on a soft mount. Noise density 400 µg/√Hz and 0.005 °/s/√Hz, raised by vibration; larger bias left
+  // after calibration, and a larger change of bias with temperature.
+  "imu": {
+    "timing": { "rate": 200, "latency": 0.004, "jitter": 0.001 },
+    "clock": { "rate_error_ppm": 50 },
+    "acceleration": { "white": 0.08, "bias": 0.15, "random_walk": 0.003, "scale": 0.01 },
+    "angular_rate": { "white": 0.005, "bias": 0.003, "random_walk": 0.0003, "scale": 0.01 }
+  },
+  // u-blox M10 class, code only: 1.5 m CEP, wandering over minutes; velocity 0.05 m/s at best, more on a moving
+  // vehicle. Navigation rate 5 Hz, with a fix about 100 ms old when it arrives.
+  "gnss": {
+    "timing": { "rate": 5, "latency": 0.1, "jitter": 0.02 },
+    "clock": { "rate_error_ppm": 1 },
+    "fix": "code_only",
+    "code_only": {
+      "position": { "white": 0.2, "markov_deviation": 1.2, "markov_time": 300 },
+      "velocity": { "white": 0.1 }
+    }
+  },
+  // IST8310 class on the autopilot board, near the power wiring: about 4° left after calibration, and up to about 6°
+  // from the motor current at full drive.
+  "compass": {
+    "timing": { "rate": 50, "latency": 0.01 },
+    "heading": { "white": 0.01, "bias": 0.07, "markov_deviation": 0.02, "markov_time": 30 },
+    "drive_coupling": 0.1
+  },
+  // ESC telemetry from a sensored brushless motor: the tire radius known to about 3%, a coarse ERPM step.
+  "wheel_speed": {
+    "timing": { "rate": 20, "latency": 0.03, "jitter": 0.01 },
+    "speed": { "white": 0.04, "scale": 0.03, "resolution": 0.05 }
+  },
+  // No steering sensor.
+  "steering": { "timing": { "rate": 0 } }
+}

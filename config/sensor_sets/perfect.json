@@ -1,0 +1,6 @@
+// Sensor set: the truth provider gives the estimate. The noise of `simulation` in settings.json still applies. This set
+// is the regression check, not a vehicle.
+{
+  "description": "Perfect: the truth provider gives the estimate",
+  "ground_truth": true
+}

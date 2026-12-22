@@ -40,6 +40,8 @@
       "inertia": { "diagonal": [1552.2, 7505.6, 7561.3] },
       // On the center console of the cab.
       "imu": { "xyz": [1.9, 0.0, 0.9] },
+      // On the middle of the cab roof (about 1.95 m high).
+      "gnss_antenna": { "xyz": [1.6, 0.0, 1.95] },
       // The body on the ground: the overall length (231.7 in) and width (about 2.03 m), with an estimated front overhang
       // of 0.965 m ahead of the front axle.
       "outline": [[-1.227, -1.015], [4.658, -1.015], [4.658, 1.015], [-1.227, 1.015]]

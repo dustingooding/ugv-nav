@@ -55,6 +55,12 @@ auto active_zones(const AppSettings& settings) -> std::vector<costmap::Zone>
   return found == settings.zone_sets.end() ? std::vector<costmap::Zone>{} : found->zones;
 }
 
+auto active_sensor_set(const AppSettings& settings) -> control::SensorSet
+{
+  const auto* preset = find_sensor_set(settings.sensor_sets, settings.sensor_set);
+  return preset == nullptr ? control::SensorSet{} : preset->sensors;
+}
+
 auto to_string(AckermannDrive drive) -> const char* { return drive == AckermannDrive::direct ? "direct" : "guided"; }
 
 auto parse_ackermann_drive(std::string_view text) -> std::optional<AckermannDrive>

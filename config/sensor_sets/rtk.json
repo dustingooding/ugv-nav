@@ -1,0 +1,63 @@
+// Sensor set: a Pixhawk-class autopilot with an RTK receiver, on a good day. No part is chosen yet: each value is a
+// guess from a likely part, as stated beside it, and from what such a part does on a vehicle. Replace them with the
+// values of the real parts when they are known.
+//
+// Each error is a sum of parts, each a standard deviation (zero leaves the part out):
+//   white             noise of each sample
+//   bias              turn-on bias, drawn once per run
+//   random_walk       [unit/√s] change of the bias
+//   markov_deviation  first-order Gauss-Markov error at its steady state, with correlation time markov_time [s]
+//   scale             scale factor error, drawn once per run
+//   resolution        step to which a reading is rounded
+// Each timing: rate [Hz] (0: no such sensor), phase [s] of the first sample, latency [s], jitter [s] (half-normal, added
+// to the latency), dropout (fraction of samples lost).
+// The mounts are in the chassis of the vehicle: imu and gnss_antenna.
+{
+  "description": "RTK: an RTK receiver with a fixed solution, an autopilot-grade IMU and compass, motor-speed wheel speed",
+  "ground_truth": false,
+  // ICM-42688-P class (Pixhawk 6X). The datasheet noise densities (70 µg/√Hz, 2.8 mdps/√Hz) give 0.007 m/s² and
+  // 0.0005 rad/s at 100 Hz bandwidth; motor and road vibration on the mount raise both. The gyro bias is what is left
+  // after the calibration at boot; the accelerometer bias is what is left after a level calibration.
+  "imu": {
+    "timing": { "rate": 400, "latency": 0.002, "jitter": 0.0005 },
+    "clock": { "rate_error_ppm": 20 },
+    "acceleration": { "white": 0.03, "bias": 0.05, "random_walk": 0.001, "scale": 0.005 },
+    "angular_rate": { "white": 0.002, "bias": 0.001, "random_walk": 0.0001, "scale": 0.005 }
+  },
+  // ZED-F9P class. RTK fixed: 0.01 m + 1 ppm CEP; RTK float: decimeters, wandering; code with SBAS: 1.0 m CEP, wandering
+  // over minutes. Velocity: 0.05 m/s. Navigation rate 10 Hz in RTK, with a fix about 50 ms old when it arrives.
+  "gnss": {
+    "timing": { "rate": 10, "latency": 0.05, "jitter": 0.01 },
+    "clock": { "rate_error_ppm": 0.5 },
+    "fix": "rtk_fixed",
+    "rtk_fixed": {
+      "position": { "white": 0.005, "markov_deviation": 0.01, "markov_time": 60 },
+      "velocity": { "white": 0.03 }
+    },
+    "rtk_float": {
+      "position": { "white": 0.02, "markov_deviation": 0.2, "markov_time": 120 },
+      "velocity": { "white": 0.04 }
+    },
+    "code_only": {
+      "position": { "white": 0.1, "markov_deviation": 0.7, "markov_time": 300 },
+      "velocity": { "white": 0.05 }
+    }
+  },
+  // RM3100 class, mounted on the GNSS mast away from the motor. After calibration, about 2° of hard-iron and soft-iron
+  // error remain; the motor current moves the heading by up to about 3° at full drive.
+  "compass": {
+    "timing": { "rate": 50, "latency": 0.01 },
+    "heading": { "white": 0.005, "bias": 0.035, "markov_deviation": 0.01, "markov_time": 30 },
+    "drive_coupling": 0.05
+  },
+  // ESC telemetry (VESC-class ERPM). The tire radius is known to about 2%; the speed is rounded to the ERPM step.
+  "wheel_speed": {
+    "timing": { "rate": 50, "latency": 0.02, "jitter": 0.005 },
+    "speed": { "white": 0.02, "scale": 0.02, "resolution": 0.01 }
+  },
+  // A potentiometer on the steering servo output.
+  "steering": {
+    "timing": { "rate": 50, "latency": 0.02 },
+    "angle": { "white": 0.005, "bias": 0.01 }
+  }
+}

@@ -45,6 +45,8 @@
       "center_of_mass": { "xyz": [0.0, 0.0, 0.45] },
       "inertia": { "diagonal": [69.15, 79.98, 112.39] },
       "imu": { "xyz": [0.2, 0.0, 0.85] },
+      // On a mast above the payload deck.
+      "gnss_antenna": { "xyz": [0.0, 0.0, 1.1] },
       // The body on the ground: the published length and width (1.52 m by 1.38 m), centered on base_link.
       "outline": [[-0.76, -0.69], [0.76, -0.69], [0.76, 0.69], [-0.76, 0.69]]
     },

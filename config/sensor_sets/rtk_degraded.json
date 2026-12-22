@@ -1,0 +1,51 @@
+// Sensor set: the parts of rtk.json under trees and near buildings: the receiver holds only a float solution and loses
+// some fixes. No part is chosen yet: each value is a guess from a likely part, as stated beside it. See rtk.json for the
+// parts of an error and of a timing. The mounts are in the chassis of the vehicle: imu and gnss_antenna.
+{
+  "description": "RTK degraded: the receiver of rtk with a float solution and lost fixes",
+  "ground_truth": false,
+  // ICM-42688-P class (Pixhawk 6X). The datasheet noise densities (70 µg/√Hz, 2.8 mdps/√Hz) give 0.007 m/s² and
+  // 0.0005 rad/s at 100 Hz bandwidth; motor and road vibration on the mount raise both. The gyro bias is what is left
+  // after the calibration at boot; the accelerometer bias is what is left after a level calibration.
+  "imu": {
+    "timing": { "rate": 400, "latency": 0.002, "jitter": 0.0005 },
+    "clock": { "rate_error_ppm": 20 },
+    "acceleration": { "white": 0.03, "bias": 0.05, "random_walk": 0.001, "scale": 0.005 },
+    "angular_rate": { "white": 0.002, "bias": 0.001, "random_walk": 0.0001, "scale": 0.005 }
+  },
+  // ZED-F9P class, with an obstructed sky: a float solution, a tenth of the fixes lost, and more latency jitter.
+  "gnss": {
+    "timing": { "rate": 10, "latency": 0.05, "jitter": 0.03, "dropout": 0.1 },
+    "clock": { "rate_error_ppm": 0.5 },
+    "fix": "rtk_float",
+    "rtk_fixed": {
+      "position": { "white": 0.005, "markov_deviation": 0.01, "markov_time": 60 },
+      "velocity": { "white": 0.03 }
+    },
+    "rtk_float": {
+      "position": { "white": 0.02, "markov_deviation": 0.2, "markov_time": 120 },
+      "velocity": { "white": 0.04 }
+    },
+    "code_only": {
+      "position": { "white": 0.1, "markov_deviation": 0.7, "markov_time": 300 },
+      "velocity": { "white": 0.05 }
+    }
+  },
+  // RM3100 class, mounted on the GNSS mast away from the motor. After calibration, about 2° of hard-iron and soft-iron
+  // error remain; the motor current moves the heading by up to about 3° at full drive.
+  "compass": {
+    "timing": { "rate": 50, "latency": 0.01 },
+    "heading": { "white": 0.005, "bias": 0.035, "markov_deviation": 0.01, "markov_time": 30 },
+    "drive_coupling": 0.05
+  },
+  // ESC telemetry (VESC-class ERPM). The tire radius is known to about 2%; the speed is rounded to the ERPM step.
+  "wheel_speed": {
+    "timing": { "rate": 50, "latency": 0.02, "jitter": 0.005 },
+    "speed": { "white": 0.02, "scale": 0.02, "resolution": 0.01 }
+  },
+  // A potentiometer on the steering servo output.
+  "steering": {
+    "timing": { "rate": 50, "latency": 0.02 },
+    "angle": { "white": 0.005, "bias": 0.01 }
+  }
+}
