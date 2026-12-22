@@ -18,13 +18,15 @@ struct WheelSpeedMotionSettings
   double slip_threshold{};
   double slip_ratio_threshold{};
   double noise_deviations{};
+  double max_age{};// [s] at the time of the estimate, the newest wheel speed is no older than this
 
   auto operator==(const WheelSpeedMotionSettings&) const -> bool = default;
 };
 
 // The acceleration of base_link from the wheel speed, for the tilt filter: along the body, the change of the wheel
 // speed; across it, the wheel speed times the yaw rate. Wheels that spin, lock or slide do not move with the vehicle,
-// so there is no motion while the wheel speed and the estimate's speed differ at the time of the estimate.
+// so there is no motion while the wheel speed and the estimate's speed differ at the time of the estimate. Without
+// a recent wheel speed there is no motion.
 class WheelSpeedMotion
 {
 public:
@@ -32,7 +34,7 @@ public:
 
   void add(const Reading& wheel_speed);
 
-  // The motion with `yaw_rate` [rad/s] from the gyro. Empty before two readings and while the wheels slip.
+  // The motion with `yaw_rate` [rad/s] from the gyro. Empty before two readings, without a recent reading and while the wheels slip.
   [[nodiscard]] auto motion(const StateEstimate& estimate, double yaw_rate) const -> std::optional<PlanarMotion>;
 
   void reset();

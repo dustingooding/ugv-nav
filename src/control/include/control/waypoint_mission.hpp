@@ -29,6 +29,9 @@ struct WaypointMissionParams
   double tolerance{ 1.0 };// [m] a waypoint passed within this distance is achieved
   // [m] Each update searches for the progress only this far from the last progress.
   double projection_window{ 5.0 };
+  // [m] At the start, the progress is on the point that best matches the heading among the points no more than this
+  // much farther than the nearest point. On a closed course, a start this near the end of the loop is at its start.
+  double start_slack{ 1.0 };
   // [m/s] The last waypoint of an open course is reached within `tolerance` of it and slower than this speed.
   double stopped_speed{ 0.2 };
   // [m] At the start, the mission skips the waypoints more than this distance behind the progress of the vehicle.

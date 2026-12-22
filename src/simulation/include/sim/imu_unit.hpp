@@ -24,8 +24,14 @@ public:
   ImuUnit(const control::ImuSpec& spec, const Eigen::Isometry3d& mount, std::uint32_t seed);
 
   // `truth`: what the plant's IMU reads at true time `time` (the acceleration of the mount point with gravity removed,
-  // in the axes of the unit, and the gravity terms in the plane of the ground); `tilt`: the body against the ground.
-  void update(const control::MountedImuReading& truth, const BodyTilt& tilt, double time);
+  // in the axes of the unit, the yaw rate, and the gravity terms in the plane of the ground); `tilt`: the body against
+  // the ground; `ground`: the orientation of the ground frame under the vehicle in the world (columns forward, left,
+  // normal), when the terrain gives it. Its change between calls gives the roll and pitch rate of the ground frame, as
+  // the vehicle drives over a crest or into a dip.
+  void update(const control::MountedImuReading& truth,
+    const BodyTilt& tilt,
+    double time,
+    const std::optional<Eigen::Matrix3d>& ground = std::nullopt);
 
   // The readings that arrived by `time`, in the order of their arrival.
   [[nodiscard]] auto arrived(double time) -> std::vector<control::RawImuReading>;
@@ -44,6 +50,9 @@ private:
   std::vector<ErrorProcess> acceleration_errors_;
   std::vector<ErrorProcess> angular_rate_errors_;
   std::optional<double> last_sample_time_;
+  std::optional<Eigen::Matrix3d> last_ground_;
+  double last_update_time_{};
+  Eigen::Vector2d ground_rate_{ Eigen::Vector2d::Zero() };// [rad/s] roll and pitch rate of the ground frame
 };
 
 }// namespace sim

@@ -21,7 +21,7 @@ void WheelSpeedMotion::add(const Reading& wheel_speed)
 
 auto WheelSpeedMotion::motion(const StateEstimate& estimate, double yaw_rate) const -> std::optional<PlanarMotion>
 {
-  if (count_ < 2) { return std::nullopt; }
+  if (count_ < 2 or estimate.valid_at - latest_->measured_at > settings_.max_age) { return std::nullopt; }
   const auto at_estimate = history_.at(estimate.valid_at);
   if (not at_estimate) { return std::nullopt; }
   const double speed = estimate.state.speed;

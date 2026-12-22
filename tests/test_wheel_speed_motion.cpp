@@ -14,7 +14,8 @@ auto make_motion() -> control::WheelSpeedMotion
   return control::WheelSpeedMotion{ { .derivative_time_constant = 0.1,
     .slip_threshold = 0.3,
     .slip_ratio_threshold = 0.1,
-    .noise_deviations = 3.0 } };
+    .noise_deviations = 3.0,
+    .max_age = 0.2 } };
 }
 
 auto estimate_at(double speed, double valid_at) -> control::StateEstimate
@@ -79,6 +80,15 @@ TEST_CASE("Wheel speed compares with the estimate at the time of the estimate", 
   add_ramp(motion, 2.0);
 
   CHECK(motion.motion(estimate_at(3.0 + 2.0 * 1.7, 1.7), 0.0).has_value());
+}
+
+TEST_CASE("Wheel speed gives no motion when its newest reading is too old at the time of the estimate", "[wheel_motion]")
+{
+  // The readings stop at 2 s, as below the speed floor of a sensorless motor controller.
+  auto motion = make_motion();
+  add_ramp(motion, 2.0);
+
+  CHECK_FALSE(motion.motion(estimate_at(7.0, 3.0), 0.0).has_value());
 }
 
 TEST_CASE("Wheel speed forgets its readings on reset", "[wheel_motion]")

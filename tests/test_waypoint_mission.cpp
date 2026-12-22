@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
+#include <numbers>
 #include <vector>
 
 #include "control/waypoint_mission.hpp"
@@ -154,4 +155,51 @@ TEST_CASE("A required waypoint missed by more than the tolerance fails the missi
   REQUIRE(mission.completed());
   CHECK(mission.history()[2].kind == control::WaypointKind::required);
   CHECK_FALSE(control::mission_passed(mission.history()));
+}
+
+namespace {
+// The figure eight of config/scenarios/figure_eight.json: it starts and ends at (45, 20) heading north-east, and
+// crosses that point halfway round heading north-west.
+const std::vector<control::Waypoint> figure_eight{ { 45, 20 },
+  { 60.307337295, 34.142135624 },
+  { 73.284271247, 40 },
+  { 81.9551813, 34.142135624 },
+  { 85, 20 },
+  { 81.9551813, 5.857864376 },
+  { 73.284271247, 0 },
+  { 60.307337295, 5.857864376 },
+  { 45, 20 },
+  { 29.692662705, 34.142135624 },
+  { 16.715728753, 40 },
+  { 8.0448187, 34.142135624 },
+  { 5, 20 },
+  { 8.0448187, 5.857864376 },
+  { 16.715728753, 0 },
+  { 29.692662705, 5.857864376 } };
+
+auto figure_eight_mission() -> control::WaypointMission
+{
+  return control::WaypointMission{ control::Course{ figure_eight, control::PathClosure::closed, control::SpeedProfileParams{} },
+    control::WaypointMissionParams{} };
+}
+}// namespace
+
+TEST_CASE("A closed course starts at its start from a first pose just short of the seam", "[mission]")
+{
+  // A position error puts the first pose 0.07 m before the start, on the last stretch of the loop.
+  auto mission = figure_eight_mission();
+
+  mission.update({ .x = 44.95, .y = 19.95, .yaw = std::numbers::pi / 4.0, .speed = 0.0 }, 0.0);
+
+  CHECK(std::abs(mission.traveled()) < 0.5);
+}
+
+TEST_CASE("A course that crosses itself at the first pose starts on the branch along the heading", "[mission]")
+{
+  // A position error puts the first pose on the branch that crosses the start heading north-west.
+  auto mission = figure_eight_mission();
+
+  mission.update({ .x = 44.9, .y = 20.1, .yaw = std::numbers::pi / 4.0, .speed = 0.0 }, 0.0);
+
+  CHECK(std::abs(mission.traveled()) < 0.5);
 }

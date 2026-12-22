@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -422,6 +423,25 @@ auto Path::project_onto_segment(std::size_t index, double x, double y) const -> 
   const double length_squared = dx * dx + dy * dy;
   const double t = length_squared > 0.0 ? std::clamp(((x - a.x) * dx + (y - a.y) * dy) / length_squared, 0.0, 1.0) : 0.0;
   return a.distance + t * spacing_;
+}
+
+auto Path::project_along(double x, double y, double yaw, double slack) const -> double
+{
+  const auto distance_to = [&](const PathPoint& point) { return std::hypot(point.x - x, point.y - y); };
+  const double nearest = distance_to(*std::ranges::min_element(points_, {}, distance_to));
+
+  const PathPoint* best = &points_.front();
+  double best_alignment = -std::numeric_limits<double>::infinity();
+  for (const auto& point : points_) {
+    if (distance_to(point) > nearest + slack) { continue; }
+    const double alignment = std::cos(point.yaw - yaw);
+    if (alignment > best_alignment) {
+      best_alignment = alignment;
+      best = &point;
+    }
+  }
+  // The nearest point of the branch is no farther along the path from `best` than twice the distance to `best`.
+  return project(x, y, best->distance, 2.0 * distance_to(*best) + spacing_);
 }
 
 auto Path::project(double x, double y, double hint, double search_window) const -> double

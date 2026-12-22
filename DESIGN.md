@@ -277,12 +277,14 @@ plant. The QP code stays the same.
 - **Raw IMU** (`raw_imu.hpp`, `tilt_filter.hpp`, `wheel_speed_motion.hpp`). With a sensor set that is not `perfect`, in
   direct drive, the simulation's IMU unit (`imu_unit.hpp`) reads the specific force and the angular rate in its own
   axes, with the tilt of the body on its suspension (`body_attitude.hpp`, `Chassis::suspension`: pitch and roll
-  gradients and a second-order response; the plant's tire loads do not use it) and the errors of the preset.
+  gradients and a second-order response; the plant's tire loads do not use it) and the errors of the preset. Its gyro
+  also reads the pitch and roll rate of the ground frame under the vehicle (over a crest, into a dip).
   `RawImuAdapter` turns each reading into the axes of base_link, removes the lever arm, and removes gravity with the
   `TiltFilter`: the gyro turns gravity each sample, and the accelerometer pulls it with a time constant of 3 s toward
   the acceleration from the wheel speed minus the specific force. `WheelSpeedMotion` gives that acceleration (along:
   the change of the wheel speed; across: the wheel speed times the gyro) only while the wheel speed and the estimate's
-  speed agree at the estimate's time; while the wheels spin, lock or slide, the gyro alone carries the tilt. The tilt
+  speed agree at the estimate's time, and the newest wheel speed is no older than `max_age` (0.25 s) then; while the
+  wheels spin, lock or slide, and below the floor of a sensorless motor controller, the gyro alone carries the tilt. The tilt
   cannot tell the slope of the ground from the pitch and roll of the body, so the gravity terms include the body's
   tilt.
 - **Compass, motor-speed wheel speed and steering sensor** (`scalar_sensor.hpp`). With a sensor set that is not
@@ -756,7 +758,10 @@ point for each vehicle (section 13). The skid-steer uses a lower cruise speed, a
     (5 m), the recovery distance (4 m) and floor (0.15), the arrival settings and the impasse settings. Each vehicle
     setup has its own (the `guidance` section of its vehicle file).
   - Its `WaypointMission` follows the progress along the path from the measured position, at the control rate. Each
-    update searches only `projection_window` from the last progress.
+    update searches only `projection_window` from the last progress. The first update searches the whole path
+    (`Path::project_along`): of the points no more than `start_slack` (1 m) farther than the nearest, the one whose
+    heading is nearest to the vehicle's, so that a start where the path crosses itself is on the branch along the
+    heading. On a closed path, a first progress within `start_slack` of the end of the loop is at its start.
   - `GuidanceStatus` reports to a supervisor: the mode, the gear, the progress, the distance traveled, the lateral
     error, the next waypoint, the laps, the impasse reports, the route number, the log of passed waypoints, and these
     end states. `path_end_reached`: the progress reached the end of an open path, and the vehicle can still move.

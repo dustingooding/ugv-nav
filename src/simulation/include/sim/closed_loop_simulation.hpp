@@ -31,6 +31,7 @@
 #include "sim/gnss_receiver.hpp"
 #include "sim/imu_unit.hpp"
 #include "sim/scalar_sensor.hpp"
+#include "sim/surface_contact.hpp"
 #include "sim/ground_truth_slope.hpp"
 #include "sim/mavlink_guided_link.hpp"
 #include "sim/vehicle_plant.hpp"
@@ -117,7 +118,8 @@ struct SimulationConfig
   control::WheelSpeedMotionSettings wheel_motion{ .derivative_time_constant = 0.1,
     .slip_threshold = 0.3,
     .slip_ratio_threshold = 0.1,
-    .noise_deviations = 3.0 };
+    .noise_deviations = 3.0,
+    .max_age = 0.25 };
 };
 
 // The standard deviation of each component of the ground slope that the companion reads from the autopilot's attitude.
@@ -744,7 +746,16 @@ private:
           const auto truth = plant_.imu();
           const Eigen::Vector3d acceleration = config_.imu_mount.linear() * truth.acceleration;
           const auto tilt = body_attitude_.update(acceleration.x(), acceleration.y(), physics_dt_);
-          imu_unit_->update(truth, tilt, time() + physics_dt_);
+          std::optional<Eigen::Matrix3d> ground;
+          if constexpr (requires { plant_.terrain(); }) {
+            const auto& state = plant_.state();
+            const auto frame = contact_frame(plant_.terrain(), state.x, state.y, state.yaw);
+            ground = Eigen::Matrix3d{};
+            ground->col(0) = frame.forward;
+            ground->col(1) = frame.left;
+            ground->col(2) = frame.normal;
+          }
+          imu_unit_->update(truth, tilt, time() + physics_dt_, ground);
           return;
         }
         auto reading = plant_.imu();

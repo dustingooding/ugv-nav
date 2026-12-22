@@ -1,4 +1,5 @@
 #include <cmath>
+#include <vector>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -119,4 +120,22 @@ TEST_CASE("An IMU unit adds its errors and stamps each reading on its clock", "[
   REQUIRE(readings.size() == 1);
   CHECK(readings[0].stamp == Approx(1.5));
   CHECK(readings[0].specific_force.x() != 0.0);
+}
+
+TEST_CASE("An IMU unit reads the pitch rate of the ground as the vehicle drives over a crest", "[imu_unit]")
+{
+  // The ground under the vehicle pitches nose down at 0.1 rad/s.
+  sim::ImuUnit unit{ exact_unit_spec(), Eigen::Isometry3d::Identity(), 1 };
+  constexpr double pitch_rate = 0.1;
+  std::vector<control::RawImuReading> readings;
+  for (int step = 0; step <= 10; ++step) {
+    const double time = dt * step;
+    const Eigen::Matrix3d ground = Eigen::AngleAxisd(pitch_rate * time, Eigen::Vector3d::UnitY()).toRotationMatrix();
+    unit.update(level_truth(Eigen::Vector3d::Zero()), {}, time, ground);
+    for (const auto& reading : unit.arrived(time)) { readings.push_back(reading); }
+  }
+
+  REQUIRE(readings.size() == 11);
+  CHECK(readings.back().angular_rate.y() == Approx(pitch_rate).epsilon(1e-3));
+  CHECK(readings.back().angular_rate.x() == Approx(0.0).margin(1e-6));
 }

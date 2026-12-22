@@ -31,8 +31,10 @@ auto WaypointMission::is_final_target(std::size_t target) const -> bool
 
 void WaypointMission::initialize(const VehicleState& state)
 {
-  progress_ = course_.path().project(state.x, state.y);
+  const auto& path = course_.path();
+  progress_ = path.project_along(state.x, state.y, state.yaw, params_.start_slack);
   traveled_ = progress_;
+  if (path.is_closed() and progress_ > path.length() - params_.start_slack) { traveled_ = progress_ - path.length(); }
   while (target_distance(next_target_) < traveled_ - params_.pass_margin and not is_final_target(next_target_)) { ++next_target_; }
   initialized_ = true;
 }

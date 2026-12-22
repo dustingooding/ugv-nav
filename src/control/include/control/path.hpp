@@ -69,6 +69,11 @@ public:
   // The arc length nearest to (x, y). A negative search window searches the whole path.
   [[nodiscard]] auto project(double x, double y, double hint = 0.0, double search_window = -1.0) const -> double;
 
+  // The arc length nearest to (x, y) of a vehicle heading along `yaw`. Of the points no more than `slack` farther than
+  // the nearest point, it is the point whose heading is nearest to `yaw`. Where the path crosses itself, it is on the
+  // branch along the heading.
+  [[nodiscard]] auto project_along(double x, double y, double yaw, double slack) const -> double;
+
   [[nodiscard]] auto normalize_distance(double distance) const -> double;
 
   // The path that a vehicle drives when it follows this path and turns no tighter than `radius`. Where this path turns
