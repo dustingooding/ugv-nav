@@ -479,6 +479,7 @@ src/mavlink/              library mavlink_link::link (namespace mavlink_link): t
   telemetry_receiver      the companion side: the latest of each message as the controller's measurement
 src/estimation/           library estimation::estimation (namespace estimation): parts of the state estimator
   clock_mapping           local time of the stamps of a sensor's own clock, from the least delay of its samples
+  navigation_filter       error-state Kalman filter: IMU prediction, GNSS position and velocity, covariance
 src/simulation/           library sim::simulation (namespace sim): the simulated vehicles and the closed-loop harness
   tire                    brush-model tire force: slip curve, sliding force, wheel spin and lockup
   surface_contact         3D point-mass contact (skid-steer): ground force on the surface

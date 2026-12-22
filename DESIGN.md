@@ -121,7 +121,10 @@ The libraries, each with its headers in `include/<namespace>/`:
   no I/O and no plant.
 - `src/estimation/` (`estimation::estimation`, namespace `estimation`): the parts of the state estimator. It runs on the
   vehicle and depends on `control`, never the reverse. It has the clock mapping (`ClockMapping`), which gives the local
-  time of the stamps of each sensor's own clock. No producer of the estimate uses it yet.
+  time of the stamps of each sensor's own clock, and the filter (`NavigationFilter`), an error-state Kalman filter that
+  the IMU predicts and the GNSS position and velocity of the antenna correct. Its error has 18 parts: the position, the
+  velocity, the attitude, the gyro and accelerometer biases and the correlated error of the GNSS position. No producer
+  of the estimate uses the library yet.
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
   depends on `control`.
 - `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner.
@@ -149,7 +152,7 @@ flowchart TD
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
     SIM["closed_loop_simulation · ground_truth_slope"]
   end
-  EST["src/estimation — namespace estimation<br/>clock_mapping"]
+  EST["src/estimation — namespace estimation<br/>clock_mapping · navigation_filter"]
   CFG["src/config — namespace config<br/>fields (strict JSON) · control_fields · document"]
   MAV["src/mavlink — namespace mavlink_link<br/>codec · telemetry_receiver"]
   APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
@@ -1620,6 +1623,16 @@ This section records why the design is as it is, and which approaches it replace
 - **The least delay of a source gives its clock, not the average delay.** Jitter only makes a sample later, so the least
   difference of arrival and stamp does not move with it, and an average does. The cost: one-way data cannot show the
   least latency itself, so each source declares it.
+- **The slow error of the GNSS position is a state of the filter.** The error of a fix stays for a minute or more. A
+  filter that takes each fix as independent states a covariance that goes to zero, and each consumer trusts it. With
+  the state, the position is never more certain than the slow error of the kind of fix.
+- **The covariance of the filter has a test of its own.** Over 100 simulated drives with random errors, the mean of the
+  squared error over its covariance must be in its chi-squared range. It holds on drives with bends and speed changes,
+  up to 180 s.
+- **The heading needs a reading of its own on a straight and at rest.** There the readings do not show the heading, but
+  their noise does: the covariance states 0.08 rad after 60 s for an error of 0.37 rad. Three forms of the error (in
+  the axes of the vehicle, in the map frame, and invariant) and a smoothed acceleration gave the same result. With
+  exact readings the covariance is right in all of them. The simplest form, in the map frame, stays.
 - **The ground estimate updates before the guidance.** The guidance then brakes and slows within the grip of the same
   measurement as the controller. With the estimate of the cycle before, a vehicle at 6 m/s that first measured ice
   (1 m/s²) got a stop reference of 5.2 m/s² for one cycle. The change moves 139 of 176 comparison runs, most a little. On
