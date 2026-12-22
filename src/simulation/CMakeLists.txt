@@ -10,7 +10,9 @@ add_library(
   mavlink_guided_link.cpp
   skid_steer_plant.cpp
   sensor_errors.cpp
-  gnss_receiver.cpp)
+  gnss_receiver.cpp
+  body_attitude.cpp
+  imu_unit.cpp)
 add_library(sim::simulation ALIAS vehicle_simulation)
 target_include_directories(vehicle_simulation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(vehicle_simulation PUBLIC control::control mavlink_link::link)

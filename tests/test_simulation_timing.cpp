@@ -571,3 +571,52 @@ TEST_CASE("With a sensor set, the controller waits for the first fix", "[simulat
   while (simulation.time() < 0.25 - 1e-9) { simulation.step(); }
   CHECK(simulation.controller().last.has_value());
 }
+
+namespace {
+auto config_with_raw_imu() -> sim::SimulationConfig
+{
+  auto config = config_with_receiver(0.0);
+  config.sensors.imu.timing = { .rate = 100.0 };
+  config.imu_mount = control::pose_at(1.2, 0.0, 0.8);
+  return config;
+}
+}// namespace
+
+TEST_CASE("With a raw IMU, the controller reads the pull of the slope from the tilt", "[simulation][estimate][raw_imu]")
+{
+  sim::ClosedLoopSimulation simulation{ config_with_raw_imu(),
+    sim::AckermannPlant{ {}, {}, control::Terrain{ .grade_east = 0.1 } },
+    RequestRecordingController{} };
+
+  while (simulation.time() < 0.5 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.controller().last.has_value());
+  REQUIRE(simulation.controller().last->imu.has_value());
+  const auto& imu = *simulation.controller().last->imu;
+  const auto truth = simulation.plant().imu();
+  CHECK(imu.longitudinal_gravity == Catch::Approx(truth.longitudinal_gravity).margin(0.1));
+  CHECK(imu.normal_gravity == Catch::Approx(truth.normal_gravity).margin(0.1));
+}
+
+TEST_CASE("With a raw IMU, driving on level ground reads only the tilt of the body as a slope",
+  "[simulation][estimate][raw_imu]")
+{
+  // The recording controller commands 1 m/s² and a steady turn: the vehicle speeds up on a circle.
+  sim::ClosedLoopSimulation simulation{ config_with_raw_imu(), sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
+
+  double largest_along = 0.0;
+  double largest_across = 0.0;
+  while (simulation.time() < 6.0 - 1e-9) {
+    simulation.step();
+    if (const auto& request = simulation.controller().last; request and request->imu) {
+      largest_along = std::max(largest_along, std::abs(request->imu->longitudinal_gravity));
+      largest_across = std::max(largest_across, std::abs(request->imu->lateral_gravity));
+    }
+  }
+
+  CHECK(simulation.plant().state().speed > 4.0);
+  // The body pitches and rolls by its gradients times the acceleration (0.004 and 0.008 rad per m/s²), and the tilt
+  // reads that as a slope: about 0.04 m/s² along at 1 m/s², and about 0.3 m/s² across at 4 m/s².
+  CHECK(largest_along < 0.1);
+  CHECK(largest_across < 0.4);
+}

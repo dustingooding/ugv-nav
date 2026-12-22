@@ -186,6 +186,7 @@ private:
   std::optional<VehicleState> last_measured_;
   ReadingHistory wheel_speed_history_{ 1.0 };// [s] of wheel speed, longer than the age of an estimate
   std::optional<Reading> wheel_speed_;// at the time of the latest estimate
+  std::optional<double> last_slip_valid_at_;// [s] the time of the estimate of the last grip reading
 };
 
 extern template class MpcController<AckermannModel>;

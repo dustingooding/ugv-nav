@@ -20,12 +20,16 @@
 #include "control/guidance_runner.hpp"
 #include "control/imu_mount.hpp"
 #include "control/latest_value_adapter.hpp"
+#include "control/raw_imu.hpp"
 #include "control/reference.hpp"
 #include "control/sensor_spec.hpp"
 #include "control/state_estimate.hpp"
 #include "control/tracking_controller.hpp"
 #include "control/waypoint_mission.hpp"
+#include "control/wheel_speed_motion.hpp"
+#include "sim/body_attitude.hpp"
 #include "sim/gnss_receiver.hpp"
+#include "sim/imu_unit.hpp"
 #include "sim/ground_truth_slope.hpp"
 #include "sim/mavlink_guided_link.hpp"
 #include "sim/vehicle_plant.hpp"
@@ -91,12 +95,24 @@ struct SimulationConfig
   Eigen::Isometry3d imu_mount{ Eigen::Isometry3d::Identity() };
   // [s] Filter of the gyro derivative (see YawAccelerationFilter). The filter runs at the IMU rate, every physics step.
   double yaw_acceleration_time_constant{ 0.03 };
-  // The sensors of the vehicle. With ground_truth, the truth provider gives the estimate. Otherwise, in direct drive,
-  // the latest-value adapter gives the position and the speed from the GNSS receiver, and the heading is the measured
-  // yaw. Over MAVLink, the autopilot's solution is the estimate.
+  // The sensors of the vehicle. With ground_truth, the truth provider gives the estimate. Otherwise, in direct drive:
+  // - the latest-value adapter gives the position and the speed from the GNSS receiver, and the heading is the
+  //   measured yaw;
+  // - an IMU at a mount reads raw, and the raw IMU adapter removes gravity with its tilt filter, which the wheel speed
+  //   corrects (see control::WheelSpeedMotion).
+  // Over MAVLink, the autopilot's solution is the estimate.
   control::SensorSet sensors{};
   // The measurement path's own copy of the GNSS antenna pose in base_link.
   Eigen::Isometry3d gnss_antenna{ Eigen::Isometry3d::Identity() };
+  // How the body pitches and rolls on its suspension, as the raw IMU reads it.
+  control::SuspensionResponse suspension{};
+  // [s] The tilt filter of the raw IMU adapter (see control::TiltFilter).
+  double tilt_time_constant{ 3.0 };
+  // When the wheel speed gives the motion for the tilt filter.
+  control::WheelSpeedMotionSettings wheel_motion{ .derivative_time_constant = 0.1,
+    .slip_threshold = 0.3,
+    .slip_ratio_threshold = 0.1,
+    .noise_deviations = 3.0 };
 };
 
 // The standard deviation of each component of the ground slope that the companion reads from the autopilot's attitude.
@@ -163,10 +179,12 @@ public:
       plant_{ std::move(plant) }, controller_{ std::move(controller) }, drive_{ std::move(drive) },
       link_{ std::move(link) },
       random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant },
-      gnss_adapter_{ config.gnss_antenna }, guidance_{ config.guidance }
+      gnss_adapter_{ config.gnss_antenna }, wheel_motion_{ config.wheel_motion },
+      body_attitude_{ config.suspension }, guidance_{ config.guidance }
   {
     guidance_.set_speed_profile(config.speed_profile);
     start_receiver();
+    start_imu_unit();
   }
 
   void step()
@@ -207,6 +225,7 @@ public:
     imu_sample_.reset();
     if (gnss_) { gnss_->reset(); }
     gnss_adapter_.reset();
+    start_imu_unit();
     guidance_.reset();
     score_log_ = control::WaypointLog{};
     if (mission_) {
@@ -282,8 +301,14 @@ public:
     if (profile_changed) { guidance_.set_speed_profile(config.speed_profile); }
     const bool sensors_changed =
       config.sensors != config_.sensors or not config.gnss_antenna.isApprox(config_.gnss_antenna);
+    const bool imu_changed = config.sensors != config_.sensors or not config.imu_mount.isApprox(config_.imu_mount)
+                             or config.suspension != config_.suspension
+                             or config.tilt_time_constant != config_.tilt_time_constant
+                             or config.wheel_motion != config_.wheel_motion
+                             or config.yaw_acceleration_time_constant != config_.yaw_acceleration_time_constant;
     config_ = config;
     if (sensors_changed) { start_receiver(); }
+    if (imu_changed) { start_imu_unit(); }
     if (physics_dt != physics_dt_) {
       time_at_step_change_ = time();
       step_at_step_change_ = step_count_;
@@ -371,7 +396,14 @@ private:
     auto& record = delayed_record();
     const auto measured = measure(record);
     auto estimate = truth_estimate(measured, record.time);
-    const auto imu = measure_imu(record);
+    std::optional<ImuReading> imu;
+    std::optional<Reading> wheel_speed;
+    if (raw_imu_) {
+      wheel_speed = measure_wheel_speed(record);
+      imu = measure_raw_imu(wheel_speed);
+    } else {
+      imu = measure_imu(record);
+    }
     if (gnss_) {
       for (const auto& reading : gnss_->arrived(time())) { gnss_adapter_.receive(reading); }
       const auto from_fix = gnss_adapter_.estimate(
@@ -385,10 +417,12 @@ private:
       estimate.slope = truth.slope;
       estimate.slope_trend = truth.trend;
     }
+    last_estimate_ = estimate;
+    if (not raw_imu_) { wheel_speed = measure_wheel_speed(record); }
     return Measurement{ .estimate = estimate,
       .imu = imu,
       .turn = Reading{ .value = record.turn, .standard_deviation = 0.0, .measured_at = record.time },
-      .wheel_speed = measure_wheel_speed(record),
+      .wheel_speed = wheel_speed,
       .drive = measure_drive(record) };
   }
 
@@ -672,11 +706,18 @@ private:
   }
 
   // An IMU at a mount samples every physics step, in its own axes, with its noise there. The yaw acceleration filter
-  // runs on each sample.
+  // runs on each sample. A raw IMU unit reads the plant's IMU with the tilt of the body, at the end of the step.
   void sample_imu()
   {
     if constexpr (requires { plant_.imu(); }) {
       if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
+        if (imu_unit_) {
+          const auto truth = plant_.imu();
+          const Eigen::Vector3d acceleration = config_.imu_mount.linear() * truth.acceleration;
+          const auto tilt = body_attitude_.update(acceleration.x(), acceleration.y(), physics_dt_);
+          imu_unit_->update(truth, tilt, time() + physics_dt_);
+          return;
+        }
         auto reading = plant_.imu();
         for (int axis = 0; axis < 3; ++axis) {
           add_noise(reading.acceleration[axis], config_.noise.acceleration);
@@ -726,6 +767,44 @@ private:
     return reading;
   }
 
+  // The IMU reading of base_link from the raw readings that arrived: the wheel speed gives the motion for the tilt
+  // filter, compared with the latest estimate. Nothing before the first reading.
+  [[nodiscard]] auto measure_raw_imu(const std::optional<Reading>& wheel_speed) -> std::optional<ImuReading>
+  {
+    if (wheel_speed) { wheel_motion_.add(*wheel_speed); }
+    for (const auto& sample : imu_unit_->arrived(time())) {
+      const double yaw_rate = (config_.imu_mount.linear() * sample.angular_rate).z();
+      const auto motion = last_estimate_ ? wheel_motion_.motion(*last_estimate_, yaw_rate) : std::nullopt;
+      raw_imu_reading_ = raw_imu_->update(sample, motion);
+    }
+    return raw_imu_reading_;
+  }
+
+  // A raw IMU unit when the sensor set has an IMU, the truth provider does not give the estimate, and the plant has an
+  // IMU at a mount. Over MAVLink, the autopilot reads its own IMU.
+  void start_imu_unit()
+  {
+    imu_unit_.reset();
+    raw_imu_.reset();
+    raw_imu_reading_.reset();
+    last_estimate_.reset();
+    wheel_motion_ = control::WheelSpeedMotion{ config_.wheel_motion };
+    body_attitude_ = BodyAttitude{ config_.suspension };
+    if (config_.sensors.ground_truth or config_.sensors.imu.timing.rate <= 0.0) { return; }
+    if constexpr (not over_mavlink and requires { plant_.imu(); }) {
+      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
+        constexpr std::uint32_t imu_seed_offset{ 2000 };
+        const auto& spec = config_.sensors.imu;
+        imu_unit_.emplace(spec, config_.imu_mount, config_.seed + imu_seed_offset);
+        raw_imu_.emplace(control::RawImuAdapterSettings{ .mount = config_.imu_mount,
+          .deviations = { .acceleration = control::steady_deviation(spec.acceleration),
+            .angular_rate = control::steady_deviation(spec.angular_rate) },
+          .yaw_acceleration_time_constant = config_.yaw_acceleration_time_constant,
+          .tilt_time_constant = config_.tilt_time_constant });
+      }
+    }
+  }
+
   // A GNSS receiver when the sensor set has one and the truth provider does not give the estimate.
   void start_receiver()
   {
@@ -773,6 +852,12 @@ private:
   std::optional<MountedImuReading> imu_sample_;
   std::optional<GnssReceiver> gnss_;
   control::LatestValueAdapter gnss_adapter_;
+  std::optional<ImuUnit> imu_unit_;
+  std::optional<control::RawImuAdapter> raw_imu_;
+  std::optional<ImuReading> raw_imu_reading_;
+  std::optional<StateEstimate> last_estimate_;// for the wheel speed's motion
+  control::WheelSpeedMotion wheel_motion_;
+  BodyAttitude body_attitude_;
   GuidanceRunner guidance_;
   std::optional<WaypointMission> mission_;
   control::WaypointLog score_log_;

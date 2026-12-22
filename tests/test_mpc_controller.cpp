@@ -1241,3 +1241,42 @@ TEST_CASE("MPC answers a hold reference for a skid-steer with the full service b
   CHECK(output.command.acceleration == Approx(-controller.config().longitudinal.max_deceleration));
   CHECK(output.command.turn == Approx(0.0));
 }
+
+TEST_CASE("MPC counts the slip of one estimate once, however many cycles use it", "[mpc][grip]")
+{
+  // The estimate is new every fourth cycle, as from a receiver that loses fixes. It states a speed deviation of
+  // 0.04 m/s, and each fix reads 0.03 m/s slow: within its noise for the fixes of three seconds. The wheels roll
+  // without slip. Counted once per cycle, each fix would count four times, and the noise would seem four times
+  // smaller.
+  auto config = control::MpcConfig{};
+  config.grip.nominal = 8.8;
+  config.grip.tire_stiffness = slip_test_stiffness;
+  config.grip.slip_min_drive = 0.2;
+  config.slip_ratio_tolerance = 0.0005;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  constexpr double dt = 0.05;
+  constexpr double acceleration = 1.5;
+  constexpr double speed_deviation = 0.04;
+  // Slowly, below the reference floor of the slip ratio, so the ratio is the speed difference.
+  const auto speed_at = [](double time) { return 0.8 + 0.05 * time; };
+  for (int cycle = 0; cycle < 60; ++cycle) {
+    const double time = dt * cycle;
+    const int fix = cycle / 4;
+    const double fix_time = dt * 4 * fix;
+    constexpr double error = -0.03;
+    const control::VehicleState estimated{ .speed = speed_at(fix_time) + error };
+    auto request = request_for(estimated, heading_reference(0.0, 10.0, controller.horizon_steps()));
+    request.estimate.valid_at = fix_time;
+    request.estimate.speed_variance = speed_deviation * speed_deviation;
+    request.time = time;
+    request.previous_command = { .acceleration = acceleration, .turn = 0.0 };
+    request.measured_turn = control::Reading{ .value = 0.0, .measured_at = time };
+    request.wheel_speed = control::Reading{ .value = speed_at(time), .measured_at = time };
+    request.drive = control::DriveMeasurement{ .value = acceleration, .tolerance = 0.05, .measured_at = time };
+    request.imu = control::ImuReading{ .longitudinal_acceleration = acceleration, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
+    controller.compute(request);
+  }
+
+  CHECK(controller.grip() > 6.0);
+}
+

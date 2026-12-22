@@ -271,6 +271,7 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
   if constexpr (requires { setup.plant.chassis; }) {
     config.imu_mount = setup.plant.chassis.imu;
     config.gnss_antenna = setup.plant.chassis.gnss_antenna;
+    config.suspension = setup.plant.chassis.suspension;
   }
   config.sensors = active_sensor_set(settings);
   // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling

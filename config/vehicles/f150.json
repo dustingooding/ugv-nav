@@ -44,7 +44,10 @@
       "gnss_antenna": { "xyz": [1.6, 0.0, 1.95] },
       // The body on the ground: the overall length (231.7 in) and width (about 2.03 m), with an estimated front overhang
       // of 0.965 m ahead of the front axle.
-      "outline": [[-1.227, -1.015], [4.658, -1.015], [4.658, 1.015], [-1.227, 1.015]]
+      "outline": [[-1.227, -1.015], [4.658, -1.015], [4.658, 1.015], [-1.227, 1.015]],
+      // A guess for a light pickup on a stock suspension: about 1.4° of pitch and 2.8° of roll per 0.6 g, a body
+      // frequency of 1.5 Hz.
+      "suspension": { "pitch_gradient": 0.004, "roll_gradient": 0.008, "frequency": 1.5, "damping": 0.4 }
     },
     "steering_time_constant": 0.15,// [s]
     "acceleration_time_constant": 0.3,// [s]

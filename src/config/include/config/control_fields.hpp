@@ -60,6 +60,14 @@ template<typename Visitor> void describe(Visitor& visitor, control::VehicleBody&
   visitor.field("max_drive_power", body.max_drive_power);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, control::SuspensionResponse& suspension)
+{
+  visitor.field("pitch_gradient", suspension.pitch_gradient);
+  visitor.field("roll_gradient", suspension.roll_gradient);
+  visitor.field("frequency", suspension.frequency);
+  visitor.field("damping", suspension.damping);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, control::Chassis& chassis)
 {
   visitor.field("center_of_mass", chassis.center_of_mass);
@@ -67,6 +75,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::Chassis& cha
   visitor.field("imu", chassis.imu);
   visitor.field("gnss_antenna", chassis.gnss_antenna);
   visitor.field("outline", chassis.outline);
+  visitor.field("suspension", chassis.suspension);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::Axles& axles)

@@ -48,6 +48,10 @@ add_executable(
   test_gnss_receiver.cpp
   test_latest_value_adapter.cpp
   test_reading_history.cpp
+  test_tilt_filter.cpp
+  test_raw_imu_adapter.cpp
+  test_wheel_speed_motion.cpp
+  test_imu_unit.cpp
   test_local_ground.cpp
   test_mpc_controller.cpp
   test_waypoint_mission.cpp

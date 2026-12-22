@@ -627,6 +627,7 @@ template<MotionModel Model> void MpcController<Model>::reset()
   last_measured_.reset();
   wheel_speed_history_.reset();
   wheel_speed_.reset();
+  last_slip_valid_at_.reset();
 }
 
 template<MotionModel Model> void MpcController<Model>::forget_plan()
@@ -781,12 +782,14 @@ void MpcController<Model>::observe_grip(const VehicleState& measured, const Cont
                      .ratio_deviation = speed_difference_deviation() / reference_speed,
                      .drive = drive_applied.value,
                      .drive_tolerance = drive_applied.tolerance,
-                     .normal_gravity = imu.normal_gravity };
+                     .normal_gravity = imu.normal_gravity,
+                     .repeat = last_slip_valid_at_ and request.estimate.valid_at <= *last_slip_valid_at_ };
                  }),
                  .acceleration_tolerance = std::hypot(acceleration_noise, standard_gravity * config_.grade_tolerance),
                  .shortfall_tolerance = std::max(lateral_noise, noise.longitudinal_acceleration),
                  .delivered_unlimited = delivered_unlimited },
     request.elapsed);
+  last_slip_valid_at_ = request.estimate.valid_at;
 }
 
 // The demanded and delivered force, as the grip estimator compares them. A vehicle on sides also uses grip for the

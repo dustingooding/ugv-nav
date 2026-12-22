@@ -122,7 +122,7 @@ auto GripEstimator::filtered(const TireSlip& slip, double elapsed) -> TireSlip
     slip_filter_ = SlipFilter{ .ratio = slip.ratio, .drive = slip.drive, .variance = 0.0 };
   } else if (not slip_filter_) {
     slip_filter_ = SlipFilter{ .ratio = slip.ratio, .drive = slip.drive, .variance = noise_variance };
-  } else {
+  } else if (not slip.repeat) {
     auto& state = *slip_filter_;
     const double predicted = state.variance + params_.slip_change_deviation * params_.slip_change_deviation * elapsed;
     const double gain = predicted / (predicted + noise_variance);

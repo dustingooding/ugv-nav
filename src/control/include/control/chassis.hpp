@@ -22,6 +22,19 @@ struct AxlePair
   auto operator==(const AxlePair&) const -> bool = default;
 };
 
+// How the body pitches and rolls on its suspension: in a steady acceleration, by the gradient times the acceleration
+// (forward acceleration lifts the nose; a turn to the left rolls the body to the right), and toward it as a second-order
+// response. The simulation's sensors read it; the plant's tire loads do not use it.
+struct SuspensionResponse
+{
+  double pitch_gradient{ 0.004 };// [rad per m/s²]
+  double roll_gradient{ 0.008 };// [rad per m/s²]
+  double frequency{ 1.5 };// [Hz] the natural frequency of the body on its suspension
+  double damping{ 0.4 };// the damping ratio
+
+  auto operator==(const SuspensionResponse&) const -> bool = default;
+};
+
 // Mass properties and sensor mounts of a vehicle, as poses in `base_link`. `base_link` lies on the ground below the
 // middle of the rear axle: x forward, y left, z up. The mass is in `VehicleBody`.
 struct Chassis
@@ -36,6 +49,7 @@ struct Chassis
   Eigen::Isometry3d gnss_antenna{ pose_at(1.4, 0.0, 1.9) };
   // The body's outline on the ground: a polygon in the x-y plane of base_link, in order around it [m].
   std::vector<Eigen::Vector2d> outline{ { -1.0, -0.95 }, { 3.7, -0.95 }, { 3.7, 0.95 }, { -1.0, 0.95 } };
+  SuspensionResponse suspension{};
 };
 
 // [kg·m²] Moment of inertia about the z axis of `base_link` through the center of mass.

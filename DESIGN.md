@@ -271,6 +271,20 @@ plant. The QP code stays the same.
   delay of its source. The controller keeps one second of wheel speed (`ReadingHistory`, `reading_history.hpp`), and
   the slip, spin and rest checks use the wheel speed at the estimate's `valid_at`. Before the oldest kept reading there
   is no slip reading.
+  The slip filter counts the reading of one estimate once: while the estimate is no newer than the one of the last
+  reading (a lost fix, or a control rate above the fix rate), the reading is a repeat (`TireSlip::repeat`) and the
+  filter keeps its state.
+- **Raw IMU** (`raw_imu.hpp`, `tilt_filter.hpp`, `wheel_speed_motion.hpp`). With a sensor set that is not `perfect`, in
+  direct drive, the simulation's IMU unit (`imu_unit.hpp`) reads the specific force and the angular rate in its own
+  axes, with the tilt of the body on its suspension (`body_attitude.hpp`, `Chassis::suspension`: pitch and roll
+  gradients and a second-order response; the plant's tire loads do not use it) and the errors of the preset.
+  `RawImuAdapter` turns each reading into the axes of base_link, removes the lever arm, and removes gravity with the
+  `TiltFilter`: the gyro turns gravity each sample, and the accelerometer pulls it with a time constant of 3 s toward
+  the acceleration from the wheel speed minus the specific force. `WheelSpeedMotion` gives that acceleration (along:
+  the change of the wheel speed; across: the wheel speed times the gyro) only while the wheel speed and the estimate's
+  speed agree at the estimate's time; while the wheels spin, lock or slide, the gyro alone carries the tilt. The tilt
+  cannot tell the slope of the ground from the pitch and roll of the body, so the gravity terms include the body's
+  tilt.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
 `SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `ClosedLoopSimulation<Plant, Controller, Drive>` composes

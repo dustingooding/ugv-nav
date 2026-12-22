@@ -30,6 +30,9 @@ struct TireSlip
   double drive{};
   double drive_tolerance{};// [m/s²]
   double normal_gravity{ standard_gravity };// [m/s²]
+  // True when the ground speed of the reading is the one of the last reading: the estimate is no newer. The slip
+  // filter counts a reading once (see GripEstimatorParams::slip_change_deviation).
+  bool repeat{};
 };
 
 // What the controller asked of the ground over one control interval, and what it measurably got.

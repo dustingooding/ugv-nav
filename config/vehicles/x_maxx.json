@@ -30,7 +30,10 @@
       "gnss_antenna": { "xyz": [0.1, 0.0, 0.45] },
       // The body on the ground: the length and width of the truck (0.779 m by 0.540 m), with equal overhangs past the
       // axles.
-      "outline": [[-0.1495, -0.27], [0.6295, -0.27], [0.6295, 0.27], [-0.1495, 0.27]]
+      "outline": [[-0.1495, -0.27], [0.6295, -0.27], [0.6295, 0.27], [-0.1495, 0.27]],
+      // A guess for the long-travel, soft suspension of a large RC monster truck: about 6° of roll and 3° of pitch
+      // per 0.5 g, a body frequency of 3 Hz.
+      "suspension": { "pitch_gradient": 0.01, "roll_gradient": 0.02, "frequency": 3.0, "damping": 0.35 }
     },
     "steering_time_constant": 0.08,
     "acceleration_time_constant": 0.08,

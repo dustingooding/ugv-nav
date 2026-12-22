@@ -4,6 +4,9 @@ add_library(
   state_estimate.cpp
   latest_value_adapter.cpp
   reading_history.cpp
+  tilt_filter.cpp
+  raw_imu.cpp
+  wheel_speed_motion.cpp
   local_ground.cpp
   geodesy.cpp
   terrain.cpp
