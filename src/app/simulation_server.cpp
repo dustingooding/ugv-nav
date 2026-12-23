@@ -256,6 +256,21 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
   ++course_version_;
 }
 
+// Moves the vehicle and the map to another place (see teleport). The plans of the old place are dropped.
+void SimulationServer::go_to(const TeleportRequest& request)
+{
+  drop_plans();
+  supervisor_ = RouteSupervisor{ supervisor_.gate().auto_approve() };
+  teleport(simulation_, settings_, request);
+  map_frame_ = MapFrame{ settings_.datum };
+  start_pose_ = {};
+  planner_.set_world(settings_);
+  unlearned_.clear();
+  ++terrain_version_;
+  ++zones_version_;
+  ++course_version_;
+}
+
 void SimulationServer::set_gear(control::Gear gear)
 {
   std::visit([&](auto& simulation) { simulation.set_gear(gear); }, simulation_);
@@ -505,6 +520,15 @@ void SimulationServer::register_routes()
     const std::scoped_lock lock{ simulation_mutex_ };
     map_frame_ = MapFrame{ *datum };
     ++course_version_;
+    respond_json(response, { { "datum", geodetic_to_json(map_frame_.origin()) } });
+  }));
+
+  // Puts the vehicle at rest at another place: { "position": [lat, lon], "elevation": {grid} } (see teleport).
+  http_.Post("/api/teleport", json_endpoint([this](const json& body, httplib::Response& response) {
+    const auto request = parse_teleport_request(body);
+    if (not request) { return respond_error(response, 400, request.error()); }
+    const std::scoped_lock lock{ simulation_mutex_ };
+    go_to(*request);
     respond_json(response, { { "datum", geodetic_to_json(map_frame_.origin()) } });
   }));
 

@@ -17,6 +17,7 @@ add_executable(
   test_side_speed_drive.cpp
   test_app_settings.cpp
   test_sensor_switches.cpp
+  test_teleport.cpp
   test_configuration.cpp
   test_side_grip_calibration.cpp
   test_terrain_aware_model.cpp

@@ -99,6 +99,14 @@ button.active { border-color: var(--series-1); }
 .mode-controls output { color: var(--text-primary); min-width: 58px; font-variant-numeric: tabular-nums; }
 .compass button { padding: 2px 7px; margin-right: 2px; }
 .follow { margin-left: auto; color: var(--text-secondary); display: flex; gap: 6px; align-items: center; }
+.teleport { display: flex; gap: 6px; }
+.teleport input {
+  width: 170px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 10px;
+}
 .hint { color: var(--text-secondary); font-size: 12px; }
 
 .world-wrap { position: relative; flex: 1; min-height: 200px; }

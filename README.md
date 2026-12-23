@@ -293,6 +293,12 @@ These rules set the datum:
 - `wgs84` waypoints use the `datum` of the request if it has one. Otherwise they use the current datum.
 - If a point is more than 20 km from the datum, the datum moves to the first point. The vehicle then restarts at the
   start of the course.
+- A teleport moves it with the vehicle. In the UI, paste `latitude, longitude` in decimal degrees into the toolbar and
+  press *Teleport*. The vehicle is then at rest at that place, in Park and heading east, on the real elevation of the
+  ground there. The route, the zones and the learned ground stay behind. An emergency stop stays engaged. When the
+  elevation does not load, the UI says so and the ground is that of the terrain preset. The endpoint is
+  `POST /api/teleport {"position": [lat, lon], "elevation": {grid}}`, with the grid of `/api/elevation` or none. On
+  ground steeper than about 70% the brakes do not hold the F-150, so it slides.
 
 In the UI, *Enter coordinates* opens a panel for points in either frame. The panel starts with the active course,
 converted to the selected frame. The readout shows the latitude and longitude of the vehicle.

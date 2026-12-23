@@ -16,6 +16,7 @@ add_library(
   route_shaping.cpp
   route_planner.cpp
   planner_thread.cpp
+  teleport.cpp
   telemetry.cpp
   operator_mission.cpp)
 add_library(app::support ALIAS app_support)

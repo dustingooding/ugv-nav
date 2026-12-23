@@ -14,6 +14,7 @@
 #include "app/knobs.hpp"
 #include "app/scenarios.hpp"
 #include "app/telemetry.hpp"
+#include "app/teleport.hpp"
 #include "app/planner_thread.hpp"
 #include "app/route_supervisor.hpp"
 #include "app/waypoint_input.hpp"
@@ -63,6 +64,7 @@ private:
   [[nodiscard]] auto emergency_stopped() const -> bool;
   void perform_action(const std::string& action);
   void switch_vehicle(const std::string& vehicle);
+  void go_to(const TeleportRequest& request);
   [[nodiscard]] auto vehicle_pose() const -> VehicleState;
   [[nodiscard]] auto knobs_response() const -> nlohmann::json;
 

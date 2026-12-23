@@ -240,7 +240,7 @@ flowchart LR
   V["std::variant&lt;<br/>AckermannSimulation,<br/>SkidSteerSimulation&gt;"]
   H["headless_runner<br/>stats + CPU-time WCET + CSV"]
 
-  B -->|"POST /api/… (knobs, heading, waypoints, vehicle,<br/>terrain, surface, preset, action, datum)"| S
+  B -->|"POST /api/… (knobs, heading, waypoints, vehicle,<br/>terrain, surface, preset, action, datum, teleport)"| S
   S -->|"GET /api/stream (SSE, 30 Hz frames)"| B
   S -->|"std::visit(step)"| V
   S -->|"PlanRequest"| P
@@ -1431,7 +1431,8 @@ These open items lower the mean or improve determinism:
   waypoint.
 - **`simulation_server.*`:** a jthread simulation loop and cpp-httplib.
   - Endpoints: `GET /api/config`, `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (with `mode` replace or
-    append; and `/api/datum`), `/api/gear`, `GET /api/pending`, `/api/approve`, `/api/reject`, `/api/clear`, `/api/auto_approve`,
+    append; and `/api/datum`), `/api/teleport`, `/api/gear`, `GET /api/pending`, `/api/approve`, `/api/reject`,
+    `/api/clear`, `/api/auto_approve`,
     `/api/estop`, `/api/estop/release`, `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`,
     `GET /api/sensor_sets`, `/api/sensor_set`, `/api/sensors`, `GET /api/course`, `GET /api/costmap` (the planner map),
     `GET /api/stream` (SSE). Drive during an emergency stop gives 409.
@@ -1449,6 +1450,10 @@ These open items lower the mean or improve determinism:
     source of the position, `wheels_aid`, the age and the standard deviations; null before the estimator starts).
     `sensor_switches.*` makes them and applies `/api/sensors`. An unknown sensor, or one that the vehicle does not have
     now, gives 400.
+  - `teleport.*` moves the vehicle to another place on the earth: it sets the datum, the elevation and an empty zone
+    list, and makes a new simulation at the origin, in Park. So nothing that the vehicle learned comes along. The place
+    and its elevation come in one request, because the vehicle must not stand on the ground of the old place. The
+    browser loads the elevation before it sends the request.
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
 - **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints

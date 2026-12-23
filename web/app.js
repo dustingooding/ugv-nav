@@ -386,8 +386,7 @@ function drawWorld() {
 
 // The datum (WGS-84) places the local east/north plane on Web Mercator. Near the datum, one ground meter is
 // 1/cos(latitude) Mercator meters. This stretch is almost constant over a few km.
-function basemapAnchor() {
-  const datum = state.course.datum;
+function basemapAnchor(datum = state.course.datum) {
   if (!datum) return null;
   const [latitude, longitude] = datum;
   const lat = (latitude * Math.PI) / 180;
@@ -502,8 +501,8 @@ function loadTerrariumTile(z, x, y) {
   });
 }
 
-async function bakeElevation() {
-  const anchor = basemapAnchor();
+// The elevation of the ground around the datum of the anchor, as a grid for the server.
+async function bakeElevation(anchor) {
   if (!anchor) throw new Error("no datum set");
   const { x0, y0, x1, y1, spacing } = ELEVATION_WINDOW;
   const zoom = terrariumZoom(anchor, spacing);
@@ -553,7 +552,7 @@ async function bakeElevation() {
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < columns; c++) { heights[r * columns + c] = sample(x0 + c * spacing, y0 + r * spacing); }
   }
-  await api("/api/elevation", { origin_x: x0, origin_y: y0, spacing, columns, rows, heights });
+  return { origin_x: x0, origin_y: y0, spacing, columns, rows, heights };
 }
 
 // ---------------------------------------------------------------- terrain
@@ -1280,7 +1279,7 @@ $("btn-elevation").addEventListener("click", async () => {
   button.disabled = true;
   button.textContent = "Loading…";
   try {
-    await bakeElevation();
+    await api("/api/elevation", await bakeElevation(basemapAnchor()));
     state.trail = [];
     $("btn-elevation-clear").hidden = false;
   } catch (error) {
@@ -1296,6 +1295,55 @@ $("btn-elevation-clear").addEventListener("click", async () => {
     $("btn-elevation-clear").hidden = true;
   } catch (error) {
     alert(error.message);
+  }
+});
+
+// ---------------------------------------------------------------- teleport
+
+const MAX_MAP_LATITUDE = 85;// [deg] the basemap and the elevation tiles end here
+
+// "latitude, longitude" in decimal degrees, as a map site gives it.
+function parsePosition(text) {
+  const tokens = text.replace(/[()]/g, " ").split(/[\s,;]+/).filter(Boolean);
+  const [latitude, longitude] = tokens.map(Number);
+  if (tokens.length !== 2 || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    throw new Error("Enter a latitude and a longitude in decimal degrees, for example 40.3770, -105.6120");
+  }
+  if (Math.abs(latitude) > MAX_MAP_LATITUDE) throw new Error(`The latitude must be from -${MAX_MAP_LATITUDE} to ${MAX_MAP_LATITUDE}.`);
+  if (Math.abs(longitude) > 180) throw new Error("The longitude must be from -180 to 180.");
+  return [latitude, longitude];
+}
+
+// Loads the elevation of the new place first, so that the vehicle never stands there on the ground of the old place.
+async function teleport(position) {
+  let elevation = null, failure = null;
+  try {
+    elevation = await bakeElevation(basemapAnchor(position));
+  } catch (error) {
+    failure = error;
+  }
+  await api("/api/teleport", elevation ? { position, elevation } : { position });
+  setEditing(false);
+  showCoordinates(false);
+  zones.show(false);
+  setFollow(true);
+  $("btn-elevation-clear").hidden = !elevation;
+  if (failure) alert(`The vehicle is at the new place, without its elevation: ${failure.message}`);
+}
+
+$("teleport").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const button = $("btn-teleport");
+  button.disabled = true;
+  button.textContent = "Loading…";
+  try {
+    await teleport(parsePosition($("teleport-position").value));
+    $("teleport-position").blur();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "Teleport";
   }
 });
 
