@@ -4,7 +4,8 @@
 
 Terrain is a smooth height field `h(x, y)` over the `map` frame: a constant grade plus Gaussian hills and hollows
 (`control::Terrain`). It has analytic gradients, so the plant and the MPC linearization can both use it. The
-Ackermann vehicle is a rigid body on two axles, and the skid-steer is a point mass. Both ride the surface in 3D.
+Ackermann vehicle is a rigid body on two axles, and the skid-steer is a rigid body on two sides. Both ride the surface
+in 3D.
 
 | Effect | Plant (true vehicle) | MPC prediction (`TerrainAwareModel<Kinematics>`) |
 |---|---|---|
@@ -51,10 +52,16 @@ Friction is a property of the surface: a field of grip and rolling-resistance mu
 grip. **Grip limits the vehicle only when something demands force:** drive, braking or cornering. A vehicle that coasts
 straight on flat ice keeps its speed. The ice affects it when it brakes or turns.
 
-The skid-steer plant models the contact as a ground force on a point mass (`control::step_contact`). The Ackermann
-plant is a rigid body on two axles (`control::step_wheeled_body`): each axle has its own load, the grip of the ground
-under it and its own wheel speed. The drivetrain splits the drive between the axles, and the yaw rate comes from the
-moments of the axle forces. Both use the same tire behavior:
+Both plants are rigid bodies on ground contacts (`sim::step_wheeled_body`). Each contact has its own load and the grip of
+the ground under it, and the yaw rate comes from the moments of the contact forces.
+
+- **Ackermann:** the contacts are the two axles, each with its own wheel speed. The drivetrain splits the drive between
+  them.
+- **Skid-steer:** the contacts are the front half and the rear half of each side's ground patch. A motor holds the speed
+  of each side, within its force and power. In a turn the ends of the patches slide sideways (scrub), so the body yaws
+  slower than the side speeds ask.
+
+Both use the same tire behavior:
 
 - **Brush-model slip curve.** A tire passes force only when it slips. A light force needs a slip proportional to the
   force. Near the grip limit μN the curve bends over, and past its peak the force decreases toward a sliding fraction

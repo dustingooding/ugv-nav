@@ -24,7 +24,7 @@ The tire and speed-held contact model is quasi-static (a brush-model slip curve,
 grip from the slip of the wheels. These items are out of scope for now:
 
 - transient tire dynamics
-- suspension and load transfer
+- tire loads that follow the suspension, and load transfer between the left and right wheels of an axle
 - reverse driving
 - obstacle avoidance and a global replanner.
 

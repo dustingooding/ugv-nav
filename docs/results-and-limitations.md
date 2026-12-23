@@ -2,28 +2,32 @@
 
 ## Results (default tuning, headless)
 
-The table gives the maximum and RMS cross-track error over a 120 s run of at least one full lap, on dry ground. Each
-run met every waypoint within tolerance.
+The table gives the maximum and RMS cross-track error over a 120 s run on dry ground. Each run met every waypoint within
+tolerance, except the runs marked (*).
 
 | Vehicle | Scenario | flat | rolling_hills | ridge | crater |
 |---|---|---|---|---|---|
-| Ackermann | s_curve | 0.18 / 0.06 m | 0.25 / 0.10 m | 0.30 / 0.10 m | 0.18 / 0.06 m |
-| Ackermann | circuit | 0.09 / 0.04 m | 0.38 / 0.08 m | 0.15 / 0.05 m | 0.12 / 0.06 m |
-| Ackermann | hairpins | 0.65 / 0.19 m | 0.72 / 0.22 m | 0.62 / 0.19 m | 0.63 / 0.21 m |
-| Skid-steer | s_curve | 0.12 / 0.04 m | 0.16 / 0.06 m | 0.19 / 0.06 m | 0.16 / 0.05 m |
-| Skid-steer | circuit | 0.06 / 0.02 m | 0.16 / 0.04 m | 0.10 / 0.03 m | 0.09 / 0.02 m |
-| Skid-steer | hairpins | 0.19 / 0.04 m | 0.21 / 0.07 m | 0.21 / 0.05 m | 0.22 / 0.07 m |
+| F-150 | s_curve | 0.15 / 0.05 m | 0.30 / 0.09 m | 0.26 / 0.09 m | 0.21 / 0.06 m |
+| F-150 | circuit | 0.06 / 0.02 m | 0.25 / 0.06 m | 0.11 / 0.04 m | 0.09 / 0.03 m |
+| F-150 | hairpins (*) | 0.20 / 0.05 m | 0.25 / 0.09 m | 0.21 / 0.05 m | 0.20 / 0.08 m |
+| Warthog | s_curve | 0.10 / 0.03 m | 0.17 / 0.06 m | 0.14 / 0.05 m | 0.12 / 0.04 m |
+| Warthog | circuit | 0.03 / 0.01 m | 0.12 / 0.04 m | 0.06 / 0.02 m | 0.07 / 0.03 m |
+| Warthog | hairpins | 0.13 / 0.03 m | 0.23 / 0.09 m | 0.14 / 0.03 m | 0.14 / 0.06 m |
 
-- The mean QP solve time is 0.7–1.3 ms, and the maximum is about 5 ms, with no failures. The development host runs the
-  `powersave` CPU governor, which slows these times by about 2× (see [DESIGN.md](../DESIGN.md) §12).
-- The skid-steer cruises at 3.5 m/s, and the Ackermann at 8 m/s. This explains most of the difference in error.
-- A skid-steer pivot to 120° at 0 m/s has no translation. It overshoots by about 17° and settles in about 5 s.
+- (*) The hairpins are too tight for the F-150. It misses two of the ten waypoints on each lap, by about 1.8 m on flat
+  ground. The planner reports the route as impassable, and `tests/sweep_expectations.txt` expects this.
+- The Warthog cruises at 3.5 m/s, and the F-150 at 8 m/s. This explains most of the difference in error.
+- A Warthog pivot to 120° at 0 m/s has no translation. It overshoots by about 8° and settles in about 4 s.
+- [DESIGN.md](../DESIGN.md) §12 describes how the solve time is measured. A headless run prints its own solve times.
 
 ## Modeling limitations
 
-- **Point contact.** The ground force acts at one point on the mass. The model has no per-wheel or per-side
-  load, no load transfer, no suspension and no roll. A vehicle cannot tip over. The Ackermann drive uses the grip of
-  all wheels together, as an ideal 4x4. The skid-steer has no scrub moment.
+- **Lumped contacts.** Each plant is a rigid body on a few contacts, not on single wheels. An Ackermann axle is one
+  contact, with load transfer between the axles but not between the left and right wheels. A skid-steer side is one
+  patch with a front and a rear half, and the load moves between the halves and the sides.
+- **No tipping in motion.** The body tilts on its suspension, which moves the IMU and the GNSS antenna, but the tire
+  loads do not use this tilt. A simulated vehicle cannot tip over. The planner has a static check that refuses slopes
+  that would tip it.
 - **Quasi-static tires.** The slip curve applies at once. The model has no relaxation length or other transient tire
   dynamics.
 - **No longitudinal backslide.** When the brakes can grip a slope, they hold the vehicle. When a slope is too steep to
@@ -38,6 +42,7 @@ run met every waypoint within tolerance.
 - **Forward driving only.** The QP enforces `v ≥ 0`, and the plant does not reverse.
 - **Actuator lag is not in the prediction model.** It shows as model mismatch. A state that includes the turn input
   can capture it.
-- **Skid-steer pivots overshoot.** A large pivot at zero speed overshoots by about 17° before it settles, because the
+- **Skid-steer pivots overshoot.** A large pivot at zero speed overshoots by about 8° before it settles, because the
   model has no side lag. A higher turn-rate weight gives less overshoot and a slower turn.
-- **No computation delay.** A solve takes about 1 ms, so the command applies in the same control period.
+- **No computation delay by default.** The command applies in the same control period as its measurement. The options
+  `--sensing-delay` and `--actuation-delay` add delays, but the controller does not predict over them.

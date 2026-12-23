@@ -44,8 +44,8 @@ src/estimation/           library estimation::estimation (namespace estimation):
   ring_buffer             queue of fixed size, with no allocation after construction
 src/simulation/           library sim::simulation (namespace sim): the simulated vehicles and the closed-loop harness
   tire                    brush-model tire force: slip curve, sliding force, wheel spin and lockup
-  surface_contact         3D point-mass contact (skid-steer): ground force on the surface
-  wheeled_body            3D rigid body on wheel contacts: grip as a lateral constraint, slides, yaw dynamics
+  surface_contact         frame of the ground under the vehicle: normal, forward and left directions
+  wheeled_body            3D rigid body on wheels or side patches: grip as a lateral constraint, slides, yaw dynamics
   vehicle_plant           VehiclePlant concept for the "true" simulated vehicles
   ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
   skid_steer_plant        side mixer: per-side lag, saturation, turn efficiency, surface contact
