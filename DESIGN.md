@@ -1,9 +1,9 @@
 # Design and reconstruction guide
 
 This document describes the structure, the key algorithms and the decisions of ugv-nav. It gives enough detail for
-another engineer to rebuild the project. The [README](README.md) is the quickstart for users. This document is the
-architecture specification and its rationale. The decision log (§15) records the reasons for decisions that took
-several attempts, so that nobody has to find them again.
+another engineer to rebuild the project. The [README](README.md) is the quickstart for users, and it links
+the user guides in `docs/`. This document is the architecture specification and its rationale. The decision log (§15)
+records the reasons for decisions that took several attempts, so that nobody has to find them again.
 
 ## 1. Purpose and scope
 

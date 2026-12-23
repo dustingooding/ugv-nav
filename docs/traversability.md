@@ -1,0 +1,104 @@
+# Traversability map, zones and route search
+
+## Traversability map
+
+The planner builds a costmap of the ground for the active vehicle. It uses the nav2 cost
+values: 0 free to 252 very expensive, 254 lethal. The `costmap` section of `settings.json` sets its area, cell size, inflation
+and cost weights. Each terrain and surface file has a `confidence` from 0 to 1 (default 0.6): how well the planner
+knows that ground. Only ground known with at least `lethal_confidence` (default 0.9) can be lethal. Below it, ground
+that the vehicle cannot cross is very expensive, not lethal. A route across lethal ground is impassable there. [DESIGN.md](../DESIGN.md) ("Confidence from source to cell")
+gives the rules from a source to a cell, with a worked example. The route
+preview and the headless report give the route cost (mean and highest). To set the confidence for one run:
+
+```sh
+vehicle_sim --headless --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1
+```
+
+## Zones
+
+A file in `config/zone_sets/` declares keep-out and keep-in zones as polygons in the map frame. The vehicle
+outline, not only `base_link`, stays outside each keep-out zone and inside the union of the keep-in zones. Keep-in zones
+that the vehicle drives between must overlap. The planner keeps `costmap.zone_margin` (default 1 m) from the zone edges,
+and route search goes around a zone. A route that starts in a zone may leave it, but not come back. `zone_set` in
+`settings.json` names the active set (default none).
+
+The guidance checks the zones too, at their edges with no margin. On a route and on a heading command, the vehicle stops
+`lethal_margin` (default 1 m) short of a zone and holds there (BLOCKED). A heading command never turns to go around a
+zone. When a zone is nearer than the planned braking, the vehicle brakes as hard as it can. When the vehicle is in a
+keep-out zone or outside the keep-in zones (ZONE BREACH), it makes an urgent stop and holds. The breach is not latched.
+It ends when the zones change, or when the vehicle drives out on a route or a heading command that it took while it was in
+the zone. A heading command drives it out from a stop, at `guidance.nudge_speed` (default 1 m/s) at most, and only when it
+leads out of the zone. The emergency stop is separate. The Warthog turns in place away from a zone in front of it. The
+F-150 and the X-Maxx have no reverse, so one that stopped nose-in short of a zone can lack the room to turn away.
+
+## Zone changes while the vehicle drives
+
+`POST /api/zones`, or a `zones` step of a mission, replaces the zones. The
+guidance obeys them at once: the vehicle stops short of a new zone on its course, and the planner searches a way around.
+A route that waits for approval gets a new verdict. When a zone comes over the vehicle, or a keep-in zone no longer holds
+it, the vehicle makes an urgent stop. The planner then proposes the cheapest way out, forward only, through the approval
+gate. That way ends on clear ground: send the next route from there. The zones of the session are in `GET /api/config`,
+as the zone set `session`. Waits for `breach` and `clear` follow the zone state in a mission.
+
+```sh
+# Around the pond that lies across the route.
+vehicle_sim --headless --set zone_set=yard --mission tests/missions/zone_detour.json
+```
+
+## Local map
+
+The guidance also checks its course on a local map that moves with the vehicle (`costmap.local_size`, default a
+60 m square). When the vehicle outline would cover lethal ground ahead, the vehicle stops `lethal_margin` (default
+1 m) short of that place and holds there on the brakes. It goes on when the ground clears or a new route comes. The
+visualizer badge shows STOPPING · LETHAL and then BLOCKED · LETHAL. The headless report gives a `blocked:` line. The
+route cost does not set the speed.
+
+## Route search
+
+A leg of a route that is impassable as drawn is searched around the impasse (a hybrid A* at the
+vehicle's turning radius). Search avoids ground that the vehicle cannot pass, whatever its confidence. The planner
+judges what is passable on the grip of the map. The grip that the vehicle learned sets its speed. Before a steep climb,
+that can hold the vehicle at rest until it learns more grip. Each searched pose keeps a share of the grip, the drive and
+the brakes free (`costmap.search.margin`, default 0.4) when a path with that margin exists. The route still passes every
+waypoint of the operator. A traversable leg stays as drawn. The preview draws the searched course over the route as
+drawn, and the approval panel names the changed legs and the added length. The guidance can find lethal ground on its
+course that the planner's map did not know. The planner then puts it on its map and sends the rest of the route,
+searched around it, through the approval gate. When the vehicle holds for 5 s before an impasse, the planner also
+searches the rest of the route. It sends that route if there is a way around. The way around starts at a place on the
+course where the vehicle can stop. The vehicle drives on to that place and waits there for the planner and for the
+approval, so the way around fits also when it comes late. `costmap.search` sets the cost penalty and the spacing of the searched waypoints.
+`costmap.local_confidence` sets how well the vehicle senses the ground near it.
+
+## Learned ground
+
+What the vehicle measures of the ground goes onto the planner's map. A slide or the slip of the
+tires gives the grip there, grip that the tires delivered without a slide gives a least grip, and the rolling
+resistance beyond the vehicle's model gives the drag. Each reading has a standard deviation from the declared
+tolerances of its sensors (`acceleration_tolerance`, `grade_tolerance` and the speed and slip tolerances in the vehicle's
+`ground_estimator` section, and the position standard deviation of the state estimate, at least
+`costmap.learned.position_tolerance`). The confidence on the map comes from it, so the planner trusts a precise reading
+more than a rough one. The planner then judges routes and searches on the learned ground. A slide reads
+the grip of a sliding tire, which is less than its peak, so the map can be more cautious than the ground. The learned
+ground stays for the session, also when the zones change, and goes when the vehicle, terrain or surface changes.
+`map_surface` gives the planner a wrong map, to see the vehicle learn the difference:
+
+```sh
+# The map holds dry ground where the incline has ice patches. The report gives the least grip learned.
+vehicle_sim --headless --vehicle f150 --terrain incline --surface ice_patches --set map_surface=dry \
+  --mission tests/missions/learned_ice.json
+```
+
+## Cliff missions
+
+The missions `tests/missions/lethal_cliff*.json` drive an F-150 on a lane beside the cliff:
+
+```sh
+# Straight over the cliff, on the shipped confidences: search goes around it by a ramp.
+vehicle_sim --headless --vehicle f150 --terrain cliffs --mission tests/missions/over_cliff.json
+# The planner knows the cliff: search changes the leg beside the wall before the drive.
+vehicle_sim --headless --vehicle f150 --terrain cliffs --set terrains.cliffs.confidence=1 \
+  --set surfaces.dry.confidence=1 --mission tests/missions/lethal_cliff.json
+# Only the vehicle senses the cliff: it finds the block ahead and replans.
+vehicle_sim --headless --vehicle f150 --terrain cliffs --set costmap.local_confidence=1 \
+  --mission tests/missions/lethal_cliff.json
+```
