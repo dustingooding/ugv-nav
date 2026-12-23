@@ -1,0 +1,24 @@
+{
+  "worktree": {
+    "setup": [
+      "direnv allow .",
+      "if [ -d \"$PASEO_SOURCE_CHECKOUT_PATH/plans\" ] && [ ! -e plans ]; then ln -s \"$PASEO_SOURCE_CHECKOUT_PATH/plans\" plans; fi",
+      "direnv exec . cmake --preset=gcc-release"
+    ]
+  },
+  "scripts": {
+    "build": {
+      "command": "flock \"$(git rev-parse --path-format=absolute --git-common-dir)/build.lock\" direnv exec . cmake --build --preset=gcc-release"
+    },
+    "test": {
+      "command": "flock \"$(git rev-parse --path-format=absolute --git-common-dir)/build.lock\" direnv exec . sh -c 'cmake --build --preset=gcc-release && ctest --preset=gcc-release'"
+    },
+    "test-quick-sweep": {
+      "command": "flock \"$(git rev-parse --path-format=absolute --git-common-dir)/build.lock\" direnv exec . sh -c 'cmake --build --preset=gcc-release && ctest --preset=gcc-release-quick'"
+    },
+    "visualizer": {
+      "type": "service",
+      "command": "flock \"$(git rev-parse --path-format=absolute --git-common-dir)/build.lock\" direnv exec . cmake --build --preset=gcc-release --target vehicle_sim && exec out/build/gcc-release/src/vehicle_sim --port \"$PASEO_PORT\""
+    }
+  }
+}
