@@ -480,6 +480,8 @@ src/mavlink/              library mavlink_link::link (namespace mavlink_link): t
 src/estimation/           library estimation::estimation (namespace estimation): parts of the state estimator
   clock_mapping           local time of the stamps of a sensor's own clock, from the least delay of its samples
   navigation_filter       error-state Kalman filter: IMU prediction, GNSS position and velocity, covariance
+  replaying_filter        uses late readings at their own time: snapshots of the filter and a bounded replay
+  ring_buffer             queue of fixed size, with no allocation after construction
 src/simulation/           library sim::simulation (namespace sim): the simulated vehicles and the closed-loop harness
   tire                    brush-model tire force: slip curve, sliding force, wheel spin and lockup
   surface_contact         3D point-mass contact (skid-steer): ground force on the surface

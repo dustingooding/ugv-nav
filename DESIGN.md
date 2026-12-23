@@ -123,8 +123,10 @@ The libraries, each with its headers in `include/<namespace>/`:
   vehicle and depends on `control`, never the reverse. It has the clock mapping (`ClockMapping`), which gives the local
   time of the stamps of each sensor's own clock, and the filter (`NavigationFilter`), an error-state Kalman filter that
   the IMU predicts and the GNSS position and velocity of the antenna correct. Its error has 18 parts: the position, the
-  velocity, the attitude, the gyro and accelerometer biases and the correlated error of the GNSS position. No producer
-  of the estimate uses the library yet.
+  velocity, the attitude, the gyro and accelerometer biases and the correlated error of the GNSS position. The
+  `ReplayingFilter` uses each reading at its own time: it keeps the filter after each reading of the last 0.5 s, puts a
+  late reading in at its time, and does the later readings again. A reading older than that is dropped and counted. No
+  producer of the estimate uses the library yet.
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
   depends on `control`.
 - `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner.
@@ -152,7 +154,7 @@ flowchart TD
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
     SIM["closed_loop_simulation · ground_truth_slope"]
   end
-  EST["src/estimation — namespace estimation<br/>clock_mapping · navigation_filter"]
+  EST["src/estimation — namespace estimation<br/>clock_mapping · navigation_filter<br/>replaying_filter"]
   CFG["src/config — namespace config<br/>fields (strict JSON) · control_fields · document"]
   MAV["src/mavlink — namespace mavlink_link<br/>codec · telemetry_receiver"]
   APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
@@ -1629,6 +1631,9 @@ This section records why the design is as it is, and which approaches it replace
 - **The covariance of the filter has a test of its own.** Over 100 simulated drives with random errors, the mean of the
   squared error over its covariance must be in its chi-squared range. It holds on drives with bends and speed changes,
   up to 180 s.
+- **A late reading goes in at its own time, not at its arrival.** The result is then the same, bit for bit, as if each
+  reading had come in time, and a test compares them. The cost is the replay of the readings after it. The number of
+  readings that the filter keeps bounds the replay.
 - **The heading needs a reading of its own on a straight and at rest.** There the readings do not show the heading, but
   their noise does: the covariance states 0.08 rad after 60 s for an error of 0.37 rad. Three forms of the error (in
   the axes of the vehicle, in the map frame, and invariant) and a smoothed acceleration gave the same result. With
