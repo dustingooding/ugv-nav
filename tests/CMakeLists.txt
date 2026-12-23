@@ -18,6 +18,7 @@ add_executable(
   test_app_settings.cpp
   test_sensor_switches.cpp
   test_teleport.cpp
+  test_elevation_extension.cpp
   test_configuration.cpp
   test_side_grip_calibration.cpp
   test_terrain_aware_model.cpp
@@ -27,6 +28,7 @@ add_executable(
   test_autopilot_plant.cpp
   test_x_maxx_defaults.cpp
   test_vehicle_outlines.cpp
+  test_map_area.cpp
   test_planner_map.cpp
   test_route_shaping.cpp
   test_mavlink_codec.cpp
@@ -95,6 +97,7 @@ add_executable(costmap_tests test_costmap_grid.cpp test_costmap_estimate.cpp tes
   test_costmap_inflation.cpp
   test_costmap_footprint_cost.cpp
   test_costmap_rolling.cpp
+  test_costmap_cover.cpp
   test_costmap_search.cpp
   test_costmap_zones.cpp
   test_costmap_learned_ground.cpp)

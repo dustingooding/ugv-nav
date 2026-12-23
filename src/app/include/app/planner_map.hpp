@@ -3,9 +3,11 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <unordered_set>
 #include <vector>
 
 #include "app/app_settings.hpp"
+#include "app/map_area.hpp"
 #include "control/path.hpp"
 #include "control/speed_profile.hpp"
 #include "costmap/costmap.hpp"
@@ -38,7 +40,16 @@ class PlannerMap
 public:
   // Empty when there is nothing to judge a route on: no ground map (terrain-unaware prediction) and no zones. With zones
   // but no ground map, all ground is unknown.
-  static auto build(const AppSettings& settings) -> std::optional<PlannerMap>;
+  // Without `area`, the map covers the area of the costmap settings.
+  static auto build(const AppSettings& settings, const std::optional<MapArea>& area = std::nullopt)
+    -> std::optional<PlannerMap>;
+
+  // This map over a wider area that covers `legs` (see wider_area). Empty when this map covers them. The two maps
+  // share the ground and what the vehicle learned and sensed, so only one of them can stay in use.
+  [[nodiscard]] auto widened_for(const std::vector<Leg>& legs) const -> std::optional<PlannerMap>;
+  // This map over `area`, as widened_for.
+  [[nodiscard]] auto over(const MapArea& area) const -> PlannerMap;
+  [[nodiscard]] auto area() const -> const MapArea& { return area_; }
 
   // A path that starts in a zone may leave it, but not come back (see costmap::check_path).
   [[nodiscard]] auto judge(const control::Path& path) const -> MapVerdict;
@@ -66,18 +77,27 @@ public:
 
 private:
   PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
+    costmap::CostLayer ground_layer,
     std::shared_ptr<costmap::Costmap> costmap,
     std::shared_ptr<costmap::Costmap> search_costmap,
     std::vector<costmap::Zone> zones,
-    const CostmapSettings& settings);
+    const CostmapSettings& settings,
+    MapArea area);
 
   std::shared_ptr<costmap::GroundMap> ground_;
+  costmap::CostLayer ground_layer_;// the cost of `ground_` for the vehicle, a layer of both costmaps
   std::shared_ptr<costmap::Costmap> costmap_;
   std::shared_ptr<costmap::Costmap> search_costmap_;
   std::vector<costmap::Zone> zones_;
   double zone_margin_;// [m]
+  MapArea area_;
+  costmap::GridGeometry home_;// the area of the costmap settings
+  MapAreaParams growth_;
   RouteSearchSettings search_;
-  std::shared_ptr<std::vector<bool>> sensed_lethal_;// one flag for each cell of the costmap
+  // The vehicle can sense and learn past the area of the costmap, so both are on the lattice of its cells as far as a
+  // route can go. They hold only the cells that the vehicle knows.
+  costmap::GridGeometry lattice_;
+  std::shared_ptr<std::unordered_set<std::size_t>> sensed_lethal_;// the indices of the cells
   std::shared_ptr<costmap::LearnedGround> learned_;// a source of ground_
 };
 

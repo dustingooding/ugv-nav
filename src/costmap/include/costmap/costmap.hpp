@@ -11,6 +11,7 @@
 #include "costmap/estimate.hpp"
 #include "costmap/footprint.hpp"
 #include "costmap/grid.hpp"
+#include "costmap/tile_grid.hpp"
 
 namespace costmap {
 
@@ -70,6 +71,8 @@ struct CostmapParams
 // - Inflation: around each lethal cell, cells within the footprint's inscribed radius get the inscribed cost, and cells
 //   out to the inflation radius get a cost that falls with distance. A cell keeps the higher of its own and the
 //   inflated cost.
+// - The map can hold a part of its grid only (see cover). A cell that it does not hold has the inscribed cost with
+//   confidence zero: nobody knows it, and the vehicle does not go there.
 class Costmap
 {
 public:
@@ -82,14 +85,24 @@ public:
   void set_floor(const std::string& name, CostFloor floor);
   void remove_floor(const std::string& name);
 
-  // Samples the layers again in all cells.
-  void rebuild();
+  // Samples the layers again in all cells. With more than one worker, that many threads call the layers and the floors
+  // at the same time.
+  void rebuild(int workers = 1);
   // Samples the layers again in the cells that the area touches, and inflates again around them.
   void rebuild(Point lower_left, Point upper_right);
 
   // Moves the grid by whole cells so that its middle is as near to `center` as the cells allow (a rolling window). The
   // cells that stay keep their cost. The layers are sampled only in the new cells. False when the grid does not move.
   auto recenter(Point center) -> bool;
+  // Moves to another area of the same lattice of cells: `geometry` has the same resolution, and its origin is a whole
+  // number of cells away. The map then holds the cells that `holds` accepts. The cells that stay keep their cost. The
+  // layers are sampled only in the new cells.
+  void cover(const GridGeometry& geometry, const AreaFilter& holds = {}, int workers = 1);
+  // Whether the map holds this cell of the grid or of the lattice around it.
+  [[nodiscard]] auto holds(Cell cell) const -> bool;
+  [[nodiscard]] auto cells_held() const -> std::size_t;
+  // The filter of the area that the map holds, for another grid of its geometry.
+  [[nodiscard]] auto area_filter() const -> const AreaFilter& { return area_filter_; }
   // The inflated cost of the cell at (x, y), with the confidence of its layers. Empty outside the grid.
   [[nodiscard]] auto at(double x, double y) const -> std::optional<Estimate>;
   // The nav2 value of the cell at (x, y). no_information outside the grid or where no layer knows the cell.
@@ -100,17 +113,20 @@ public:
   [[nodiscard]] auto footprint_cost(const Pose& pose) const -> Estimate;
   // The footprint cost along `poses`, in order.
   [[nodiscard]] auto path_cost(std::span<const Pose> poses) const -> PathCost;
-  // The nav2 values of all cells, row by row (see GridGeometry).
-  [[nodiscard]] auto nav2_values() const -> std::vector<std::uint8_t>;
+  // The nav2 values of all cells, row by row (see GridGeometry). With a `block` of more than one, a value is the
+  // highest known value of block x block cells, and no_information when none of them is known.
+  [[nodiscard]] auto nav2_values(int block = 1) const -> std::vector<std::uint8_t>;
 
   [[nodiscard]] auto geometry() const -> const GridGeometry& { return geometry_; }
   [[nodiscard]] auto footprint() const -> const Footprint& { return footprint_; }
   [[nodiscard]] auto inflation_radius() const -> double;
 
 private:
-  void sample_layers(CellWindow window);
+  // Samples the layers in the cells of `windows`, which the map holds, except those that `skips` accepts.
+  void sample_layers(const std::vector<CellWindow>& windows, int workers, const std::function<bool(Cell)>& skips = {});
+  void sample_layers(CellWindow window, const std::function<bool(Cell)>& skips);
   void inflate(CellWindow window);
-  [[nodiscard]] auto nav2_value(std::size_t index) const -> std::uint8_t;
+  [[nodiscard]] auto nav2_value(Cell cell) const -> std::uint8_t;
   [[nodiscard]] auto cost_or_unknown(Point point) const -> Estimate;
 
   GridGeometry geometry_;
@@ -118,8 +134,9 @@ private:
   Footprint footprint_;
   std::map<std::string, CostLayer, std::less<>> layers_;
   std::map<std::string, CostFloor, std::less<>> floors_;
-  std::vector<Estimate> base_;// fused cost of the layers and the floors, before inflation
-  std::vector<Estimate> inflated_;
+  AreaFilter area_filter_;
+  TileGrid<Estimate> base_;// fused cost of the layers and the floors, before inflation
+  TileGrid<Estimate> inflated_;
 };
 
 }// namespace costmap

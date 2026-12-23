@@ -28,8 +28,12 @@ auto GridGeometry::covering(Point lower_left, Point upper_right, double resoluti
 auto GridGeometry::cell_at(double x, double y) const -> std::optional<Cell>
 {
   const Cell cell{ .column = unclipped_index(x - origin_x, resolution), .row = unclipped_index(y - origin_y, resolution) };
-  if (cell.column < 0 or cell.column >= columns or cell.row < 0 or cell.row >= rows) { return std::nullopt; }
-  return cell;
+  return contains(cell) ? std::optional{ cell } : std::nullopt;
+}
+
+auto GridGeometry::contains(Cell cell) const -> bool
+{
+  return cell.column >= 0 and cell.column < columns and cell.row >= 0 and cell.row < rows;
 }
 
 auto GridGeometry::center(Cell cell) const -> Point

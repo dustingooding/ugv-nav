@@ -975,7 +975,9 @@ lower turn weights because its turn input is a yaw rate.
     cost from it in proportion to its confidence. A cell is lethal (254) when a layer says lethal with at least
     `lethal_confidence` (default 0.9), and no layer of more confidence gives another cost. A lethal cost of less
     confidence makes the cell very expensive (at most 252), not lethal. `rebuild` samples the layers again in all cells
-    or in a window. The export gives the nav2 values: 0 free, 1-252 graded, 253 inscribed, 254 lethal, 255 no
+    or in a window. `cover` moves the map to another area and samples only the new cells, on several threads. The cells
+    are in square tiles (`TileGrid`), and the map can hold a part of its grid only. A cell that it does not hold has
+    no information and the inscribed cost, and route search does not go there. The export gives the nav2 values: 0 free, 1-252 graded, 253 inscribed, 254 lethal, 255 no
     information.
   - **Inflation:** around each lethal cell, inflation gives the inscribed cost (253) to the cells within the
     footprint's inscribed radius about `base_link`. Out to the circumscribed radius plus a margin (0.5 m), the cost
@@ -1038,10 +1040,23 @@ lower turn weights because its turn input is a yaw rate.
   - **Planner map** (`app/planner_map.*`, `PlannerMap`): the map of the active vehicle on the session's ground. The
     ground map has two sources: the active terrain (with the DEM) and the active surface. Each source has the
     `confidence` of its preset file (default 0.6). The costmap covers the area of the `costmap` settings section
-    (default x −50 to 160 m, y −50 to 100 m, 0.5 m cells). It has the vehicle's ground cost layer and outline. A
+    at the start (default x −50 to 160 m, y −50 to 100 m, 0.5 m cells). It has the vehicle's ground cost layer and outline. A
     terrain-unaware planner has no planner map, unless there are zones: all ground is then unknown. `judge` gives the path cost of a path, with poses about half a cell
     apart. Where the outline first covers a lethal cell, it gives an impasse of kind `lethal_ground`. A build of the
-    default area takes about 0.5 s.
+    default area takes about 0.1 s on 8 threads.
+  - **Area of the planner map** (`app/map_area.*`, `costmap.growth`): the map covers the course of each request before
+    the planner judges it (`RoutePlanner::widened_for`), and the place of the vehicle, which the control side reports
+    once a second (`PlannerThread::follow`). When the map does not reach `clearance` (20 m) past them, it grows to
+    `margin` (60 m) past them.
+    - The new area is a box around the old one, the start area and the course. When it is larger than `largest_box`
+      (1 km²), it is the box around the course alone. When that is too large too, it is a strip of the margin on each
+      side of the course and of the lines between its waypoints. A way around is then possible on the strip only.
+    - The cells stay on one lattice, so a wider map equals a map built there. What the vehicle sensed and learned is on
+      that lattice out to 20 km, also where the map did not reach.
+    - 500 × 500 m takes about 1.4 s, and a strip for a course of 3.4 km about 2.5 s (3.6 million cells, 8 threads).
+      The control side does not wait for it.
+    - A change of the surface, the terrain, the vehicle or a knob builds the map again over the same area. Only a
+      teleport starts with the first area again (`PlannerThread::move_to`).
   - **Lethal needs high confidence:** at the default confidence 0.6, no cell is lethal. A cliff is then very
     expensive (above 150), and the drive check (`find_impasse`) still finds it as a climb. Presets with a confidence
     of at least `costmap.lethal_confidence` (0.9) make the lethal cells lethal on the map.
@@ -1440,6 +1455,11 @@ These open items lower the mean or improve determinism:
     to the `PlannerThread`, and the loop takes the answer (`exchange_with_planner`), also while it is paused. A change of vehicle keeps the gear and the emergency stop.
   - A change of vehicle, terrain, surface, DEM or knobs makes the planner thread build its map again. The control loop
     does not wait for the build.
+  - `POST /api/elevation` with `extend` gives the elevation of more ground around the same place (`apply_elevation`).
+    The body of the vehicle moves on as it does, also in a slide, and the vehicle and the planner keep what they
+    learned. The client must send the same heights where the grids overlap. `GET /api/terrain` names the area with
+    elevation (`elevation_window`). It limits its heights to about 100 000, and `/api/costmap` its values to 1 million:
+    a value of a larger map is the highest of a block of cells.
   - The frame carries `costmap_version`. It changes when the planner has a new map, when a block adds sensed ground and
     when learned ground changes the map, so the UI gets the costmap again only then. It also carries `planning` and
     `planner_error`.
@@ -1469,6 +1489,9 @@ These open items lower the mean or improve determinism:
   - A costmap layer (key C), off at the start: the planner map at one image pixel for each cell, drawn with no
     smoothing. Graded cost is yellow to red with an alpha that follows the square root of the cost. Inscribed cells
     are dark red, lethal cells magenta and unknown cells grey.
+  - The real elevation reaches past the route and the vehicle. The UI loads it before it sends a route, and again when
+    the vehicle comes within 80 m of its edge. The samples are at multiples of 5 m from the datum, so that the heights
+    agree where two windows overlap. An area is at most 10 km long. Past it the ground is flat.
   - The zones and their editor (`zones.js`): a panel over the map and not a mode tab, because the tabs send commands to
     the vehicle. An edit is a draft in the browser until Save, which sends the whole list. An edit of a zone is refused
     when the list changed since it started. The server checks the polygons.

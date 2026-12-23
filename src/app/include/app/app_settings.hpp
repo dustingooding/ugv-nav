@@ -10,6 +10,7 @@
 #include <variant>
 #include <vector>
 
+#include "app/map_area.hpp"
 #include "app/scenarios.hpp"
 #include "app/simulation_fields.hpp"
 #include "app/sensor_sets.hpp"
@@ -140,6 +141,7 @@ struct CostmapSettings
   double max_x{ 160.0 };
   double max_y{ 100.0 };
   double resolution{ 0.5 };// [m] the side of a cell
+  MapAreaParams growth{};// how the planner's map grows past this area, to cover a route and the vehicle
   double local_size{ 60.0 };// [m] the side of the guidance's local map, a square that moves with the vehicle
   // The confidence of the terrain and the surface on the guidance's local map: how well the vehicle senses the ground
   // near it. Empty: the confidence of the presets, as on the planner's map.
@@ -444,6 +446,14 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   install_local_costmap(simulation, settings);
   install_zones(simulation, settings);
   install_ground_recorder(simulation, settings);
+}
+
+// Gives a running simulation the elevation of more ground around the same place. The heights where the vehicle is stay
+// the same, so nothing else of the simulation changes, and the vehicle can drive on.
+template<typename Simulation> void apply_elevation(Simulation& simulation, const AppSettings& settings)
+{
+  simulation.plant().extend_terrain(active_terrain(settings));
+  install_local_costmap(simulation, settings);
 }
 
 // Builds a simulation of the active vehicle type of the settings, at rest at `pose`.

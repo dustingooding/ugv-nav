@@ -431,7 +431,18 @@ auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> 
 
 auto terrain_to_json(const Terrain& terrain, const std::string& name, int version) -> json
 {
-  constexpr double x_min = -150.0, y_min = -150.0, x_max = 250.0, y_max = 200.0, spacing = 2.5;
+  double x_min = -150.0, y_min = -150.0, x_max = 250.0, y_max = 200.0;
+  json window = nullptr;// the area with sampled elevation
+  if (const auto& samples = terrain.samples) {
+    x_min = samples->origin_x;
+    y_min = samples->origin_y;
+    x_max = x_min + (samples->columns - 1) * samples->spacing;
+    y_max = y_min + (samples->rows - 1) * samples->spacing;
+    window = { x_min, y_min, x_max, y_max };
+  }
+  // A large area gets wider steps, so that a message has at most about this many heights.
+  constexpr double most_heights = 100'000.0;
+  const double spacing = std::max(2.5, std::sqrt((x_max - x_min) * (y_max - y_min) / most_heights));
   const auto columns = static_cast<int>((x_max - x_min) / spacing) + 1;
   const auto rows = static_cast<int>((y_max - y_min) / spacing) + 1;
   json heights = json::array();
@@ -447,6 +458,7 @@ auto terrain_to_json(const Terrain& terrain, const std::string& name, int versio
   return { { "version", version },
     { "name", name },
     { "bounds", { x_min, y_min, x_max, y_max } },
+    { "elevation_window", window },
     { "spacing", spacing },
     { "columns", columns },
     { "rows", rows },
@@ -489,13 +501,17 @@ auto surface_to_json(const SurfaceField& surface, const std::string& name, int v
 auto costmap_to_json(const costmap::Costmap& map, int version) -> json
 {
   const auto& grid = map.geometry();
+  // A large map goes out with several cells in one, so that a message has at most this many values.
+  constexpr double most_values = 1.0e6;
+  const double cells_per_value = static_cast<double>(grid.cell_count()) / most_values;
+  const int block = std::max(1, static_cast<int>(std::ceil(std::sqrt(cells_per_value))));
   return { { "version", version },
     { "origin_x", grid.origin_x },
     { "origin_y", grid.origin_y },
-    { "resolution", grid.resolution },
-    { "columns", grid.columns },
-    { "rows", grid.rows },
-    { "values", map.nav2_values() } };
+    { "resolution", grid.resolution * block },
+    { "columns", (grid.columns + block - 1) / block },
+    { "rows", (grid.rows + block - 1) / block },
+    { "values", map.nav2_values(block) } };
 }
 
 auto MapWindowVersion::observe(const costmap::Costmap* map) -> int

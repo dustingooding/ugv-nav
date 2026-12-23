@@ -44,7 +44,7 @@ const state = {
   draft: [],// [x, y, kind]
   pending: { version: -1, preview: null },
   knobDefaults: {},// per vehicle kind: { key: value }
-  terrain: { version: -1, image: null, contours: null, interval: 1 },
+  terrain: { version: -1, image: null, contours: null, interval: 1, window: null },// window: the area with real elevation
   surface: { version: -1, image: null },
   costmap: { enabled: false, version: -1, image: null, grid: null },
   // The guidance's local map. It moves with the vehicle, so the UI asks for it at most every LOCAL_MAP_INTERVAL ms.
@@ -125,6 +125,7 @@ function handleFrame(frame) {
     while (state.trail.length && state.trail[0].t < frame.t - TRAIL_SECONDS) state.trail.shift();
   }
   updateStatus(frame);
+  followWithElevation(frame.vehicle);
   sensors.update(frame);
   if (!$("hud").hidden) hud.update(frame);
 }
@@ -471,7 +472,12 @@ function drawBasemap(ctx, width, height) {
 // Mapzen/AWS "terrarium" elevation tiles use the same XYZ scheme as the basemap. terrariumHeight() decodes one tile
 // pixel to meters above sea level. The code resamples the tiles into a map-XY grid and POSTs it.
 const TERRARIUM_MAX_ZOOM = 15;
-const ELEVATION_WINDOW = { x0: -150, y0: -150, x1: 250, y1: 200, spacing: 5 };
+const ELEVATION_SPACING = 5;// [m] windows have their samples at multiples of it, so they agree where they overlap
+const ELEVATION_WINDOW = { x0: -150, y0: -150, x1: 250, y1: 200 };// [m] around a new datum
+const ELEVATION_MARGIN = 200;// [m] a window reaches this far past the route and the vehicle
+const ELEVATION_CLEARANCE = 80;// [m] a window grows when the vehicle comes this near to its edge
+const ELEVATION_LARGEST_SIDE = 10000;// [m]
+const ELEVATION_RETRY = 10000;// [ms] after a load that failed
 
 const terrariumHeight = (data, index) => data[index] * 256 + data[index + 1] + data[index + 2] / 256 - 32768;
 
@@ -501,10 +507,10 @@ function loadTerrariumTile(z, x, y) {
   });
 }
 
-// The elevation of the ground around the datum of the anchor, as a grid for the server.
-async function bakeElevation(anchor) {
+// The elevation of the ground in the window, as a grid for the server.
+async function bakeElevation(anchor, { x0, y0, x1, y1 } = ELEVATION_WINDOW) {
   if (!anchor) throw new Error("no datum set");
-  const { x0, y0, x1, y1, spacing } = ELEVATION_WINDOW;
+  const spacing = ELEVATION_SPACING;
   const zoom = terrariumZoom(anchor, spacing);
   const worldSize = TILE_SIZE * 2 ** zoom;
   const toPixel = (east, north) => {
@@ -555,12 +561,77 @@ async function bakeElevation(anchor) {
   return { origin_x: x0, origin_y: y0, spacing, columns, rows, heights };
 }
 
+// `window` grown to reach `margin` past each point.
+function windowAround(points, window, margin) {
+  const below = (value) => Math.floor((value - margin) / ELEVATION_SPACING) * ELEVATION_SPACING;
+  const above = (value) => Math.ceil((value + margin) / ELEVATION_SPACING) * ELEVATION_SPACING;
+  return points.reduce((grown, [x, y]) => ({
+    x0: Math.min(grown.x0, below(x)), y0: Math.min(grown.y0, below(y)),
+    x1: Math.max(grown.x1, above(x)), y1: Math.max(grown.y1, above(y)),
+  }), window);
+}
+
+const reaches = (outer, inner) =>
+  outer.x0 <= inner.x0 && outer.y0 <= inner.y0 && outer.x1 >= inner.x1 && outer.y1 >= inner.y1;
+
+let elevationWork = Promise.resolve();
+
+// Loads the elevation around the points (map frame) when the window does not reach `clearance` past them. The vehicle
+// drives on meanwhile. Without real elevation on the map, there is nothing to extend.
+function extendElevation(points, clearance = ELEVATION_CLEARANCE, margin = ELEVATION_MARGIN) {
+  const work = elevationWork.then(async () => {
+    const window = state.terrain.window;
+    if (!window || reaches(window, windowAround(points, window, clearance))) return;
+    const wider = windowAround(points, window, margin);
+    if (Math.max(wider.x1 - wider.x0, wider.y1 - wider.y0) > ELEVATION_LARGEST_SIDE) {
+      throw new Error(`the area is longer than ${ELEVATION_LARGEST_SIDE / 1000} km`);
+    }
+    const datum = String(state.course.datum);
+    const grid = await bakeElevation(basemapAnchor(), wider);
+    if (String(state.course.datum) !== datum) return;// the vehicle went to another place meanwhile
+    await api("/api/elevation", { ...grid, extend: true });
+    state.terrain.window = wider;
+  });
+  elevationWork = work.catch(() => {});
+  return work;
+}
+
+const follower = { busy: false, retryAt: 0 };
+
+// Keeps the real elevation ahead of the vehicle.
+function followWithElevation(vehicle) {
+  const window = state.terrain.window;
+  if (!window || follower.busy || performance.now() < follower.retryAt) return;
+  const here = [[vehicle.x, vehicle.y]];
+  if (reaches(window, windowAround(here, window, ELEVATION_CLEARANCE))) return;
+  follower.busy = true;
+  extendElevation(here).catch((error) => {
+    console.warn(`no elevation ahead of the vehicle: ${error.message}`);
+    follower.retryAt = performance.now() + ELEVATION_RETRY;
+  }).finally(() => { follower.busy = false; });
+}
+
+// The points of a route request, in the map frame.
+function routePoints({ frame, points }) {
+  const anchor = basemapAnchor();
+  const places = points.map((item) => item.point || item);
+  if (frame !== "wgs84" || !anchor) return places;
+  return places.map(([latitude, longitude]) => {
+    const place = basemapAnchor([latitude, longitude]);
+    return mercatorToMap(anchor, place.x, place.y);
+  });
+}
+
 // ---------------------------------------------------------------- terrain
 
 async function refreshTerrain(version) {
   state.terrain.version = version;
   try {
-    buildTerrain(await api("/api/terrain"));
+    const grid = await api("/api/terrain");
+    const [x0, y0, x1, y1] = grid.elevation_window || [];
+    state.terrain.window = grid.elevation_window ? { x0, y0, x1, y1 } : null;
+    $("btn-elevation-clear").hidden = !grid.elevation_window;
+    buildTerrain(grid);
   } catch (error) {
     console.error(error);
   }
@@ -1279,9 +1350,10 @@ $("btn-elevation").addEventListener("click", async () => {
   button.disabled = true;
   button.textContent = "Loading…";
   try {
-    await api("/api/elevation", await bakeElevation(basemapAnchor()));
+    const places = [...(state.course.waypoints || []), [state.frame.vehicle.x, state.frame.vehicle.y]];
+    await api("/api/elevation",
+      await bakeElevation(basemapAnchor(), windowAround(places, ELEVATION_WINDOW, ELEVATION_CLEARANCE)));
     state.trail = [];
-    $("btn-elevation-clear").hidden = false;
   } catch (error) {
     alert(`Elevation load failed: ${error.message}`);
   } finally {
@@ -1292,7 +1364,6 @@ $("btn-elevation").addEventListener("click", async () => {
 $("btn-elevation-clear").addEventListener("click", async () => {
   try {
     await api("/api/elevation", { clear: true });
-    $("btn-elevation-clear").hidden = true;
   } catch (error) {
     alert(error.message);
   }
@@ -1327,7 +1398,6 @@ async function teleport(position) {
   showCoordinates(false);
   zones.show(false);
   setFollow(true);
-  $("btn-elevation-clear").hidden = !elevation;
   if (failure) alert(`The vehicle is at the new place, without its elevation: ${failure.message}`);
 }
 
@@ -1403,7 +1473,19 @@ function toggleNearestKind(x, y) {
 const pointToRequest = ([x, y, kind]) => kind === "suggested" ? { point: [x, y], kind } : [x, y];
 
 // The planner answers later: the preview or the course comes with a new version in the frames.
-const sendRoute = (body) => api("/api/waypoints", body);
+// Loads the elevation around the route first, so that the planner judges the route on the real ground.
+async function sendRoute(body) {
+  try {
+    const points = routePoints(body);
+    // The smooth course swings out past its waypoints, the more the longer its legs are.
+    const longestLeg = Math.max(0, ...points.slice(1).map(([x, y], i) => Math.hypot(x - points[i][0], y - points[i][1])));
+    const swing = 0.2 * longestLeg;
+    await extendElevation(points, ELEVATION_CLEARANCE + swing, ELEVATION_MARGIN + swing);
+  } catch (error) {
+    alert(`The elevation around the route did not load: ${error.message}. The ground is flat past the loaded area.`);
+  }
+  return api("/api/waypoints", body);
+}
 
 function setEditing(editing, draft = []) {
   if (editing) zones.show(false);

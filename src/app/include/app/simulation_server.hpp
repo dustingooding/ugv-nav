@@ -50,13 +50,14 @@ private:
   void simulation_loop(const std::stop_token& stop);
   void publish_frame();
   void apply_settings();
+  void extend_elevation();
   void load_scenario(const Scenario& scenario);
   void send_route(const WaypointRequest& request, RouteMode mode);
   void drop_plans();
   void change_zones(std::vector<costmap::Zone> zones);
   void after_route_applied();
   void exchange_with_planner();
-  void send_ground_readings();
+  void report_to_planner();
   [[nodiscard]] auto local_costmap() const -> const costmap::Costmap*;
   void set_gear(control::Gear gear);
   [[nodiscard]] auto gear() const -> control::Gear;
@@ -85,7 +86,7 @@ private:
   std::string planner_error_;// why the planner failed on the last request, when it did
   MapWindowVersion local_costmap_version_;// of the guidance's local map
   std::vector<costmap::GroundReading> unlearned_;// ground readings not yet sent to the planner
-  std::chrono::steady_clock::time_point last_learned_{};// when the server last sent ground readings to the planner
+  std::chrono::steady_clock::time_point last_report_{};// when the server last reported to the planner
   int pending_version_{ 0 };// changes when a route starts or stops waiting for approval
 
   std::mutex frame_mutex_;

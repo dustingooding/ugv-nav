@@ -494,7 +494,14 @@ void report_learned_ground(const Supervisor& supervisor)
       simulation.reset(start_pose(*scenario));
       simulation.follow_waypoints(scenario->waypoints, scenario->closure);
       std::cout << std::format("scenario: {} ({})\n", scenario->name, scenario->description);
-      report_route(simulation.mission()->course(), PlannerMap::build(settings));
+      const auto& course = simulation.mission()->course();
+      auto map = PlannerMap::build(settings);
+      if (map) {
+        const auto start = scenario->waypoints.front();
+        const auto legs = legs_of(course.path(), { .x = start.x, .y = start.y });
+        if (auto wider = map->widened_for(legs)) { map = std::move(wider); }
+      }
+      report_route(course, map);
     }
 
     std::ofstream csv;

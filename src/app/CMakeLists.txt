@@ -12,6 +12,7 @@ add_library(
   scenarios.cpp
   configuration.cpp
   route_gate.cpp
+  map_area.cpp
   planner_map.cpp
   route_shaping.cpp
   route_planner.cpp

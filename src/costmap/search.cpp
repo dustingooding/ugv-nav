@@ -104,35 +104,39 @@ namespace {
   {
   public:
     CellHeuristic(const Costmap& map, std::optional<Point> goal, const SearchParams& params)
-      : geometry_{ map.geometry() }, costs_(geometry_.cell_count(), infinite)
+      : geometry_{ map.geometry() }, costs_{ geometry_, infinite, map.area_filter() }
     {
       using Entry = std::pair<double, Cell>;
       const auto later = [](const Entry& a, const Entry& b) { return a.first > b.first; };
       std::priority_queue<Entry, std::vector<Entry>, decltype(later)> queue{ later };
       const auto start_from = [&](Cell cell) {
         if (cost_of(map, cell) >= inscribed) { return; }
-        costs_[geometry_.index(cell)] = 0.0;
+        costs_[cell] = 0.0;
         queue.push({ 0.0, cell });
       };
       if (not goal) {
-        for (int row = 0; row < geometry_.rows; ++row) {
-          for (int column = 0; column < geometry_.columns; ++column) { start_from({ .column = column, .row = row }); }
+        for (const auto& tile : costs_.tiles()) {
+          for (int row = tile.first.row; row <= tile.last.row; ++row) {
+            for (int column = tile.first.column; column <= tile.last.column; ++column) {
+              start_from({ .column = column, .row = row });
+            }
+          }
         }
-      } else if (const auto goal_cell = geometry_.cell_at(goal->x, goal->y)) {
+      } else if (const auto goal_cell = geometry_.cell_at(goal->x, goal->y); goal_cell and map.holds(*goal_cell)) {
         start_from(*goal_cell);
       }
       while (not queue.empty()) {
         const auto [cost, cell] = queue.top();
         queue.pop();
-        if (cost > costs_[geometry_.index(cell)]) { continue; }
+        if (cost > costs_[cell]) { continue; }
         for (int dc = -1; dc <= 1; ++dc) {
           for (int dr = -1; dr <= 1; ++dr) {
             const Cell next{ .column = cell.column + dc, .row = cell.row + dr };
-            if ((dc == 0 and dr == 0) or not on_grid(next) or not leads_to(map, next, cell)) { continue; }
+            if ((dc == 0 and dr == 0) or not map.holds(next) or not leads_to(map, next, cell)) { continue; }
             const auto center = geometry_.center(next);
             const double step = geometry_.resolution * std::hypot(dc, dr);
             const double next_cost = cost + step * cost_factor(map.at(center.x, center.y)->value, params);
-            auto& known = costs_[geometry_.index(next)];
+            auto& known = costs_[next];
             if (next_cost < known) {
               known = next_cost;
               queue.push({ next_cost, next });
@@ -145,15 +149,10 @@ namespace {
     [[nodiscard]] auto at(const Pose& pose) const -> double
     {
       const auto cell = geometry_.cell_at(pose.x, pose.y);
-      return cell ? costs_[geometry_.index(*cell)] : infinite;
+      return cell and costs_.holds(*cell) ? costs_[*cell] : infinite;
     }
 
   private:
-    [[nodiscard]] auto on_grid(Cell cell) const -> bool
-    {
-      return cell.column >= 0 and cell.row >= 0 and cell.column < geometry_.columns and cell.row < geometry_.rows;
-    }
-
     // Whether a path may go from `from` to its neighbor `to`.
     [[nodiscard]] auto leads_to(const Costmap& map, Cell from, Cell to) const -> bool
     {
@@ -168,7 +167,7 @@ namespace {
     }
 
     GridGeometry geometry_;
-    std::vector<double> costs_;
+    TileGrid<double> costs_;
   };
 
   // A move of base_link: its poses after the start, at about half a cell apart, and its cost.
@@ -244,34 +243,31 @@ namespace {
       const auto start_cell = geometry.cell_at(start.x, start.y);
       const auto goal_cell = geometry.cell_at(goal_.x, goal_.y);
       if (not start_cell or not goal_cell) { return false; }
-      std::vector<bool> reached(geometry.cell_count(), false);
+      if (not map_.holds(*start_cell) or not map_.holds(*goal_cell)) { return false; }
+      TileGrid<char> reached{ geometry, false, map_.area_filter() };
       std::vector<Cell> order{ *goal_cell };
-      reached[geometry.index(*goal_cell)] = true;
+      reached[*goal_cell] = true;
       const auto spread = [&](double cost_limit) {
         for (std::size_t next = 0; next < order.size(); ++next) {
           for_each_neighbor(order[next], [&](Cell cell) {
-            const auto index = geometry.index(cell);
-            if (reached[index] or not passes_below(cell, cost_limit)) { return; }
-            reached[index] = true;
+            if (reached[cell] or not passes_below(cell, cost_limit)) { return; }
+            reached[cell] = true;
             order.push_back(cell);
           });
         }
       };
       spread(inscribed);
       if (footprint_cost(start) >= inscribed) { spread(lethal); }
-      return reached[geometry.index(*start_cell)];
+      return reached[*start_cell] != 0;
     }
 
     // Calls `visit` with each of the up to eight cells around `cell` that are on the map.
     template<typename Visit> void for_each_neighbor(Cell cell, Visit visit) const
     {
-      const auto& geometry = map_.geometry();
       for (int dc = -1; dc <= 1; ++dc) {
         for (int dr = -1; dr <= 1; ++dr) {
           const Cell next{ .column = cell.column + dc, .row = cell.row + dr };
-          const bool on_map =
-            next.column >= 0 and next.row >= 0 and next.column < geometry.columns and next.row < geometry.rows;
-          if (on_map and (dc != 0 or dr != 0)) { visit(next); }
+          if ((dc != 0 or dr != 0) and map_.holds(next)) { visit(next); }
         }
       }
     }
@@ -354,7 +350,9 @@ namespace {
       double highest = 0.0;
       bool escaping = footprint_cost(from) >= inscribed;
       for (const auto& pose : poses) {
-        if (not map_.geometry().cell_at(pose.x, pose.y)) { return std::nullopt; }
+        if (const auto cell = map_.geometry().cell_at(pose.x, pose.y); not cell or not map_.holds(*cell)) {
+          return std::nullopt;
+        }
         const double cost = footprint_cost(pose);
         if (cost >= (escaping ? lethal : inscribed)) { return std::nullopt; }
         escaping = escaping and cost >= inscribed;

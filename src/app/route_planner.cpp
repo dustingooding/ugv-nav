@@ -19,9 +19,23 @@ void RoutePlanner::set_map(std::optional<PlannerMap> map)
 
 void RoutePlanner::change_zones(std::optional<PlannerMap> map)
 {
+  if (map and map_ and map->area().geometry != map_->area().geometry) { map = map->over(map_->area()); }
   map_ = std::move(map);
   if (map_ and not sensed_.empty()) { map_->add_sensed(sensed_); }
   if (map_ and not readings_.empty()) { map_->add_readings(readings_); }
+}
+
+auto RoutePlanner::widened_for(const PlanRequest& request) const -> std::optional<PlannerMap>
+{
+  if (not map_) { return std::nullopt; }
+  const costmap::Point vehicle{ .x = request.vehicle.x, .y = request.vehicle.y };
+  if (request.drawn.size() < 2) { return widened_for(vehicle); }
+  return map_->widened_for(legs_of(control::Path::through_waypoints(request.drawn, request.closure), vehicle));
+}
+
+auto RoutePlanner::widened_for(costmap::Point vehicle) const -> std::optional<PlannerMap>
+{
+  return map_ ? map_->widened_for({ { .from = vehicle, .to = vehicle } }) : std::nullopt;
 }
 
 void RoutePlanner::add_sensed(const std::vector<costmap::Point>& lethal_cells)

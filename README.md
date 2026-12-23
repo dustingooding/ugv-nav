@@ -304,6 +304,10 @@ These rules set the datum:
   `POST /api/teleport {"position": [lat, lon], "elevation": {grid}}`, with the grid of `/api/elevation` or none. On
   ground steeper than about 70% the brakes do not hold the F-150, so it slides.
 
+With real elevation on the map (*Load elevation* or *Teleport*), the UI loads more of it before it sends a route that
+leaves the loaded area, and when the vehicle comes near the edge. An area is at most 10 km long. Past it the ground is
+flat.
+
 In the UI, *Enter coordinates* opens a panel for points in either frame. The panel starts with the active course,
 converted to the selected frame. The readout shows the latitude and longitude of the vehicle.
 
@@ -413,7 +417,9 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
   - The planner's costmap (`C` or the *costmap* checkbox shows or hides it): one square for each cell. Graded cost
     goes from clear (free) through yellow to red. Inscribed cells are dark red, lethal cells magenta, and unknown
     cells grey. The layer shows the sensed ground that a block adds to the map and the ground that the vehicle learns.
-    The planner's map covers a fixed area (`costmap.min_x` to `max_y`) and stops at its edge.
+    The planner's map starts with a fixed area (`costmap.min_x` to `max_y`) and grows to cover each route and the
+    vehicle (`costmap.growth`). For a route in a box of more than 1 km², it covers a strip of 60 m on each side of the
+    route, and the planner finds ways around on that strip only. A large map shows several cells as one square.
   - The guidance's local map (`L` or the *local map* checkbox): the square around the vehicle (`costmap.local_size`)
     where the guidance checks its course for lethal ground, in the same colors, with a dashed magenta edge. It moves
     with the vehicle, and the view asks for it at most twice a second.

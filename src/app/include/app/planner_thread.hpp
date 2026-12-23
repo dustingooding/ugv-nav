@@ -29,14 +29,21 @@ public:
   PlannerThread(const PlannerThread&) = delete;
   auto operator=(const PlannerThread&) -> PlannerThread& = delete;
 
-  // Builds the planner's map from `settings`.
+  // Builds the planner's map from `settings`. It keeps the area of the map before, because the route and the vehicle are
+  // still there, but not the ground that the vehicle sensed and learned.
   void set_world(AppSettings settings);
-  // Builds the map again for a change of the zones in `settings`. It keeps the ground that the vehicle sensed.
+  // Builds the map from `settings` over their first area: the vehicle is at another place on the earth.
+  void move_to(AppSettings settings);
+  // Builds the map again for a change of the zones in `settings`, or for the elevation of more ground. It keeps the
+  // area of the map and the ground that the vehicle sensed.
   void change_zones(AppSettings settings);
+  void change_elevation(AppSettings settings);
   void submit(PlanRequest request);
   // Puts what the vehicle measured of the ground onto the map, between the work on requests. A message stream: the
   // control side sends the readings as the vehicle makes them. A new world drops the readings not yet put on the map.
   void add_readings(std::vector<costmap::GroundReading> readings);
+  // Says where the vehicle is, so that the map covers the ground around it. The map covers a request by itself.
+  void follow(costmap::Point vehicle);
   // Ends the work on the request, with no answer.
   void cancel();
   // The answer to the last request, once.
@@ -53,15 +60,22 @@ public:
 
 private:
   void work(const std::stop_token& stop);
+  // What stays of the map before when the world changes, from the least to the most.
+  enum class Keeps {
+    nothing,// the vehicle is at another place
+    area,// the ground changed
+    area_and_ground// what the vehicle knows of the ground stays true
+  };
   struct World
   {
     AppSettings settings;
-    bool same_ground{};// only the zones changed
+    Keeps keeps{ Keeps::nothing };
   };
-  void change_world(AppSettings settings, bool same_ground);
+  void change_world(AppSettings settings, Keeps keeps);
   void build_map(const World& world);
   void answer(PlanRequest request, const std::stop_token& stop);
   void learn(const std::vector<costmap::GroundReading>& readings);
+  void widen(std::optional<PlannerMap> wider);
 
   // The planner's thread changes the map, under map_mutex_. It reads the map without the lock.
   mutable std::shared_mutex map_mutex_;
@@ -74,6 +88,7 @@ private:
   std::optional<PlanRequest> request_;
   std::optional<PlanResult> result_;
   std::vector<costmap::GroundReading> readings_;
+  std::optional<costmap::Point> vehicle_;// where the vehicle is, not yet checked against the map
   bool superseded_{ false };// the request in work is no longer wanted
   std::atomic<bool> interrupted_{ false };// the work on the request must end now
 

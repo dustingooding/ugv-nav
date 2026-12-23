@@ -75,6 +75,7 @@ private:
   {
     flush_readings();
     planner_.add_sensed(request.sensed_lethal);
+    if (auto wider = planner_.widened_for(request)) { planner_.widen(std::move(*wider)); }
     return routes_.take(simulation, planner_.plan(std::move(request)));
   }
 

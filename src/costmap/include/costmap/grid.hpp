@@ -29,6 +29,12 @@ struct CellWindow
   Cell last;
 
   [[nodiscard]] auto empty() const -> bool { return last.column < first.column or last.row < first.row; }
+  [[nodiscard]] auto cell_count() const -> std::size_t
+  {
+    if (empty()) { return 0; }
+    const auto columns = static_cast<std::size_t>(last.column - first.column + 1);
+    return columns * static_cast<std::size_t>(last.row - first.row + 1);
+  }
 };
 
 // Square cells of `resolution` [m] over the `map` frame. Cell (column, row) covers
@@ -46,6 +52,7 @@ struct GridGeometry
   static auto covering(Point lower_left, Point upper_right, double resolution) -> GridGeometry;
 
   [[nodiscard]] auto cell_at(double x, double y) const -> std::optional<Cell>;
+  [[nodiscard]] auto contains(Cell cell) const -> bool;
   [[nodiscard]] auto center(Cell cell) const -> Point;
   [[nodiscard]] auto index(Cell cell) const -> std::size_t;
   [[nodiscard]] auto cell_count() const -> std::size_t;

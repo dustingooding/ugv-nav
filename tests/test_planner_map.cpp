@@ -203,3 +203,54 @@ TEST_CASE("Planner map: a planner without a ground map still keeps its routes ou
   CHECK(map->judge(straight(0.0, 0.0, 50.0, 0.0)).impasse->kind == control::ImpasseKind::keep_out);
   CHECK_FALSE(map->judge(straight(0.0, 20.0, 50.0, 20.0)).impasse.has_value());
 }
+
+TEST_CASE("Planner map: a widened map judges a route past the first area on the ground there", "[planner_map][area]")
+{
+  const auto map = app::PlannerMap::build(on_ground("flat", "dry"));
+  const auto route = straight(300.0, 0.0, 400.0, 0.0);
+  REQUIRE(map->judge(route).cost.highest == 64.0);
+
+  const auto wider = map->widened_for({ { { 300.0, 0.0 }, { 400.0, 0.0 } } });
+
+  REQUIRE(wider.has_value());
+  CHECK(wider->judge(route).cost.highest < 64.0);
+}
+
+TEST_CASE("Planner map: a widened map equals a map built over the wider area", "[planner_map][area]")
+{
+  const auto settings = with_zones(on_ground("cliffs", "mud"), { pond() });
+  const auto wider = app::PlannerMap::build(settings)->widened_for({ { { 0.0, 0.0 }, { 250.0, -100.0 } } });
+  REQUIRE(wider.has_value());
+
+  const auto built = app::PlannerMap::build(settings, wider->area());
+
+  CHECK(wider->costmap().nav2_values() == built->costmap().nav2_values());
+  CHECK(wider->search_costmap().nav2_values() == built->search_costmap().nav2_values());
+}
+
+TEST_CASE("Planner map: ground that the vehicle sensed past the area is lethal on the wider map", "[planner_map][area]")
+{
+  auto map = app::PlannerMap::build(on_ground("flat", "dry"));
+  map->add_sensed({ { .x = 300.25, .y = 0.25 } });
+
+  const auto wider = map->widened_for({ { { 0.0, 0.0 }, { 300.0, 0.0 } } });
+
+  REQUIRE(wider.has_value());
+  CHECK(wider->costmap().nav2_value(300.25, 0.25) == costmap::lethal);
+}
+
+TEST_CASE("Planner map: what the vehicle learned past the area counts on the wider map", "[planner_map][area]")
+{
+  auto map = app::PlannerMap::build(on_ground("flat", "dry"));
+  const costmap::Pose there{ .x = 300.0, .y = 0.0, .yaw = 0.0 };
+  map->add_readings({ { .sequence = 1,
+    .pose = there,
+    .property = costmap::GroundProperty::drag,
+    .value = 6.0,
+    .tolerance = 0.1 } });
+
+  const auto wider = map->widened_for({ { { 0.0, 0.0 }, { 300.0, 0.0 } } });
+
+  REQUIRE(wider.has_value());
+  CHECK(wider->costmap().at(300.0, 0.0)->value > wider->costmap().at(300.0, 20.0)->value);
+}

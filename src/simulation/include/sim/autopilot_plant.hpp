@@ -85,6 +85,7 @@ public:
   // New settings of the autopilot. The loops keep their state.
   void set_params(const AutopilotParams& params);
   void set_terrain(Terrain terrain) { vehicle_.set_terrain(std::move(terrain)); }
+  void extend_terrain(Terrain terrain) { vehicle_.extend_terrain(std::move(terrain)); }
   void set_surface(SurfaceField surface) { vehicle_.set_surface(std::move(surface)); }
 
   [[nodiscard]] auto state() const -> const VehicleState& { return vehicle_.state(); }

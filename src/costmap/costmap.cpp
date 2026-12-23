@@ -1,7 +1,9 @@
 #include "costmap/costmap.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <future>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -57,7 +59,7 @@ namespace {
 
 Costmap::Costmap(GridGeometry geometry, CostmapParams params, Footprint footprint)
   : geometry_{ geometry }, params_{ params }, footprint_{ std::move(footprint) },
-    base_(geometry.cell_count(), Estimate{ .value = params.unknown_cost, .confidence = 0.0 }), inflated_{ base_ }
+    base_{ geometry, Estimate{ .value = params.unknown_cost, .confidence = 0.0 } }, inflated_{ base_ }
 {}
 
 void Costmap::set_layer(const std::string& name, CostLayer layer) { layers_[name] = std::move(layer); }
@@ -68,9 +70,9 @@ void Costmap::set_floor(const std::string& name, CostFloor floor) { floors_[name
 
 void Costmap::remove_floor(const std::string& name) { floors_.erase(name); }
 
-void Costmap::rebuild()
+void Costmap::rebuild(int workers)
 {
-  sample_layers(geometry_.all_cells());
+  sample_layers(base_.tiles(), workers);
   inflate(geometry_.all_cells());
 }
 
@@ -78,7 +80,7 @@ void Costmap::rebuild(Point lower_left, Point upper_right)
 {
   const auto window = geometry_.cells_touching(lower_left, upper_right);
   if (window.empty()) { return; }
-  sample_layers(window);
+  sample_layers(base_.parts_of(window), 1);
   inflate(grown(window, static_cast<int>(std::ceil(inflation_radius() / geometry_.resolution)), geometry_));
 }
 
@@ -94,34 +96,63 @@ auto Costmap::recenter(Point center) -> bool
   auto moved = geometry_;
   moved.origin_x += shift_columns * resolution;
   moved.origin_y += shift_rows * resolution;
-  std::vector<Estimate> base(base_.size());
-  std::vector<bool> kept(base_.size(), false);
-  for_each_cell(moved.all_cells(), [&](Cell cell) {
-    const Cell old{ .column = cell.column + shift_columns, .row = cell.row + shift_rows };
-    if (old.column < 0 or old.row < 0 or old.column >= geometry_.columns or old.row >= geometry_.rows) { return; }
-    base[moved.index(cell)] = base_[geometry_.index(old)];
-    kept[moved.index(cell)] = true;
-  });
-  geometry_ = moved;
-  base_ = std::move(base);
-  for_each_cell(geometry_.all_cells(), [&](Cell cell) {
-    if (not kept[geometry_.index(cell)]) { sample_layers({ .first = cell, .last = cell }); }
-  });
-  inflate(geometry_.all_cells());
+  cover(moved);
   return true;
+}
+
+void Costmap::cover(const GridGeometry& geometry, const AreaFilter& holds, int workers)
+{
+  const auto cells_between = [&](double from, double to) {
+    return static_cast<int>(std::lround((to - from) / geometry_.resolution));
+  };
+  const int shift_columns = cells_between(geometry_.origin_x, geometry.origin_x);
+  const int shift_rows = cells_between(geometry_.origin_y, geometry.origin_y);
+  const Estimate unknown{ .value = params_.unknown_cost, .confidence = 0.0 };
+  TileGrid<Estimate> base{ geometry, unknown, holds };
+  const auto old_cell = [&](Cell cell) {
+    return Cell{ .column = cell.column + shift_columns, .row = cell.row + shift_rows };
+  };
+  const auto known = [&, old = geometry_](Cell cell) {
+    const auto place = old_cell(cell);
+    return old.contains(place) and base_.holds(place);
+  };
+  for (const auto& tile : base.tiles()) {
+    for_each_cell(tile, [&](Cell cell) {
+      if (known(cell)) { base[cell] = base_[old_cell(cell)]; }
+    });
+  }
+  const auto before = std::exchange(base_, std::move(base));
+  const auto stays = [&, old = geometry_](Cell cell) {
+    const auto place = old_cell(cell);
+    return old.contains(place) and before.holds(place);
+  };
+  geometry_ = geometry;
+  area_filter_ = holds;
+  inflated_ = base_;
+  sample_layers(base_.tiles(), workers, stays);
+  inflate(geometry_.all_cells());
+}
+
+auto Costmap::holds(Cell cell) const -> bool { return geometry_.contains(cell) and base_.holds(cell); }
+
+auto Costmap::cells_held() const -> std::size_t
+{
+  std::size_t cells = 0;
+  for (const auto& tile : base_.tiles()) { cells += tile.cell_count(); }
+  return cells;
 }
 
 auto Costmap::at(double x, double y) const -> std::optional<Estimate>
 {
   const auto cell = geometry_.cell_at(x, y);
   if (not cell) { return std::nullopt; }
-  return inflated_[geometry_.index(*cell)];
+  return inflated_.holds(*cell) ? inflated_[*cell] : Estimate{ .value = inscribed, .confidence = 0.0 };
 }
 
 auto Costmap::nav2_value(double x, double y) const -> std::uint8_t
 {
   const auto cell = geometry_.cell_at(x, y);
-  return cell ? nav2_value(geometry_.index(*cell)) : no_information;
+  return cell ? nav2_value(*cell) : no_information;
 }
 
 auto Costmap::footprint_cost(const Pose& pose) const -> Estimate
@@ -195,11 +226,19 @@ auto Costmap::cost_or_unknown(Point point) const -> Estimate
   return at(point.x, point.y).value_or(Estimate{ .value = params_.unknown_cost, .confidence = 0.0 });
 }
 
-auto Costmap::nav2_values() const -> std::vector<std::uint8_t>
+auto Costmap::nav2_values(int block) const -> std::vector<std::uint8_t>
 {
-  std::vector<std::uint8_t> values;
-  values.reserve(inflated_.size());
-  for (std::size_t index = 0; index < inflated_.size(); ++index) { values.push_back(nav2_value(index)); }
+  const auto block_of = [block](int cell) { return static_cast<std::size_t>(cell / block); };
+  const auto blocks_over = [&](int cells) { return block_of(cells + block - 1); };
+  const auto columns = blocks_over(geometry_.columns);
+  std::vector<std::uint8_t> values(columns * blocks_over(geometry_.rows), no_information);
+  for (const auto& tile : inflated_.tiles()) {
+    for_each_cell(tile, [&](Cell cell) {
+      const auto value = nav2_value(cell);
+      auto& shown = values[block_of(cell.row) * columns + block_of(cell.column)];
+      if (value != no_information and (shown == no_information or value > shown)) { shown = value; }
+    });
+  }
   return values;
 }
 
@@ -208,14 +247,27 @@ auto Costmap::inflation_radius() const -> double
   return footprint_.circumscribed_radius() + params_.inflation_margin;
 }
 
-void Costmap::sample_layers(CellWindow window)
+void Costmap::sample_layers(const std::vector<CellWindow>& windows, int workers, const std::function<bool(Cell)>& skips)
+{
+  std::atomic<std::size_t> next{ 0 };
+  const auto work = [&] {
+    for (auto index = next++; index < windows.size(); index = next++) { sample_layers(windows[index], skips); }
+  };
+  std::vector<std::future<void>> helpers;
+  for (int helper = 1; helper < workers; ++helper) { helpers.push_back(std::async(std::launch::async, work)); }
+  work();
+  for (auto& helper : helpers) { helper.get(); }
+}
+
+void Costmap::sample_layers(CellWindow window, const std::function<bool(Cell)>& skips)
 {
   std::vector<Estimate> estimates;
   for_each_cell(window, [&](Cell cell) {
+    if (skips and skips(cell)) { return; }
     estimates.clear();
     const auto center = geometry_.center(cell);
     for (const auto& layer : layers_ | std::views::values) { estimates.push_back(layer(center)); }
-    auto& cost = base_[geometry_.index(cell)];
+    auto& cost = base_[cell];
     cost = cell_cost(estimates, params_);
     for (const auto& floor : floors_ | std::views::values) {
       if (const double least = floor(center); least > cost.value) { cost = { .value = least, .confidence = 1.0 }; }
@@ -225,7 +277,9 @@ void Costmap::sample_layers(CellWindow window)
 
 void Costmap::inflate(CellWindow window)
 {
-  for_each_cell(window, [&](Cell cell) { inflated_[geometry_.index(cell)] = base_[geometry_.index(cell)]; });
+  for (const auto& part : base_.parts_of(window)) {
+    for_each_cell(part, [&](Cell cell) { inflated_[cell] = base_[cell]; });
+  }
   const double radius = inflation_radius();
   const int reach = static_cast<int>(std::floor(radius / geometry_.resolution));
   if (reach <= 0) { return; }
@@ -235,26 +289,28 @@ void Costmap::inflate(CellWindow window)
     return max_graded * std::exp(-params_.cost_scaling_factor * (distance - inscribed_radius));
   };
   // The lethal cells that can reach the window are within `reach` of it.
-  for_each_cell(grown(window, reach, geometry_), [&](Cell source) {
-    if (base_[geometry_.index(source)].value < lethal) { return; }
+  const auto inflate_from = [&](Cell source) {
+    if (base_[source].value < lethal) { return; }
     for (int row = -reach; row <= reach; ++row) {
       for (int column = -reach; column <= reach; ++column) {
         const Cell target{ .column = source.column + column, .row = source.row + row };
         const bool in_window = target.column >= window.first.column and target.column <= window.last.column
                                and target.row >= window.first.row and target.row <= window.last.row;
         const double distance = geometry_.resolution * std::hypot(column, row);
-        if (not in_window or distance > radius) { continue; }
-        auto& cost = inflated_[geometry_.index(target)];
+        if (not in_window or distance > radius or not inflated_.holds(target)) { continue; }
+        auto& cost = inflated_[target];
         const double value = inflated_cost(distance);
         if (value > cost.value) { cost = { .value = value, .confidence = 1.0 }; }
       }
     }
-  });
+  };
+  for (const auto& part : base_.parts_of(grown(window, reach, geometry_))) { for_each_cell(part, inflate_from); }
 }
 
-auto Costmap::nav2_value(std::size_t index) const -> std::uint8_t
+auto Costmap::nav2_value(Cell cell) const -> std::uint8_t
 {
-  const auto& cost = inflated_[index];
+  if (not inflated_.holds(cell)) { return no_information; }
+  const auto& cost = inflated_[cell];
   if (cost.confidence <= 0.0) { return no_information; }
   if (cost.value >= lethal) { return lethal; }
   if (cost.value >= inscribed) { return inscribed; }

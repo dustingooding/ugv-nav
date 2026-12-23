@@ -58,9 +58,16 @@ class RoutePlanner
 public:
   // The map that the planner judges each route on. Empty: it judges routes without one, and proposes none itself.
   void set_map(std::optional<PlannerMap> map);
-  // A map of the same ground with other zones. The ground that the vehicle sensed and learned goes onto it too.
+  // A map of the same place with other zones or with the elevation of more ground. The ground that the vehicle sensed
+  // and learned goes onto it too, and it covers the area of the map before.
   void change_zones(std::optional<PlannerMap> map);
   [[nodiscard]] auto map() const -> const std::optional<PlannerMap>& { return map_; }
+
+  // The map over an area that covers the course of `request`, or the place `vehicle`. Empty when the map covers it.
+  [[nodiscard]] auto widened_for(const PlanRequest& request) const -> std::optional<PlannerMap>;
+  [[nodiscard]] auto widened_for(costmap::Point vehicle) const -> std::optional<PlannerMap>;
+  // Takes the widened map in the place of the one that it comes from.
+  void widen(PlannerMap map) { map_ = std::move(map); }
 
   // Puts ground that the vehicle sensed onto the map.
   void add_sensed(const std::vector<costmap::Point>& lethal_cells);

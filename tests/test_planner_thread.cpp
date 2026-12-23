@@ -581,3 +581,124 @@ TEST_CASE("The planner's thread puts the vehicle's ground readings on its map", 
     return map->ground().at(21.0, 0.0).grip.value;
   }) < 0.2);
 }
+
+TEST_CASE("The planner's thread covers a route past the first area before it answers", "[planner_thread][area]")
+{
+  const auto settings = f150_on("flat");
+  const auto simulation = simulation_at(settings, {});
+  app::RouteSupervisor routes{ true };
+  app::PlannerThread planner;
+  planner.set_world(settings);
+
+  planner.submit(routes.request(simulation, open_route({ { 0, 0 }, { 300, 0 } })));
+
+  REQUIRE(answer_of(planner).has_value());
+  CHECK(planner.read_map([](const auto& map, int) { return map->costmap().at(300.0, 0.0).has_value(); }));
+}
+
+TEST_CASE("The planner's thread finds a way around a zone past the first area", "[planner_thread][area]")
+{
+  auto settings = f150_on("flat");
+  app::declare_zones(
+    settings, { { "pond", costmap::ZoneKind::keep_out, { { 240, -6 }, { 250, -6 }, { 250, 6 }, { 240, 6 } } } });
+  const auto simulation = simulation_at(settings, {});
+  app::RouteSupervisor routes{ true };
+  app::PlannerThread planner;
+  planner.set_world(settings);
+
+  planner.submit(routes.request(simulation, open_route({ { 0, 0 }, { 300, 0 } })));
+
+  const auto result = answer_of(planner);
+  REQUIRE(result.has_value());
+  REQUIRE(result->preview.has_value());
+  CHECK(result->preview->traversable());
+  CHECK_FALSE(result->preview->shaped_legs.empty());
+}
+
+TEST_CASE("The planner's thread covers the ground around the vehicle that it follows", "[planner_thread][area]")
+{
+  app::PlannerThread planner;
+  planner.set_world(f150_on("flat"));
+  const auto covers = [&] {
+    return planner.read_map([](const auto& map, int) { return map and map->costmap().at(400.0, 0.0).has_value(); });
+  };
+
+  planner.follow({ .x = 400.0, .y = 0.0 });
+
+  const auto end = std::chrono::steady_clock::now() + 30s;
+  while (not covers() and std::chrono::steady_clock::now() < end) { std::this_thread::sleep_for(5ms); }
+  CHECK(covers());
+}
+
+namespace {
+// Whether the planner's map covers the end of a route past the first area, before and after `change`.
+template<typename Change> auto covers_route_after(Change change) -> bool
+{
+  const auto settings = f150_on("flat");
+  const auto simulation = simulation_at(settings, {});
+  app::RouteSupervisor routes{ true };
+  app::PlannerThread planner;
+  planner.set_world(settings);
+  const auto covers_end = [&] {
+    return planner.read_map([](const auto& map, int) { return map and map->costmap().at(300.0, 0.0).has_value(); });
+  };
+  planner.submit(routes.request(simulation, open_route({ { 0, 0 }, { 300, 0 } })));
+  REQUIRE(answer_of(planner).has_value());
+  REQUIRE(covers_end());
+  const int before = planner.map_version();
+
+  change(planner, settings);
+
+  const auto end = std::chrono::steady_clock::now() + 30s;
+  while (planner.map_version() == before and std::chrono::steady_clock::now() < end) {
+    std::this_thread::sleep_for(5ms);
+  }
+  REQUIRE(planner.map_version() > before);
+  return covers_end();
+}
+}// namespace
+
+TEST_CASE("The planner's thread keeps the area of its map when the zones change", "[planner_thread][area]")
+{
+  CHECK(covers_route_after([](auto& planner, const auto& settings) { planner.change_zones(with_pond(settings)); }));
+}
+
+TEST_CASE("The planner's thread keeps the area of its map when the surface changes", "[planner_thread][area]")
+{
+  CHECK(covers_route_after([](auto& planner, auto settings) {
+    settings.surface = "ice";
+    planner.set_world(settings);
+  }));
+}
+
+TEST_CASE("The planner's thread starts with the first area again at another place", "[planner_thread][area]")
+{
+  CHECK_FALSE(covers_route_after([](auto& planner, const auto& settings) { planner.move_to(settings); }));
+}
+
+TEST_CASE("A move to another place counts when a change of the world follows at once", "[planner_thread][area]")
+{
+  CHECK_FALSE(covers_route_after([](auto& planner, const auto& settings) {
+    planner.move_to(settings);
+    planner.set_world(settings);
+    std::this_thread::sleep_for(500ms);
+  }));
+}
+
+TEST_CASE("The planner's map covers the curve of a long course and not only the lines between its waypoints",
+  "[planner_thread][area]")
+{
+  const auto settings = f150_on("flat");
+  const auto simulation = simulation_at(settings, {});
+  app::RouteSupervisor routes{ true };
+  app::PlannerThread planner;
+  planner.set_world(settings);
+
+  planner.submit(routes.request(simulation, open_route({ { 0, 0 }, { 1500, 900 }, { 2500, -200 } })));
+
+  const auto result = answer_of(planner);
+  REQUIRE(result.has_value());
+  REQUIRE(result->preview.has_value());
+  REQUIRE(result->preview->cost.has_value());
+  CHECK(result->preview->cost->highest < 64.0);
+}

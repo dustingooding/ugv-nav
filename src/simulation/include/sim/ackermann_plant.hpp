@@ -77,6 +77,8 @@ public:
   void reset(const VehicleState& state);
   void set_params(const AckermannPlantParams& params) { params_ = params; }
   void set_terrain(Terrain terrain);
+  // Takes the elevation of more ground. The ground under the vehicle is the same, so its body moves on as it does.
+  void extend_terrain(Terrain terrain) { terrain_ = std::move(terrain); }
   void set_surface(SurfaceField surface) { surface_ = std::move(surface); }
   void displace(double lateral_offset, double yaw_offset);
 

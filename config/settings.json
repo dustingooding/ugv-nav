@@ -28,9 +28,13 @@
 
   // The planner's traversability map (a nav2-style costmap) for the active vehicle.
   "costmap": {
-    // [m] The area of the map frame that it covers, and the side of a cell.
+    // [m] The area of the map frame that it covers at the start, and the side of a cell.
     "min_x": -50, "min_y": -50, "max_x": 160, "max_y": 100,
     "resolution": 0.5,
+    // The map grows when it does not reach `clearance` [m] past a route or the vehicle. It then reaches `margin` [m]
+    // past them. A box of more than `largest_box` [m²] becomes a strip of the margin on each side of the route, and
+    // the planner searches a way around on that strip only.
+    "growth": { "margin": 60, "clearance": 20, "largest_box": 1000000 },
     // [m] The side of the guidance's local map: a square around the vehicle that moves with it. The guidance checks
     // its course for lethal ground as far ahead as the vehicle outline stays on this map.
     "local_size": 60,

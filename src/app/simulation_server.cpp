@@ -176,6 +176,14 @@ void SimulationServer::apply_settings()
   ++course_version_;
 }
 
+// Gives the simulation and the planner the elevation of more ground around the same place.
+void SimulationServer::extend_elevation()
+{
+  ++terrain_version_;
+  std::visit([&](auto& simulation) { apply_elevation(simulation, settings_); }, simulation_);
+  planner_.change_elevation(settings_);
+}
+
 // Gives the zones to the guidance at once, and to the planner, which plans the pending route again.
 void SimulationServer::change_zones(std::vector<costmap::Zone> zones)
 {
@@ -264,7 +272,7 @@ void SimulationServer::go_to(const TeleportRequest& request)
   teleport(simulation_, settings_, request);
   map_frame_ = MapFrame{ settings_.datum };
   start_pose_ = {};
-  planner_.set_world(settings_);
+  planner_.move_to(settings_);
   unlearned_.clear();
   ++terrain_version_;
   ++zones_version_;
@@ -297,21 +305,24 @@ auto SimulationServer::local_costmap() const -> const costmap::Costmap*
   return std::visit([](const auto& simulation) { return simulation.guidance().local_costmap(); }, simulation_);
 }
 
-// Sends the ground readings of the vehicle to the planner, at most once a second, as a vehicle sends them over a link.
-void SimulationServer::send_ground_readings()
+// Tells the planner once a second where the vehicle is and what it measured of the ground, as a vehicle does over a
+// link.
+void SimulationServer::report_to_planner()
 {
   auto readings = std::visit([](auto& simulation) { return simulation.take_ground_readings(); }, simulation_);
   unlearned_.insert(unlearned_.end(), readings.begin(), readings.end());
   const auto now = std::chrono::steady_clock::now();
-  if (unlearned_.empty() or now - last_learned_ < std::chrono::seconds{ 1 }) { return; }
-  last_learned_ = now;
+  if (now - last_report_ < std::chrono::seconds{ 1 }) { return; }
+  last_report_ = now;
   planner_.add_readings(std::exchange(unlearned_, {}));
+  const auto vehicle = std::visit([](const auto& simulation) { return simulation.measured_state(); }, simulation_);
+  planner_.follow({ .x = vehicle.x, .y = vehicle.y });
 }
 
 // Takes the planner's answer when there is one, and asks it for a way around what blocks or holds the vehicle.
 void SimulationServer::exchange_with_planner()
 {
-  send_ground_readings();
+  report_to_planner();
   const bool pending_before = supervisor_.gate().pending().has_value();
   if (auto result = planner_.take()) {
     planner_error_ = result->error;
@@ -582,9 +593,11 @@ void SimulationServer::register_routes()
   });
 
   // Installs a sampled elevation grid (a DEM that the client made from map tiles) on top of the active terrain. Removes
-  // it with { "clear": true }.
+  // it with { "clear": true }. With { "extend": true }, the grid has the same heights as the grid before and more
+  // ground around it: the vehicle drives on and keeps what it learned.
   http_.Post("/api/elevation", json_endpoint([this](const json& body, httplib::Response& response) {
     const std::scoped_lock lock{ simulation_mutex_ };
+    const bool extends = body.value("extend", false) and settings_.elevation_samples;
     if (body.value("clear", false)) {
       settings_.elevation_samples.reset();
     } else {
@@ -592,7 +605,11 @@ void SimulationServer::register_routes()
       if (not grid) { return respond_error(response, 400, grid.error()); }
       settings_.elevation_samples = std::make_shared<const HeightGrid>(std::move(*grid));
     }
-    apply_settings();
+    if (extends) {
+      extend_elevation();
+    } else {
+      apply_settings();
+    }
     respond_json(response, { { "ok", true }, { "terrain_version", terrain_version_ } });
   }));
 
