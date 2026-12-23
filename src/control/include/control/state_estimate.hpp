@@ -74,6 +74,8 @@ struct StateEstimate
   double speed_variance{};
   EstimateStatuses status{};
   PositionSource position_source{ PositionSource::none };
+  // The wheel speed corrects the speed, so the two do not show a small slip of the wheels.
+  bool wheels_aid{ false };
   std::optional<GroundSlope> slope{};
   std::optional<SlopeTrend> slope_trend{};
 

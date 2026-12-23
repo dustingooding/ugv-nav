@@ -1,0 +1,121 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <string>
+#include <vector>
+
+#include "control/angles.hpp"
+#include "control/state_estimate.hpp"
+#include "recorded_drive.hpp"
+
+// How true an estimate is on a recorded drive, and how true it is to its covariance.
+namespace recorded {
+
+// [s] From here on the vehicle has driven far enough for the heading to be aligned.
+constexpr double aligned_time{ 10.0 };
+
+struct Errors
+{
+  double position{};// [m]
+  double yaw{};// [rad]
+  double speed{};// [m/s]
+};
+
+// `start` and `farthest` of several runs are the largest of them.
+// The root mean square errors after aligned_time, and the mean normalized errors since the start.
+struct Quality
+{
+  double start{};// [s] the time of the first estimate
+  Errors error;
+  double pose_ratio{};// 3 for a true covariance
+  double speed_ratio{};// 1 for a true covariance
+  double farthest{};// [m] the largest error of the position after aligned_time
+};
+
+class QualityMeter
+{
+public:
+  explicit QualityMeter(const Drive& drive) : drive_{ drive } {}
+
+  void add(const control::StateEstimate& estimate, double now)
+  {
+    const auto truth = truth_at(estimate.valid_at);
+    const Eigen::Vector3d pose_error{ estimate.state.x - truth.x,
+      estimate.state.y - truth.y,
+      control::wrap_angle(estimate.state.yaw - truth.yaw) };
+    const double speed_error = estimate.state.speed - truth.speed;
+    if (count_ == 0) { sum_.start = now; }
+    ++count_;
+    sum_.pose_ratio += pose_error.dot(estimate.pose_covariance.ldlt().solve(pose_error));
+    sum_.speed_ratio += speed_error * speed_error / estimate.speed_variance;
+    if (now < aligned_time) { return; }
+    ++aligned_count_;
+    sum_.error.position += pose_error.head<2>().squaredNorm();
+    sum_.farthest = std::max(sum_.farthest, pose_error.head<2>().norm());
+    sum_.error.yaw += pose_error.z() * pose_error.z();
+    sum_.error.speed += speed_error * speed_error;
+  }
+
+  [[nodiscard]] auto empty() const -> bool { return aligned_count_ == 0; }
+
+  [[nodiscard]] auto quality() const -> Quality
+  {
+    const auto root = [&](double sum) { return std::sqrt(sum / aligned_count_); };
+    return { .start = sum_.start,
+      .error = { .position = root(sum_.error.position), .yaw = root(sum_.error.yaw), .speed = root(sum_.error.speed) },
+      .pose_ratio = sum_.pose_ratio / count_,
+      .speed_ratio = sum_.speed_ratio / count_,
+      .farthest = sum_.farthest };
+  }
+
+private:
+  [[nodiscard]] auto truth_at(double time) -> control::VehicleState
+  {
+    const auto& moments = drive_.moments;
+    while (index_ + 2 < moments.size() and moments[index_ + 1].motion.time <= time) { ++index_; }
+    while (index_ > 0 and moments[index_].motion.time > time) { --index_; }
+    const auto& before = moments[index_];
+    const auto& after = moments[index_ + 1];
+    const double part = (time - before.motion.time) / (after.motion.time - before.motion.time);
+    return { .x = std::lerp(before.state.x, after.state.x, part),
+      .y = std::lerp(before.state.y, after.state.y, part),
+      .yaw = before.state.yaw + part * control::wrap_angle(after.state.yaw - before.state.yaw),
+      .speed = std::lerp(before.state.speed, after.state.speed, part) };
+  }
+
+  const Drive& drive_;
+  std::size_t index_{};
+  Quality sum_;
+  int count_{};
+  int aligned_count_{};
+};
+
+inline auto mean_of(const std::vector<Quality>& runs) -> Quality
+{
+  Quality mean;
+  const auto count = static_cast<double>(runs.size());
+  for (const auto& run : runs) {
+    mean.start = std::max(mean.start, run.start);
+    mean.farthest = std::max(mean.farthest, run.farthest);
+    mean.error.position += run.error.position / count;
+    mean.error.yaw += run.error.yaw / count;
+    mean.error.speed += run.error.speed / count;
+    mean.pose_ratio += run.pose_ratio / count;
+    mean.speed_ratio += run.speed_ratio / count;
+  }
+  return mean;
+}
+
+inline auto describe(const Quality& quality) -> std::string
+{
+  return std::format("position {:.3f} m, yaw {:.4f} rad, speed {:.3f} m/s, normalized {:.1f} and {:.2f}",
+    quality.error.position,
+    quality.error.yaw,
+    quality.error.speed,
+    quality.pose_ratio,
+    quality.speed_ratio);
+}
+
+}// namespace recorded

@@ -44,6 +44,9 @@ struct Sources
   bool fixes{ true };
   bool compass{ true };
   std::optional<double> wheel_speed{};// [m/s] a reading that the wheels give all the time
+  bool wheels_roll{ false };// the wheels read the speed of the drive
+  double last_fix{ 1e9 };// [s]
+  double slides_until{ -1.0 };// [s]
   double held_until{ 1e9 };// [s] the command holds the vehicle until then
 };
 
@@ -56,16 +59,25 @@ void drive_estimator(estimation::StateEstimator& estimator,
   const Mounts mounts;
   const auto moments = moments_of(drive, duration);
   const auto fix_delay = static_cast<std::size_t>(std::lround(fix_latency / imu_period));
+  bool sliding{ false };
   for (std::size_t index = 1; index < moments.size(); ++index) {
     const double now = moments[index].time;
     estimator.set_held(now < sources.held_until);
     if (sources.wheel_speed) {
       estimator.receive_wheel_speed(control::Reading{ .value = *sources.wheel_speed, .measured_at = now });
     }
+    if (sources.wheels_roll) {
+      estimator.receive_wheel_speed(control::Reading{ .value = drive.speed(now), .measured_at = now });
+    }
+    if (const bool slides = now <= sources.slides_until; slides != sliding) {
+      estimator.set_sliding(slides);
+      sliding = slides;
+    }
     if (sources.compass) {
       estimator.receive_compass({ .value = drive.yaw(now), .standard_deviation = 0.035, .measured_at = now }, 0.0);
     }
-    if (sources.fixes and index > fix_delay and (index - fix_delay) % readings_per_fix == 0) {
+    const bool fix_comes = sources.fixes and now <= sources.last_fix;
+    if (fix_comes and index > fix_delay and (index - fix_delay) % readings_per_fix == 0) {
       auto fix = fix_of(moments[index - fix_delay], drive, mounts);
       fix.stamp += receiver_clock_offset;
       estimator.receive(fix, now);
@@ -184,14 +196,50 @@ TEST_CASE("State estimator: in a slide it is less certain of the heading", "[sta
   drive.yaw = [](double) { return 0.7; };
   estimation::StateEstimator rolls{ estimator_params() };
   estimation::StateEstimator slides{ estimator_params() };
-  slides.set_sliding(true);
 
   drive_estimator(rolls, drive, 20.0);
-  drive_estimator(slides, drive, 20.0);
+  drive_estimator(slides, drive, 20.0, { .slides_until = 20.0 });
 
   REQUIRE(rolls.estimate());
   REQUIRE(slides.estimate());
   CHECK(slides.estimate()->pose_covariance(2, 2) > 1.5 * rolls.estimate()->pose_covariance(2, 2));
+}
+
+TEST_CASE("State estimator: without fixes the wheels aid the speed", "[state_estimator][wheels]")
+{
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, leaving(), 20.0, { .wheels_roll = true, .last_fix = 15.0 });
+
+  REQUIRE(estimator.estimate());
+  CHECK(estimator.estimate()->wheels_aid);
+}
+
+TEST_CASE("State estimator: in a slide the wheels do not aid the speed", "[state_estimator][wheels]")
+{
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, leaving(), 20.0, { .wheels_roll = true, .last_fix = 15.0, .slides_until = 20.0 });
+
+  REQUIRE(estimator.estimate());
+  CHECK_FALSE(estimator.estimate()->wheels_aid);
+}
+
+TEST_CASE("State estimator: the wheels aid the speed again some time after a slide", "[state_estimator][wheels]")
+{
+  constexpr double slides_until{ 20.0 };
+  const auto wait = estimator_params().wheels.wait_after_slide;
+  const Sources sources{ .wheels_roll = true, .last_fix = 15.0, .slides_until = slides_until };
+  estimation::StateEstimator soon{ estimator_params() };
+  estimation::StateEstimator later{ estimator_params() };
+
+  drive_estimator(soon, leaving(), slides_until + 0.9 * wait, sources);
+  drive_estimator(later, leaving(), slides_until + 1.1 * wait, sources);
+
+  REQUIRE(soon.estimate());
+  REQUIRE(later.estimate());
+  CHECK_FALSE(soon.estimate()->wheels_aid);
+  CHECK(later.estimate()->wheels_aid);
 }
 
 TEST_CASE("State estimator: it gives the acceleration of base_link and the pull of the slope", "[state_estimator]")

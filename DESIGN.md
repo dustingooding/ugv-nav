@@ -123,10 +123,12 @@ The libraries, each with its headers in `include/<namespace>/`:
   vehicle and depends on `control`, never the reverse. It has the clock mapping (`ClockMapping`), which gives the local
   time of the stamps of each sensor's own clock, and the filter (`NavigationFilter`), an error-state Kalman filter that
   the IMU predicts. The GNSS position and velocity of the antenna correct it, and so do the readings of
-  `vehicle_readings`: a compass, a vehicle that stands still, and wheels that roll without a side slip. Its error has 19
-  parts: the position, the velocity, the attitude, the gyro and accelerometer biases, the correlated error of the GNSS
-  position and the bias of the compass. The heading is `initializing` while its standard deviation is above 0.1 rad.
-  `start_at_rest` gives the start of the filter from the mean acceleration, a fix and a compass reading. The
+  `vehicle_readings`: a compass, a vehicle that stands still, wheels that roll without a side slip, and the wheel speed.
+  Its error has 21 parts: the position, the velocity, the attitude, the gyro and accelerometer biases, the correlated
+  error of the GNSS position, the bias of the compass, and the scale and the slip of the wheels. While fixes come, the
+  wheel speed corrects only the last two. After 1 s without a fix it corrects the motion too, unless it is more than
+  three standard deviations from the estimate. The heading is `initializing` while its standard deviation is above 0.1
+  rad. `start_at_rest` gives the start of the filter from the mean acceleration, a fix and a compass reading. The
   `ReplayingFilter` uses each reading at its own time: it keeps the filter after each reading of the last 0.5 s, puts a
   late reading in at its time, and does the later readings again. A reading older than that is dropped and counted. The
   `StateEstimator` joins these parts. It takes the readings of the sensors as they arrive, starts the filter after one
@@ -317,8 +319,9 @@ plant. The QP code stays the same.
   The vehicle stands still only while its command holds it: at a constant crawl of 0.1 m/s the IMU reads as at rest, the
   speed is within the noise of a fix, and a sensorless motor controller cannot read it. The estimator starts on a
   vehicle at rest, after about 1.5 s. The controller gives no command before that, so the brakes hold an Ackermann
-  vehicle and the sides of a skid-steer hold zero speed. The slope of the estimate is the true slope. The filter does
-  not use the wheel speed as a speed.
+  vehicle and the sides of a skid-steer hold zero speed. The slope of the estimate is the true slope. In a
+  GNSS outage the wheel speed carries the speed of the estimate, and `wheels_aid` in the estimate says so. The filter
+  gets no wheel speed in a slide and for 3 s after one.
 - **`LatestValueAdapter`** (`latest_value_adapter.hpp`) is the plainest producer of the estimate, with no filter. It
   keeps the newest GNSS fix by its stamp. It takes the fix to base_link with the heading, and gives the speed as the
   velocity along the heading, less the turn over the lever arm of the antenna. The covariance has the position, the
@@ -758,6 +761,8 @@ lower of two ceilings:
   - a skid-steer that turns faster than `slip_max_yaw_rate` (0.1 rad/s): it turns with opposite forces on its sides, and the
     mean slip of its sides does not show its net drive
   - a speed below `slip_min_speed` (0.1 m/s for sides): a side at rest grips with no slip until it slides
+  - an estimate that has its speed from the wheels (`wheels_aid`, in a GNSS outage): the slip is then hidden. The check
+    for wheels that spin stays.
   - a light drive
   - a slip opposite to the drive, while the wheels catch up
   - cornering that is larger than the drive, because the lateral slip has no sensor and can use the grip.
@@ -1526,6 +1531,10 @@ This section records why the design is as it is, and which approaches it replace
 
 - **One 4-state, 2-input form for both vehicles.** Each vehicle gives its own meaning to `turn`. One QP serves two
   models.
+- **Our own navigation filter.** The open-source filter FusionCore was measured against `estimation::StateEstimator` on
+  recorded drives. Ours is more accurate, states its uncertainty correctly on dry ground, and shows the wheel slip. The
+  results and their limits are in [docs/filter-comparison.md](docs/filter-comparison.md). The use of the wheel speed in
+  a GNSS outage comes from FusionCore.
 - **Concepts, not inheritance.** Dispatch is at compile time, with no virtual call in the hot loop. `MotionModel` is
   checked at the type level. A new vehicle touches no QP code.
 - **Grade from feedforward, friction learned.** The IMU measures the grade. The grip comes from slides and from the
@@ -1685,6 +1694,11 @@ This section records why the design is as it is, and which approaches it replace
   passes 134 of 135 on `rtk` (88 with the latest-value adapter), 133 on `rtk_degraded` (78) and 35 on `low_cost` (21).
   The rows that fail on the RTK sets are the F-150 on ice. On `low_cost` the position of the receiver is off by more
   than the courses allow. Perfect sensors and guided mode do not use it.
+- **The wheels aid the speed only in a GNSS outage.** While fixes come, the difference between the wheel speed and the
+  estimate is the slip, which shows the grip, so the wheels must not move the estimate. In an outage of 30 s on dry
+  ground, they lower the speed error from 0.08-0.25 to 0.02-0.05 m/s. The slip of tires that grip is a state, because as
+  white noise it made the filter four times too certain on hills. The filter waits for 3 s after a slide, because on
+  ice the tires slip much between two slides too. In a slide an outage is as before, and the filter is then too certain.
 - **The wheel speed states its scale error, and the slip reading allows for it.** The tire radius is known to 2%, and a
   light drive slips the tires by a tenth of that. Against the accurate speed of the filter, a wheel that read 1.3% fast
   showed a grip of 0.4 m/s² on dry ground, and the vehicle stopped.

@@ -18,6 +18,8 @@ namespace {
   constexpr int accelerometer_bias_at{ NavigationFilter::accelerometer_bias_index };
   constexpr int gnss_offset_at{ 15 };
   constexpr int compass_bias_at{ 18 };
+  constexpr int wheel_scale_at{ 19 };
+  constexpr int wheel_slip_at{ 20 };
 
   using PartJacobian = Eigen::Matrix<double, 3, NavigationFilter::error_size>;
   using RowJacobian = Eigen::Matrix<double, 1, NavigationFilter::error_size>;
@@ -102,6 +104,22 @@ namespace {
     return point;
   }
 
+  struct SpeedAlong
+  {
+    double speed{};// [m/s] of base_link along the vehicle
+    RowJacobian jacobian{ RowJacobian::Zero() };
+  };
+
+  auto speed_of(const NavigationState& state, const Eigen::Vector3d& angular_rate, const Eigen::Vector3d& imu)
+    -> SpeedAlong
+  {
+    const auto base = motion_of_point(state, angular_rate, -imu);
+    const Eigen::Vector3d nose = state.attitude.col(0);
+    SpeedAlong along{ .speed = nose.dot(base.velocity), .jacobian = nose.transpose() * base.velocity_jacobian };
+    along.jacobian.segment<3>(turn_at) += nose.transpose() * skew(base.velocity);
+    return along;
+  }
+
   struct Heading
   {
     Eigen::Vector2d forward;// unit vector along the heading
@@ -145,6 +163,8 @@ NavigationFilter::NavigationFilter(const NavigationFilterParams& params, const N
   set_variance(accelerometer_bias_at,
     start_variance(params.acceleration) + square(params.acceleration.scale * control::standard_gravity));
   covariance_(compass_bias_at, compass_bias_at) = start_variance(params.compass);
+  covariance_(wheel_scale_at, wheel_scale_at) = square(params.wheel_scale_deviation);
+  covariance_(wheel_slip_at, wheel_slip_at) = square(params.wheel_slip_deviation);
   // The start states the errors of base_link. The IMU moves about it with the error of the attitude.
   Covariance with_turn = Covariance::Identity();
   with_turn.block<3, 3>(position_at, turn_at) = -skew(start.attitude * lever);
@@ -181,6 +201,10 @@ void NavigationFilter::predict(const control::RawImuReading& reading)
     offset_growth = square(error.deviation) * (1.0 - keep * keep);
   }
 
+  const double slip_keep = std::exp(-dt / params_.wheel_slip_time);
+  transition(wheel_slip_at, wheel_slip_at) = slip_keep;
+  state_.wheel_slip *= slip_keep;
+
   state_.position += state_.velocity * dt + 0.5 * acceleration * dt * dt;
   state_.velocity += acceleration * dt;
   state_.attitude = orthonormal(state_.attitude * rotation(turn));
@@ -201,11 +225,14 @@ void NavigationFilter::predict(const control::RawImuReading& reading)
   add_variance(accelerometer_bias_at, walk_rate(params_.acceleration) * dt);
   add_variance(gnss_offset_at, offset_growth);
   covariance_(compass_bias_at, compass_bias_at) += walk_rate(params_.compass) * dt;
+  covariance_(wheel_scale_at, wheel_scale_at) += square(params_.wheel_scale_walk) * dt;
+  covariance_(wheel_slip_at, wheel_slip_at) += square(params_.wheel_slip_deviation) * (1.0 - slip_keep * slip_keep);
 }
 
 void NavigationFilter::correct(const control::GnssReading& fix)
 {
   expect_fix(fix.fix);
+  last_fix_ = state_.time;
   const Eigen::Vector3d lever = params_.antenna - params_.imu_mount.translation();
   const double correlated = correlated_error(fix.fix).deviation;
   // The stated deviation includes the correlated error, which is a state. The rest is the noise of each fix.
@@ -271,6 +298,27 @@ void NavigationFilter::correct(const RollingStraight& rolling)
   apply<1>(-left.transpose() * base.velocity, jacobian, Eigen::Vector<double, 1>{ square(rolling.lateral_deviation) });
 }
 
+void NavigationFilter::correct(const WheelSpeed& wheels)
+{
+  const auto along = speed_of(state_, angular_rate_, params_.imu_mount.translation());
+  const double read_per_speed = 1.0 + state_.wheel_scale + state_.wheel_slip;
+  RowJacobian jacobian = read_per_speed * along.jacobian;
+  jacobian[wheel_scale_at] = along.speed;
+  jacobian[wheel_slip_at] = along.speed;
+  const double innovation = wheels.speed - read_per_speed * along.speed;
+  const double variance = square(wheels.deviation);
+  constexpr double most_deviations{ 3.0 };
+  const double innovation_variance = (jacobian * covariance_ * jacobian.transpose()).value() + variance;
+  if (square(innovation) > square(most_deviations) * innovation_variance) { return; }
+
+  const bool fixes_come = last_fix_ and state_.time - *last_fix_ <= params_.wheel_aid_after;
+  apply<1>(Eigen::Vector<double, 1>{ innovation },
+    jacobian,
+    Eigen::Vector<double, 1>{ variance },
+    fixes_come ? Corrects::only_wheels : Corrects::motion);
+  if (not fixes_come) { last_wheel_aid_ = state_.time; }
+}
+
 void NavigationFilter::correct(const CompassReading& compass)
 {
   const auto heading = heading_of(state_);
@@ -278,7 +326,8 @@ void NavigationFilter::correct(const CompassReading& compass)
   jacobian[compass_bias_at] = 1.0;
   const double innovation = control::wrap_angle(compass.yaw - heading.yaw - state_.compass_bias);
   const double variance = square(compass.deviation);
-  apply<1>(Eigen::Vector<double, 1>{ innovation }, jacobian, Eigen::Vector<double, 1>{ variance }, true);
+  apply<1>(
+    Eigen::Vector<double, 1>{ innovation }, jacobian, Eigen::Vector<double, 1>{ variance }, Corrects::heading_too);
 }
 
 auto NavigationFilter::correlated_error(control::GnssFix fix) const -> const CorrelatedError&
@@ -307,13 +356,14 @@ template<int Size>
 void NavigationFilter::apply(const Eigen::Vector<double, Size>& innovation,
   const Eigen::Matrix<double, Size, error_size>& jacobian,
   const Eigen::Vector<double, Size>& variance,
-  bool shows_heading)
+  Corrects corrects)
 {
   const Eigen::Matrix<double, Size, Size> noise = variance.asDiagonal();
   const Eigen::Matrix<double, Size, error_size> shared = jacobian * covariance_;
   const Eigen::Matrix<double, Size, Size> innovation_covariance = shared * jacobian.transpose() + noise;
   Eigen::Matrix<double, error_size, Size> gain = innovation_covariance.ldlt().solve(shared).transpose();
-  if (stands_still() and not shows_heading) { gain.row(heading_at).setZero(); }
+  if (stands_still() and corrects == Corrects::motion) { gain.row(heading_at).setZero(); }
+  if (corrects == Corrects::only_wheels) { gain.topRows(wheel_scale_at).setZero(); }
   const Eigen::Vector<double, error_size> error = gain * innovation;
   const Eigen::Vector3d turn = error.segment<3>(turn_at);
   state_.position += error.segment<3>(position_at);
@@ -323,6 +373,8 @@ void NavigationFilter::apply(const Eigen::Vector<double, Size>& innovation,
   state_.accelerometer_bias += error.segment<3>(accelerometer_bias_at);
   state_.gnss_offset += error.segment<3>(gnss_offset_at);
   state_.compass_bias += error[compass_bias_at];
+  state_.wheel_scale += error[wheel_scale_at];
+  state_.wheel_slip += error[wheel_slip_at];
   angular_rate_ -= error.segment<3>(gyro_bias_at);
 
   const Covariance kept = Covariance::Identity() - gain * jacobian;
@@ -334,9 +386,7 @@ auto NavigationFilter::estimate() const -> control::StateEstimate
 {
   const auto base = motion_of_point(state_, angular_rate_, -params_.imu_mount.translation());
   const auto heading = heading_of(state_);
-  const Eigen::Vector3d nose = state_.attitude.col(0);
-  RowJacobian speed_jacobian = nose.transpose() * base.velocity_jacobian;
-  speed_jacobian.segment<3>(turn_at) += nose.transpose() * skew(base.velocity);
+  const auto along = speed_of(state_, angular_rate_, params_.imu_mount.translation());
   Eigen::Matrix<double, 3, error_size> pose_jacobian;
   pose_jacobian << base.position_jacobian.topRows<2>(), heading.jacobian;
 
@@ -345,15 +395,18 @@ auto NavigationFilter::estimate() const -> control::StateEstimate
   estimate.state = { .x = base.position.x(),
     .y = base.position.y(),
     .yaw = heading.yaw,
-    .speed = nose.dot(base.velocity) };
+    .speed = along.speed };
   estimate.pose_covariance = pose_jacobian * covariance_ * pose_jacobian.transpose();
-  estimate.speed_variance = (speed_jacobian * covariance_ * speed_jacobian.transpose()).value();
+  estimate.speed_variance = (along.jacobian * covariance_ * along.jacobian.transpose()).value();
   const double yaw_variance = estimate.pose_covariance(2, 2);
   estimate.status = { .position = control::EstimateStatus::aligned,
     .heading = yaw_variance <= square(params_.aligned_yaw_deviation) ? control::EstimateStatus::aligned
                                                                      : control::EstimateStatus::initializing,
     .speed = control::EstimateStatus::aligned };
   if (fix_) { estimate.position_source = position_source(*fix_); }
+  constexpr double longest_aid{ 1.0 };// [s] after the last wheel speed that corrected the motion
+  const bool aid_is_newer = last_wheel_aid_ and (not last_fix_ or *last_wheel_aid_ > *last_fix_);
+  estimate.wheels_aid = aid_is_newer and state_.time - *last_wheel_aid_ <= longest_aid;
   return estimate;
 }
 

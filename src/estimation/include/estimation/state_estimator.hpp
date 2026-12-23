@@ -39,6 +39,15 @@ struct RollingParams
   double period{ 0.2 };// [s] between the readings, because the slip in a bend is not independent noise
 };
 
+struct WheelSpeedParams
+{
+  double noise{};// [m/s]
+  double period{ 0.1 };// [s] between the readings that the filter uses
+  // [s] After a slide, the filter gets no wheel speed for this time. On slippery ground the tires slip much between
+  // two slides too.
+  double wait_after_slide{ 3.0 };
+};
+
 struct CompassParams
 {
   double white{};// [rad]
@@ -55,6 +64,7 @@ struct StateEstimatorParams
   StandstillParams standstill;
   RollingParams rolling;
   CompassParams compass;
+  WheelSpeedParams wheels;
   double start_rest{ 1.0 };// [s] of standstill before the start
   double turn_time_constant{ 0.03 };// [s] of the angular acceleration (see control::LeverArmFilter)
 };
@@ -84,13 +94,14 @@ public:
   void receive_compass(const control::Reading& heading, double drive_fraction);
 
   // The speed of the driven wheels. Empty: the wheel speed sensor cannot read so low a speed, or there is none.
-  void receive_wheel_speed(const std::optional<control::Reading>& speed) { wheel_speed_ = speed; }
+  // It carries the speed of the estimate while no fix comes (see NavigationFilter).
+  void receive_wheel_speed(const std::optional<control::Reading>& speed);
 
   // Whether the command holds the vehicle: the drive does not push it, or its sides have to stand still.
   void set_held(bool held) { held_ = held; }
 
-  // In a slide the wheels do slip sideways: the filter then gets no rolling reading.
-  void set_sliding(bool sliding) { sliding_ = sliding; }
+  // In a slide the wheels slip: the filter then gets no rolling reading and no wheel speed.
+  void set_sliding(bool sliding);
 
   // The estimate for the time of the newest IMU reading. Empty before the start.
   [[nodiscard]] auto estimate() const -> std::optional<control::StateEstimate>;
@@ -127,9 +138,11 @@ private:
   std::optional<double> rest_since_;
   std::optional<double> last_motion_reading_;
   std::optional<double> last_compass_used_;
+  std::optional<double> last_wheel_speed_used_;
   bool stands_still_{ false };
   bool held_{ true };
   bool sliding_{ false };
+  std::optional<double> last_slide_;// [s]
 };
 
 }// namespace estimation

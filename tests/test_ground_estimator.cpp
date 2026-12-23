@@ -954,3 +954,28 @@ TEST_CASE("Ground estimator counts the slip of one estimate once, however many c
 
   CHECK(estimator.estimate().grip.value() > 6.0);
 }
+
+TEST_CASE("Ground estimator reads no small slip while the wheels aid the speed of the estimate",
+  "[ground_estimator][grip]")
+{
+  control::GroundEstimatorConfig config;
+  config.grip.nominal = 8.8;
+  config.grip.initial = 2.0;
+  config.grip.tire_stiffness = slip_test_stiffness;
+  config.grip.slip_min_drive = 0.2;
+  config.slip_ratio_tolerance = 0.0005;
+  const auto reads_grip = [&](bool wheels_aid) {
+    AckermannEstimator estimator{ control::AckermannModel{}, config };
+    auto input = input_for({ .speed = 4.0 });
+    input.estimate.wheels_aid = wheels_aid;
+    input.imu = control::ImuReading{ .longitudinal_acceleration = slip_test_drive };
+    input.wheel_speed = control::Reading{ .value = 4.05 };
+    input.drive = control::DriveMeasurement{ .value = slip_test_drive };
+    estimator.update(input, { .acceleration = slip_test_drive, .turn = 0.0 });
+    const auto reading = estimator.estimate().readings.grip;
+    return reading and not reading->least;
+  };
+
+  CHECK(reads_grip(false));
+  CHECK_FALSE(reads_grip(true));
+}

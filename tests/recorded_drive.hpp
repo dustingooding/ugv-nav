@@ -19,6 +19,7 @@ struct Moment
   double lateral_velocity{};// [m/s] of base_link, positive to the left
   double wheel_speed{};// [m/s]
   double drive_fraction{};// of the motor over the full drive: the brakes hold a vehicle at rest
+  bool sliding{};// the slide flag of the controller
 };
 
 struct Drive
@@ -74,7 +75,8 @@ inline auto record(const DriveRequest& request) -> Drive
           .lateral_velocity = vehicle.lateral_slip(),
           .wheel_speed = vehicle.wheel_speed(),
           .drive_fraction =
-            state.speed > 0.0 ? vehicle.applied_drive() / simulation.config().full_drive : 0.0 });
+            state.speed > 0.0 ? vehicle.applied_drive() / simulation.config().full_drive : 0.0,
+          .sliding = simulation.ground().sliding });
         auto& moment = drive.moments.back();
         moment.state.yaw = moment.motion.heading();
         simulation.step();

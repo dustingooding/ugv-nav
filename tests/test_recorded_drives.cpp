@@ -1,97 +1,23 @@
-#include <algorithm>
-#include <cmath>
 #include <format>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "control/angles.hpp"
 #include "control/latest_value_adapter.hpp"
 #include "estimation/state_estimator.hpp"
+#include "estimate_quality.hpp"
 #include "recorded_drive.hpp"
-#include "sim/gnss_receiver.hpp"
-#include "sim/imu_unit.hpp"
-#include "sim/scalar_sensor.hpp"
+#include "recorded_sensors.hpp"
 
 namespace {
 
 using recorded::Drive;
-
-// [s] From here on the vehicle has driven far enough for the heading to be aligned.
-constexpr double aligned_time{ 10.0 };
-
-struct Errors
-{
-  double position{};// [m]
-  double yaw{};// [rad]
-  double speed{};// [m/s]
-};
-
-// The root mean square errors after aligned_time, and the mean normalized errors since the start.
-struct Quality
-{
-  double start{};// [s] the time of the first estimate
-  Errors error;
-  double pose_ratio{};// 3 for a true covariance
-  double speed_ratio{};// 1 for a true covariance
-};
-
-class QualityMeter
-{
-public:
-  explicit QualityMeter(const Drive& drive) : drive_{ drive } {}
-
-  void add(const control::StateEstimate& estimate, double now)
-  {
-    const auto truth = truth_at(estimate.valid_at);
-    const Eigen::Vector3d pose_error{ estimate.state.x - truth.x,
-      estimate.state.y - truth.y,
-      control::wrap_angle(estimate.state.yaw - truth.yaw) };
-    const double speed_error = estimate.state.speed - truth.speed;
-    if (count_ == 0) { sum_.start = now; }
-    ++count_;
-    sum_.pose_ratio += pose_error.dot(estimate.pose_covariance.ldlt().solve(pose_error));
-    sum_.speed_ratio += speed_error * speed_error / estimate.speed_variance;
-    if (now < aligned_time) { return; }
-    ++aligned_count_;
-    sum_.error.position += pose_error.head<2>().squaredNorm();
-    sum_.error.yaw += pose_error.z() * pose_error.z();
-    sum_.error.speed += speed_error * speed_error;
-  }
-
-  [[nodiscard]] auto quality() const -> Quality
-  {
-    const auto root = [&](double sum) { return std::sqrt(sum / aligned_count_); };
-    return { .start = sum_.start,
-      .error = { .position = root(sum_.error.position), .yaw = root(sum_.error.yaw), .speed = root(sum_.error.speed) },
-      .pose_ratio = sum_.pose_ratio / count_,
-      .speed_ratio = sum_.speed_ratio / count_ };
-  }
-
-private:
-  [[nodiscard]] auto truth_at(double time) -> control::VehicleState
-  {
-    const auto& moments = drive_.moments;
-    while (index_ + 2 < moments.size() and moments[index_ + 1].motion.time <= time) { ++index_; }
-    while (index_ > 0 and moments[index_].motion.time > time) { --index_; }
-    const auto& before = moments[index_];
-    const auto& after = moments[index_ + 1];
-    const double part = (time - before.motion.time) / (after.motion.time - before.motion.time);
-    return { .x = std::lerp(before.state.x, after.state.x, part),
-      .y = std::lerp(before.state.y, after.state.y, part),
-      .yaw = before.state.yaw + part * control::wrap_angle(after.state.yaw - before.state.yaw),
-      .speed = std::lerp(before.state.speed, after.state.speed, part) };
-  }
-
-  const Drive& drive_;
-  std::size_t index_{};
-  Quality sum_;
-  int count_{};
-  int aligned_count_{};
-};
+using recorded::Quality;
+using recorded::QualityMeter;
 
 struct Comparison
 {
@@ -103,10 +29,7 @@ struct Comparison
 // latest-value adapter as they arrive.
 auto replay(const Drive& drive, const control::SensorSet& sensors, std::uint32_t seed) -> Comparison
 {
-  sim::ImuUnit imu{ sensors.imu, drive.imu_mount, seed };
-  sim::GnssReceiver gnss{ sensors.gnss, drive.antenna, seed + 1000 };
-  sim::ScalarSensor compass{ sensors.compass.timing, sensors.compass.heading, seed + 2000 };
-  sim::ScalarSensor wheels{ sensors.wheel_speed.timing, sensors.wheel_speed.speed, seed + 3000 };
+  recorded::Sensors readings{ drive, sensors, seed };
   estimation::StateEstimator estimator{ estimation::state_estimator_params(sensors, drive.imu_mount, drive.antenna) };
   control::LatestValueAdapter adapter{ drive.antenna };
   QualityMeter estimator_meter{ drive };
@@ -115,22 +38,14 @@ auto replay(const Drive& drive, const control::SensorSet& sensors, std::uint32_t
 
   for (std::size_t step = 0; step < drive.moments.size(); ++step) {
     const auto& moment = drive.moments[step];
-    const double now = moment.motion.time;
-    imu.update(moment.motion);
-    gnss.update(moment.motion);
-    compass.update(sim::compass_heading(moment.state.yaw, sensors.compass.drive_coupling, moment.drive_fraction), now);
-    wheels.update(sim::motor_wheel_speed(sensors.wheel_speed, moment.wheel_speed), now);
-
-    const auto heading = compass.latest(now);
+    const auto [now, heading, wheel_speed, fixes, imu] = readings.update(moment);
     if (heading) { estimator.receive_compass(*heading, moment.drive_fraction); }
-    auto wheel_speed = wheels.latest(now);
-    if (wheel_speed and std::abs(wheel_speed->value) < sensors.wheel_speed.min_speed) { wheel_speed.reset(); }
     estimator.receive_wheel_speed(wheel_speed);
-    for (const auto& fix : gnss.arrivals(now)) {
+    for (const auto& fix : fixes) {
       estimator.receive(fix.value, fix.arrives_at);
       adapter.receive(fix.value);
     }
-    for (const auto& reading : imu.arrivals(now)) { estimator.receive(reading.value, reading.arrives_at); }
+    for (const auto& reading : imu) { estimator.receive(reading.value, reading.arrives_at); }
 
     if (step % steps_per_check != 0) { continue; }
     if (const auto estimate = estimator.estimate()) { estimator_meter.add(*estimate, now); }
@@ -140,21 +55,6 @@ auto replay(const Drive& drive, const control::SensorSet& sensors, std::uint32_t
     }
   }
   return { .estimator = estimator_meter.quality(), .latest_value = adapter_meter.quality() };
-}
-
-auto mean_of(const std::vector<Quality>& runs) -> Quality
-{
-  Quality mean;
-  const auto count = static_cast<double>(runs.size());
-  for (const auto& run : runs) {
-    mean.start = std::max(mean.start, run.start);
-    mean.error.position += run.error.position / count;
-    mean.error.yaw += run.error.yaw / count;
-    mean.error.speed += run.error.speed / count;
-    mean.pose_ratio += run.pose_ratio / count;
-    mean.speed_ratio += run.speed_ratio / count;
-  }
-  return mean;
 }
 
 auto compare(const Drive& drive, const std::string& sensor_set) -> Comparison
@@ -171,16 +71,6 @@ auto compare(const Drive& drive, const std::string& sensor_set) -> Comparison
     latest_value.push_back(comparison.latest_value);
   }
   return { .estimator = mean_of(estimator), .latest_value = mean_of(latest_value) };
-}
-
-auto describe(const Quality& quality) -> std::string
-{
-  return std::format("position {:.3f} m, yaw {:.4f} rad, speed {:.3f} m/s, normalized {:.1f} and {:.2f}",
-    quality.error.position,
-    quality.error.yaw,
-    quality.error.speed,
-    quality.pose_ratio,
-    quality.speed_ratio);
 }
 
 void check_estimator(const std::string& vehicle, const std::string& terrain, const std::string& surface)
@@ -231,6 +121,102 @@ TEST_CASE("Recorded drive: the estimator is true to its covariance on the Wartho
 TEST_CASE("Recorded drive: the estimator is true to its covariance on the Warthog on ice", "[recorded_drive]")
 {
   check_estimator("warthog", "flat", "ice");
+}
+
+namespace {
+
+// The quality of the estimator during a GNSS outage of 30 s, with the aid of the wheel speed or without it. In both
+// cases the wheel speed shows whether the vehicle stands still. The slide flag is that of the recorded controller.
+auto outage_quality(const Drive& drive, const std::string& sensor_set, bool wheels_aid) -> Quality
+{
+  constexpr double outage_start{ 20.0 };
+  constexpr double outage_end{ 50.0 };
+  constexpr std::uint32_t runs{ 8 };
+  auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  settings.sensor_set = sensor_set;
+  const auto sensors = app::active_sensor_set(settings);
+  auto params = estimation::state_estimator_params(sensors, drive.imu_mount, drive.antenna);
+  if (not wheels_aid) { params.filter.wheel_aid_after = std::numeric_limits<double>::infinity(); }
+  std::vector<Quality> qualities;
+  for (std::uint32_t run = 0; run < runs; ++run) {
+    recorded::Sensors readings{ drive, sensors, 7 + 97 * run };
+    readings.add_fault({ .kind = sim::GnssFaultKind::outage, .start = outage_start, .end = outage_end });
+    estimation::StateEstimator estimator{ params };
+    QualityMeter meter{ drive };
+    for (const auto& moment : drive.moments) {
+      const auto arrivals = readings.update(moment);
+      if (arrivals.now >= outage_end) { break; }
+      if (arrivals.heading) { estimator.receive_compass(*arrivals.heading, moment.drive_fraction); }
+      estimator.set_sliding(moment.sliding);
+      estimator.receive_wheel_speed(arrivals.wheel_speed);
+      for (const auto& fix : arrivals.fixes) { estimator.receive(fix.value, fix.arrives_at); }
+      for (const auto& reading : arrivals.imu) { estimator.receive(reading.value, reading.arrives_at); }
+      const auto estimate = estimator.estimate();
+      if (estimate and arrivals.now >= outage_start) { meter.add(*estimate, arrivals.now); }
+    }
+    qualities.push_back(meter.quality());
+  }
+  return recorded::mean_of(qualities);
+}
+
+// On ground that grips, the wheels make the speed much better, and the estimate stays true to its covariance.
+void check_outage_with_grip(const recorded::DriveRequest& request)
+{
+  const auto drive = recorded::record(request);
+  for (const std::string sensor_set : { "rtk", "rtk_degraded", "low_cost" }) {
+    const auto with = outage_quality(drive, sensor_set, true);
+    const auto without = outage_quality(drive, sensor_set, false);
+    INFO(sensor_set << "\n  with the wheels:    " << describe(with) << "\n  without the wheels: " << describe(without));
+    CHECK(with.error.speed < 0.7 * without.error.speed);
+    CHECK(with.error.position < 1.1 * without.error.position);
+    CHECK(with.pose_ratio < 4.5);
+    CHECK(with.speed_ratio < 2.0);
+  }
+}
+
+// On slippery ground the wheels show little of the speed. They must not make the estimate worse.
+void check_outage_with_slip(const recorded::DriveRequest& request)
+{
+  const auto drive = recorded::record(request);
+  for (const std::string sensor_set : { "rtk", "rtk_degraded", "low_cost" }) {
+    const auto with = outage_quality(drive, sensor_set, true);
+    const auto without = outage_quality(drive, sensor_set, false);
+    INFO(sensor_set << "\n  with the wheels:    " << describe(with) << "\n  without the wheels: " << describe(without));
+    CHECK(with.error.speed < 1.1 * without.error.speed);
+    CHECK(with.error.position < 1.1 * without.error.position);
+    CHECK(with.pose_ratio < 1.1 * without.pose_ratio);
+    CHECK(with.speed_ratio < 1.1 * without.speed_ratio);
+  }
+}
+
+}// namespace
+
+TEST_CASE("Recorded drive: in a GNSS outage the wheels hold the speed of the F-150", "[recorded_drive][outage]")
+{
+  check_outage_with_grip({ .vehicle = "f150", .scenario = "s_curve", .terrain = "flat", .surface = "dry" });
+}
+
+TEST_CASE("Recorded drive: in a GNSS outage the wheels hold the speed of the X-Maxx on hills",
+  "[recorded_drive][outage]")
+{
+  check_outage_with_grip({ .vehicle = "x_maxx", .scenario = "s_curve", .terrain = "rolling_hills", .surface = "dry" });
+}
+
+TEST_CASE("Recorded drive: in a GNSS outage the wheels hold the speed of the Warthog", "[recorded_drive][outage]")
+{
+  check_outage_with_grip({ .vehicle = "warthog", .scenario = "s_curve", .terrain = "flat", .surface = "dry" });
+}
+
+TEST_CASE("Recorded drive: in a GNSS outage the slipping wheels of a slalom on ice do not spoil the speed",
+  "[recorded_drive][outage]")
+{
+  check_outage_with_slip({ .vehicle = "warthog", .scenario = "slalom", .terrain = "flat", .surface = "ice" });
+}
+
+TEST_CASE("Recorded drive: in a GNSS outage the slipping wheels of a slalom on mud do not spoil the speed",
+  "[recorded_drive][outage]")
+{
+  check_outage_with_slip({ .vehicle = "warthog", .scenario = "slalom", .terrain = "flat", .surface = "mud" });
 }
 
 // Prints the errors of the estimator and of the latest-value adapter. Run it with the tag [report].

@@ -27,8 +27,8 @@ class ReplayingFilter
 public:
   ReplayingFilter(const NavigationFilterParams& filter, const NavigationStart& start, const ReplayParams& params = {});
 
-  // A reading that corrects the filter: a fix, a compass reading, or what the vehicle is known to do.
-  using Correction = std::variant<control::GnssReading, CompassReading, RollingStraight, Standstill>;
+  // A reading that corrects the filter: a fix, a compass reading, a wheel speed, or what the vehicle is known to do.
+  using Correction = std::variant<control::GnssReading, CompassReading, RollingStraight, Standstill, WheelSpeed>;
 
   void add(const control::RawImuReading& reading);
 

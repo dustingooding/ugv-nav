@@ -109,6 +109,7 @@ template<MotionModel Model> void GroundEstimator<Model>::align_wheel_speed(const
     return;
   }
   wheel_speed_history_.add(*input.wheel_speed);
+  wheels_aid_ = input.estimate.wheels_aid;
   wheel_speed_ = wheel_speed_history_.at(input.estimate.valid_at);
 }
 
@@ -268,6 +269,7 @@ auto GroundEstimator<Model>::at_rest(const VehicleState& measured) const -> bool
 // The wheel speed for the slip reading. There is none:
 // - while the vehicle turns faster than the slip reading allows,
 // - below the least speed for a slip reading,
+// - while the wheels aid the speed of the estimate (see StateEstimate::wheels_aid),
 // - while the steered axle, when the wheel speed includes it, corners harder than it drives. A tire that slides sideways
 //   does not roll along its heading, so its wheel speed shows a slip that is not there.
 template<MotionModel Model>
@@ -275,7 +277,7 @@ auto GroundEstimator<Model>::slip_reading(const VehicleState& measured,
   const ImuReading& imu,
   double drive) const -> std::optional<double>
 {
-  if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate or not wheel_speed_) { return std::nullopt; }
+  if (std::abs(imu.yaw_rate) > config_.slip_max_yaw_rate or not wheel_speed_ or wheels_aid_) { return std::nullopt; }
   if (std::max(std::abs(measured.speed), std::abs(wheel_speed_->value)) < config_.slip_min_speed) {
     return std::nullopt;
   }

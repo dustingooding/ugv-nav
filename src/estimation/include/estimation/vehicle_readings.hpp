@@ -19,6 +19,15 @@ struct RollingStraight
   double stamp{};
 };
 
+// The driven wheels turn at `speed` along the vehicle at `stamp` [s] on the local clock. The deviation states the
+// noise. It leaves out the scale error and the slip of the wheels, which the filter estimates.
+struct WheelSpeed
+{
+  double speed{};// [m/s]
+  double deviation{};// [m/s]
+  double stamp{};
+};
+
 // The heading that a compass reads at `stamp` [s] on the local clock. The deviation leaves out the bias of the compass,
 // which the filter estimates.
 struct CompassReading

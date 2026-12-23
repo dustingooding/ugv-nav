@@ -36,13 +36,15 @@ auto state_estimator_params(const control::SensorSet& sensors,
              .rtk_fixed = correlated_error(gnss.rtk_fixed.position),
              .rtk_float = correlated_error(gnss.rtk_float.position),
              .code_only = correlated_error(gnss.code_only.position),
-             .compass = sensors.compass.heading },
+             .compass = sensors.compass.heading,
+             .wheel_scale_deviation = sensors.wheel_speed.speed.scale },
     .replay = {},
     .imu_clock = { .least_latency = sensors.imu.timing.latency },
     .gnss_clock = { .least_latency = gnss.timing.latency },
     .standstill = { .wheel_deviation = control::steady_deviation(sensors.wheel_speed.speed) },
     .rolling = {},
-    .compass = { .white = sensors.compass.heading.white, .drive_coupling = sensors.compass.drive_coupling } };
+    .compass = { .white = sensors.compass.heading.white, .drive_coupling = sensors.compass.drive_coupling },
+    .wheels = { .noise = control::steady_deviation(sensors.wheel_speed.speed) } };
 }
 
 StateEstimator::StateEstimator(const StateEstimatorParams& params)
@@ -91,6 +93,25 @@ void StateEstimator::receive_compass(const control::Reading& heading, double dri
     filter_->add(*compass_);
     last_compass_used_ = compass_->stamp;
   }
+}
+
+void StateEstimator::receive_wheel_speed(const std::optional<control::Reading>& speed)
+{
+  wheel_speed_ = speed;
+  if (not speed or not filter_ or stands_still_ or sliding_) { return; }
+  if (last_slide_ and speed->measured_at < *last_slide_ + params_.wheels.wait_after_slide) { return; }
+  if (not due(last_wheel_speed_used_, speed->measured_at, params_.wheels.period)) { return; }
+  filter_->add(ReplayingFilter::Correction{
+    WheelSpeed{ .speed = speed->value,
+      .deviation = params_.wheels.noise,
+      .stamp = speed->measured_at } });
+  last_wheel_speed_used_ = speed->measured_at;
+}
+
+void StateEstimator::set_sliding(bool sliding)
+{
+  if ((sliding or sliding_) and not recent_.empty()) { last_slide_ = recent_[recent_.size() - 1].stamp; }
+  sliding_ = sliding;
 }
 
 auto StateEstimator::shows_standstill() const -> bool

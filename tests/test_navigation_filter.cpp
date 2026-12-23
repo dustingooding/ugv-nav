@@ -422,3 +422,80 @@ TEST_CASE("Navigation filter: the covariance is large enough for an IMU with sca
   CHECK(mean.pose < 3.0 + chi_squared_band(3, runs));
   CHECK(mean.speed < 1.0 + chi_squared_band(1, runs));
 }
+
+namespace {
+
+struct WheelRun
+{
+  double scale{};// the wheels read this fraction too much
+  double spin{};// [m/s] the wheels turn faster than the ground from the last fix on
+  double last_fix{ 1e9 };// [s]
+  bool wheels{ true };
+};
+
+// Drives with a bias of the accelerometer, which the filter does not know when the fixes end.
+auto run_with_wheels(const Drive& drive, double duration, const WheelRun& settings) -> estimation::NavigationFilter
+{
+  const Mounts mounts;
+  const auto moments = moments_of(drive, duration);
+  estimation::NavigationFilter filter{ params(mounts), start_of(moments.front()) };
+  for (std::size_t index = 1; index < moments.size(); ++index) {
+    const auto& moment = moments[index];
+    const bool fixes = moment.time <= settings.last_fix;
+    auto reading = imu_reading(drive, moment, mounts);
+    if (not fixes) { reading.specific_force.x() += 0.02; }
+    filter.predict(reading);
+    if (index % readings_per_fix != 0) { continue; }
+    if (fixes) { filter.correct(fix_of(moment, drive, mounts)); }
+    if (settings.wheels) {
+      const double spin = fixes ? 0.0 : settings.spin;
+      filter.correct(estimation::WheelSpeed{ .speed = (1.0 + settings.scale) * drive.speed(moment.time) + spin,
+        .deviation = 0.02,
+        .stamp = moment.time });
+    }
+  }
+  return filter;
+}
+
+}// namespace
+
+TEST_CASE("Navigation filter: fixes show the scale of the wheel speed", "[navigation_filter][wheels]")
+{
+  const auto filter = run_with_wheels(winding(), 120.0, { .scale = 0.03 });
+
+  CHECK(filter.state().wheel_scale == Approx(0.03).margin(0.003));
+}
+
+TEST_CASE("Navigation filter: while fixes come the wheel speed does not move the estimate",
+  "[navigation_filter][wheels]")
+{
+  const auto with = run_with_wheels(winding(), 20.0, { .scale = 0.03 }).estimate();
+  const auto without = run_with_wheels(winding(), 20.0, { .wheels = false }).estimate();
+
+  CHECK(with.state.x == Approx(without.state.x).margin(1e-9));
+  CHECK(with.state.speed == Approx(without.state.speed).margin(1e-9));
+  CHECK(with.speed_variance == Approx(without.speed_variance));
+  CHECK_FALSE(with.wheels_aid);
+}
+
+TEST_CASE("Navigation filter: without fixes the wheel speed less its scale holds the speed",
+  "[navigation_filter][wheels]")
+{
+  const double truth = winding().speed(50.0);
+  const auto with = run_with_wheels(winding(), 50.0, { .scale = 0.03, .last_fix = 20.0 }).estimate();
+  const auto without = run_with_wheels(winding(), 50.0, { .last_fix = 20.0, .wheels = false }).estimate();
+
+  CHECK(std::abs(without.state.speed - truth) > 0.1);
+  CHECK(with.state.speed == Approx(truth).margin(0.05));
+  CHECK(with.wheels_aid);
+  CHECK_FALSE(without.wheels_aid);
+}
+
+TEST_CASE("Navigation filter: without fixes wheels that spin do not move the speed", "[navigation_filter][wheels]")
+{
+  const auto spinning = run_with_wheels(winding(), 30.0, { .spin = 1.0, .last_fix = 20.0 }).estimate();
+  const auto without = run_with_wheels(winding(), 30.0, { .last_fix = 20.0, .wheels = false }).estimate();
+
+  CHECK(spinning.state.speed == Approx(without.state.speed).margin(1e-9));
+  CHECK_FALSE(spinning.wheels_aid);
+}
