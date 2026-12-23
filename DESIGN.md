@@ -1249,8 +1249,8 @@ can explain, and the grip readings for the planner's map use the same deviations
 
 `geodesy.hpp` (`MapFrame`) converts exactly between `wgs84` and `map` through ECEF: geodetic to ECEF to ENU and back,
 with a fixed-point latitude iteration. Within a few km of the datum, the tangent-plane projection matches the ground to
-millimeters. A datum (Greenwich by default) anchors the plane. Waypoints farther than about 20 km from it move the datum
-to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"map"|"wgs84", "points":[...],
+millimeters. A datum (`datum` in `settings.json`) anchors the plane. Waypoints farther than about 20 km from it move the
+datum to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"map"|"wgs84", "points":[...],
 "closed":bool, "datum":[lat,lon]?}` for the HTTP API and for `--waypoints FILE`.
 
 ## 11. Closed-loop simulation harness

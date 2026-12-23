@@ -285,8 +285,8 @@ Waypoints can be in either frame. The `POST /api/waypoints` body and `--waypoint
 
 These rules set the datum:
 
-- The default datum is Greenwich. `--datum LAT,LON` overrides it. `POST /api/datum {"datum": [lat, lon]}` moves it, and
-  the course stays at the same place in `map`.
+- The default datum is Upper Beaver Meadows in Rocky Mountain National Park. `--datum LAT,LON` overrides it. `POST
+  /api/datum {"datum": [lat, lon]}` moves it, and the course stays at the same place in `map`.
 - `wgs84` waypoints use the `datum` of the request if it has one. Otherwise they use the current datum.
 - If a point is more than 20 km from the datum, the datum moves to the first point. The vehicle then restarts at the
   start of the course.

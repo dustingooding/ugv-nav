@@ -7,8 +7,9 @@
 {
   "vehicle": "f150",// name of a file in vehicles/
   "time_scale": 1.0,// real-time multiplier of the visualizer
-  // Geodetic origin [latitude, longitude] of the map (east/north) frame: the Royal Observatory, Greenwich.
-  "datum": [51.4778, -0.0015],
+  // Geodetic origin [latitude, longitude] of the map (east/north) frame: the open meadow of Upper Beaver
+  // Meadows, near the Beaver Meadows entrance of Rocky Mountain National Park, with trails and slopes of about 12%.
+  "datum": [40.3770, -105.6120],
   "terrain": "flat",// name of a file in terrains/
   "terrain_scale": 1.0,// scales every height and grade (0 = flat)
   // When false, the controller predicts flat ground while the plant drives the real terrain.
