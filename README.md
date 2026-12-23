@@ -50,6 +50,10 @@ out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --scenario sla
 out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_routes.json  # a scripted operator mission
 ```
 
+`.envrc` compiles new build directories through the ccache of the Spack environment, and all worktrees of the repo share
+the cache. The debug information of a cached object can name the checkout that compiled it
+first. To debug with the correct source paths, build with `CCACHE_DISABLE=1`.
+
 GitHub Actions (`.github/workflows/ci.yml`) builds `gcc-release` on each push to `main` and on each pull request. Three
 jobs then run the test presets `gcc-release-unit`, `gcc-release-missions` and `gcc-release-quick`. The first two are the
 two parts of `gcc-release`. The full, guided and timing sweeps run only locally.

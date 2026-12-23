@@ -5,6 +5,7 @@ spack:
   - llvm@19.1
   - gcc@13.3
   - pkgconf@2.3
+  - ccache@4.10~redis
 
   view: true
   concretizer:
