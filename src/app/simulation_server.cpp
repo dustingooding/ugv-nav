@@ -13,6 +13,7 @@
 
 #include "app/configuration.hpp"
 #include "app/elevation_input.hpp"
+#include "app/sensor_switches.hpp"
 #include "app/surfaces.hpp"
 #include "app/telemetry.hpp"
 #include "app/zone_input.hpp"
@@ -148,6 +149,9 @@ void SimulationServer::publish_frame()
     data["zones_version"] = zones_version_;
     data["costmap_version"] = planner_.map_version();
     data["local_costmap_version"] = local_costmap_version_.observe(local_costmap());
+    data["sensor_set"] = settings_.sensor_set;
+    data["sensors"] = sensors_to_json(simulation_);
+    data["estimate"] = estimate_to_json(simulation_);
     data["pending"] = supervisor_.gate().pending().has_value();
     data["pending_version"] = pending_version_;
     data["planning"] = supervisor_.planning();
@@ -519,6 +523,33 @@ void SimulationServer::register_routes()
     settings_.terrain = name;
     apply_settings();
     respond_json(response, knobs_response());
+  }));
+
+  http_.Get("/api/sensor_sets", [this](const httplib::Request&, httplib::Response& response) {
+    json sets = json::array();
+    for (const auto& preset : settings_.sensor_sets) {
+      sets.push_back({ { "name", preset.name }, { "description", preset.description } });
+    }
+    respond_json(response, sets);
+  });
+
+  // Another sensor set starts the sensors and the state estimator again, which stops a moving vehicle for a moment.
+  http_.Post("/api/sensor_set", json_endpoint([this](const json& body, httplib::Response& response) {
+    const auto name = body.at("name").get<std::string>();
+    if (not find_sensor_set(settings_.sensor_sets, name)) {
+      throw std::invalid_argument("unknown sensor set: " + name);
+    }
+    const std::scoped_lock lock{ simulation_mutex_ };
+    settings_.sensor_set = name;
+    apply_settings();
+    respond_json(response, sensors_to_json(simulation_));
+  }));
+
+  // { "sensor": "gnss", "on": false } silences a sensor while the vehicle drives.
+  http_.Post("/api/sensors", json_endpoint([this](const json& body, httplib::Response& response) {
+    const std::scoped_lock lock{ simulation_mutex_ };
+    switch_sensor(simulation_, settings_, body.at("sensor").get<std::string>(), body.at("on").get<bool>());
+    respond_json(response, sensors_to_json(simulation_));
   }));
 
   http_.Get("/api/terrain", [this](const httplib::Request&, httplib::Response& response) {

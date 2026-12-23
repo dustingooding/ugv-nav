@@ -245,6 +245,19 @@
 
       <section class="card">
         <div class="card-head">
+          <h2>Sensors</h2>
+          <select id="sensor-set" title="The sensors of the vehicle and their errors. A change starts the estimator again, which stops a moving vehicle for a moment."></select>
+        </div>
+        <div class="sensor-switches" id="sensor-switches"></div>
+        <div class="hint" id="sensor-hint" hidden></div>
+        <div class="estimate-head">
+          <span class="state-label">estimate</span><span class="state-badge" id="estimate-state">—</span>
+        </div>
+        <div id="estimate-rows"></div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
           <h2>Tuning knobs</h2>
           <button id="btn-defaults" title="Restore the values from page load">Restore defaults</button>
         </div>
@@ -256,6 +269,7 @@
   <script src="charts.js"></script>
   <script src="hud.js"></script>
   <script src="zones.js"></script>
+  <script src="sensors.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

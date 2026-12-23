@@ -333,6 +333,13 @@ button.estop:active { transform: translateY(2px); box-shadow: none; }
 .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .card-head h2 { margin: 0; }
 
+#sensor-set { max-width: 150px; }
+.sensor-switches { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin-bottom: 8px; }
+.sensor-switches .unavailable { opacity: 0.4; }
+.estimate-head { display: flex; align-items: center; justify-content: space-between; margin: 8px 0 6px; }
+#estimate-rows .row { display: flex; justify-content: space-between; font-size: 12px; font-variant-numeric: tabular-nums; }
+#estimate-rows .row span:first-child { color: var(--text-secondary); }
+
 .mission-summary { color: var(--text-secondary); margin-bottom: 6px; line-height: 1.5; }
 .mission-summary strong { color: var(--text-primary); font-weight: 600; }
 .records { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 12px; }

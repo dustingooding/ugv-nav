@@ -491,6 +491,21 @@ TEST_CASE("Navigation filter: without fixes the wheel speed less its scale holds
   CHECK_FALSE(without.wheels_aid);
 }
 
+TEST_CASE("Navigation filter: without fixes the position is dead reckoning, and the speed too without wheels",
+  "[navigation_filter][wheels]")
+{
+  using control::EstimateStatus;
+  const auto fixes = run_with_wheels(winding(), 20.0, {}).estimate();
+  const auto wheels = run_with_wheels(winding(), 25.0, { .last_fix = 20.0 }).estimate();
+  const auto nothing = run_with_wheels(winding(), 25.0, { .last_fix = 20.0, .wheels = false }).estimate();
+
+  CHECK(fixes.status.position == EstimateStatus::aligned);
+  CHECK(fixes.status.speed == EstimateStatus::aligned);
+  CHECK(wheels.status.position == EstimateStatus::dead_reckoning);
+  CHECK(wheels.status.speed == EstimateStatus::aligned);
+  CHECK(nothing.status.speed == EstimateStatus::dead_reckoning);
+}
+
 TEST_CASE("Navigation filter: without fixes wheels that spin do not move the speed", "[navigation_filter][wheels]")
 {
   const auto spinning = run_with_wheels(winding(), 30.0, { .spin = 1.0, .last_fix = 20.0 }).estimate();

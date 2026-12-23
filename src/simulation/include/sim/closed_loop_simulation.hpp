@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <concepts>
 #include <cstdint>
@@ -10,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -80,6 +82,16 @@ struct MeasurementNoise
   double drive{ 0.0 };// drive torque sensors, as force per unit mass [m/s²]
 };
 
+// The sensors that an operator can silence while the vehicle drives.
+enum class VehicleSensor { gnss, imu, compass, wheel_speed, steering, drive };
+
+inline constexpr std::array vehicle_sensors{ VehicleSensor::gnss,
+  VehicleSensor::imu,
+  VehicleSensor::compass,
+  VehicleSensor::wheel_speed,
+  VehicleSensor::steering,
+  VehicleSensor::drive };
+
 struct SimulationConfig
 {
   // [s] The longest physics step. The simulation uses the longest step that is not longer than this and that divides
@@ -114,6 +126,9 @@ struct SimulationConfig
   //   corrects (see control::WheelSpeedMotion).
   // Over MAVLink, the autopilot's solution is the estimate.
   control::SensorSet sensors{};
+  // A silent sensor stays in the set and gives no readings, as with its cable pulled. The state estimator goes on with
+  // the rest.
+  std::set<VehicleSensor> silent_sensors{};
   // The measurement path's own copy of the GNSS antenna pose in base_link.
   Eigen::Isometry3d gnss_antenna{ Eigen::Isometry3d::Identity() };
   // How the body pitches and rolls on its suspension, as the raw IMU reads it.
@@ -322,6 +337,31 @@ public:
     return true;
   }
 
+  // Whether the vehicle has the sensor. Over MAVLink, the autopilot has them all. The truth provider stands in for the
+  // GNSS receiver and the compass.
+  [[nodiscard]] auto has_sensor(VehicleSensor sensor) const -> bool
+  {
+    if (over_mavlink) { return false; }
+    switch (sensor) {
+    case VehicleSensor::gnss:
+      return gnss_.has_value();
+    case VehicleSensor::imu:
+      return HasMountedImu<Plant>;
+    case VehicleSensor::compass:
+      return compass_.has_value();
+    case VehicleSensor::wheel_speed:
+      return HasWheelSpeed<Plant>;
+    case VehicleSensor::steering:
+      return config_.sensors.ground_truth or steering_sensor_.has_value();
+    case VehicleSensor::drive:
+      return HasAppliedDrive<Plant> and config_.drive_sensor_tolerance.has_value();
+    }
+    return false;
+  }
+
+  // Silences the sensors of the set, and lets the others speak (see SimulationConfig::silent_sensors).
+  void set_silent_sensors(std::set<VehicleSensor> sensors) { config_.silent_sensors = std::move(sensors); }
+
   void set_config(const SimulationConfig& config)
   {
     const double physics_dt = physics_step_for(config);
@@ -427,11 +467,13 @@ private:
     if (raw_imu_) {
       wheel_speed = read_wheel_speed(record);
       imu = measure_raw_imu(wheel_speed);
-    } else {
+    } else if (not silent(VehicleSensor::imu)) {
       imu = measure_imu(record);
     }
     if (gnss_) {
-      for (const auto& reading : gnss_->arrived(time())) { gnss_adapter_.receive(reading); }
+      for (const auto& reading : gnss_->arrived(time())) {
+        if (not silent(VehicleSensor::gnss)) { gnss_adapter_.receive(reading); }
+      }
       const auto heading = read_heading(measured, record.time);
       if (not heading) { return {}; }
       const auto from_fix =
@@ -694,12 +736,16 @@ private:
     estimator_->receive_wheel_speed(wheel_speed);
     estimator_->set_sliding(runtime_.ground().sliding);
     estimator_->set_held(command_holds());
-    if (const auto heading = compass_->latest(time())) {
+    if (const auto heading = read_compass()) {
       const bool motor_drives = drive and config_.full_drive > 0.0 and not estimator_->stands_still();
       estimator_->receive_compass(*heading, motor_drives ? drive->value / config_.full_drive : 0.0);
     }
-    for (const auto& fix : gnss_->arrivals(time())) { estimator_->receive(fix.value, fix.arrives_at); }
-    for (const auto& reading : imu_unit_->arrivals(time())) { estimator_->receive(reading.value, reading.arrives_at); }
+    for (const auto& fix : gnss_->arrivals(time())) {
+      if (not silent(VehicleSensor::gnss)) { estimator_->receive(fix.value, fix.arrives_at); }
+    }
+    for (const auto& reading : imu_unit_->arrivals(time())) {
+      if (not silent(VehicleSensor::imu)) { estimator_->receive(reading.value, reading.arrives_at); }
+    }
     auto estimate = estimator_->estimate();
     if (not estimate) { return {}; }
     add_true_slope(*estimate, record);
@@ -736,7 +782,7 @@ private:
   // with a motor for each side gives the reading of each motor, and the drive is their sum.
   [[nodiscard]] auto measure_drive(const SensorRecord& record) -> std::optional<DriveMeasurement>
   {
-    if (not record.drive or not config_.drive_sensor_tolerance) { return std::nullopt; }
+    if (not record.drive or not config_.drive_sensor_tolerance or silent(VehicleSensor::drive)) { return std::nullopt; }
     if (record.side_drives) {
       auto sides = *record.side_drives;
       add_noise(sides.left, config_.noise.drive);
@@ -803,7 +849,9 @@ private:
   [[nodiscard]] auto measure_raw_imu(const std::optional<Reading>& wheel_speed) -> std::optional<ImuReading>
   {
     if (wheel_speed) { wheel_motion_.add(*wheel_speed); }
-    for (const auto& sample : imu_unit_->arrived(time())) {
+    const auto samples = imu_unit_->arrived(time());
+    if (silent(VehicleSensor::imu)) { return std::nullopt; }
+    for (const auto& sample : samples) {
       const double yaw_rate = (config_.imu_mount.linear() * sample.angular_rate).z();
       const auto motion = last_estimate_ ? wheel_motion_.motion(*last_estimate_, yaw_rate) : std::nullopt;
       raw_imu_reading_ = raw_imu_->update(sample, motion);
@@ -815,11 +863,23 @@ private:
   // simulation. The vehicle interface knows the least speed of its motor controller: a reading below it is no reading.
   [[nodiscard]] auto read_wheel_speed(const SensorRecord& record) -> std::optional<Reading>
   {
-    if (not wheel_sensor_) { return measure_wheel_speed(record); }
-    auto reading = wheel_sensor_->latest(time());
+    // A silent sensor's samples are taken too, so that none waits for its return.
+    auto reading = wheel_sensor_ ? wheel_sensor_->latest(time()) : measure_wheel_speed(record);
+    if (silent(VehicleSensor::wheel_speed)) { return std::nullopt; }
+    if (not wheel_sensor_) { return reading; }
     if (reading and std::abs(reading->value) < config_.sensors.wheel_speed.min_speed) { return std::nullopt; }
     if (reading) { reading->scale_deviation = control::scale_deviation(config_.sensors.wheel_speed, reading->value); }
     return reading;
+  }
+
+  [[nodiscard]] auto silent(VehicleSensor sensor) const -> bool { return config_.silent_sensors.contains(sensor); }
+
+  // The newest reading of the compass, which the sensor set must have. Empty before the first one, and while the
+  // compass is silent.
+  [[nodiscard]] auto read_compass() -> std::optional<Reading>
+  {
+    const auto reading = compass_->latest(time());
+    return silent(VehicleSensor::compass) ? std::nullopt : reading;
   }
 
   // The heading for the latest-value adapter: the compass, which states the error of its drive coupling too, or the
@@ -829,7 +889,7 @@ private:
     if (not compass_) {
       return Reading{ .value = measured.yaw, .standard_deviation = config_.noise.yaw, .measured_at = measured_at };
     }
-    auto heading = compass_->latest(time());
+    auto heading = read_compass();
     if (heading) {
       heading->standard_deviation = std::hypot(heading->standard_deviation, config_.sensors.compass.drive_coupling);
     }
@@ -840,11 +900,13 @@ private:
   // set, and none without a steering sensor.
   [[nodiscard]] auto read_turn(const SensorRecord& record) -> std::optional<Reading>
   {
+    std::optional<Reading> reading;
     if (config_.sensors.ground_truth) {
-      return Reading{ .value = record.turn, .standard_deviation = 0.0, .measured_at = record.time };
+      reading = Reading{ .value = record.turn, .standard_deviation = 0.0, .measured_at = record.time };
+    } else if (steering_sensor_) {
+      reading = steering_sensor_->latest(time());
     }
-    if (steering_sensor_) { return steering_sensor_->latest(time()); }
-    return std::nullopt;
+    return silent(VehicleSensor::steering) ? std::nullopt : reading;
   }
 
   // The wheel-speed, compass and steering sensors of the sensor set, each when its rate is above 0 and the truth

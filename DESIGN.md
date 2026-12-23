@@ -327,7 +327,14 @@ plant. The QP code stays the same.
   vehicle at rest, after about 1.5 s. The controller gives no command before that, so the brakes hold an Ackermann
   vehicle and the sides of a skid-steer hold zero speed. The slope of the estimate is the true slope. In a
   GNSS outage the wheel speed carries the speed of the estimate, and `wheels_aid` in the estimate says so. The filter
-  gets no wheel speed in a slide and for 3 s after one.
+  gets no wheel speed in a slide and for 3 s after one. After 1 s without a fix the status of the position is
+  `dead_reckoning`, and so is the status of the speed unless the wheels carry it.
+- **A silent sensor** (`sim::VehicleSensor`, `SimulationConfig::silent_sensors`, `set_silent_sensors`) gives no
+  readings, as with its cable pulled. It stays in the sensor set, so the estimator keeps running and the vehicle drives
+  on with the other sensors. A change of the sensor set starts the estimator again instead. `has_sensor` says which
+  sensors the vehicle has with its set and its drive: `perfect` has no GNSS receiver and no compass, and in guided mode
+  the autopilot has its own sensors, so none can be silent. With the IMU silent the estimate stays at its last value
+  and its age grows. The vehicle drives on with it, because no age of the estimate stops the vehicle.
 - **`LatestValueAdapter`** (`latest_value_adapter.hpp`) is the plainest producer of the estimate, with no filter. It
   keeps the newest GNSS fix by its stamp. It takes the fix to base_link with the heading, and gives the speed as the
   velocity along the heading, less the turn over the lever arm of the antenna. The covariance has the position, the
@@ -1426,8 +1433,8 @@ These open items lower the mean or improve determinism:
   - Endpoints: `GET /api/config`, `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (with `mode` replace or
     append; and `/api/datum`), `/api/gear`, `GET /api/pending`, `/api/approve`, `/api/reject`, `/api/clear`, `/api/auto_approve`,
     `/api/estop`, `/api/estop/release`, `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`,
-    `GET /api/course`, `GET /api/costmap` (the planner map), `GET /api/stream` (SSE). Drive during an emergency stop
-    gives 409.
+    `GET /api/sensor_sets`, `/api/sensor_set`, `/api/sensors`, `GET /api/course`, `GET /api/costmap` (the planner map),
+    `GET /api/stream` (SSE). Drive during an emergency stop gives 409.
   - It starts with the circuit loaded, in Park, with approval required. Each route goes through its `RouteSupervisor`
     to the `PlannerThread`, and the loop takes the answer (`exchange_with_planner`), also while it is paused. A change of vehicle keeps the gear and the emergency stop.
   - A change of vehicle, terrain, surface, DEM or knobs makes the planner thread build its map again. The control loop
@@ -1438,6 +1445,10 @@ These open items lower the mean or improve determinism:
   - `GET /api/local_costmap` gives the guidance's local map in the format of `/api/costmap`. The frame carries
     `local_costmap_version` (`MapWindowVersion`), which changes when the map moves, when its cells change, and when it
     comes or goes. The UI asks for it on a change, at most every 500 ms, while the *local map* layer shows.
+  - The frame carries `sensor_set`, `sensors` (for each sensor, `available` and `on`) and `estimate` (the statuses, the
+    source of the position, `wheels_aid`, the age and the standard deviations; null before the estimator starts).
+    `sensor_switches.*` makes them and applies `/api/sensors`. An unknown sensor, or one that the vehicle does not have
+    now, gives 400.
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
 - **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints
@@ -1460,6 +1471,7 @@ These open items lower the mean or improve determinism:
     actuators, with the command as ghost marks. The pedals show the drive or brake that the actuators apply
     (`applied_drive` in the frame), not the tire force on the ground.
   - Strip charts with a shared hover, a coordinate-entry panel, and live knobs.
+  - The sensor panel (`sensors.js`): the sensor set, a switch for each sensor, and the state of the estimate.
   - The operator controls. Actions are raised buttons with verb labels; states are flat upper-case badges with
     adjective labels, so the two do not look alike. Actions: E-STOP (red, key Esc from anywhere), Release E-STOP (a
     separate button, shown only while latched, so a second click on E-STOP never releases it), Park (key P), Drive

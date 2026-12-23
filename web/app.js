@@ -63,6 +63,8 @@ const zones = createZones({
   onEditStart: () => { setEditing(false); showCoordinates(false); },
 });
 
+const sensors = createSensorPanel({ api });
+
 async function api(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
     method: "POST",
@@ -123,6 +125,7 @@ function handleFrame(frame) {
     while (state.trail.length && state.trail[0].t < frame.t - TRAIL_SECONDS) state.trail.shift();
   }
   updateStatus(frame);
+  sensors.update(frame);
   if (!$("hud").hidden) hud.update(frame);
 }
 

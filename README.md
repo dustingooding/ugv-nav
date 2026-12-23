@@ -88,7 +88,10 @@ out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_ro
   `POST /api/auto_approve {"auto_approve": true | false}`. `POST /api/clear` drops the route and the route that waits,
   and the vehicle holds until the next one (409 while it moves). `GET /api/zones` gives the zones, and
   `POST /api/zones {"zones": [{"name", "kind": "keep_out" | "keep_in", "boundary": [[x, y], ...]}]}` replaces them all,
-  also while the vehicle drives; with `"frame": "wgs84"` the corners are latitude and longitude.
+  also while the vehicle drives; with `"frame": "wgs84"` the corners are latitude and longitude. `GET /api/sensor_sets`
+  lists the sensor sets, `POST /api/sensor_set {"name": "rtk"}` selects one, and `POST /api/sensors
+  {"sensor": "gnss" | "imu" | "compass" | "wheel_speed" | "steering" | "drive", "on": true | false}` switches a sensor
+  (400 for one that the vehicle does not have now).
 - **Scripted missions** (`--mission FILE`): a list of steps, run in order from a parked start at the first route's
   start. A wait has the rest of `--duration` to end.
 
@@ -439,6 +442,13 @@ The world view tints slick ground blue and sticky ground orange. The readout sho
   - *Heading & speed* tab: sliders or arrow keys.
   - Buttons: *Pause*/*Step*, *Reset*, and *Disturb* (moves the vehicle 1.5 m sideways and 14° off heading).
   - Mouse: scroll to zoom, drag to pan. A pan turns off follow mode, and `F` turns it on again.
+- **Sensors**: select the sensor set, and switch each sensor off and on while the vehicle drives. A sensor that is off
+  gives no readings, as with its cable pulled, and the vehicle drives on with the others. The panel starts with
+  `perfect`, where the simulator gives the true position and heading, so GNSS and compass are grey: select `rtk` to
+  switch them. A change of the set starts the estimator again, which stops a moving vehicle for a moment. *Estimate*
+  shows what the position comes from, its standard deviations and its age. With GNSS off it reads *wheels carry speed*,
+  with the wheel speed off too *dead reckoning*, and with the IMU off *stale*: the vehicle then drives on with the last
+  estimate, so stop it with *E-STOP* or *Park*. In guided mode the autopilot has its own sensors, and all are grey.
 - **Tuning knobs**: you can change each parameter below while the simulation runs. The panel shows the knobs for the
   active vehicle type. A • marks each changed knob, and *Restore defaults* resets them all.
 

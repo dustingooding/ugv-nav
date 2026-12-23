@@ -8,6 +8,7 @@ add_library(
   terrains.cpp
   surfaces.cpp
   sensor_sets.cpp
+  sensor_switches.cpp
   scenarios.cpp
   configuration.cpp
   route_gate.cpp

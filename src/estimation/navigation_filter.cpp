@@ -398,15 +398,18 @@ auto NavigationFilter::estimate() const -> control::StateEstimate
     .speed = along.speed };
   estimate.pose_covariance = pose_jacobian * covariance_ * pose_jacobian.transpose();
   estimate.speed_variance = (along.jacobian * covariance_ * along.jacobian.transpose()).value();
-  const double yaw_variance = estimate.pose_covariance(2, 2);
-  estimate.status = { .position = control::EstimateStatus::aligned,
-    .heading = yaw_variance <= square(params_.aligned_yaw_deviation) ? control::EstimateStatus::aligned
-                                                                     : control::EstimateStatus::initializing,
-    .speed = control::EstimateStatus::aligned };
-  if (fix_) { estimate.position_source = position_source(*fix_); }
   constexpr double longest_aid{ 1.0 };// [s] after the last wheel speed that corrected the motion
   const bool aid_is_newer = last_wheel_aid_ and (not last_fix_ or *last_wheel_aid_ > *last_fix_);
   estimate.wheels_aid = aid_is_newer and state_.time - *last_wheel_aid_ <= longest_aid;
+  // Before the first fix, the start gives the position.
+  const bool fixes_end = last_fix_ and state_.time - *last_fix_ > params_.wheel_aid_after;
+  const auto from_fixes = fixes_end ? control::EstimateStatus::dead_reckoning : control::EstimateStatus::aligned;
+  const double yaw_variance = estimate.pose_covariance(2, 2);
+  estimate.status = { .position = from_fixes,
+    .heading = yaw_variance <= square(params_.aligned_yaw_deviation) ? control::EstimateStatus::aligned
+                                                                     : control::EstimateStatus::initializing,
+    .speed = estimate.wheels_aid ? control::EstimateStatus::aligned : from_fixes };
+  if (fix_) { estimate.position_source = position_source(*fix_); }
   return estimate;
 }
 
