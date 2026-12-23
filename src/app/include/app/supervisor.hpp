@@ -22,10 +22,19 @@ public:
     return answer(simulation, routes_.request(simulation, std::move(route))) == Taken::applied;
   }
 
+  // Gets the planner's verdict on each impasse report of the guidance that has none.
+  template<typename Simulation> void judge_reports(const Simulation& simulation)
+  {
+    while (auto request = routes_.verdict_request(simulation)) {
+      routes_.take_verdict(planner_.judge(std::move(*request)));
+    }
+  }
+
   // Sends the rest of the route again after a block or a hold at an impasse, and gives the vehicle an accepted way
   // around at the place where it starts. Call it after each step. True when it sent a route.
   template<typename Simulation> auto replan(Simulation& simulation) -> bool
   {
+    judge_reports(simulation);
     (void)routes_.advance(simulation);
     learn(simulation);
     auto request = routes_.replan_request(simulation);
@@ -43,6 +52,7 @@ public:
     if (auto request = routes_.zones_changed(simulation)) { (void)answer(simulation, std::move(*request)); }
   }
 
+  [[nodiscard]] auto verdicts() const -> const std::vector<RouteVerdict>& { return routes_.verdicts(); }
   [[nodiscard]] auto replans() const -> int { return routes_.replans(); }
   // The ground readings that went onto the planner's map.
   [[nodiscard]] auto readings_learned() const -> std::size_t { return readings_learned_; }

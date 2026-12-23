@@ -113,18 +113,24 @@ namespace {
     return costmap;
   }
 
-  // The poses of base_link along `path`, about half a cell apart.
-  auto poses_along(const control::Path& path, double resolution) -> std::vector<costmap::Pose>
+  // The poses of base_link along `path` from `start_distance` [m], about half a cell apart: to the end of an open path,
+  // one lap of a closed path.
+  auto poses_along(const control::Path& path, double start_distance, double resolution) -> std::vector<costmap::Pose>
   {
     const auto points = path.points();
     const auto stride = std::max<std::size_t>(1, static_cast<std::size_t>(std::lround(0.5 * resolution / path.spacing())));
+    const auto last = points.size() - 1;// on a closed path: the first sample again
+    const auto start =
+      std::min(static_cast<std::size_t>(std::lround(path.normalize_distance(start_distance) / path.spacing())), last);
+    const auto count = path.is_closed() ? last : last - start;
     std::vector<costmap::Pose> poses;
-    for (std::size_t i = 0; i < points.size(); i += stride) {
-      poses.push_back({ .x = points[i].x, .y = points[i].y, .yaw = points[i].yaw });
-    }
-    if ((points.size() - 1) % stride != 0) {
-      poses.push_back({ .x = points.back().x, .y = points.back().y, .yaw = points.back().yaw });
-    }
+    const auto add = [&](std::size_t step) {
+      const auto index = start + step;
+      const auto& point = points[index > last ? index - last : index];
+      poses.push_back({ .x = point.x, .y = point.y, .yaw = point.yaw });
+    };
+    for (std::size_t step = 0; step <= count; step += stride) { add(step); }
+    if (count % stride != 0) { add(count); }
     return poses;
   }
 
@@ -286,12 +292,12 @@ auto local_costmap_of(const AppSettings& settings, costmap::Point center) -> std
   return costmap;
 }
 
-auto PlannerMap::judge(const control::Path& path) const -> MapVerdict
+auto PlannerMap::judge(const control::Path& path, double start_distance) const -> MapVerdict
 {
-  const auto poses = poses_along(path, costmap_->geometry().resolution);
+  const auto poses = poses_along(path, start_distance, costmap_->geometry().resolution);
   MapVerdict verdict{ .cost = costmap_->path_cost(poses), .impasse = std::nullopt };
   const auto impasse_at = [&](double distance, control::ImpasseKind kind) {
-    return control::Impasse{ .distance = path.sample(distance).distance, .grade = 0.0, .kind = kind };
+    return control::Impasse{ .distance = path.sample(start_distance + distance).distance, .grade = 0.0, .kind = kind };
   };
   const auto& lethal = verdict.cost.first_lethal;
   const auto zone = costmap::check_path(zones_, costmap_->footprint(), poses, zone_margin_).entry;

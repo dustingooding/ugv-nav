@@ -25,7 +25,6 @@ using control::GeodeticPosition;
 using control::Impasse;
 using control::ImpasseEvidenceKind;
 using control::ImpasseKind;
-using control::ImpasseReport;
 using control::is_closed;
 using control::MapFrame;
 using control::WaypointRecord;
@@ -228,20 +227,20 @@ void report_learned_ground(const Supervisor& supervisor)
 
   // What the drive showed of an impasse, and the planner's verdict on the rest of the route from there. It is a report
   // only: it does not change pass or fail.
-  void report_impasse_evidence(const std::vector<ImpasseReport>& reports)
+  void report_impasse_evidence(const std::vector<RouteVerdict>& verdicts)
   {
-    if (reports.empty()) {
+    if (verdicts.empty()) {
       std::cout << "impasse evidence: none\n";
       return;
     }
-    for (const auto& report : reports) {
-      const auto& item = report.evidence;
+    for (const auto& verdict : verdicts) {
+      const auto& item = verdict.request.report.evidence;
       const char* kind = item.kind == ImpasseEvidenceKind::stall       ? "stall"
                          : item.kind == ImpasseEvidenceKind::slide_off ? "slide off"
                                                                         : "held by the plan";
       const std::string grip = item.learned_grip ? std::format("{:.2f} m/s²", *item.learned_grip) : "not learned";
       const std::string route =
-        report.route_judged ? describe_route(report.route_impasse) : std::string{ "not judged, the ground is not known" };
+        verdict.judged() ? describe_route(verdict.impasse) : "not judged, " + verdict.error;
       std::cout << std::format(
         "impasse evidence: {} at {:.2f} s, {:.1f} m along the path, {:.2f} m off it, grade {:.1f}%, learned grip {}, "
         "felt resistance {:.2f} m/s²\n"
@@ -303,7 +302,7 @@ void report_learned_ground(const Supervisor& supervisor)
     return record.within_tolerance ? "ok" : "MISSED";
   }
 
-  template<typename Simulation> auto report_mission(const Simulation& simulation) -> bool
+  template<typename Simulation> auto report_mission(const Simulation& simulation, const Supervisor& supervisor) -> bool
   {
     const auto& mission = *simulation.mission();
     std::cout << std::format("\n{:>4} {:>8} {:>4} {:>12} {:>8}\n", "wp", "time[s]", "lap", "closest[m]", "result");
@@ -321,7 +320,7 @@ void report_learned_ground(const Supervisor& supervisor)
       mission.history().size(),
       mission.laps(),
       mission.completed() ? "yes" : "no");
-    report_impasse_evidence(simulation.impasse_reports());
+    report_impasse_evidence(supervisor.verdicts());
     return all_achieved and finished and not mission.history().empty();
   }
 
@@ -474,6 +473,8 @@ void report_learned_ground(const Supervisor& supervisor)
   auto run_scenario(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options) -> int
   {
     report_timing(simulation);
+    // It only judges the impasse reports: a run without a mission has no replans.
+    Supervisor supervisor{ true };
     if (options.heading_deg) {
       const double speed = options.speed.value_or(setup_for<Simulation>(settings).speed_profile.cruise_speed);
       simulation.command_heading_speed({ .heading = *options.heading_deg / radians_to_degrees, .speed = speed });
@@ -502,6 +503,7 @@ void report_learned_ground(const Supervisor& supervisor)
         if (auto wider = map->widened_for(legs)) { map = std::move(wider); }
       }
       report_route(course, map);
+      supervisor.set_map(std::move(map));
     }
 
     std::ofstream csv;
@@ -522,13 +524,15 @@ void report_learned_ground(const Supervisor& supervisor)
         // No planner takes the ground readings of a run without a mission.
         (void)simulation.take_ground_readings();
       }
+      supervisor.judge_reports(simulation);
       if (simulation.mission() and simulation.mission()->completed() and vehicle_of(simulation).state().speed < 0.05) {
         break;
       }
       if (laps_done(simulation, options.laps)) { break; }
     }
 
-    const bool success = simulation.mission() ? report_mission(simulation) : report_heading(simulation, settings.headless);
+    const bool success =
+      simulation.mission() ? report_mission(simulation, supervisor) : report_heading(simulation, settings.headless);
     report_emergency_stop(simulation);
     report_blocked(simulation);
     report_zone_breach(simulation);
@@ -631,7 +635,8 @@ void report_learned_ground(const Supervisor& supervisor)
 
     report_steps(runner);
     const bool routes_passed = report_routes(simulation);
-    report_impasse_evidence(simulation.impasse_reports());
+    runner.judge_reports(simulation);
+    report_impasse_evidence(runner.supervisor().verdicts());
     report_emergency_stop(simulation);
     report_blocked(simulation);
     report_zone_breach(simulation);

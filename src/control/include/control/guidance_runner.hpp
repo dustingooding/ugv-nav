@@ -71,14 +71,13 @@ struct GuidanceObservation
   GroundEstimate ground{};// what the vehicle learned of the ground, with the readings of this cycle
 };
 
-// Impasse evidence from the drive, and the planner's verdict on the rest of the route from there. The planner judges
-// the route on its map, within the grip that the vehicle learned (see Course::impasse_from). It judges only when it
-// knows the ground.
+// Impasse evidence from the drive, with what the guidance knows of the place. The planner judges the rest of the route
+// from it.
 struct ImpasseReport
 {
   ImpasseEvidence evidence;
-  bool route_judged{ false };
-  std::optional<Impasse> route_impasse{};// where the vehicle stops on the rest of the route, when it does
+  double progress{};// [m] of the vehicle along the path (GuidanceStatus::progress)
+  std::optional<Impasse> blocked{};// what blocked the course ahead (GuidanceStatus::blocked)
 };
 
 // What the guidance reports to a supervisor.
@@ -253,7 +252,6 @@ private:
   [[nodiscard]] auto ahead_on_course(double distance) const -> double;
   [[nodiscard]] auto held_short_of_block(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto at_route_end(const VehicleState& measured) const -> bool;
-  [[nodiscard]] auto judge_route(const ImpasseEvidence& evidence) const -> ImpasseReport;
   void restart_reports();
   [[nodiscard]] static auto recovery_params(const GuidanceParams& params) -> RecoveryGovernorParams;
 

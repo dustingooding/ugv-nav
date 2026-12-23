@@ -55,7 +55,9 @@ auto RoutePlanner::plan(PlanRequest request, const std::function<bool()>& cancel
   PlanResult result{ .request = std::move(request), .preview = std::nullopt, .error = {} };
   if (not map_ and result.request.reason != PlanReason::operator_route) { return result; }
   try {
-    const auto judged = on_map_ground(result.request);
+    // The answer keeps the request as the control side sent it.
+    auto judged = result.request;
+    judged.profile = on_map_ground(std::move(judged.profile));
     if (result.request.reason == PlanReason::zone_breach) {
       result.preview = way_out(judged, cancelled);
       if (not result.preview) { result.error = "found no way out of the zone"; }
@@ -70,13 +72,39 @@ auto RoutePlanner::plan(PlanRequest request, const std::function<bool()>& cancel
   return result;
 }
 
-// The planner judges the route on the grip and drag of its ground map, as its costmap does. The answer keeps the request
-// as the control side sent it.
-auto RoutePlanner::on_map_ground(const PlanRequest& request) const -> PlanRequest
+auto RoutePlanner::judge(VerdictRequest request) const -> RouteVerdict
 {
-  auto judged = request;
-  if (map_ and judged.profile.ground) { judged.profile.ground->ground_map = map_->ground_snapshot(); }
-  return judged;
+  RouteVerdict verdict{ .request = std::move(request), .impasse = std::nullopt, .error = {} };
+  try {
+    verdict.impasse = first_impasse_ahead(verdict.request);
+    if (not verdict.impasse and not verdict.request.profile.ground) { verdict.error = "the ground is not known"; }
+  } catch (const std::exception& failure) {
+    verdict.error = std::string{ "failed: " } + failure.what();
+  }
+  return verdict;
+}
+
+auto RoutePlanner::first_impasse_ahead(const VerdictRequest& request) const -> std::optional<control::Impasse>
+{
+  const control::Course course{ request.waypoints, request.closure, on_map_ground(request.profile) };
+  const auto& path = course.path();
+  const auto& [evidence, progress, blocked] = request.report;
+  const auto ahead = [&](const control::Impasse& item) { return path.normalize_distance(item.distance - progress); };
+
+  auto first = course.impasse_from(
+    progress, { .grip = evidence.learned_grip, .resistance = evidence.learned_resistance });
+  const auto on_map = map_ ? map_->judge(path, progress).impasse : std::nullopt;
+  for (const auto& other : { on_map, blocked }) {
+    if (other and (not first or ahead(*other) < ahead(*first))) { first = other; }
+  }
+  return first;
+}
+
+// The planner judges the route on the grip and drag of its ground map, as its costmap does.
+auto RoutePlanner::on_map_ground(control::SpeedProfileParams profile) const -> control::SpeedProfileParams
+{
+  if (map_ and profile.ground) { profile.ground->ground_map = map_->ground_snapshot(); }
+  return profile;
 }
 
 auto RoutePlanner::way_out(const PlanRequest& request, const std::function<bool()>& cancelled) const

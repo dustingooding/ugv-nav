@@ -55,6 +55,17 @@ void PlannerThread::submit(PlanRequest request)
   wake_.notify_all();
 }
 
+void PlannerThread::submit(VerdictRequest request)
+{
+  {
+    const std::scoped_lock lock{ mutex_ };
+    verdict_request_ = std::move(request);
+    verdict_.reset();
+    verdict_superseded_ = true;
+  }
+  wake_.notify_all();
+}
+
 void PlannerThread::add_readings(std::vector<costmap::GroundReading> readings)
 {
   if (readings.empty()) { return; }
@@ -81,6 +92,9 @@ void PlannerThread::cancel()
   result_.reset();
   superseded_ = true;
   interrupted_ = true;
+  verdict_request_.reset();
+  verdict_.reset();
+  verdict_superseded_ = true;
 }
 
 auto PlannerThread::take() -> std::optional<PlanResult>
@@ -89,22 +103,34 @@ auto PlannerThread::take() -> std::optional<PlanResult>
   return std::exchange(result_, std::nullopt);
 }
 
+auto PlannerThread::take_verdict() -> std::optional<RouteVerdict>
+{
+  const std::scoped_lock lock{ mutex_ };
+  return std::exchange(verdict_, std::nullopt);
+}
+
 void PlannerThread::work(const std::stop_token& stop)
 {
   while (true) {
     std::optional<World> world;
     std::vector<costmap::GroundReading> readings;
+    std::optional<VerdictRequest> verdict_request;
     std::optional<PlanRequest> request;
     std::optional<costmap::Point> vehicle;
     {
       std::unique_lock lock{ mutex_ };
-      const auto has_work = [&] { return world_ or not readings_.empty() or request_ or vehicle_; };
+      const auto has_work = [&] { return world_ or not readings_.empty() or verdict_request_ or request_ or vehicle_; };
       if (not wake_.wait(lock, stop, has_work)) { return; }
       if (stop.stop_requested()) { return; }
       world = std::exchange(world_, std::nullopt);
       if (not world) { readings = std::exchange(readings_, {}); }
-      if (not world and readings.empty() and not request_) { vehicle = std::exchange(vehicle_, std::nullopt); }
-      if (not world and readings.empty() and not vehicle) {
+      if (not world and readings.empty() and verdict_request_) {
+        verdict_request = std::exchange(verdict_request_, std::nullopt);
+        verdict_superseded_ = false;
+      }
+      const bool free = not world and readings.empty() and not verdict_request;
+      if (free and not request_) { vehicle = std::exchange(vehicle_, std::nullopt); }
+      if (free and not vehicle) {
         request = std::exchange(request_, std::nullopt);
         superseded_ = false;
         interrupted_ = false;
@@ -114,6 +140,8 @@ void PlannerThread::work(const std::stop_token& stop)
       build_map(*world);
     } else if (not readings.empty()) {
       learn(readings);
+    } else if (verdict_request) {
+      answer(std::move(*verdict_request));
     } else if (vehicle) {
       widen(planner_.widened_for(*vehicle));
     } else {
@@ -173,6 +201,13 @@ void PlannerThread::answer(PlanRequest request, const std::stop_token& stop)
   } else {
     result_ = std::move(result);
   }
+}
+
+void PlannerThread::answer(VerdictRequest request)
+{
+  auto verdict = planner_.judge(std::move(request));
+  const std::scoped_lock lock{ mutex_ };
+  if (not verdict_superseded_) { verdict_ = std::move(verdict); }
 }
 
 }// namespace app

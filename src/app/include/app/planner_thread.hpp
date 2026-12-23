@@ -16,8 +16,10 @@ namespace app {
 
 // A planner in its own thread, as on a vehicle, where the control cycle does not wait for the planner. The control side
 // submits a request, drives on, and takes the answer when it is there. The two sides share no object: they exchange
-// PlanRequest and PlanResult, which a link between two processes can carry too.
+// messages (PlanRequest and PlanResult, VerdictRequest and RouteVerdict), which a link between two processes can carry
+// too.
 // - The planner works on one request at a time. A new request ends the work on the one before.
+// - A verdict request does not end the work on the request for a route. Its answer comes after that work.
 // - A change of the world (the settings that the map comes from) builds the map again and starts the request again, also when its answer
 //   waits to be taken.
 class PlannerThread
@@ -39,15 +41,18 @@ public:
   void change_zones(AppSettings settings);
   void change_elevation(AppSettings settings);
   void submit(PlanRequest request);
+  void submit(VerdictRequest request);
   // Puts what the vehicle measured of the ground onto the map, between the work on requests. A message stream: the
   // control side sends the readings as the vehicle makes them. A new world drops the readings not yet put on the map.
   void add_readings(std::vector<costmap::GroundReading> readings);
   // Says where the vehicle is, so that the map covers the ground around it. The map covers a request by itself.
   void follow(costmap::Point vehicle);
-  // Ends the work on the request, with no answer.
+  // Ends the work on the requests, with no answer.
   void cancel();
   // The answer to the last request, once.
   auto take() -> std::optional<PlanResult>;
+  // The answer to the last verdict request, once.
+  auto take_verdict() -> std::optional<RouteVerdict>;
 
   // Changes when the map changes.
   [[nodiscard]] auto map_version() const -> int { return map_version_; }
@@ -74,6 +79,7 @@ private:
   void change_world(AppSettings settings, Keeps keeps);
   void build_map(const World& world);
   void answer(PlanRequest request, const std::stop_token& stop);
+  void answer(VerdictRequest request);
   void learn(const std::vector<costmap::GroundReading>& readings);
   void widen(std::optional<PlannerMap> wider);
 
@@ -87,6 +93,9 @@ private:
   std::optional<World> world_;
   std::optional<PlanRequest> request_;
   std::optional<PlanResult> result_;
+  std::optional<VerdictRequest> verdict_request_;
+  std::optional<RouteVerdict> verdict_;
+  bool verdict_superseded_{ false };// the verdict request in work is no longer wanted
   std::vector<costmap::GroundReading> readings_;
   std::optional<costmap::Point> vehicle_;// where the vehicle is, not yet checked against the map
   bool superseded_{ false };// the request in work is no longer wanted

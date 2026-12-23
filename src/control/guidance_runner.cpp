@@ -765,7 +765,10 @@ void GuidanceRunner::watch_for_impasse(const GuidanceObservation& observation, c
     .learned_grip = observation.ground.grip,
     .learned_resistance = std::max(0.0, observation.ground.resistance),
     .route_goes_on = status_.gear == Gear::drive and not status_.zone_breach and not at_route_end(measured) });
-  if (evidence) { status_.impasse_reports.push_back(judge_route(*evidence)); }
+  if (evidence) {
+    status_.impasse_reports.push_back(
+      { .evidence = *evidence, .progress = mission_->progress(), .blocked = status_.blocked });
+  }
 }
 
 // True at the end of an open route: the progress reached the end of the path, or the vehicle is within the waypoint
@@ -776,21 +779,6 @@ auto GuidanceRunner::at_route_end(const VehicleState& measured) const -> bool
   const auto& end = mission_->course().waypoints().back();
   return status_.path_end_reached
          or std::hypot(measured.x - end.x, measured.y - end.y) <= params_.waypoint_tolerance;
-}
-
-// The planner's verdict on the rest of the route from the vehicle's progress: the first of the impasse on the ground
-// that the course knows, within the grip in the evidence, and the block ahead.
-auto GuidanceRunner::judge_route(const ImpasseEvidence& evidence) const -> ImpasseReport
-{
-  const auto& course = mission_->course();
-  const bool ground_known = course.profile().ground.has_value();
-  if (not ground_known and not status_.blocked) { return { .evidence = evidence }; }
-  const double progress = mission_->progress();
-  const LearnedGround learned{ .grip = evidence.learned_grip, .resistance = evidence.learned_resistance };
-  auto impasse = ground_known ? course.impasse_from(progress, learned) : std::nullopt;
-  const auto ahead = [&](const Impasse& item) { return course.path().normalize_distance(item.distance - progress); };
-  if (status_.blocked and (not impasse or ahead(*status_.blocked) < ahead(*impasse))) { impasse = status_.blocked; }
-  return { .evidence = evidence, .route_judged = true, .route_impasse = impasse };
 }
 
 void GuidanceRunner::restart_reports()

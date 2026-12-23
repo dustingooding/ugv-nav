@@ -148,10 +148,9 @@ TEST_CASE("Guidance names the lethal ground ahead in its impasse report while it
 
   REQUIRE_FALSE(runner.status().impasse_reports.empty());
   const auto& report = runner.status().impasse_reports.front();
-  CHECK(report.route_judged);
-  REQUIRE(report.route_impasse.has_value());
-  CHECK(report.route_impasse->kind == control::ImpasseKind::lethal_ground);
-  CHECK(report.route_impasse->distance == Approx(48.5).margin(0.3));
+  REQUIRE(report.blocked.has_value());
+  CHECK(report.blocked->kind == control::ImpasseKind::lethal_ground);
+  CHECK(report.blocked->distance == Approx(48.5).margin(0.3));
 }
 
 TEST_CASE("Park stops short of lethal ground that is nearer than a comfortable stop", "[guidance][lethal][gear]")

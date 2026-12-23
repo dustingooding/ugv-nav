@@ -1130,8 +1130,8 @@ lower turn weights because its turn input is a yaw rate.
     the same. The learned grip starts cautious. It sets
     the speed of the vehicle, not the ground that the planner calls passable. Before a steep climb, the speed that it
     allows can be zero. The vehicle then holds, and a replan after the hold sends the rest of the route again. The
-    learned resistance counts in the verdict, because it is a measurement. The impasse report of the guidance uses the
-    learned grip.
+    learned resistance counts in the verdict, because it is a measurement. The verdict on an impasse report (§11) uses
+    the learned grip.
   - **Lethal ground in execution** (`GuidanceRunner::set_local_costmap`): the guidance on the vehicle has its own
     local costmap. `local_costmap_of` builds it on the planner's ground and cell size, as a square of
     `costmap.local_size` (default 60 m) around the vehicle. Each update, `Costmap::recenter` moves the map by whole
@@ -1141,11 +1141,11 @@ lower turn weights because its turn input is a yaw rate.
     impasse of kind `lethal_ground`. The speed plan then brings the vehicle to rest `lethal_margin` (default 1 m)
     short of it (`VehicleCondition::stop_at`): a backward pass of `brakeable_speed` from the stop, within the learned
     grip. At rest within the waypoint tolerance of the stop, the guidance holds the vehicle on the brakes and sets
-    `held_short`. Its impasse report judges the route ahead as the first of the course impasse and this lethal
-    ground. When the ground clears, the guidance goes on. The MPC has no map. Only the stop point reaches it,
-    through the reference. The cost below lethal does not change the speed: cost measures traversability, not a
-    wanted speed. `costmap.local_confidence` sets the confidence of the ground on the local map (empty: the preset
-    confidence): how well the vehicle senses the ground near it.
+    `held_short`. Its impasse report carries this block, and the planner's verdict counts it (§11). When the ground
+    clears, the guidance goes on. The MPC has no map. Only the stop point reaches it, through the reference. The cost
+    below lethal does not change the speed: cost measures traversability, not a wanted speed.
+    `costmap.local_confidence` sets the confidence of the ground on the local map (empty: the preset confidence): how
+    well the vehicle senses the ground near it.
   - **Route search** (`costmap/search.hpp`, `search_path`, `search_path_to_pose`): a hybrid A* on the costmap. The
     vehicle drives forward in straight steps and arcs at its tightest turning radius (`min_turning_radius`), or
     pivots in place when that radius is 0. Each move is at least a cell diagonal long and turns by whole heading bins
@@ -1343,11 +1343,20 @@ datum to the first point. The waypoint input (`waypoint_input.*`) accepts `{"fra
   Each report gives the time, the distance along the path (`WaypointMission::traveled`, not wrapped on a closed
   path), the cross-track error, the grade from the IMU attitude, the learned grip and the felt resistance (the
   controller's longitudinal disturbance estimate, zero or more). Each episode reports once.
-  - **Route verdict** (`ImpasseReport`, `impasse_reports()`): the planner judges the rest of the route from the
-    vehicle's progress with `Course::impasse_from`. It uses its map, within the learned grip, with the felt resistance
-    added to the rolling resistance everywhere (`GroundCapability::learned_resistance`). Without a map of the ground
-    it does not judge. Grip alone cannot explain a stall on mud: the learned grip there climbs the grade, but the
-    rolling resistance of mud, five times that of the map, does not let it.
+    An `ImpasseReport` holds this evidence, the progress along the course and the block ahead
+    (`GuidanceStatus::blocked`), when there is one. The guidance does not judge the route.
+  - **Route verdict** (`VerdictRequest`, `RouteVerdict`): `RouteSupervisor::verdict_request` asks the planner for a
+    verdict on each report, one at a time, and `take_verdict` takes the answer. When the vehicle takes a new route, the
+    guidance starts its reports again, and the supervisor drops the verdicts and the answer that is still to come.
+    `RoutePlanner::judge` judges the rest of the course from the progress in the report, on the ground of the planner's
+    map, within the learned grip, with the felt resistance added to the rolling resistance everywhere
+    (`GroundCapability::learned_resistance`). The verdict names the first of the impasse on that ground
+    (`Course::impasse_from`), the lethal ground or zone on the planner's map (`PlannerMap::judge`), and the block that
+    the guidance reported. When the planner does not know the ground and nothing blocks the vehicle, it does not judge.
+    `Supervisor` answers at once in headless runs, and `PlannerThread` answers beside its route requests in the
+    visualizer. A headless run without a mission uses the supervisor for these verdicts only, so it has no replans.
+    Grip alone cannot explain a stall on mud: the learned grip there climbs the grade, but the rolling resistance of
+    mud, five times that of the map, does not let it.
 
   In the sweep, only `marginal` and `impassable` runs report evidence. Each of their verdicts names an impasse: a
   climb on mud where the vehicle stalled, and side slopes of 11 to 14% on the crater rims on ice, where the vehicle

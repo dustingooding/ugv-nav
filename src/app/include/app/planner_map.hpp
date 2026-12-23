@@ -51,8 +51,9 @@ public:
   [[nodiscard]] auto over(const MapArea& area) const -> PlannerMap;
   [[nodiscard]] auto area() const -> const MapArea& { return area_; }
 
+  // The verdict on the rest of `path` from `start_distance` [m]: to the end of an open path, one lap of a closed path.
   // A path that starts in a zone may leave it, but not come back (see costmap::check_path).
-  [[nodiscard]] auto judge(const control::Path& path) const -> MapVerdict;
+  [[nodiscard]] auto judge(const control::Path& path, double start_distance = 0.0) const -> MapVerdict;
   // The poses that a path from `start` may not have, whatever else it does: those in a zone, unless it starts in one.
   [[nodiscard]] auto forbidden_from(const costmap::Pose& start) const -> std::function<bool(const costmap::Pose&)>;
   // Puts the centers of lethal cells that the vehicle sensed (see lethal_cells) onto this map as lethal ground, with

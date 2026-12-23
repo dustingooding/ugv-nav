@@ -103,6 +103,39 @@ public:
     return std::nullopt;
   }
 
+  // The request for the planner's verdict on the rest of the route, for the first impasse report of the guidance that
+  // has none. Call it after each step. Empty when there is nothing to ask, and while the planner works on such a request.
+  // The guidance starts its reports again on a new route. The verdicts then start again too.
+  template<typename Simulation> auto verdict_request(const Simulation& simulation) -> std::optional<VerdictRequest>
+  {
+    const auto& guidance = simulation.guidance();
+    const auto& reports = guidance.status().impasse_reports;
+    if (guidance.status().route != verdicts_route_ or reports.size() < verdicts_.size() + (judging_ ? 1 : 0)) {
+      verdicts_route_ = guidance.status().route;
+      verdicts_.clear();
+      judging_.reset();
+    }
+    if (judging_ or reports.size() == verdicts_.size() or not guidance.mission()) { return std::nullopt; }
+    const auto& course = guidance.mission()->course();
+    judging_ = ++last_verdict_id_;
+    return VerdictRequest{ .id = *judging_,
+      .waypoints = course.waypoints(),
+      .closure = control::path_closure(course.path().is_closed()),
+      .profile = course.profile(),
+      .report = reports[verdicts_.size()] };
+  }
+
+  // Takes the planner's verdict. A verdict on other than the last request is dropped.
+  void take_verdict(RouteVerdict verdict)
+  {
+    if (not judging_ or verdict.request.id != *judging_) { return; }
+    judging_.reset();
+    verdicts_.push_back(std::move(verdict));
+  }
+
+  // The planner's verdicts on the impasse reports of the guidance, in their order. The last reports can have none yet.
+  [[nodiscard]] auto verdicts() const -> const std::vector<RouteVerdict>& { return verdicts_; }
+
   // Drops what was planned with the zones as they were. Call it when the guidance and the planner have the new zones.
   // - A block on the course asks for a way around again: the change can open one.
   // - The pending route of the operator needs a new verdict. This gives the request for it.
@@ -160,12 +193,13 @@ public:
 
   // Drops the pending route and gives it back for editing.
   auto reject() -> std::optional<RouteRequest> { return gate_.reject(); }
-  // Drops the pending route and the request that the planner works on, for example when the vehicle moves to the start
+  // Drops the pending route and the requests that the planner works on, for example when the vehicle moves to the start
   // of another course.
   void clear_pending()
   {
     (void)gate_.reject();
     waiting_for_.reset();
+    judging_.reset();
     drop_way();
   }
   void set_auto_approve(bool auto_approve) { gate_.set_auto_approve(auto_approve); }
@@ -370,6 +404,10 @@ private:
   std::size_t holds_before_{ 0 };// the held reports of the guidance at the last call of replan_request
   std::optional<costmap::Point> last_replan_;// where the vehicle was when it asked for the last way around that it took
   int replans_{ 0 };
+  std::uint64_t last_verdict_id_{ 0 };
+  std::optional<std::uint64_t> judging_;// the verdict request that the planner works on
+  int verdicts_route_{ 0 };// the route of the vehicle that verdicts_ belong to
+  std::vector<RouteVerdict> verdicts_;
 };
 
 }// namespace app

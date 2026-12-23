@@ -8,6 +8,7 @@
 #include <numbers>
 #include <vector>
 
+#include "app/supervisor.hpp"
 #include "control/angles.hpp"
 #include "control/ground_costmap.hpp"
 #include "control/guided_drive.hpp"
@@ -730,10 +731,9 @@ TEST_CASE("Skid-steer closed loop: reports a stall on a slope that it cannot cli
   CHECK(evidence.traveled < 20.0);
   CHECK(evidence.grade > 0.2);
   CHECK(evidence.learned_grip.has_value());
-  CHECK_FALSE(reports.front().route_judged);
 }
 
-TEST_CASE("Skid-steer closed loop: judges the route ahead of a stall impassable within the grip that it learned",
+TEST_CASE("Skid-steer closed loop: the planner judges the route ahead of a stall impassable within the learned grip",
   "[closed_loop][skid_steer][impasse]")
 {
   // The map shows a 15% climb and dry ground, where the vehicle can climb it. The ground is mud. Holding speed on mud
@@ -751,10 +751,14 @@ TEST_CASE("Skid-steer closed loop: judges the route ahead of a stall impassable 
 
   const auto& reports = simulation.impasse_reports();
   REQUIRE_FALSE(reports.empty());
-  CHECK(reports.front().route_judged);
-  REQUIRE(reports.front().route_impasse.has_value());
-  CHECK(reports.front().route_impasse->kind == control::ImpasseKind::climb);
-  CHECK(reports.front().route_impasse->distance >= reports.front().evidence.traveled);
+  app::Supervisor supervisor{ true };
+  supervisor.judge_reports(simulation);
+  REQUIRE(supervisor.verdicts().size() == reports.size());
+  const auto& verdict = supervisor.verdicts().front();
+  CHECK(verdict.judged());
+  REQUIRE(verdict.impasse.has_value());
+  CHECK(verdict.impasse->kind == control::ImpasseKind::climb);
+  CHECK(verdict.impasse->distance >= reports.front().evidence.traveled);
 }
 
 TEST_CASE("Skid-steer closed loop: reports no impasse evidence on a path that it can drive",

@@ -9,6 +9,7 @@
 
 #include "app/planner_map.hpp"
 #include "app/route_gate.hpp"
+#include "control/guidance_runner.hpp"
 #include "control/reference.hpp"
 
 namespace app {
@@ -46,6 +47,27 @@ struct PlanResult
   std::string error;// why the planner failed, when it did
 };
 
+// What the control side tells the planner when it asks whether the vehicle can make the rest of its route, after the
+// guidance reported evidence that it cannot. A message, as PlanRequest is.
+struct VerdictRequest
+{
+  std::uint64_t id{};// the answer has the same id
+  std::vector<control::Waypoint> waypoints;// of the course that the vehicle drives
+  control::PathClosure closure{ control::PathClosure::open };
+  control::SpeedProfileParams profile;
+  control::ImpasseReport report;
+};
+
+// The planner's verdict on the rest of the route.
+struct RouteVerdict
+{
+  VerdictRequest request;
+  std::optional<control::Impasse> impasse;// where the vehicle stops on the rest of the route, when it does
+  std::string error;// why the planner could not judge the route, when it could not
+
+  [[nodiscard]] auto judged() const -> bool { return error.empty(); }
+};
+
 // The planner: judges a route on its traversability map, and searches a way around what the vehicle cannot pass (see
 // shape_route). It knows the vehicle only from the requests.
 // - A route of the operator always gets a preview, traversable or not.
@@ -75,9 +97,14 @@ public:
   auto add_readings(const std::vector<costmap::GroundReading>& readings) -> bool;
   // Answers `request` on the map as it is. When `cancelled` becomes true, the answer comes at once and is of no use.
   [[nodiscard]] auto plan(PlanRequest request, const std::function<bool()>& cancelled = {}) const -> PlanResult;
+  // Judges the rest of a route from the progress in the report, within the grip and with the resistance in its
+  // evidence. The verdict names the first of the impasse on the ground, the impasse on the map, and the block that the
+  // guidance reported. The planner judges only when it knows the ground or something blocks the vehicle.
+  [[nodiscard]] auto judge(VerdictRequest request) const -> RouteVerdict;
 
 private:
-  [[nodiscard]] auto on_map_ground(const PlanRequest& request) const -> PlanRequest;
+  [[nodiscard]] auto on_map_ground(control::SpeedProfileParams profile) const -> control::SpeedProfileParams;
+  [[nodiscard]] auto first_impasse_ahead(const VerdictRequest& request) const -> std::optional<control::Impasse>;
   [[nodiscard]] auto preview(const PlanRequest& request, const std::function<bool()>& cancelled) const -> RoutePreview;
 
   [[nodiscard]] auto way_out(const PlanRequest& request, const std::function<bool()>& cancelled) const

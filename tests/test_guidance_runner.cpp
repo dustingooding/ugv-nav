@@ -166,28 +166,22 @@ TEST_CASE("A vehicle that stays at rest while its route asks it to move gives on
   const auto& report = runner.status().impasse_reports.front();
   CHECK(report.evidence.kind == control::ImpasseEvidenceKind::stall);
   CHECK(report.evidence.traveled == Approx(10.0).margin(0.05));
-  CHECK_FALSE(report.route_judged);
 }
 
-TEST_CASE("A stall report judges the rest of the route within the grip that the observation carries",
+TEST_CASE("A stall report carries the evidence and the place on the route, and no block when the course is clear",
   "[guidance][impasse]")
 {
   control::GuidanceRunner runner{ control::GuidanceParams{ .impasse = { .stall_time = 5.0 } } };
-  // A 12% climb, within the grip of the map and beyond a learned grip of 1 m/s².
-  runner.follow_waypoints({ { 0.0, 0.0 }, { 100.0, 0.0 } },
-    control::PathClosure::open,
-    { .cruise_speed = 8.0,
-      .ground = control::GroundCapability{ .terrain = control::Terrain{ .grade_east = 0.12 },
-        .body = { .rolling_resistance = 0.0, .drag_area = 0.0 },
-        .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } } });
+  follow_straight_route(runner);
 
-  hold_still(runner, 6.0, { .grip = 1.0 });
+  hold_still(runner, 6.0, { .grip = 1.0, .resistance = 0.4 });
 
   REQUIRE(runner.status().impasse_reports.size() == 1);
   const auto& report = runner.status().impasse_reports.front();
-  CHECK(report.route_judged);
-  REQUIRE(report.route_impasse.has_value());
-  CHECK(report.route_impasse->kind == control::ImpasseKind::climb);
+  CHECK(report.evidence.learned_grip == 1.0);
+  CHECK(report.evidence.learned_resistance == Approx(0.4));
+  CHECK(report.progress == Approx(10.0).margin(0.05));
+  CHECK_FALSE(report.blocked.has_value());
 }
 
 namespace {

@@ -150,6 +150,12 @@ public:
     }
   }
 
+  // Gets the planner's verdict on the impasse reports of the last step. Call it when the run stops.
+  template<typename Simulation> void judge_reports(const Simulation& simulation)
+  {
+    supervisor_.judge_reports(simulation);
+  }
+
   // The wait that did not end, as an outcome that is not met, at `time`. Call it when the run stops.
   void stop(double time)
   {

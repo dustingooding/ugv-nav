@@ -196,7 +196,7 @@ void SimulationServer::change_zones(std::vector<costmap::Zone> zones)
   ++pending_version_;
 }
 
-// Drops the route that waits for approval and the request that the planner works on.
+// Drops the route that waits for approval and the requests that the planner works on.
 void SimulationServer::drop_plans()
 {
   supervisor_.clear_pending();
@@ -319,10 +319,16 @@ void SimulationServer::report_to_planner()
   planner_.follow({ .x = vehicle.x, .y = vehicle.y });
 }
 
-// Takes the planner's answer when there is one, and asks it for a way around what blocks or holds the vehicle.
+// Takes the planner's answers when there are any, and asks it for a verdict on each impasse report and for a way around
+// what blocks or holds the vehicle.
 void SimulationServer::exchange_with_planner()
 {
   report_to_planner();
+  if (auto verdict = planner_.take_verdict()) { supervisor_.take_verdict(std::move(*verdict)); }
+  if (auto request =
+        std::visit([&](const auto& simulation) { return supervisor_.verdict_request(simulation); }, simulation_)) {
+    planner_.submit(std::move(*request));
+  }
   const bool pending_before = supervisor_.gate().pending().has_value();
   if (auto result = planner_.take()) {
     planner_error_ = result->error;
