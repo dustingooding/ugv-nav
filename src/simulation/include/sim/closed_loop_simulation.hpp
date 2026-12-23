@@ -217,7 +217,7 @@ public:
     if (step_count_ % control_interval_steps() == 0) { run_controller(); }
     apply_commands_that_arrive();
     plant_.step(drive_command_, physics_dt_);
-    if constexpr (requires { plant_.wheel_speed(); }) { wheel_distance_ += plant_.wheel_speed() * physics_dt_; }
+    if constexpr (HasWheelSpeed<Plant>) { wheel_distance_ += plant_.wheel_speed() * physics_dt_; }
     sample_imu();
     ++step_count_;
     if (mission_) {
@@ -570,7 +570,6 @@ private:
     double turn{};
     std::optional<MountedImuReading> imu_sample{};
     double yaw_acceleration{};// [rad/s²] the filtered gyro derivative at the time of imu_sample
-    std::optional<ImuReading> imu{};// an IMU without a mount
     std::optional<double> wheel_speed{};
     std::optional<double> drive{};
     std::optional<SideDrives> side_drives{};
@@ -583,16 +582,12 @@ private:
   void record_sensors()
   {
     SensorRecord record{ .time = time(), .state = plant_.state(), .turn = plant_.actuators().turn };
-    if constexpr (requires { plant_.imu(); }) {
-      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
-        record.imu_sample = imu_sample_;
-        record.yaw_acceleration = yaw_acceleration_estimate_;
-      } else {
-        record.imu = plant_.imu();
-      }
+    if constexpr (HasMountedImu<Plant>) {
+      record.imu_sample = imu_sample_;
+      record.yaw_acceleration = yaw_acceleration_estimate_;
     }
-    if constexpr (requires { plant_.wheel_speed(); }) { record.wheel_speed = plant_.wheel_speed(); }
-    if constexpr (requires { plant_.lateral_slip(); }) { record.lateral_velocity = plant_.lateral_slip(); }
+    if constexpr (HasWheelSpeed<Plant>) { record.wheel_speed = plant_.wheel_speed(); }
+    if constexpr (HasLateralSlip<Plant>) { record.lateral_velocity = plant_.lateral_slip(); }
     if (gnss_ or imu_unit_ or compass_) {
       motion_ = body_motion(record);
       if (gnss_) { gnss_->update(motion_); }
@@ -602,10 +597,12 @@ private:
       wheel_sensor_->update(motor_wheel_speed(config_.sensors.wheel_speed, *record.wheel_speed), record.time);
     }
     if (steering_sensor_) { steering_sensor_->update(record.turn, record.time); }
-    if constexpr (requires { plant_.steering(); }) { record.steering_output = plant_.steering(); }
-    if constexpr (requires { plant_.throttle(); }) { record.throttle_output = plant_.throttle(); }
+    if constexpr (HasAutopilot<Plant>) {
+      record.steering_output = plant_.steering();
+      record.throttle_output = plant_.throttle();
+    }
     record.wheel_distance = wheel_distance_;
-    if constexpr (requires { plant_.applied_drive(); }) {
+    if constexpr (HasAppliedDrive<Plant>) {
       record.drive = plant_.applied_drive();
       if (compass_) {
         // The brakes hold a vehicle at rest, with no motor current.
@@ -613,9 +610,7 @@ private:
         const double fraction = motor_drives ? *record.drive / config_.full_drive : 0.0;
         compass_->update(compass_heading(motion_.heading(), config_.sensors.compass.drive_coupling, fraction), record.time);
       }
-      if constexpr (requires { plant_.applied_side_drives(); }) {
-        record.side_drives = plant_.applied_side_drives();
-      }
+      if constexpr (HasSideDrives<Plant>) { record.side_drives = plant_.applied_side_drives(); }
     }
     sensor_history_.push_back(std::move(record));
   }
@@ -625,14 +620,12 @@ private:
   [[nodiscard]] auto body_motion(const SensorRecord& record) -> BodyMotion
   {
     BodyTilt tilt;
-    if constexpr (requires { plant_.imu(); }) {
-      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
-        const Eigen::Vector3d force = config_.imu_mount.linear() * plant_.imu().acceleration;
-        tilt = body_attitude_.update(force.x(), force.y(), physics_dt_);
-      }
+    if constexpr (HasMountedImu<Plant>) {
+      const Eigen::Vector3d force = config_.imu_mount.linear() * plant_.imu().acceleration;
+      tilt = body_attitude_.update(force.x(), force.y(), physics_dt_);
     }
     control::Terrain terrain;
-    if constexpr (requires { plant_.terrain(); }) { terrain = plant_.terrain(); }
+    if constexpr (HasTerrain<Plant>) { terrain = plant_.terrain(); }
     const auto& at = record.state;
     return motion_tracker_.update(at,
       record.lateral_velocity,
@@ -666,7 +659,7 @@ private:
       } else {
         drive_command_ = arrived.command;
       }
-      if constexpr (requires { plant_.command_arrived(); }) {
+      if constexpr (HasAutopilot<Plant>) {
         if (accepted) { plant_.command_arrived(); }
       }
       commands_in_flight_.pop_front();
@@ -732,7 +725,7 @@ private:
 
   void add_true_slope(StateEstimate& estimate, const SensorRecord& record) const
   {
-    if constexpr (requires { plant_.terrain(); }) {
+    if constexpr (HasTerrain<Plant>) {
       const auto truth = ground_truth_slope(plant_.terrain(), record.state);
       estimate.slope = truth.slope;
       estimate.slope_trend = truth.trend;
@@ -764,18 +757,16 @@ private:
   // runs on each sample. A raw IMU unit reads the motion of the body instead (see record_sensors).
   void sample_imu()
   {
-    if constexpr (requires { plant_.imu(); }) {
-      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
-        if (imu_unit_) { return; }
-        auto reading = plant_.imu();
-        for (int axis = 0; axis < 3; ++axis) {
-          add_noise(reading.acceleration[axis], config_.noise.acceleration);
-          add_noise(reading.angular_rate[axis], config_.noise.yaw_rate);
-        }
-        const double yaw_rate = (config_.imu_mount.linear() * reading.angular_rate).z();
-        yaw_acceleration_estimate_ = yaw_acceleration_.update(yaw_rate, physics_dt_);
-        imu_sample_ = reading;
+    if constexpr (HasMountedImu<Plant>) {
+      if (imu_unit_) { return; }
+      auto reading = plant_.imu();
+      for (int axis = 0; axis < 3; ++axis) {
+        add_noise(reading.acceleration[axis], config_.noise.acceleration);
+        add_noise(reading.angular_rate[axis], config_.noise.yaw_rate);
       }
+      const double yaw_rate = (config_.imu_mount.linear() * reading.angular_rate).z();
+      yaw_acceleration_estimate_ = yaw_acceleration_.update(yaw_rate, physics_dt_);
+      imu_sample_ = reading;
     }
   }
 
@@ -784,22 +775,13 @@ private:
   // the filtered yaw acceleration.
   [[nodiscard]] auto measure_imu(SensorRecord& record) -> std::optional<ImuReading>
   {
-    if constexpr (requires { plant_.imu(); }) {
-      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
-        if (not record.imu_sample) {
-          sample_imu();
-          record.imu_sample = imu_sample_;
-          record.yaw_acceleration = yaw_acceleration_estimate_;
-        }
-        return with_deviations(
-          to_base_link(*record.imu_sample, config_.imu_mount, record.yaw_acceleration), record.time);
-      } else {
-        auto reading = *record.imu;
-        add_noise(reading.longitudinal_acceleration, config_.noise.acceleration);
-        add_noise(reading.lateral_acceleration, config_.noise.acceleration);
-        add_noise(reading.yaw_rate, config_.noise.yaw_rate);
-        return with_deviations(reading, record.time);
+    if constexpr (HasMountedImu<Plant>) {
+      if (not record.imu_sample) {
+        sample_imu();
+        record.imu_sample = imu_sample_;
+        record.yaw_acceleration = yaw_acceleration_estimate_;
       }
+      return with_deviations(to_base_link(*record.imu_sample, config_.imu_mount, record.yaw_acceleration), record.time);
     } else {
       return std::nullopt;
     }
@@ -900,17 +882,15 @@ private:
     body_attitude_ = BodyAttitude{ config_.suspension };
     motion_tracker_.reset();
     if (config_.sensors.ground_truth or config_.sensors.imu.timing.rate <= 0.0) { return; }
-    if constexpr (not over_mavlink and requires { plant_.imu(); }) {
-      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
-        constexpr std::uint32_t imu_seed_offset{ 2000 };
-        const auto& spec = config_.sensors.imu;
-        imu_unit_.emplace(spec, config_.imu_mount, config_.seed + imu_seed_offset);
-        raw_imu_.emplace(control::RawImuAdapterSettings{ .mount = config_.imu_mount,
-          .deviations = { .acceleration = control::steady_deviation(spec.acceleration),
-            .angular_rate = control::steady_deviation(spec.angular_rate) },
-          .yaw_acceleration_time_constant = config_.yaw_acceleration_time_constant,
-          .tilt_time_constant = config_.tilt_time_constant });
-      }
+    if constexpr (not over_mavlink and HasMountedImu<Plant>) {
+      constexpr std::uint32_t imu_seed_offset{ 2000 };
+      const auto& spec = config_.sensors.imu;
+      imu_unit_.emplace(spec, config_.imu_mount, config_.seed + imu_seed_offset);
+      raw_imu_.emplace(control::RawImuAdapterSettings{ .mount = config_.imu_mount,
+        .deviations = { .acceleration = control::steady_deviation(spec.acceleration),
+          .angular_rate = control::steady_deviation(spec.angular_rate) },
+        .yaw_acceleration_time_constant = config_.yaw_acceleration_time_constant,
+        .tilt_time_constant = config_.tilt_time_constant });
     }
   }
 

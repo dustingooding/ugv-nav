@@ -156,4 +156,8 @@ private:
 
 static_assert(VehiclePlant<SkidSteerPlant, SideDriveCommand>);
 
+static_assert(VehiclePlant<SkidSteerPlant, SideDriveCommand>);
+static_assert(HasVehicleSensors<SkidSteerPlant>);
+static_assert(HasSideDrives<SkidSteerPlant>);
+
 }// namespace sim

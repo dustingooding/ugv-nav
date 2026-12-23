@@ -224,9 +224,11 @@ classDiagram
   TerrainAwareModel~Kinematics~ ..> MotionModel : wraps + is one
 ```
 
-The app instantiates `ClosedLoopSimulation<AckermannPlant, MpcController<M>, GroundEstimator<M>>` with
-`M = TerrainAwareModel<AckermannModel>`, and the skid-steer equivalent with `SideSpeedDrive`. `AnySimulation` holds the
-two in a `std::variant`, and `std::visit` dispatches to them.
+The app has one type for each vehicle with its drive (`app_settings.hpp`): `AckermannVehicle`, `GuidedAckermannVehicle`
+and `SkidSteerVehicle`. Each one names its setup, its grip layout (axles or sides), its controller, its ground
+estimator, its drive and its simulation. It also tells whether the vehicle is speed-driven, which follows from the drive
+(`HoldsSpeed`). `AnySimulation` holds the three simulations in a `std::variant`, and `std::visit` dispatches to them.
+The loader refuses a vehicle file that gives the grip layout of the other type.
 
 ### 3d. Runtime (app / server / web)
 
@@ -267,7 +269,11 @@ plant. The QP code stays the same.
   - `linearize()` gives A = I+dt·J_z and B = dt·J_u. It chooses the affine term c so that the linear model gives the
     same result as `step()` at the operating point.
 - **`VehiclePlant`** (`vehicle_plant.hpp`) is the true simulated vehicle. It requires `step(command,dt)`,
-  `reset(state)`, `displace(lateral,yaw)`, `state()` and `actuators()`. The command is what its drive takes.
+  `reset(state)`, `displace(lateral,yaw)`, `state()` and `actuators()`. The command is what its drive takes. What a
+  plant can have beyond that is a named concept each: `HasMountedImu`, `HasWheelSpeed`, `HasLateralSlip`,
+  `HasAppliedDrive`, `HasSideDrives`, `HasTerrain`, `HasAxleContacts` and `HasAutopilot`. The simulation reads a
+  capability only from a plant that has it, so each plant asserts its own at compile time. Whether a sensor gives a
+  reading is a choice at run time.
 - **`DriveInterface`** (`drive_interface.hpp`) turns the `ControllerOutput` into the command of the drive, at the
   control rate, on the controller side. `DirectDrive` passes the command as it is (Ackermann: drive torque and
   steering). `SideSpeedDrive` gives the speed loop of a skid-steer (§7). `GuidedDrive` gives the speed and yaw-rate
@@ -1537,6 +1543,10 @@ This section records why the design is as it is, and which approaches it replace
   a GNSS outage comes from FusionCore.
 - **Concepts, not inheritance.** Dispatch is at compile time, with no virtual call in the hot loop. `MotionModel` is
   checked at the type level. A new vehicle touches no QP code.
+- **A capability of a plant has a name, and each plant asserts what it has.** With an unnamed check for a method, a
+  method with a new name compiles, and the simulation then drops that sensor with no message.
+- **The drive tells whether a vehicle is speed-driven, not its file.** A skid-steer file without the key drove its sides
+  at a speed, while its ground estimator took the drive for a torque.
 - **Grade from feedforward, friction learned.** The IMU measures the grade. The grip comes from slides and from the
   slip of the wheels. The plan stays within the learned grip.
 - **Grip from the slip, not only from slides.** A slide shows only the sliding grip, and only after the fact. The bend

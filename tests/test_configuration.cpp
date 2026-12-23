@@ -66,7 +66,7 @@ TEST_CASE("The ground estimator takes the limits and the axle layout of the MPC"
   auto document = minimal_car();
   document["mpc"] = Json::parse(R"({ "axle_grip": { "mass": 800.0 }, "longitudinal": { "max_acceleration": 1.25 } })");
 
-  const auto config = app::ground_estimator_config(car_setup(document));
+  const auto config = app::ground_estimator_config<app::AckermannVehicle>(car_setup(document));
 
   REQUIRE(config.axle_grip.has_value());
   CHECK(config.axle_grip->mass == Approx(800.0));
@@ -146,6 +146,34 @@ TEST_CASE("An unknown key in a vehicle is refused with its full path")
   document = minimal_car();
   document["controller"] = Json::object();
   CHECK_THROWS_WITH(app::resolve_vehicle(document, "vehicles.car"), ContainsSubstring("vehicles.car.controller"));
+}
+
+TEST_CASE("A vehicle on axles refuses the grip layout of sides")
+{
+  auto document = minimal_car();
+  document["ground_estimator"] = Json::parse(R"({ "side_grip": { "mass": 800.0 } })");
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "vehicles.car"),
+    ContainsSubstring("vehicles.car.ground_estimator.side_grip"));
+}
+
+TEST_CASE("A vehicle on sides refuses the grip layout of axles")
+{
+  const auto document = Json::parse(R"({ "type": "skid_steer", "mpc": { "axle_grip": { "mass": 800.0 } } })");
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "vehicles.skid"), ContainsSubstring("vehicles.skid.mpc.axle_grip"));
+}
+
+TEST_CASE("A vehicle does not state whether it is speed-driven: its drive tells")
+{
+  auto document = minimal_car();
+  document["ground_estimator"] = Json::parse(R"({ "speed_driven": true })");
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "vehicles.car"),
+    ContainsSubstring("vehicles.car.ground_estimator.speed_driven"));
+}
+
+TEST_CASE("The sides of a skid-steer are speed-driven with no key for it")
+{
+  const auto vehicle = app::resolve_vehicle(Json::parse(R"({ "type": "skid_steer" })"), "skid");
+  CHECK(app::ground_estimator_config<app::SkidSteerVehicle>(std::get<app::SkidSteerSetup>(vehicle.setup)).speed_driven);
 }
 
 TEST_CASE("A bad autopilot override is refused when the vehicle loads")

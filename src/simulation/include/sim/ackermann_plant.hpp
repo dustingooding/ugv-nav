@@ -126,4 +126,8 @@ private:
 
 static_assert(VehiclePlant<AckermannPlant>);
 
+static_assert(VehiclePlant<AckermannPlant>);
+static_assert(HasVehicleSensors<AckermannPlant>);
+static_assert(HasAxleContacts<AckermannPlant>);
+
 }// namespace sim

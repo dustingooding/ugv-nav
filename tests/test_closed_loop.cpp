@@ -21,20 +21,13 @@
 using Catch::Approx;
 
 namespace {
-using AckermannController = control::MpcController<control::TerrainAwareModel<control::AckermannModel>>;
-using SkidSteerController = control::MpcController<control::TerrainAwareModel<control::SkidSteerModel>>;
-using AckermannGroundEstimator = control::GroundEstimator<control::TerrainAwareModel<control::AckermannModel>>;
-using SkidSteerGroundEstimator = control::GroundEstimator<control::TerrainAwareModel<control::SkidSteerModel>>;
-using AckermannSimulation =
-  sim::ClosedLoopSimulation<sim::AckermannPlant, AckermannController, AckermannGroundEstimator>;
-using SkidSteerSimulation =
-  sim::ClosedLoopSimulation<sim::SkidSteerPlant, SkidSteerController, SkidSteerGroundEstimator, control::SideSpeedDrive>;
-using MavlinkGuidedSimulation =
-  sim::ClosedLoopSimulation<sim::AutopilotPlant,
-    AckermannController,
-    AckermannGroundEstimator,
-    control::GuidedDrive,
-    sim::MavlinkGuidedLink>;
+using app::AckermannSimulation;
+using app::SkidSteerSimulation;
+using MavlinkGuidedSimulation = app::GuidedAckermannSimulation;
+using AckermannController = app::AckermannVehicle::Controller;
+using SkidSteerController = app::SkidSteerVehicle::Controller;
+using AckermannGroundEstimator = app::AckermannVehicle::GroundEstimator;
+using SkidSteerGroundEstimator = app::SkidSteerVehicle::GroundEstimator;
 
 constexpr double two_degrees = 2.0 * std::numbers::pi / 180.0;
 
@@ -52,7 +45,8 @@ auto make_ackermann_simulation(const app::AckermannSetup& setup, sim::AckermannP
   return AckermannSimulation{ config,
     sim::AckermannPlant{ plant, {} },
     AckermannController{ app::prediction_model(setup), setup.mpc },
-    AckermannGroundEstimator{ app::prediction_model(setup), app::ground_estimator_config(setup) } };
+    AckermannGroundEstimator{
+      app::prediction_model(setup), app::ground_estimator_config<app::AckermannVehicle>(setup) } };
 }
 
 auto make_ackermann_simulation(const app::AckermannSetup& setup = shipped::f150()) -> AckermannSimulation
@@ -69,7 +63,8 @@ auto make_skid_steer_simulation(sim::SkidSteerPlantParams plant = shipped::warth
   return SkidSteerSimulation{ config,
     sim::SkidSteerPlant{ plant, {} },
     SkidSteerController{ app::prediction_model(setup), setup.mpc },
-    SkidSteerGroundEstimator{ app::prediction_model(setup), app::ground_estimator_config(setup) },
+    SkidSteerGroundEstimator{
+      app::prediction_model(setup), app::ground_estimator_config<app::SkidSteerVehicle>(setup) },
     control::SideSpeedDrive{ setup.drive } };
 }
 
@@ -274,8 +269,7 @@ auto make_mavlink_guided_simulation(sim::TelemetryRates rates = {}) -> MavlinkGu
   config.speed_profile = setup.speed_profile;
   config.guidance = setup.guidance;
   config.imu_mount = plant.chassis.imu;
-  auto ground_estimator = app::ground_estimator_config(setup);
-  ground_estimator.speed_driven = true;
+  const auto ground_estimator = app::ground_estimator_config<app::GuidedAckermannVehicle>(setup);
   const auto autopilot = sim::tuned_autopilot(plant, setup.speed_profile.cruise_speed);
   const control::GuidedDriveParams leads{ .speed_lead =
                                             1.0 / (autopilot.speed.p * plant.longitudinal.max_acceleration),

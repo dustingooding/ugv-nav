@@ -84,7 +84,7 @@ void report_learned_ground(const Supervisor& supervisor)
       max_solve_ms = std::max(max_solve_ms, diagnostics.solve_time_ms);
       sum_solve_ms += diagnostics.solve_time_ms;
       double cycle_ms = diagnostics.compute_time_ms();
-      if constexpr (requires { simulation.link().companion_cpu_ms(); }) {
+      if constexpr (sim::TakesCompanionTime<std::remove_cvref_t<decltype(simulation.link())>>) {
         const double link_ms = simulation.link().companion_cpu_ms();
         max_link_ms = std::max(max_link_ms.value_or(0.0), link_ms);
         sum_link_ms += link_ms;
@@ -127,7 +127,7 @@ void report_learned_ground(const Supervisor& supervisor)
   // How each axle met the ground, for a plant on axles. Empty for other plants.
   template<typename Plant> auto axle_contact_columns(const Plant& plant) -> std::string
   {
-    if constexpr (requires { plant.axle_contact_modes(); }) {
+    if constexpr (sim::HasAxleContacts<Plant>) {
       const auto& modes = plant.axle_contact_modes();
       return std::format("{},{}", contact_mode_name(modes.front), contact_mode_name(modes.rear));
     } else {
@@ -138,7 +138,7 @@ void report_learned_ground(const Supervisor& supervisor)
   // The speed setpoint of a drive that holds a speed. Empty for other drives.
   template<typename Simulation> auto speed_setpoint_column(const Simulation& simulation) -> std::string
   {
-    if constexpr (requires { simulation.drive_command().speed; }) {
+    if constexpr (VehicleTypeOf<Simulation>::speed_driven) {
       return std::format("{:.4f}", simulation.drive_command().speed);
     } else {
       return "";

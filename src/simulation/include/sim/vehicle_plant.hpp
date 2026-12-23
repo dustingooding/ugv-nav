@@ -3,6 +3,9 @@
 #include <cmath>
 #include <concepts>
 
+#include "control/imu_mount.hpp"
+#include "control/side_drive_command.hpp"
+#include "control/terrain.hpp"
 #include "control/vehicle_state.hpp"
 
 namespace sim {
@@ -22,6 +25,66 @@ concept VehiclePlant =
     // The acceleration and turn (steering angle or yaw rate) that the actuators give, in the input units of the model.
     { const_plant.actuators() } -> std::convertible_to<ControlInput>;
   };
+
+// What a plant can have beyond that. The simulation reads each of these only from a plant that has it. A method with
+// another name or type is a missing capability with no compile error, so each plant asserts what it has.
+
+// An IMU at its mount, which reads in its own axes.
+template<typename Plant>
+concept HasMountedImu = requires(const Plant& plant) {
+  { plant.imu() } -> std::same_as<control::MountedImuReading>;
+};
+
+// The mean speed of the driven wheels or sides [m/s].
+template<typename Plant>
+concept HasWheelSpeed = requires(const Plant& plant) {
+  { plant.wheel_speed() } -> std::same_as<double>;
+};
+
+// The speed of base_link to the left [m/s].
+template<typename Plant>
+concept HasLateralSlip = requires(const Plant& plant) {
+  { plant.lateral_slip() } -> std::same_as<double>;
+};
+
+// The drive that the motors pass to the ground [m/s²].
+template<typename Plant>
+concept HasAppliedDrive = requires(const Plant& plant) {
+  { plant.applied_drive() } -> std::same_as<double>;
+};
+
+// A motor for each side, whose drives add up to the applied drive.
+template<typename Plant>
+concept HasSideDrives = HasAppliedDrive<Plant> and requires(const Plant& plant) {
+  { plant.applied_side_drives() } -> std::convertible_to<control::SideDrives>;
+};
+
+template<typename Plant>
+concept HasTerrain = requires(const Plant& plant) {
+  { plant.terrain() } -> std::convertible_to<const control::Terrain&>;
+};
+
+// An autopilot that drives the vehicle inside the plant, with its outputs from −1 to 1. It learns when a command
+// arrives.
+template<typename Plant>
+concept HasAutopilot = requires(Plant plant, const Plant& const_plant) {
+  plant.command_arrived();
+  plant.vehicle();
+  { const_plant.steering() } -> std::same_as<double>;
+  { const_plant.throttle() } -> std::same_as<double>;
+};
+
+// How each axle meets the ground (see AxleContactModes).
+template<typename Plant>
+concept HasAxleContacts = requires(const Plant& plant) {
+  plant.axle_contact_modes().front;
+  plant.axle_contact_modes().rear;
+};
+
+// The capabilities that each vehicle of this library has.
+template<typename Plant>
+concept HasVehicleSensors = HasMountedImu<Plant> and HasWheelSpeed<Plant> and HasLateralSlip<Plant>
+                            and HasAppliedDrive<Plant> and HasTerrain<Plant>;
 
 }// namespace sim
 

@@ -133,4 +133,8 @@ private:
 
 static_assert(VehiclePlant<AutopilotPlant, GuidedCommand>);
 
+static_assert(VehiclePlant<AutopilotPlant, GuidedCommand>);
+static_assert(HasVehicleSensors<AutopilotPlant>);
+static_assert(HasAutopilot<AutopilotPlant>);
+
 }// namespace sim

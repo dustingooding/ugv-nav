@@ -303,7 +303,7 @@ namespace {
       { "turn", actuators.turn * radians_to_degrees },
       { "acceleration", actuators.acceleration },
       { "applied_drive", vehicle_of(simulation).applied_drive() } });
-    if constexpr (requires { simulation.drive_command().speed; }) {
+    if constexpr (VehicleTypeOf<std::remove_cvref_t<decltype(simulation)>>::speed_driven) {
       vehicle["speed_setpoint"] = simulation.drive_command().speed;
     }
 

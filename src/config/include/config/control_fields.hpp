@@ -195,13 +195,13 @@ template<typename Visitor> void describe(Visitor& visitor, control::MpcConfig& m
   visitor.field("axle_grip", mpc.axle_grip);
 }
 
-// The limits and the axle layout are not configuration here: they are those of the MPC.
+// The limits and the axle layout are not configuration here: they are those of the MPC. Whether the vehicle is
+// speed-driven follows from its drive.
 template<typename Visitor> void describe(Visitor& visitor, control::GroundEstimatorConfig& estimator)
 {
   visitor.field("disturbance_time_constant", estimator.disturbance_time_constant);
   visitor.field("grip", estimator.grip);
   visitor.field("side_grip", estimator.side_grip);
-  visitor.field("speed_driven", estimator.speed_driven);
   visitor.field("turn_response", estimator.turn_response);
   visitor.field("inferred_drive_tolerance", estimator.inferred_drive_tolerance);
   visitor.field("slip_ratio_tolerance", estimator.slip_ratio_tolerance);

@@ -224,24 +224,71 @@ template<typename Settings, typename Function> decltype(auto) with_active_setup(
   return std::visit(std::forward<Function>(function), active_vehicle(settings).setup);
 }
 
-using AckermannController = MpcController<TerrainAwareModel<AckermannModel>>;
-using SkidSteerController = MpcController<TerrainAwareModel<SkidSteerModel>>;
-using AckermannGroundEstimator = GroundEstimator<TerrainAwareModel<AckermannModel>>;
-using SkidSteerGroundEstimator = GroundEstimator<TerrainAwareModel<SkidSteerModel>>;
-using AckermannSimulation = ClosedLoopSimulation<AckermannPlant, AckermannController, AckermannGroundEstimator>;
-using GuidedAckermannSimulation = ClosedLoopSimulation<AutopilotPlant,
-  AckermannController,
-  AckermannGroundEstimator,
-  GuidedDrive,
-  sim::MavlinkGuidedLink>;
-using SkidSteerSimulation =
-  ClosedLoopSimulation<SkidSteerPlant, SkidSteerController, SkidSteerGroundEstimator, SideSpeedDrive>;
+// The types of a vehicle with its drive: its setup, the plant, the control side and the simulation of both. The grip
+// layout is that of its plant: axles or sides. A speed-driven vehicle has a drive that holds a speed, on its sides or
+// behind an autopilot (see GroundEstimatorConfig::speed_driven).
+struct AckermannVehicle
+{
+  using Setup = AckermannSetup;
+  using GripLayout = control::AxleGripLayout;
+  using Controller = MpcController<TerrainAwareModel<AckermannModel>>;
+  using GroundEstimator = control::GroundEstimator<TerrainAwareModel<AckermannModel>>;
+  using Drive = control::DirectDrive;
+  using Simulation = ClosedLoopSimulation<AckermannPlant, Controller, GroundEstimator, Drive>;
+  static constexpr bool speed_driven = control::HoldsSpeed<Drive>;
+};
+
+struct GuidedAckermannVehicle
+{
+  using Setup = AckermannSetup;
+  using GripLayout = AckermannVehicle::GripLayout;
+  using Controller = AckermannVehicle::Controller;
+  using GroundEstimator = AckermannVehicle::GroundEstimator;
+  using Drive = GuidedDrive;
+  using Simulation = ClosedLoopSimulation<AutopilotPlant, Controller, GroundEstimator, Drive, sim::MavlinkGuidedLink>;
+  static constexpr bool speed_driven = control::HoldsSpeed<Drive>;
+};
+
+struct SkidSteerVehicle
+{
+  using Setup = SkidSteerSetup;
+  using GripLayout = control::SideGripLayout;
+  using Controller = MpcController<TerrainAwareModel<SkidSteerModel>>;
+  using GroundEstimator = control::GroundEstimator<TerrainAwareModel<SkidSteerModel>>;
+  using Drive = SideSpeedDrive;
+  using Simulation = ClosedLoopSimulation<SkidSteerPlant, Controller, GroundEstimator, Drive>;
+  static constexpr bool speed_driven = control::HoldsSpeed<Drive>;
+};
+
+static_assert(not AckermannVehicle::speed_driven);
+static_assert(GuidedAckermannVehicle::speed_driven);
+static_assert(SkidSteerVehicle::speed_driven);
+
+using AckermannSimulation = AckermannVehicle::Simulation;
+using GuidedAckermannSimulation = GuidedAckermannVehicle::Simulation;
+using SkidSteerSimulation = SkidSteerVehicle::Simulation;
 using AnySimulation = std::variant<AckermannSimulation, GuidedAckermannSimulation, SkidSteerSimulation>;
+
+// The vehicle type of a simulation.
+template<typename Simulation> struct VehicleTypeOfSimulation;
+template<> struct VehicleTypeOfSimulation<AckermannSimulation>
+{
+  using type = AckermannVehicle;
+};
+template<> struct VehicleTypeOfSimulation<GuidedAckermannSimulation>
+{
+  using type = GuidedAckermannVehicle;
+};
+template<> struct VehicleTypeOfSimulation<SkidSteerSimulation>
+{
+  using type = SkidSteerVehicle;
+};
+template<typename Simulation> using VehicleTypeOf = typename VehicleTypeOfSimulation<Simulation>::type;
 
 // The simulated vehicle itself: the plant, or the vehicle behind the autopilot of a guided plant.
 template<typename Simulation> auto vehicle_of(Simulation& simulation) -> auto&
 {
-  if constexpr (requires { simulation.plant().vehicle(); }) {
+  if constexpr (sim::HasAutopilot<std::remove_cvref_t<decltype(simulation.plant())>>) {
     return simulation.plant().vehicle();
   } else {
     return simulation.plant();
@@ -253,22 +300,18 @@ auto vehicle_label(const AppSettings& settings) -> std::string;
 
 template<typename Simulation> auto setup_for(const AppSettings& settings) -> const auto&
 {
-  if constexpr (std::is_same_v<Simulation, AckermannSimulation>
-                or std::is_same_v<Simulation, GuidedAckermannSimulation>) {
-    return active_ackermann_setup(settings);
-  } else {
-    return active_skid_steer_setup(settings);
-  }
+  return std::get<typename VehicleTypeOf<Simulation>::Setup>(active_vehicle(settings).setup);
 }
 
 // Where the center of mass of the plant sits over its wheels or its sides.
-template<typename Plant> auto tipping_geometry(const Plant& plant) -> control::TippingGeometry
+inline auto tipping_geometry(const AckermannPlantParams& plant) -> control::TippingGeometry
 {
-  if constexpr (requires { plant.axles; }) {
-    return control::tipping_geometry(plant.chassis, control::support_polygon(plant.axles));
-  } else {
-    return control::tipping_geometry(plant.chassis, control::support_polygon(plant.sides));
-  }
+  return control::tipping_geometry(plant.chassis, control::support_polygon(plant.axles));
+}
+
+inline auto tipping_geometry(const SkidSteerPlantParams& plant) -> control::TippingGeometry
+{
+  return control::tipping_geometry(plant.chassis, control::support_polygon(plant.sides));
 }
 
 template<typename Setup> auto simulation_config(const AppSettings& settings, const Setup& setup) -> SimulationConfig
@@ -276,12 +319,10 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
   auto config = settings.simulation;
   config.speed_profile = setup.speed_profile;
   config.guidance = setup.guidance;
-  // The measurement path has its own copy of the IMU mount and the GNSS antenna, for a vehicle with chassis frames.
-  if constexpr (requires { setup.plant.chassis; }) {
-    config.imu_mount = setup.plant.chassis.imu;
-    config.gnss_antenna = setup.plant.chassis.gnss_antenna;
-    config.suspension = setup.plant.chassis.suspension;
-  }
+  // The measurement path has its own copy of the IMU mount and the GNSS antenna.
+  config.imu_mount = setup.plant.chassis.imu;
+  config.gnss_antenna = setup.plant.chassis.gnss_antenna;
+  config.suspension = setup.plant.chassis.suspension;
   config.sensors = active_sensor_set(settings);
   config.full_drive = setup.plant.longitudinal.max_acceleration;
   // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling
@@ -307,17 +348,16 @@ template<typename Setup> auto prediction_model(const Setup& setup)
   return TerrainAwareModel{ .kinematics = setup.controller_model, .terrain = Terrain{}, .body = setup.plant.body };
 }
 
-// The ground estimator settings of the setup. The limits and the axle layout are those of the MPC. Behind an autopilot,
-// the speed loop of the autopilot applies the drive, so the vehicle is speed-driven: the estimator predicts with the
+// The ground estimator settings of a setup that drives as VehicleType. The limits and the axle layout are those of the
+// MPC. The drive of the vehicle type tells whether the vehicle is speed-driven: the estimator then predicts with the
 // drive that the sensor reads.
-template<typename Setup> auto ground_estimator_config(const Setup& setup) -> GroundEstimatorConfig
+template<typename VehicleType>
+auto ground_estimator_config(const typename VehicleType::Setup& setup) -> GroundEstimatorConfig
 {
   auto config = setup.ground_estimator;
   config.longitudinal = setup.mpc.longitudinal;
   config.axle_grip = setup.mpc.axle_grip;
-  if constexpr (std::is_same_v<Setup, AckermannSetup>) {
-    if (setup.drive.kind == AckermannDrive::guided) { config.speed_driven = true; }
-  }
+  config.speed_driven = VehicleType::speed_driven;
   return config;
 }
 
@@ -385,20 +425,21 @@ template<typename Simulation> void install_local_ground(Simulation& simulation, 
 // Applies the current settings to a running simulation of either type.
 template<typename Simulation> void apply_settings(Simulation& simulation, const AppSettings& settings)
 {
+  using VehicleType = VehicleTypeOf<Simulation>;
   const auto& setup = setup_for<Simulation>(settings);
   simulation.set_config(simulation_config(settings, setup));
   vehicle_of(simulation).set_params(setup.plant);
-  if constexpr (std::is_same_v<Simulation, GuidedAckermannSimulation>) {
+  if constexpr (std::is_same_v<VehicleType, GuidedAckermannVehicle>) {
     simulation.plant().set_params(autopilot_params(setup));
     simulation.drive().set_params(guided_drive_params(setup));
   }
+  if constexpr (std::is_same_v<VehicleType, SkidSteerVehicle>) { simulation.drive().set_params(setup.drive); }
   simulation.plant().set_terrain(active_terrain(settings));
   simulation.plant().set_surface(active_surface(settings));
   simulation.controller().set_model(prediction_model(setup));
   simulation.controller().set_config(setup.mpc);
   simulation.ground_estimator().set_model(prediction_model(setup));
-  simulation.ground_estimator().set_config(ground_estimator_config(setup));
-  if constexpr (requires { simulation.drive().set_params(setup.drive); }) { simulation.drive().set_params(setup.drive); }
+  simulation.ground_estimator().set_config(ground_estimator_config<VehicleType>(setup));
   install_local_ground(simulation, settings);
   install_local_costmap(simulation, settings);
   install_zones(simulation, settings);

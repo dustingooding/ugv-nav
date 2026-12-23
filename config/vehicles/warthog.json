@@ -76,8 +76,6 @@
     "slip_min_speed": 0.1,
     "slip_ratio_tolerance": 0.0005,
     "speed_sensing_tolerance": 0.0,
-    // The wheels hold a speed, not a torque.
-    "speed_driven": true,
     "turn_response": { "time_constant": 1.0, "min_yaw_rate": 0.05, "least_response": 0.1 }
   },
 

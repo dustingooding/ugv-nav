@@ -26,6 +26,12 @@ concept DriveInterface = requires(Drive drive, const DriveRequest& request) {
   drive.reset();
 };
 
+// A drive that holds a commanded speed, so its command has a speed setpoint.
+template<typename Drive>
+concept HoldsSpeed = DriveInterface<Drive> and requires(const typename Drive::Command& command) {
+  { command.speed } -> std::convertible_to<double>;
+};
+
 // A drive that takes the controller command as it is.
 struct DirectDrive
 {
@@ -36,5 +42,6 @@ struct DirectDrive
 };
 
 static_assert(DriveInterface<DirectDrive>);
+static_assert(not HoldsSpeed<DirectDrive>);
 
 }// namespace control

@@ -270,8 +270,26 @@ namespace {
 
   auto derived_speed_profile(const SkidSteerModel&) -> SpeedProfileParams { return SpeedProfileParams{}; }
 
-  template<typename Setup> auto resolve_setup(const Json& document, const std::string& path) -> Setup
+  // The grip layout of the vehicle type comes from its plant. The layout of the other type has no meaning for it.
+  template<typename VehicleType>
+  void refuse_other_layout(const typename VehicleType::Setup& setup, const std::string& path)
   {
+    if constexpr (std::is_same_v<typename VehicleType::GripLayout, control::AxleGripLayout>) {
+      if (setup.ground_estimator.side_grip) {
+        throw ConfigError(
+          member_path(member_path(path, "ground_estimator"), "side_grip") + ": the vehicle has axles, not sides");
+      }
+    } else {
+      if (setup.mpc.axle_grip) {
+        throw ConfigError(member_path(member_path(path, "mpc"), "axle_grip") + ": the vehicle has sides, not axles");
+      }
+    }
+  }
+
+  template<typename VehicleType>
+  auto resolve_setup(const Json& document, const std::string& path) -> typename VehicleType::Setup
+  {
+    using Setup = typename VehicleType::Setup;
     Setup setup{};
     read_member(document, "plant", setup.plant, path);
     setup.controller_model = derived_model(setup.plant);
@@ -280,6 +298,7 @@ namespace {
     read_member(document, "mpc", setup.mpc, path);
     setup.ground_estimator = derived_ground_estimator(setup.plant);
     read_member(document, "ground_estimator", setup.ground_estimator, path);
+    refuse_other_layout<VehicleType>(setup, path);
     read_member(document, "guidance", setup.guidance, path);
     setup.speed_profile = derived_speed_profile(setup.controller_model);
     setup.speed_profile.turn_tolerance = setup.guidance.waypoint_tolerance;
@@ -338,9 +357,9 @@ auto resolve_vehicle(const Json& document, const std::string& path) -> Vehicle
   Vehicle vehicle;
   read_member(document, "label", vehicle.label, path);
   if (type == "ackermann") {
-    vehicle.setup = resolve_setup<AckermannSetup>(document, path);
+    vehicle.setup = resolve_setup<AckermannVehicle>(document, path);
   } else if (type == "skid_steer") {
-    vehicle.setup = resolve_setup<SkidSteerSetup>(document, path);
+    vehicle.setup = resolve_setup<SkidSteerVehicle>(document, path);
   } else {
     throw ConfigError(member_path(path, "type") + ": expected ackermann or skid_steer, found " + type);
   }

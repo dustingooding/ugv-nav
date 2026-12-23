@@ -1,5 +1,6 @@
 #pragma once
 
+#include <concepts>
 #include <optional>
 #include <vector>
 
@@ -68,5 +69,14 @@ private:
   std::vector<mavlink_message_t> messages_;
   double companion_cpu_ms_{};
 };
+
+// A link that takes CPU time of the companion.
+template<typename Link>
+concept TakesCompanionTime = requires(const Link& link) {
+  { link.companion_cpu_ms() } -> std::same_as<double>;
+};
+
+static_assert(TakesCompanionTime<MavlinkGuidedLink>);
+static_assert(not TakesCompanionTime<DirectLink>);
 
 }// namespace sim
