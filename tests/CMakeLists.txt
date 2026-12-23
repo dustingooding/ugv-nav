@@ -83,7 +83,7 @@ target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2With
 catch_discover_tests(guidance_tests)
 # The state estimator runs on the vehicle: its tests link only the estimation library, with no simulation.
 add_executable(estimation_tests test_clock_mapping.cpp test_navigation_filter.cpp test_ring_buffer.cpp
-  test_replaying_filter.cpp test_start_at_rest.cpp test_state_estimator.cpp)
+  test_replaying_filter.cpp test_slope_estimator.cpp test_start_at_rest.cpp test_state_estimator.cpp)
 target_link_libraries(estimation_tests PRIVATE estimation::estimation Catch2::Catch2WithMain)
 catch_discover_tests(estimation_tests)
 # The state estimator on drives that the simulation recorded.

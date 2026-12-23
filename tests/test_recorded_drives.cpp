@@ -5,7 +5,6 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/generators/catch_generators.hpp>
 
 #include "control/latest_value_adapter.hpp"
 #include "estimation/state_estimator.hpp"
@@ -30,7 +29,8 @@ struct Comparison
 auto replay(const Drive& drive, const control::SensorSet& sensors, std::uint32_t seed) -> Comparison
 {
   recorded::Sensors readings{ drive, sensors, seed };
-  estimation::StateEstimator estimator{ estimation::state_estimator_params(sensors, drive.imu_mount, drive.antenna) };
+  estimation::StateEstimator estimator{ estimation::state_estimator_params(
+    sensors, drive.imu_mount, drive.antenna, drive.suspension) };
   control::LatestValueAdapter adapter{ drive.antenna };
   QualityMeter estimator_meter{ drive };
   QualityMeter adapter_meter{ drive };
@@ -85,6 +85,8 @@ void check_estimator(const std::string& vehicle, const std::string& terrain, con
     // The errors are those of a true covariance, with room for the few runs and for the errors that it has no state for.
     CHECK(estimator.pose_ratio < 4.5);
     CHECK(estimator.speed_ratio < 1.5);
+    CHECK(estimator.slope_ratio < 3.0);
+    CHECK(estimator.error.grade < 0.015);
     CHECK(estimator.error.position < 1.1 * latest_value.error.position);
     CHECK(estimator.error.yaw < 0.5 * latest_value.error.yaw);
     CHECK(estimator.error.speed < 0.5 * latest_value.error.speed);
@@ -125,6 +127,20 @@ TEST_CASE("Recorded drive: the estimator is true to its covariance on the Wartho
 
 namespace {
 
+// The suspension of the vehicle deflects by `true_over_modeled` times what the estimator takes.
+void check_slope_with_wrong_suspension(const recorded::DriveRequest& request, double true_over_modeled)
+{
+  auto drive = recorded::record(request);
+  drive.suspension.pitch_gradient /= true_over_modeled;
+  drive.suspension.roll_gradient /= true_over_modeled;
+  for (const std::string sensor_set : { "rtk", "rtk_degraded", "low_cost" }) {
+    const auto estimator = compare(drive, sensor_set).estimator;
+    INFO(sensor_set << "\n  " << describe(estimator));
+    CHECK(estimator.error.grade < 0.015);
+    CHECK(estimator.slope_ratio < 3.0);
+  }
+}
+
 // The quality of the estimator during a GNSS outage of 30 s, with the aid of the wheel speed or without it. In both
 // cases the wheel speed shows whether the vehicle stands still. The slide flag is that of the recorded controller.
 auto outage_quality(const Drive& drive, const std::string& sensor_set, bool wheels_aid) -> Quality
@@ -135,7 +151,7 @@ auto outage_quality(const Drive& drive, const std::string& sensor_set, bool whee
   auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
   settings.sensor_set = sensor_set;
   const auto sensors = app::active_sensor_set(settings);
-  auto params = estimation::state_estimator_params(sensors, drive.imu_mount, drive.antenna);
+  auto params = estimation::state_estimator_params(sensors, drive.imu_mount, drive.antenna, drive.suspension);
   if (not wheels_aid) { params.filter.wheel_aid_after = std::numeric_limits<double>::infinity(); }
   std::vector<Quality> qualities;
   for (std::uint32_t run = 0; run < runs; ++run) {
@@ -191,6 +207,18 @@ void check_outage_with_slip(const recorded::DriveRequest& request)
 
 }// namespace
 
+TEST_CASE("Recorded drive: the slope is true to its covariance with a suspension softer than modeled",
+  "[recorded_drive][slope]")
+{
+  check_slope_with_wrong_suspension({ .vehicle = "x_maxx", .scenario = "s_curve", .terrain = "rolling_hills" }, 1.4);
+}
+
+TEST_CASE("Recorded drive: the slope is true to its covariance with a suspension stiffer than modeled",
+  "[recorded_drive][slope]")
+{
+  check_slope_with_wrong_suspension({ .vehicle = "x_maxx", .scenario = "s_curve", .terrain = "rolling_hills" }, 0.7);
+}
+
 TEST_CASE("Recorded drive: in a GNSS outage the wheels hold the speed of the F-150", "[recorded_drive][outage]")
 {
   check_outage_with_grip({ .vehicle = "f150", .scenario = "s_curve", .terrain = "flat", .surface = "dry" });
@@ -219,19 +247,30 @@ TEST_CASE("Recorded drive: in a GNSS outage the slipping wheels of a slalom on m
   check_outage_with_slip({ .vehicle = "warthog", .scenario = "slalom", .terrain = "flat", .surface = "mud" });
 }
 
-// Prints the errors of the estimator and of the latest-value adapter. Run it with the tag [report].
-TEST_CASE("Recorded drive: report", "[.][report]")
+namespace {
+
+// Prints the errors of the estimator and of the latest-value adapter.
+void report(const std::string& vehicle)
 {
-  const auto vehicle = GENERATE(as<std::string>{}, "f150", "x_maxx", "warthog");
-  const auto ground = GENERATE(as<std::string>{}, "flat", "rolling_hills", "crater");
-  const auto drive = recorded::record({ .vehicle = vehicle, .scenario = "s_curve", .terrain = ground });
-  for (const std::string sensor_set : { "rtk", "rtk_degraded", "low_cost" }) {
-    const auto [estimator, latest_value] = compare(drive, sensor_set);
-    std::cout << std::format("{} {} {}\n  estimator:    {}\n  latest value: {}\n",
-      vehicle,
-      ground,
-      sensor_set,
-      describe(estimator),
-      describe(latest_value));
+  for (const std::string ground : { "flat", "rolling_hills", "crater" }) {
+    const auto drive = recorded::record({ .vehicle = vehicle, .scenario = "s_curve", .terrain = ground });
+    for (const std::string sensor_set : { "rtk", "rtk_degraded", "low_cost" }) {
+      const auto [estimator, latest_value] = compare(drive, sensor_set);
+      std::cout << std::format("{} {} {}\n  estimator:    {}\n  latest value: {}\n",
+        vehicle,
+        ground,
+        sensor_set,
+        describe(estimator),
+        describe(latest_value));
+    }
   }
 }
+
+}// namespace
+
+// Run them with the tag [report].
+TEST_CASE("Recorded drive: report of the F-150", "[.][report]") { report("f150"); }
+
+TEST_CASE("Recorded drive: report of the X-Maxx", "[.][report]") { report("x_maxx"); }
+
+TEST_CASE("Recorded drive: report of the Warthog", "[.][report]") { report("warthog"); }

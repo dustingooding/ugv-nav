@@ -753,6 +753,23 @@ TEST_CASE("With an IMU, a receiver and a compass, driving shows the bias of the 
   CHECK(request.imu->measured_at == Catch::Approx(request.estimate.valid_at));
 }
 
+TEST_CASE("With an IMU, a receiver and a compass, the slope of the ground comes from the sensors", "[simulation][estimate]")
+{
+  sim::ClosedLoopSimulation simulation{ config_with_estimator(),
+    sim::AckermannPlant{ {}, {}, control::Terrain{ .grade_east = 0.05, .grade_north = -0.03 } },
+    RequestRecordingController{} };
+
+  while (simulation.time() < 10.0 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.controller().last.has_value());
+  const auto& slope = simulation.controller().last->estimate.slope;
+  REQUIRE(slope.has_value());
+  CHECK(slope->east != 0.05);
+  CHECK(slope->east == Catch::Approx(0.05).margin(0.02));
+  CHECK(slope->north == Catch::Approx(-0.03).margin(0.02));
+  CHECK(slope->covariance.trace() > 0.0);
+}
+
 TEST_CASE("The brakes hold the vehicle on a slope until the state estimator starts", "[simulation][estimate]")
 {
   sim::ClosedLoopSimulation simulation{ config_with_estimator(),

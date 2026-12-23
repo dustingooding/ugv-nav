@@ -131,7 +131,8 @@ struct SimulationConfig
   std::set<VehicleSensor> silent_sensors{};
   // The measurement path's own copy of the GNSS antenna pose in base_link.
   Eigen::Isometry3d gnss_antenna{ Eigen::Isometry3d::Identity() };
-  // How the body pitches and rolls on its suspension, as the raw IMU reads it.
+  // How the body pitches and rolls on its suspension, as the raw IMU reads it. The state estimator takes this
+  // deflection out of the slope.
   control::SuspensionResponse suspension{};
   // [s] The tilt filter of the raw IMU adapter (see control::TiltFilter).
   double tilt_time_constant{ 3.0 };
@@ -148,6 +149,9 @@ struct SimulationConfig
 // The standard deviation of each component of the ground slope that the companion reads from the autopilot's attitude.
 // It is a declared value: the autopilot's own variances are not read.
 inline constexpr double autopilot_slope_deviation{ 0.01 };
+
+// The same for the slope from the tilt of a raw IMU with no state estimator, which includes the sway of the body.
+inline constexpr double tilt_slope_deviation{ 0.03 };
 
 // [s] The shortest physics step that physics_step_for gives.
 inline constexpr double min_physics_dt{ 1e-4 };
@@ -454,7 +458,8 @@ private:
   // - The truth provider gives the estimate without a GNSS receiver: the measured state, with the noise of the
   //   simulation as its covariance. With a receiver, the latest-value adapter gives it from the newest fix, and nothing
   //   until the first fix arrives.
-  // - The slope is the true slope under the vehicle.
+  // - The state estimator gives the slope with the estimate. The truth provider gives the true slope under the vehicle.
+  //   With other sensors, the slope comes from the tilt of the IMU, with tilt_slope_deviation and no trend.
   // - The turn is the true position of the actuator, with no noise.
   auto measure_directly() -> ControlCycleInput
   {
@@ -481,7 +486,11 @@ private:
       if (not from_fix) { return {}; }
       estimate = *from_fix;
     }
-    add_true_slope(estimate, record);
+    if (config_.sensors.ground_truth) {
+      add_true_slope(estimate, record);
+    } else if (imu) {
+      estimate.slope = tilt_slope(*imu, estimate.state.yaw, tilt_slope_deviation);
+    }
     last_estimate_ = estimate;
     if (not raw_imu_) { wheel_speed = read_wheel_speed(record); }
     return { .estimate = estimate,
@@ -524,10 +533,7 @@ private:
         { .acceleration = config_.noise.acceleration, .angular_rate = config_.noise.yaw_rate },
         control::YawAccelerationFilter{ link_.params().yaw_acceleration_time_constant }.deviation(
           config_.noise.yaw_rate, 1.0 / link_.params().rates.imu));
-      auto slope = control::slope_from_gravity(*imu, estimate.state.yaw);
-      constexpr double variance = autopilot_slope_deviation * autopilot_slope_deviation;
-      slope.covariance = variance * Eigen::Matrix2d::Identity();
-      estimate.slope = slope;
+      estimate.slope = tilt_slope(*imu, estimate.state.yaw, autopilot_slope_deviation);
     }
     std::optional<DriveMeasurement> drive;
     if (companion.throttle) {
@@ -746,9 +752,8 @@ private:
     for (const auto& reading : imu_unit_->arrivals(time())) {
       if (not silent(VehicleSensor::imu)) { estimator_->receive(reading.value, reading.arrives_at); }
     }
-    auto estimate = estimator_->estimate();
+    const auto estimate = estimator_->estimate();
     if (not estimate) { return {}; }
-    add_true_slope(*estimate, record);
     return { .estimate = *estimate,
       .imu = estimator_->imu(),
       .turn = read_turn(record),
@@ -767,6 +772,13 @@ private:
       constexpr double least_yaw_rate{ 0.01 };// [rad/s]
       return std::abs(drive_command_.speed) < least_speed and std::abs(drive_command_.yaw_rate) < least_yaw_rate;
     }
+  }
+
+  [[nodiscard]] static auto tilt_slope(const ImuReading& imu, double yaw, double deviation) -> control::GroundSlope
+  {
+    auto slope = control::slope_from_gravity(imu, yaw);
+    slope.covariance = deviation * deviation * Eigen::Matrix2d::Identity();
+    return slope;
   }
 
   void add_true_slope(StateEstimate& estimate, const SensorRecord& record) const
@@ -962,7 +974,8 @@ private:
   {
     estimator_.reset();
     if (not imu_unit_ or not gnss_ or not compass_) { return; }
-    auto params = estimation::state_estimator_params(config_.sensors, config_.imu_mount, config_.gnss_antenna);
+    auto params =
+      estimation::state_estimator_params(config_.sensors, config_.imu_mount, config_.gnss_antenna, config_.suspension);
     params.turn_time_constant = config_.yaw_acceleration_time_constant;
     estimator_.emplace(params);
     drive_command_ = {};

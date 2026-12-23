@@ -78,8 +78,8 @@ struct GroundEstimatorConfig
   // [m/s²] The least standard deviation of the IMU's longitudinal and lateral acceleration. An IMU reading that states
   // a larger one uses that.
   double acceleration_tolerance{ 0.05 };
-  // Standard deviation of the grade and the cross slope (rise over run) that the attitude shows. Gravity comes out of
-  // the acceleration readings by the attitude, so it adds g times this to their tolerance.
+  // The least standard deviation of the grade along the heading (rise over run). Gravity comes out of the acceleration
+  // readings by the grade, so it adds g times this to their tolerance. An estimate that states a larger one uses that.
   double grade_tolerance{ 0.01 };
   // [m/s²] Standard deviation of the road load that the prediction model gives: mass, drive efficiency, tire drag.
   double resistance_model_tolerance{ 0.05 };
@@ -160,6 +160,7 @@ private:
   GripEstimator grip_;
   TurnResponseEstimator turn_response_;
   double speed_deviation_{};// [m/s] the standard deviation of the speed of the latest estimate
+  double grade_deviation_{};// of the grade along the heading: that of the latest estimate, at least grade_tolerance
   double disturbance_settled_{};// [s] that the disturbance estimator has learned while moving, without a slide
   double last_elapsed_{};// [s] of the last control interval
   std::optional<VehicleState> last_measured_;

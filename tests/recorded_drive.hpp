@@ -7,6 +7,7 @@
 #include "app/configuration.hpp"
 #include "control/chassis.hpp"
 #include "sim/body_motion.hpp"
+#include "sim/ground_truth_slope.hpp"
 #include "sim/surface_contact.hpp"
 
 // Drives of the closed loop on perfect sensors, recorded once. The sensors of any sensor set then read the same drive.
@@ -16,6 +17,7 @@ struct Moment
 {
   sim::BodyMotion motion;
   control::VehicleState state;// with the heading that the nose of the body points to (see sim::BodyMotion::heading)
+  sim::TrueSlope ground;// under the vehicle
   double lateral_velocity{};// [m/s] of base_link, positive to the left
   double wheel_speed{};// [m/s]
   double drive_fraction{};// of the motor over the full drive: the brakes hold a vehicle at rest
@@ -27,6 +29,7 @@ struct Drive
   std::vector<Moment> moments;// one each physics step
   Eigen::Isometry3d imu_mount{ Eigen::Isometry3d::Identity() };
   Eigen::Isometry3d antenna{ Eigen::Isometry3d::Identity() };
+  control::SuspensionResponse suspension{};
 };
 
 struct DriveRequest
@@ -54,6 +57,7 @@ inline auto record(const DriveRequest& request) -> Drive
       auto& vehicle = app::vehicle_of(simulation);
       drive.imu_mount = simulation.config().imu_mount;
       drive.antenna = simulation.config().gnss_antenna;
+      drive.suspension = simulation.config().suspension;
       simulation.reset(app::start_pose(scenario));
       simulation.follow_waypoints(scenario.waypoints, scenario.closure);
       simulation.set_gear(control::Gear::park);
@@ -72,6 +76,7 @@ inline auto record(const DriveRequest& request) -> Drive
                                     tilt,
                                     simulation.time()),
           .state = state,
+          .ground = sim::ground_truth_slope(terrain, state),
           .lateral_velocity = vehicle.lateral_slip(),
           .wheel_speed = vehicle.wheel_speed(),
           .drive_fraction =

@@ -134,6 +134,12 @@ The libraries, each with its headers in `include/<namespace>/`:
   `StateEstimator` joins these parts. It takes the readings of the sensors as they arrive, starts the filter after one
   second of standstill, and tells the filter when the vehicle stands still and when its wheels roll. It also gives the
   IMU reading of base_link, less the biases of the filter, with gravity from the attitude of the filter.
+  `SlopeEstimator` gives the slope of the ground from two readings with their joint covariance. The attitude of the
+  body, less the deflection of its suspension (`Chassis::suspension` times the acceleration, with a first-order lag),
+  shows the slope along and across. The velocity of base_link shows it in the direction of the movement, with no part
+  from the suspension, but only at speed. The deviation includes 30% of the deflection for what the suspension model
+  misses, and all of the change that the lag still has to follow. The slope trend is the turn of the ground from the
+  gyro over the speed, less the turn of the deflection. Its deviation includes that turn.
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
   depends on `control` and `estimation`.
 - `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner.
@@ -161,7 +167,7 @@ flowchart TD
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
     SIM["closed_loop_simulation · ground_truth_slope"]
   end
-  EST["src/estimation — namespace estimation<br/>clock_mapping · vehicle_readings<br/>navigation_filter · start_at_rest<br/>replaying_filter · state_estimator"]
+  EST["src/estimation — namespace estimation<br/>clock_mapping · vehicle_readings<br/>navigation_filter · start_at_rest<br/>replaying_filter · slope_estimator · state_estimator"]
   CFG["src/config — namespace config<br/>fields (strict JSON) · control_fields · document"]
   MAV["src/mavlink — namespace mavlink_link<br/>codec · telemetry_receiver"]
   APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
@@ -310,8 +316,8 @@ plant. The QP code stays the same.
   an adapter for the solution of another filter, or the simulation's truth fills it. A producer states what its source
   does not give as missing (an empty optional, or the status invalid), and never states a smaller covariance than its
   source has. In the simulation, the truth provider gives the measured state with the noise of the simulation as its
-  covariance, and the true slope and trend under the true pose of the measurement (`ground_truth_slope.hpp`). Over
-  MAVLink, the slope comes from the autopilot's attitude (`slope_from_gravity`), with no trend.
+  covariance, and the true slope and trend under the true pose of the measurement (`ground_truth_slope.hpp`). The state
+  estimator gives the slope and the trend from its sensors. Over MAVLink, the slope comes from the autopilot's attitude (`slope_from_gravity`), with no trend.
 - **`SensorSet`** (`sensor_spec.hpp`) describes the sensors of a vehicle as plain data: the IMU, the GNSS receiver
   with the errors of each kind of fix, the compass, the wheel speed and the steering. Each one has its timing (rate,
   latency, jitter, dropout), the error of each channel as a sum of parts (white noise, turn-on bias, bias random walk,
@@ -325,7 +331,7 @@ plant. The QP code stays the same.
   The vehicle stands still only while its command holds it: at a constant crawl of 0.1 m/s the IMU reads as at rest, the
   speed is within the noise of a fix, and a sensorless motor controller cannot read it. The estimator starts on a
   vehicle at rest, after about 1.5 s. The controller gives no command before that, so the brakes hold an Ackermann
-  vehicle and the sides of a skid-steer hold zero speed. The slope of the estimate is the true slope. In a
+  vehicle and the sides of a skid-steer hold zero speed. `SlopeEstimator` gives the slope and the trend (§3b). In a
   GNSS outage the wheel speed carries the speed of the estimate, and `wheels_aid` in the estimate says so. The filter
   gets no wheel speed in a slide and for 3 s after one. After 1 s without a fix the status of the position is
   `dead_reckoning`, and so is the status of the speed unless the wheels carry it.
@@ -1179,14 +1185,14 @@ lower turn weights because its turn input is a yaw rate.
   - **Learned ground** (`GripEstimator::reading`, `GroundEstimate::readings`, `GroundRecorder`,
     `costmap::LearnedGround`): the ground estimator gives what each cycle measured of the ground, with a standard
     deviation from declared tolerances (never from the simulation):
-    - a slide gives the delivered grip, with the acceleration tolerance (the IMU, and g × the grade tolerance of the
-      attitude) and `sliding_tolerance` × the value (a sliding tire gives less than its peak). When the command limits
+    - a slide gives the delivered grip, with the acceleration tolerance (the IMU, and g × the deviation of the grade
+      that the estimate states, at least `grade_tolerance`) and `sliding_tolerance` × the value (a sliding tire gives less than its peak). When the command limits
       the delivered drive of a torque drive, the reading is the middle of the range up to the IMU drive, with the
       spread of a uniform range;
     - a slip reading on the bend of the tire curve gives its grip, with a quarter of the width of its interval;
     - grip delivered without a slide gives a least grip;
     - the road load beyond the model, once the estimator has settled (three time constants of motion without a slide),
-      gives the drag, with g × the grade tolerance, the speed tolerance through the filter and
+      gives the drag, with g × the same deviation of the grade, the speed tolerance through the filter and
       `resistance_model_tolerance`. The caution of the estimator and its recovery with time are not measurements, so
       they never make a reading.
     The control runtime keeps the best reading of each kind for each stretch (0.5 m) of the drive, as multipliers of the
@@ -1252,7 +1258,8 @@ This is the usual split between planner and controller.
 Grade reaches the controller through the state estimate and `local_ground` (`local_ground.hpp`). Each control cycle,
 the control runtime (§4) sets the terrain of the prediction models of the controller and the ground estimator to a
 **constant-gradient plane**: the ground slope of the estimate. An estimate with no slope gives level ground. This is
-adaptive MPC: it predicts the consequences of the present conditions. `ControlRuntime::set_local_ground` can turn it
+adaptive MPC: it predicts the consequences of the present conditions. The prediction does not widen by the deviation of
+the slope. `ControlRuntime::set_local_ground` can turn it
 off, and the controller then predicts level ground.
 
 A grade held constant over the horizon gives a wrong prediction over a crest, and the controller keeps driving into the
@@ -1737,11 +1744,17 @@ This section records why the design is as it is, and which approaches it replace
   nose points, which on ground that slopes along and across is up to 0.0135 rad from the yaw of the plant. The truth
   provider keeps the yaw of the plant.
 - **The brakes of a vehicle at rest do not turn the compass.** They hold it with no motor current.
+- **The slope comes from the attitude and the movement together.** The nose dives under the brakes, and the attitude
+  alone reads this as a descent, so the controller brakes more. The velocity does not show the dive, but at a crawl it
+  shows no slope. The filter gives the errors of both, and they are not independent, so the estimate uses their joint
+  covariance.
+- **The slope trend comes from the gyro, not from the change of the slope estimate.** Each fix steps the slope a
+  little, and a step over a short time looks like a crest.
 - **The start of the filter is much less certain than its readings, which the filter then uses again.** A start as
   certain as the readings hides that the error of the heading is the bias of the compass, and that the error of the
   tilt is the bias of the accelerometer. From a wide start, the corrections find these relations.
 - **The state estimator closes the loop on sensors that are not perfect.** Over 45 quick rows and 3 noise seeds it
-  passes 134 of 135 on `rtk` (88 with the latest-value adapter), 133 on `rtk_degraded` (78) and 35 on `low_cost` (21).
+  passes 134 of 135 on `rtk` (88 with the latest-value adapter), 133 on `rtk_degraded` (78) and 36 on `low_cost` (21).
   The rows that fail on the RTK sets are the F-150 on ice. On `low_cost` the position of the receiver is off by more
   than the courses allow. Perfect sensors and guided mode do not use it.
 - **The wheels aid the speed only in a GNSS outage.** While fixes come, the difference between the wheel speed and the

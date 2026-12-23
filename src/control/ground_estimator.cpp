@@ -66,6 +66,8 @@ void GroundEstimator<Model>::update(const ControlCycleInput& input, const Contro
   const auto measured = within_limits(input.estimate.state, config_.longitudinal);
   const auto command = within_limits(previous_command, config_.longitudinal, model_.turn_limits());
   speed_deviation_ = std::sqrt(input.estimate.speed_variance);
+  const auto& slope = input.estimate.slope;
+  grade_deviation_ = std::max(config_.grade_tolerance, slope ? slope->deviation_along(measured.yaw) : 0.0);
   align_wheel_speed(input);
   observe_grip(measured, input, command);
   observe_turn(measured, input);
@@ -113,12 +115,12 @@ template<MotionModel Model> void GroundEstimator<Model>::align_wheel_speed(const
   wheel_speed_ = wheel_speed_history_.at(input.estimate.valid_at);
 }
 
-// The road load: the grade from the attitude, the speed noise through the estimator's filter, and the model's own load.
+// The road load: the grade of the estimate, the speed noise through the estimator's filter, and the model's own load.
 template<MotionModel Model> auto GroundEstimator<Model>::resistance_reading() const -> std::optional<ResistanceReading>
 {
   const double time_constant = config_.disturbance_time_constant;
   if (time_constant <= 0.0 or disturbance_settled_ < 3.0 * time_constant or last_elapsed_ <= 0.0) { return std::nullopt; }
-  const double grade = standard_gravity * config_.grade_tolerance;
+  const double grade = standard_gravity * grade_deviation_;
   const double speed =
     std::max(config_.speed_sensing_tolerance, speed_deviation_) / std::sqrt(last_elapsed_ * time_constant);
   return ResistanceReading{ .value = disturbance_.estimate(),
@@ -204,7 +206,7 @@ void GroundEstimator<Model>::observe_grip(const VehicleState& measured,
                      .normal_gravity = imu.normal_gravity,
                      .repeat = last_slip_valid_at_ and input.estimate.valid_at <= *last_slip_valid_at_ };
                  }),
-                 .acceleration_tolerance = std::hypot(acceleration_noise, standard_gravity * config_.grade_tolerance),
+                 .acceleration_tolerance = std::hypot(acceleration_noise, standard_gravity * grade_deviation_),
                  .shortfall_tolerance = std::max(lateral_noise, noise.longitudinal_acceleration),
                  .delivered_unlimited = delivered_unlimited },
     input.elapsed);

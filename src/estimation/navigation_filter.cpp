@@ -382,6 +382,19 @@ void NavigationFilter::apply(const Eigen::Vector<double, Size>& innovation,
   covariance_ = (0.5 * (covariance_ + covariance_.transpose())).eval();
 }
 
+auto NavigationFilter::base_link() const -> BaseLinkState
+{
+  const auto base = motion_of_point(state_, angular_rate_, -params_.imu_mount.translation());
+  Eigen::Matrix<double, 6, error_size> jacobian = Eigen::Matrix<double, 6, error_size>::Zero();
+  jacobian.block<3, 3>(0, turn_at).setIdentity();
+  jacobian.bottomRows<3>() = base.velocity_jacobian;
+  return { .attitude = state_.attitude,
+    .velocity = base.velocity,
+    .angular_rate = angular_rate_,
+    .covariance = jacobian * covariance_ * jacobian.transpose(),
+    .angular_rate_deviation = std::sqrt(covariance_.diagonal().segment<3>(gyro_bias_at).maxCoeff()) };
+}
+
 auto NavigationFilter::estimate() const -> control::StateEstimate
 {
   const auto base = motion_of_point(state_, angular_rate_, -params_.imu_mount.translation());

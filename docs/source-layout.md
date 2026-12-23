@@ -37,6 +37,7 @@ src/estimation/           library estimation::estimation (namespace estimation):
   clock_mapping           local time of the stamps of a sensor's own clock, from the least delay of its samples
   vehicle_readings        readings of a compass, of a vehicle that stands still and of wheels with no side slip
   navigation_filter       error-state Kalman filter: IMU prediction, GNSS and vehicle readings, covariance
+  slope_estimator         slope of the ground and its trend from the attitude, the suspension and the movement
   start_at_rest           start of the filter from the mean acceleration, a fix and a compass reading
   replaying_filter        uses late readings at their own time: snapshots of the filter and a bounded replay
   state_estimator         the estimate and the IMU reading from the readings as they arrive: clocks, standstill, start,

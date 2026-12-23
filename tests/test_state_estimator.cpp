@@ -262,6 +262,29 @@ TEST_CASE("State estimator: it gives the acceleration of base_link and the pull 
   CHECK(imu.deviations.lateral_acceleration >= params().acceleration.white);
 }
 
+TEST_CASE("State estimator: it gives the slope of the ground and its trend", "[state_estimator][slope]")
+{
+  // Up a slope of 0.05 rad that eases by 0.01 rad per meter after 15 s, on a stiff suspension.
+  constexpr double duration{ 15.5 };
+  auto drive = leaving();
+  drive.yaw = [](double) { return 0.7; };
+  drive.pitch = [](double time) { return 0.05 - 0.04 * std::max(0.0, time - 15.0); };
+  auto stiff = estimator_params();
+  stiff.slope.suspension = { .pitch_gradient = 0.0, .roll_gradient = 0.0 };
+  estimation::StateEstimator estimator{ stiff };
+
+  drive_estimator(estimator, drive, duration);
+
+  const auto estimate = estimator.estimate();
+  REQUIRE(estimate);
+  REQUIRE(estimate->slope);
+  CHECK(estimate->slope->along(0.7) == Approx(std::tan(drive.pitch(duration))).margin(0.005));
+  CHECK(estimate->slope->across(0.7) == Approx(0.0).margin(0.005));
+  CHECK(estimate->slope->deviation_along(0.7) > 0.0);
+  REQUIRE(estimate->slope_trend);
+  CHECK(estimate->slope_trend->change_per_meter == Approx(-0.01).margin(0.002));
+}
+
 TEST_CASE("State estimator: the parameters come from the sensors of the vehicle", "[state_estimator]")
 {
   control::SensorSet sensors;
@@ -271,7 +294,8 @@ TEST_CASE("State estimator: the parameters come from the sensors of the vehicle"
   sensors.compass.drive_coupling = 0.1;
   const Eigen::Isometry3d antenna{ Eigen::Translation3d{ 0.0, 0.0, 1.0 } };
 
-  const auto from_sensors = estimation::state_estimator_params(sensors, Eigen::Isometry3d::Identity(), antenna);
+  const auto from_sensors = estimation::state_estimator_params(
+    sensors, Eigen::Isometry3d::Identity(), antenna, { .pitch_gradient = 0.01 });
 
   CHECK(from_sensors.imu_clock.least_latency == 0.004);
   CHECK(from_sensors.gnss_clock.least_latency == 0.1);
@@ -279,4 +303,5 @@ TEST_CASE("State estimator: the parameters come from the sensors of the vehicle"
   CHECK(from_sensors.filter.code_only.time == 300.0);
   CHECK(from_sensors.filter.antenna.z() == 1.0);
   CHECK(from_sensors.compass.drive_coupling == 0.1);
+  CHECK(from_sensors.slope.suspension.pitch_gradient == 0.01);
 }

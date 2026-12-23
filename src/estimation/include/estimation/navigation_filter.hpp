@@ -9,6 +9,7 @@
 #include "control/raw_imu.hpp"
 #include "control/sensor_spec.hpp"
 #include "control/state_estimate.hpp"
+#include "estimation/slope_estimator.hpp"
 #include "estimation/vehicle_readings.hpp"
 
 namespace estimation {
@@ -116,6 +117,8 @@ public:
   // The pose and the speed of base_link. The speed is along the vehicle, so on a slope along the
   // slope, as the wheels read it.
   [[nodiscard]] auto estimate() const -> control::StateEstimate;
+
+  [[nodiscard]] auto base_link() const -> BaseLinkState;
 
 private:
   // What a reading can correct. At standstill, only a reading that shows the heading corrects the heading.

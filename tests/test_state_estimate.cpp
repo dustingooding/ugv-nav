@@ -66,6 +66,17 @@ TEST_CASE("State estimate: the slope along and across the heading come from the 
   CHECK(slope.across(yaw) == Catch::Approx(-0.06));
 }
 
+TEST_CASE("State estimate: the deviations of the slope along and across the heading come from its covariance",
+  "[state_estimate]")
+{
+  control::GroundSlope slope;
+  slope.covariance.diagonal() << 0.01 * 0.01, 0.03 * 0.03;
+  const double yaw = std::numbers::pi / 2.0;
+
+  CHECK(slope.deviation_along(yaw) == Catch::Approx(0.03));
+  CHECK(slope.deviation_across(yaw) == Catch::Approx(0.01));
+}
+
 TEST_CASE("State estimate: an IMU reading at rest on a plane gives the gradient of the plane", "[state_estimate]")
 {
   // A plane z = 0.1·east − 0.05·north, and a vehicle on it heading 30° north of east. The gravity terms are the

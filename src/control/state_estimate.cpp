@@ -5,9 +5,26 @@
 
 namespace control {
 
+namespace {
+  auto deviation_in(const Eigen::Vector2d& direction, const Eigen::Matrix2d& covariance) -> double
+  {
+    return std::sqrt(std::max(0.0, direction.dot(covariance * direction)));
+  }
+}// namespace
+
 auto GroundSlope::along(double yaw) const -> double { return east * std::cos(yaw) + north * std::sin(yaw); }
 
 auto GroundSlope::across(double yaw) const -> double { return -east * std::sin(yaw) + north * std::cos(yaw); }
+
+auto GroundSlope::deviation_along(double yaw) const -> double
+{
+  return deviation_in({ std::cos(yaw), std::sin(yaw) }, covariance);
+}
+
+auto GroundSlope::deviation_across(double yaw) const -> double
+{
+  return deviation_in({ -std::sin(yaw), std::cos(yaw) }, covariance);
+}
 
 auto StateEstimate::position_standard_deviation() const -> double
 {

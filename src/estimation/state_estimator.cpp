@@ -22,11 +22,20 @@ namespace {
     constexpr double tolerance{ 1e-6 };
     return not last or now - *last >= period - tolerance;
   }
+
+  // The lever-arm filter gives the acceleration, so its time constant is the delay.
+  auto slope_params(const StateEstimatorParams& params) -> SlopeParams
+  {
+    auto slope = params.slope;
+    slope.motion_delay = params.turn_time_constant;
+    return slope;
+  }
 }// namespace
 
 auto state_estimator_params(const control::SensorSet& sensors,
   const Eigen::Isometry3d& imu_mount,
-  const Eigen::Isometry3d& antenna) -> StateEstimatorParams
+  const Eigen::Isometry3d& antenna,
+  const control::SuspensionResponse& suspension) -> StateEstimatorParams
 {
   const auto& gnss = sensors.gnss;
   return { .filter = { .imu_mount = imu_mount,
@@ -44,12 +53,14 @@ auto state_estimator_params(const control::SensorSet& sensors,
     .standstill = { .wheel_deviation = control::steady_deviation(sensors.wheel_speed.speed) },
     .rolling = {},
     .compass = { .white = sensors.compass.heading.white, .drive_coupling = sensors.compass.drive_coupling },
-    .wheels = { .noise = control::steady_deviation(sensors.wheel_speed.speed) } };
+    .wheels = { .noise = control::steady_deviation(sensors.wheel_speed.speed) },
+    .slope = { .suspension = suspension, .angular_rate_noise = sensors.imu.angular_rate.white } };
 }
 
 StateEstimator::StateEstimator(const StateEstimatorParams& params)
   : params_{ params }, imu_clock_{ params.imu_clock }, gnss_clock_{ params.gnss_clock },
-    recent_{ most_recent_readings, {} }, lever_arm_{ params.filter.imu_mount, params.turn_time_constant }
+    recent_{ most_recent_readings, {} }, lever_arm_{ params.filter.imu_mount, params.turn_time_constant },
+    slope_{ slope_params(params) }
 {}
 
 void StateEstimator::reset() { *this = StateEstimator{ params_ }; }
@@ -71,7 +82,10 @@ void StateEstimator::receive(const control::RawImuReading& reading, double arriv
   } else {
     try_start();
   }
-  if (filter_) { imu_ = motion_of_base_link(dated); }
+  if (not filter_) { return; }
+  const double dt = imu_ ? dated.stamp - imu_->measured_at : 0.0;
+  imu_ = motion_of_base_link(dated, dt);
+  slope_.update(filter_->filter().base_link(), *imu_, dt);
 }
 
 void StateEstimator::receive(const control::GnssReading& fix, double arrival)
@@ -195,7 +209,7 @@ void StateEstimator::tell_motion()
   last_motion_reading_ = newest.stamp;
 }
 
-auto StateEstimator::motion_of_base_link(const control::RawImuReading& reading) -> control::ImuReading
+auto StateEstimator::motion_of_base_link(const control::RawImuReading& reading, double dt) -> control::ImuReading
 {
   const auto& filter = filter_->filter();
   const auto& state = filter.state();
@@ -205,7 +219,6 @@ auto StateEstimator::motion_of_base_link(const control::RawImuReading& reading) 
   auto motion = reading;
   motion.specific_force += to_unit * (gravity - state.accelerometer_bias);
   motion.angular_rate -= to_unit * state.gyro_bias;
-  const double dt = imu_ ? reading.stamp - imu_->measured_at : 0.0;
   // With gravity in it, the force is the acceleration.
   const auto base = lever_arm_.update(motion, dt);
 
@@ -233,7 +246,12 @@ auto StateEstimator::motion_of_base_link(const control::RawImuReading& reading) 
 auto StateEstimator::estimate() const -> std::optional<control::StateEstimate>
 {
   if (not filter_) { return std::nullopt; }
-  return filter_->filter().estimate();
+  const auto& filter = filter_->filter();
+  const auto base = filter.base_link();
+  auto estimate = filter.estimate();
+  estimate.slope = slope_.slope(base);
+  estimate.slope_trend = slope_.trend(base);
+  return estimate;
 }
 
 }// namespace estimation

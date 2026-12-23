@@ -12,6 +12,7 @@
 #include "estimation/clock_mapping.hpp"
 #include "estimation/replaying_filter.hpp"
 #include "estimation/ring_buffer.hpp"
+#include "estimation/slope_estimator.hpp"
 #include "estimation/start_at_rest.hpp"
 
 namespace estimation {
@@ -65,14 +66,16 @@ struct StateEstimatorParams
   RollingParams rolling;
   CompassParams compass;
   WheelSpeedParams wheels;
+  SlopeParams slope;
   double start_rest{ 1.0 };// [s] of standstill before the start
   double turn_time_constant{ 0.03 };// [s] of the angular acceleration (see control::LeverArmFilter)
 };
 
-// The parameters for the sensors of a vehicle with these mounts in base_link.
+// The parameters for the sensors of a vehicle with these mounts in base_link and this suspension.
 auto state_estimator_params(const control::SensorSet& sensors,
   const Eigen::Isometry3d& imu_mount,
-  const Eigen::Isometry3d& antenna) -> StateEstimatorParams;
+  const Eigen::Isometry3d& antenna,
+  const control::SuspensionResponse& suspension) -> StateEstimatorParams;
 
 // The producer of the state estimate from the readings of the sensors as they arrive. It gives each reading its time on
 // the local clock, starts the filter while the vehicle stands still, and tells the filter when the vehicle stands still
@@ -103,7 +106,7 @@ public:
   // In a slide the wheels slip: the filter then gets no rolling reading and no wheel speed.
   void set_sliding(bool sliding);
 
-  // The estimate for the time of the newest IMU reading. Empty before the start.
+  // The estimate for the time of the newest IMU reading, with the slope of the ground. Empty before the start.
   [[nodiscard]] auto estimate() const -> std::optional<control::StateEstimate>;
 
   // The motion of base_link from the newest IMU reading, less the biases, and gravity from the attitude of the filter.
@@ -121,7 +124,7 @@ private:
   [[nodiscard]] auto shows_standstill() const -> bool;
   void try_start();
   void tell_motion();
-  [[nodiscard]] auto motion_of_base_link(const control::RawImuReading& reading) -> control::ImuReading;
+  [[nodiscard]] auto motion_of_base_link(const control::RawImuReading& reading, double dt) -> control::ImuReading;
 
   StateEstimatorParams params_;
   ClockMapping imu_clock_;
@@ -132,6 +135,7 @@ private:
   std::optional<control::Reading> wheel_speed_;
   std::optional<ReplayingFilter> filter_;
   control::LeverArmFilter lever_arm_;
+  SlopeEstimator slope_;
   std::optional<control::ImuReading> imu_;
   Eigen::Vector3d rest_force_sum_{ Eigen::Vector3d::Zero() };
   int rest_readings_{};

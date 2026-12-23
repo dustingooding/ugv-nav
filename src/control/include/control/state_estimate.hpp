@@ -44,6 +44,10 @@ struct GroundSlope
   // Rise over run along heading `yaw`, and to its left.
   [[nodiscard]] auto along(double yaw) const -> double;
   [[nodiscard]] auto across(double yaw) const -> double;
+
+  // The standard deviations of the two.
+  [[nodiscard]] auto deviation_along(double yaw) const -> double;
+  [[nodiscard]] auto deviation_across(double yaw) const -> double;
 };
 
 // How the slope along the heading changes as the vehicle drives on.

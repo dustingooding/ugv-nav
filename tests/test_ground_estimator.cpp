@@ -110,6 +110,51 @@ TEST_CASE("The road load reading is as uncertain as the grade, the speed and the
   CHECK(reading->tolerance == Approx(std::hypot(control::standard_gravity * 0.01, 0.05)));
 }
 
+namespace {
+constexpr double stated_grade_deviation{ 0.04 };
+
+auto on_uncertain_slope(const control::VehicleState& state) -> control::ControlCycleInput
+{
+  auto input = input_for(state);
+  input.estimate.slope = control::GroundSlope{
+    .covariance = stated_grade_deviation * stated_grade_deviation * Eigen::Matrix2d::Identity()
+  };
+  return input;
+}
+}// namespace
+
+TEST_CASE("The road load reading is as uncertain as the grade that the estimate states",
+  "[ground_estimator][disturbance][reading]")
+{
+  auto config = control::GroundEstimatorConfig{};
+  config.disturbance_time_constant = 0.5;
+  config.grade_tolerance = 0.01;
+  AckermannEstimator estimator{ control::AckermannModel{}, config };
+  const auto input = on_uncertain_slope({ .speed = 2.0 });
+
+  for (int cycle = 0; cycle < 200; ++cycle) { estimator.update(input, {}); }
+
+  const auto reading = estimator.estimate().readings.resistance;
+  REQUIRE(reading.has_value());
+  CHECK(reading->tolerance >= control::standard_gravity * stated_grade_deviation);
+}
+
+TEST_CASE("The grip reading is as uncertain as the grade that the estimate states", "[ground_estimator][grip][reading]")
+{
+  auto config = control::GroundEstimatorConfig{};
+  config.grip.nominal = 8.8;
+  config.grade_tolerance = 0.01;
+  AckermannEstimator estimator{ control::AckermannModel{}, config };
+  auto input = on_uncertain_slope({ .speed = 6.0 });
+  input.imu = control::ImuReading{ .longitudinal_acceleration = 0.0, .lateral_acceleration = 1.0, .yaw_rate = 0.3 };
+
+  estimator.update(input, {});
+
+  const auto reading = estimator.estimate().readings.grip;
+  REQUIRE(reading.has_value());
+  CHECK(reading->tolerance >= control::standard_gravity * stated_grade_deviation);
+}
+
 TEST_CASE("Ground estimator gives the grip reading of the last observation with the IMU and attitude tolerances",
   "[ground_estimator][grip][reading]")
 {
