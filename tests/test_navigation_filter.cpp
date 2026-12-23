@@ -28,10 +28,11 @@ auto run(const Drive& drive,
   const estimation::NavigationStart& start,
   const ImuErrors& imu_errors = [](control::RawImuReading&) {},
   const FixErrors& fix_errors = [](control::GnssReading&) {},
-  const Corrections& corrections = [](estimation::NavigationFilter&) {}) -> estimation::NavigationFilter
+  const Corrections& corrections = [](estimation::NavigationFilter&) {},
+  const estimation::NavigationFilterParams& model = params()) -> estimation::NavigationFilter
 {
   const Mounts mounts;
-  estimation::NavigationFilter filter{ params(mounts), start };
+  estimation::NavigationFilter filter{ model, start };
   for (std::size_t index = 1; index < moments.size(); ++index) {
     auto reading = imu_reading(drive, moments[index], mounts);
     imu_errors(reading);
@@ -63,7 +64,7 @@ TEST_CASE("Navigation filter: with exact readings it follows a drive over hills 
   CHECK(estimate.state.x == Approx(truth.position.x()).margin(0.002));
   CHECK(estimate.state.y == Approx(truth.position.y()).margin(0.002));
   CHECK(control::wrap_angle(estimate.state.yaw - yaw_of(truth.attitude)) == Approx(0.0).margin(0.001));
-  CHECK(estimate.state.speed == Approx(truth.velocity.head<2>().norm()).margin(0.005));
+  CHECK(estimate.state.speed == Approx(truth.velocity.norm()).margin(0.005));
   CHECK(estimate.position_source == control::PositionSource::rtk_fixed);
 }
 
@@ -222,13 +223,14 @@ struct MeanSquaredErrors
 auto mean_normalized_errors(const Drive& drive,
   double duration,
   int runs,
-  const Corrections& corrections = [](estimation::NavigationFilter&) {}) -> MeanSquaredErrors
+  const Corrections& corrections = [](estimation::NavigationFilter&) {},
+  const estimation::NavigationFilterParams& model = params()) -> MeanSquaredErrors
 {
   const auto moments = moments_of(drive, duration);
   const auto& truth = moments.back();
   MeanSquaredErrors mean;
   for (int index = 0; index < runs; ++index) {
-    RandomErrors errors{ static_cast<unsigned>(100 + index) };
+    RandomErrors errors{ static_cast<unsigned>(100 + index), model };
     auto start = start_of(moments.front());
     start.position += start.position_deviation * errors.draw();
     start.velocity += start.velocity_deviation * errors.draw();
@@ -240,13 +242,13 @@ auto mean_normalized_errors(const Drive& drive,
       start,
       [&](control::RawImuReading& reading) { errors.add_to(reading); },
       [&](control::GnssReading& fix) { errors.add_to(fix); },
-      corrections)
+      corrections,
+      model)
                             .estimate();
     const Eigen::Vector3d pose_error{ estimate.state.x - truth.position.x(),
       estimate.state.y - truth.position.y(),
       control::wrap_angle(estimate.state.yaw - yaw_of(truth.attitude)) };
-    const double speed_error =
-      estimate.state.speed - truth.velocity.head<2>().dot(truth.attitude.col(0).head<2>().normalized());
+    const double speed_error = estimate.state.speed - truth.velocity.dot(truth.attitude.col(0));
     mean.pose += pose_error.dot(estimate.pose_covariance.ldlt().solve(pose_error)) / runs;
     mean.speed += speed_error * speed_error / estimate.speed_variance / runs;
   }
@@ -404,4 +406,19 @@ TEST_CASE("Navigation filter: the heading is initializing until the drive shows 
 
   CHECK(at_start.status.heading == control::EstimateStatus::initializing);
   CHECK(later.status.heading == control::EstimateStatus::aligned);
+}
+
+TEST_CASE("Navigation filter: the covariance is large enough for an IMU with scale factor errors",
+  "[navigation_filter][nees]")
+{
+  constexpr int runs{ 100 };
+  auto model = params();
+  model.acceleration.scale = 0.01;
+  model.angular_rate.scale = 0.01;
+
+  const auto mean = mean_normalized_errors(winding(), 20.0, runs, roll_straight, model);
+
+  // The filter has no state for the scale factors. It must not state too small an error.
+  CHECK(mean.pose < 3.0 + chi_squared_band(3, runs));
+  CHECK(mean.speed < 1.0 + chi_squared_band(1, runs));
 }

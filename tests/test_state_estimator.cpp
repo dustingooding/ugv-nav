@@ -1,0 +1,189 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+
+#include "estimation/state_estimator.hpp"
+#include "synthetic_drive.hpp"
+
+using Catch::Approx;
+
+namespace {
+
+using namespace synthetic;
+
+constexpr double imu_latency{ 0.002 };
+constexpr double fix_latency{ 0.05 };
+constexpr double receiver_clock_offset{ 18.0 };// [s] the clock of the receiver is ahead of the local clock
+constexpr double leave_time{ 3.0 };
+
+// A vehicle that stands until leave_time and then drives off with bends.
+auto leaving() -> Drive
+{
+  const auto driving = [](double time) { return std::max(0.0, time - leave_time); };
+  return { .yaw = [=](double time) { return 0.7 + 0.6 * (1.0 - std::cos(0.4 * driving(time))); },
+    .pitch = [](double) { return 0.05; },
+    .speed = [=](double time) { return std::min(4.0, 0.8 * driving(time)); } };
+}
+
+auto estimator_params() -> estimation::StateEstimatorParams
+{
+  return { .filter = params(),
+    .replay = {},
+    .imu_clock = { .least_latency = imu_latency },
+    .gnss_clock = { .least_latency = fix_latency },
+    .standstill = { .wheel_deviation = 0.02 },
+    .rolling = {},
+    .compass = { .white = params().compass.white, .drive_coupling = 0.05 } };
+}
+
+struct Sources
+{
+  bool fixes{ true };
+  bool compass{ true };
+  std::optional<double> wheel_speed{};// [m/s] a reading that the wheels give all the time
+};
+
+// Gives the estimator the readings of a drive, exact but late, in the order of their arrival.
+void drive_estimator(estimation::StateEstimator& estimator,
+  const Drive& drive,
+  double duration,
+  const Sources& sources = {})
+{
+  const Mounts mounts;
+  const auto moments = moments_of(drive, duration);
+  const auto fix_delay = static_cast<std::size_t>(std::lround(fix_latency / imu_period));
+  for (std::size_t index = 1; index < moments.size(); ++index) {
+    const double now = moments[index].time;
+    if (sources.wheel_speed) {
+      estimator.receive_wheel_speed(control::Reading{ .value = *sources.wheel_speed, .measured_at = now });
+    }
+    if (sources.compass) {
+      estimator.receive_compass({ .value = drive.yaw(now), .standard_deviation = 0.035, .measured_at = now }, 0.0);
+    }
+    if (sources.fixes and index > fix_delay and (index - fix_delay) % readings_per_fix == 0) {
+      auto fix = fix_of(moments[index - fix_delay], drive, mounts);
+      fix.stamp += receiver_clock_offset;
+      estimator.receive(fix, now);
+    }
+    estimator.receive(imu_reading(drive, moments[index], mounts), now + imu_latency);
+  }
+}
+
+}// namespace
+
+TEST_CASE("State estimator: it gives an estimate after a second of standstill", "[state_estimator]")
+{
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, at_rest(), 1.0);
+  const bool early = estimator.estimate().has_value();
+  estimator.reset();
+  drive_estimator(estimator, at_rest(), 2.0);
+
+  CHECK_FALSE(early);
+  REQUIRE(estimator.estimate());
+  CHECK(estimator.stands_still());
+}
+
+TEST_CASE("State estimator: it does not start on a vehicle that moves", "[state_estimator]")
+{
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, winding(), 5.0);
+
+  CHECK_FALSE(estimator.estimate());
+}
+
+TEST_CASE("State estimator: it does not start without a fix", "[state_estimator]")
+{
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, at_rest(), 3.0, { .fixes = false });
+
+  CHECK_FALSE(estimator.estimate());
+}
+
+TEST_CASE("State estimator: it does not start without a compass reading", "[state_estimator]")
+{
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, at_rest(), 3.0, { .compass = false });
+
+  CHECK_FALSE(estimator.estimate());
+}
+
+TEST_CASE("State estimator: a constant speed on a straight is no standstill", "[state_estimator]")
+{
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, cruising(), 3.0);
+
+  CHECK_FALSE(estimator.stands_still());
+}
+
+TEST_CASE("State estimator: turning wheels are no standstill", "[state_estimator]")
+{
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, at_rest(), 3.0, { .wheel_speed = 0.5 });
+
+  CHECK_FALSE(estimator.stands_still());
+}
+
+TEST_CASE("State estimator: it follows a drive with late fixes from another clock", "[state_estimator]")
+{
+  constexpr double duration{ 20.0 };
+  estimation::StateEstimator estimator{ estimator_params() };
+  const auto drive = leaving();
+
+  drive_estimator(estimator, drive, duration);
+
+  const auto estimate = estimator.estimate();
+  REQUIRE(estimate);
+  const auto truth = moments_of(drive, duration).back();
+  CHECK(estimate->valid_at == Approx(duration).margin(1e-6));
+  CHECK(estimate->state.x == Approx(truth.position.x()).margin(0.03));
+  CHECK(estimate->state.y == Approx(truth.position.y()).margin(0.03));
+  CHECK(estimate->state.yaw == Approx(drive.yaw(duration)).margin(0.01));
+  CHECK(estimate->state.speed == Approx(4.0).margin(0.02));
+  CHECK(estimate->status.heading == control::EstimateStatus::aligned);
+  CHECK_FALSE(estimator.stands_still());
+}
+
+TEST_CASE("State estimator: in a slide it is less certain of the heading", "[state_estimator]")
+{
+  auto drive = leaving();
+  drive.yaw = [](double) { return 0.7; };
+  estimation::StateEstimator rolls{ estimator_params() };
+  estimation::StateEstimator slides{ estimator_params() };
+  slides.set_sliding(true);
+
+  drive_estimator(rolls, drive, 20.0);
+  drive_estimator(slides, drive, 20.0);
+
+  REQUIRE(rolls.estimate());
+  REQUIRE(slides.estimate());
+  CHECK(slides.estimate()->pose_covariance(2, 2) > 1.5 * rolls.estimate()->pose_covariance(2, 2));
+}
+
+TEST_CASE("State estimator: the parameters come from the sensors of the vehicle", "[state_estimator]")
+{
+  control::SensorSet sensors;
+  sensors.imu.timing.latency = 0.004;
+  sensors.gnss.timing.latency = 0.1;
+  sensors.gnss.code_only.position = { .white = 0.2, .markov_deviation = 1.2, .markov_time = 300.0 };
+  sensors.compass.drive_coupling = 0.1;
+  const Eigen::Isometry3d antenna{ Eigen::Translation3d{ 0.0, 0.0, 1.0 } };
+
+  const auto from_sensors = estimation::state_estimator_params(sensors, Eigen::Isometry3d::Identity(), antenna);
+
+  CHECK(from_sensors.imu_clock.least_latency == 0.004);
+  CHECK(from_sensors.gnss_clock.least_latency == 0.1);
+  CHECK(from_sensors.filter.code_only.deviation == 1.2);
+  CHECK(from_sensors.filter.code_only.time == 300.0);
+  CHECK(from_sensors.filter.antenna.z() == 1.0);
+  CHECK(from_sensors.compass.drive_coupling == 0.1);
+}

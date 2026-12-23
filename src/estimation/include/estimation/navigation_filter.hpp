@@ -95,7 +95,8 @@ public:
   [[nodiscard]] auto state() const -> const NavigationState& { return state_; }
   [[nodiscard]] auto covariance() const -> const Covariance& { return covariance_; }
 
-  // The pose and the speed of base_link. The speed is the horizontal speed along the heading.
+  // The pose and the speed of base_link. The speed is along the vehicle, so on a slope along the
+  // slope, as the wheels read it.
   [[nodiscard]] auto estimate() const -> control::StateEstimate;
 
 private:

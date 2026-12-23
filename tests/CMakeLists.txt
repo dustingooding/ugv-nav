@@ -52,6 +52,7 @@ add_executable(
   test_raw_imu_adapter.cpp
   test_wheel_speed_motion.cpp
   test_imu_unit.cpp
+  test_body_motion.cpp
   test_scalar_sensors.cpp
   test_local_ground.cpp
   test_mpc_controller.cpp
@@ -78,9 +79,13 @@ target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2With
 catch_discover_tests(guidance_tests)
 # The state estimator runs on the vehicle: its tests link only the estimation library, with no simulation.
 add_executable(estimation_tests test_clock_mapping.cpp test_navigation_filter.cpp test_ring_buffer.cpp
-  test_replaying_filter.cpp test_start_at_rest.cpp)
+  test_replaying_filter.cpp test_start_at_rest.cpp test_state_estimator.cpp)
 target_link_libraries(estimation_tests PRIVATE estimation::estimation Catch2::Catch2WithMain)
 catch_discover_tests(estimation_tests)
+# The state estimator on drives that the simulation recorded.
+add_executable(recorded_drive_tests test_recorded_drives.cpp)
+target_link_libraries(recorded_drive_tests PRIVATE estimation::estimation app::support Catch2::Catch2WithMain)
+catch_discover_tests(recorded_drive_tests)
 # The traversability map: its tests link only the costmap library.
 add_executable(costmap_tests test_costmap_grid.cpp test_costmap_estimate.cpp test_costmap_ground_map.cpp
   test_costmap_costmap.cpp

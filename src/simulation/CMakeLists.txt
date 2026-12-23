@@ -12,6 +12,7 @@ add_library(
   sensor_errors.cpp
   gnss_receiver.cpp
   body_attitude.cpp
+  body_motion.cpp
   imu_unit.cpp
   scalar_sensor.cpp)
 add_library(sim::simulation ALIAS vehicle_simulation)

@@ -1,0 +1,121 @@
+#pragma once
+
+#include <optional>
+
+#include <Eigen/Geometry>
+
+#include "control/gnss_reading.hpp"
+#include "control/raw_imu.hpp"
+#include "control/sensor_spec.hpp"
+#include "control/state_estimate.hpp"
+#include "estimation/clock_mapping.hpp"
+#include "estimation/replaying_filter.hpp"
+#include "estimation/ring_buffer.hpp"
+#include "estimation/start_at_rest.hpp"
+
+namespace estimation {
+
+// When the vehicle stands still: over `window`, the IMU readings vary by no more than their noise, the wheels do not
+// turn, and the last fix shows no speed.
+struct StandstillParams
+{
+  double window{ 0.5 };// [s]
+  double noise_ratio{ 2.0 };// the most that the IMU readings vary, over their white noise
+  double fix_deviations{ 4.0 };// the most speed of a fix, in standard deviations
+  double wheel_deviation{};// [m/s] of the wheel speed
+  double velocity_deviation{ 0.01 };// [m/s] that a standstill reading states
+  double turn_rate_deviation{ 0.0005 };// [rad/s] that a standstill reading states
+  double period{ 0.05 };// [s] between the standstill readings
+};
+
+// How much the wheels slip sideways: hypot(least_deviation, slip_per_force · the side force per unit mass). The IMU
+// reads that force, from a bend and from a side slope.
+struct RollingParams
+{
+  double least_deviation{ 0.03 };// [m/s]
+  double slip_per_force{ 0.1 };// [m/s per m/s²]
+  double period{ 0.2 };// [s] between the readings, because the slip in a bend is not independent noise
+};
+
+struct CompassParams
+{
+  double white{};// [rad]
+  double drive_coupling{};// [rad] the heading error from the motor current at full drive
+  double period{ 0.5 };// [s] between the readings that the filter uses, because the error of the current stays
+};
+
+struct StateEstimatorParams
+{
+  NavigationFilterParams filter;
+  ReplayParams replay;
+  ClockMappingParams imu_clock;
+  ClockMappingParams gnss_clock;
+  StandstillParams standstill;
+  RollingParams rolling;
+  CompassParams compass;
+  double start_rest{ 1.0 };// [s] of standstill before the start
+};
+
+// The parameters for the sensors of a vehicle with these mounts in base_link.
+auto state_estimator_params(const control::SensorSet& sensors,
+  const Eigen::Isometry3d& imu_mount,
+  const Eigen::Isometry3d& antenna) -> StateEstimatorParams;
+
+// The producer of the state estimate from the readings of the sensors as they arrive. It gives each reading its time on
+// the local clock, starts the filter while the vehicle stands still, and tells the filter when the vehicle stands still
+// and when its wheels roll with no side slip.
+//
+// Date each reading when it comes in. A program that looks for readings every 10 ms and dates them then puts its
+// estimate up to 10 ms late, which is 4 cm at 4 m/s.
+//
+// Give it the readings in the order of their arrival [s] on the local clock.
+class StateEstimator
+{
+public:
+  explicit StateEstimator(const StateEstimatorParams& params);
+
+  void receive(const control::RawImuReading& reading, double arrival);
+  void receive(const control::GnssReading& fix, double arrival);
+
+  // The heading of the compass, dated on the local clock. `drive_fraction`: the drive over the full drive.
+  void receive_compass(const control::Reading& heading, double drive_fraction);
+
+  // The speed of the driven wheels. Empty: the wheel speed sensor cannot read so low a speed, or there is none.
+  void receive_wheel_speed(const std::optional<control::Reading>& speed) { wheel_speed_ = speed; }
+
+  // In a slide the wheels do slip sideways: the filter then gets no rolling reading.
+  void set_sliding(bool sliding) { sliding_ = sliding; }
+
+  // The estimate for the time of the newest IMU reading. Empty before the start.
+  [[nodiscard]] auto estimate() const -> std::optional<control::StateEstimate>;
+
+  [[nodiscard]] auto stands_still() const -> bool { return stands_still_; }
+  // The filter. Empty before the start.
+  [[nodiscard]] auto filter() const -> const std::optional<ReplayingFilter>& { return filter_; }
+
+  // Starts again, as at construction.
+  void reset();
+
+private:
+  [[nodiscard]] auto shows_standstill() const -> bool;
+  void try_start();
+  void tell_motion();
+
+  StateEstimatorParams params_;
+  ClockMapping imu_clock_;
+  ClockMapping gnss_clock_;
+  RingBuffer<control::RawImuReading> recent_;// the IMU readings of the standstill window
+  std::optional<control::GnssReading> fix_;// the newest
+  std::optional<CompassReading> compass_;// the newest
+  std::optional<control::Reading> wheel_speed_;
+  std::optional<ReplayingFilter> filter_;
+  Eigen::Vector3d rest_force_sum_{ Eigen::Vector3d::Zero() };
+  int rest_readings_{};
+  std::optional<double> rest_since_;
+  std::optional<double> last_motion_reading_;
+  std::optional<double> last_compass_used_;
+  bool stands_still_{ false };
+  bool sliding_{ false };
+};
+
+}// namespace estimation

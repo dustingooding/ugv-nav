@@ -128,8 +128,10 @@ The libraries, each with its headers in `include/<namespace>/`:
   position and the bias of the compass. The heading is `initializing` while its standard deviation is above 0.1 rad.
   `start_at_rest` gives the start of the filter from the mean acceleration, a fix and a compass reading. The
   `ReplayingFilter` uses each reading at its own time: it keeps the filter after each reading of the last 0.5 s, puts a
-  late reading in at its time, and does the later readings again. A reading older than that is dropped and counted. No
-  producer of the estimate uses the library yet.
+  late reading in at its time, and does the later readings again. A reading older than that is dropped and counted. The
+  `StateEstimator` joins these parts. It takes the readings of the sensors as they arrive, starts the filter after one
+  second of standstill, and tells the filter when the vehicle stands still and when its wheels roll. No producer of the
+  estimate in the simulation uses the library yet.
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
   depends on `control`.
 - `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner.
@@ -157,7 +159,7 @@ flowchart TD
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
     SIM["closed_loop_simulation · ground_truth_slope"]
   end
-  EST["src/estimation — namespace estimation<br/>clock_mapping · vehicle_readings<br/>navigation_filter · start_at_rest<br/>replaying_filter"]
+  EST["src/estimation — namespace estimation<br/>clock_mapping · vehicle_readings<br/>navigation_filter · start_at_rest<br/>replaying_filter · state_estimator"]
   CFG["src/config — namespace config<br/>fields (strict JSON) · control_fields · document"]
   MAV["src/mavlink — namespace mavlink_link<br/>codec · telemetry_receiver"]
   APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
@@ -1646,6 +1648,14 @@ This section records why the design is as it is, and which approaches it replace
   heading, but the noise of the standstill readings made it more certain: 0.027 rad stated for an error of 0.045 rad
   after 180 s. The gain of all the other readings for the heading is zero there. The form of the covariance update is
   true for any gain, so the covariance stays true.
+- **The filter has noise, not states, for the scale factors of the IMU.** An error of 0.5% keeps its sign through a
+  bend, so white noise of the size of the sensor's does not cover it: the speed error of the F-150 on `rtk` was 1.7
+  times its covariance. The noise of a maneuver of 2 s covers it, and states a somewhat large heading error.
+- **The wheels state more side slip with more side force.** The IMU reads that force, from a bend and from a side slope.
+  The skid-steer creeps down a side slope, and with a deviation from the bend alone its heading was 0.01 rad off.
+- **Recorded drives test the estimator with one true motion of the body.** `sim::BodyMotion` gives the IMU and the
+  antenna their truth, with the tilt of the body and the curve of the ground. The closed loop feeds its IMU no force
+  from the curve of the ground and holds its antenna level, and a filter in three dimensions cannot join those readings.
 - **The start of the filter is much less certain than its readings, which the filter then uses again.** A start as
   certain as the readings hides that the error of the heading is the bias of the compass, and that the error of the
   tilt is the bias of the accelerometer. From a wide start, the corrections find these relations.

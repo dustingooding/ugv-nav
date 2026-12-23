@@ -169,24 +169,28 @@ inline auto start_of(const Moment& moment) -> estimation::NavigationStart
     .yaw_deviation = 0.05 };
 }
 
-// The errors of one run, as params() states them.
+// The errors of one run, as `model` states them.
 class RandomErrors
 {
 public:
-  explicit RandomErrors(unsigned seed) : random_{ seed }
+  explicit RandomErrors(unsigned seed, const estimation::NavigationFilterParams& model = params())
+    : random_{ seed }, model_{ model }
   {
-    const auto model = params();
     gyro_bias_ = model.angular_rate.bias * draw();
     accelerometer_bias_ = model.acceleration.bias * draw();
     offset_ = model.rtk_fixed.deviation * draw();
     compass_bias_ = model.compass.bias * draw().x();
+    if (model.angular_rate.scale > 0.0) { gyro_scale_ += model.angular_rate.scale * draw(); }
+    if (model.acceleration.scale > 0.0) { accelerometer_scale_ += model.acceleration.scale * draw(); }
   }
 
   auto draw() -> Eigen::Vector3d { return { normal_(random_), normal_(random_), normal_(random_) }; }
 
   void add_to(control::RawImuReading& reading)
   {
-    const auto model = params();
+    const auto& model = model_;
+    reading.angular_rate = reading.angular_rate.cwiseProduct(gyro_scale_).eval();
+    reading.specific_force = reading.specific_force.cwiseProduct(accelerometer_scale_).eval();
     gyro_bias_ += model.angular_rate.random_walk * std::sqrt(imu_period) * draw();
     accelerometer_bias_ += model.acceleration.random_walk * std::sqrt(imu_period) * draw();
     reading.angular_rate += gyro_bias_ + model.angular_rate.white * draw();
@@ -195,7 +199,7 @@ public:
 
   void add_to(control::GnssReading& fix)
   {
-    const auto model = params().rtk_fixed;
+    const auto& model = model_.rtk_fixed;
     const double keep = std::exp(-imu_period * readings_per_fix / model.time);
     offset_ = keep * offset_ + model.deviation * std::sqrt(1.0 - keep * keep) * draw();
     const Eigen::Vector3d position = offset_ + position_noise * draw();
@@ -210,18 +214,21 @@ public:
 
   void add_to(estimation::CompassReading& compass)
   {
-    const auto model = params().compass;
+    const auto& model = model_.compass;
     compass_bias_ += model.random_walk * std::sqrt(imu_period) * draw().x();
     compass.yaw += compass_bias_ + model.white * draw().x();
   }
 
 private:
   std::mt19937 random_;
+  estimation::NavigationFilterParams model_;
   std::normal_distribution<double> normal_{ 0.0, 1.0 };
   Eigen::Vector3d gyro_bias_;
   Eigen::Vector3d accelerometer_bias_;
   Eigen::Vector3d offset_;
   double compass_bias_{};
+  Eigen::Vector3d gyro_scale_{ Eigen::Vector3d::Ones() };
+  Eigen::Vector3d accelerometer_scale_{ Eigen::Vector3d::Ones() };
 };
 
 // The mean of `runs` chi-squared values with `freedom` degrees of freedom stays within this of `freedom`: three

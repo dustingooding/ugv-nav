@@ -1,9 +1,11 @@
 #include "sim/imu_unit.hpp"
 
+#include "control/vehicle_body.hpp"
+
 namespace sim {
 
 ImuUnit::ImuUnit(const control::ImuSpec& spec, const Eigen::Isometry3d& mount, std::uint32_t seed)
-  : spec_{ spec }, to_base_{ mount.linear() }, seed_{ seed }, clock_{ spec.clock }
+  : spec_{ spec }, mount_{ mount }, to_base_{ mount.linear() }, seed_{ seed }, clock_{ spec.clock }
 {
   start();
 }
@@ -19,6 +21,7 @@ void ImuUnit::start()
     angular_rate_errors_.emplace_back(spec_.angular_rate, ++channel_seed);
   }
   last_sample_time_.reset();
+  last_motion_.reset();
   last_ground_.reset();
   last_update_time_ = 0.0;
   ground_rate_.setZero();
@@ -53,16 +56,38 @@ void ImuUnit::update(const control::MountedImuReading& truth,
   const Eigen::Vector3d body_force = body.transpose() * ground_force;
   const Eigen::Vector3d body_rate =
     body.transpose() * ground_rate + Eigen::Vector3d{ tilt.roll_rate, tilt.pitch_rate, 0.0 };
-  const Eigen::Vector3d unit_force = to_base_.transpose() * body_force;
-  const Eigen::Vector3d unit_rate = to_base_.transpose() * body_rate;
+  sample(to_base_.transpose() * body_force, to_base_.transpose() * body_rate, time);
+}
 
+void ImuUnit::update(const BodyMotion& motion)
+{
+  if (not stream_->due(motion.time)) { return; }
+  if (last_motion_) {
+    const double dt = motion.time - last_motion_->time;
+    const Eigen::Matrix3d& before = last_motion_->pose.linear();
+    const Eigen::Vector3d turn = turn_between(before, motion.pose.linear());
+    const Eigen::Vector3d half_turn = 0.5 * turn;
+    const Eigen::Matrix3d middle =
+      before * Eigen::AngleAxisd{ half_turn.norm(), half_turn.stableNormalized() }.toRotationMatrix();
+    const Eigen::Vector3d gravity{ 0.0, 0.0, -control::standard_gravity };
+    const Eigen::Vector3d acceleration =
+      (motion.velocity_of(mount_.translation()) - last_motion_->velocity_of(mount_.translation())) / dt;
+    sample(to_base_.transpose() * middle.transpose() * (acceleration - gravity),
+      to_base_.transpose() * turn / dt,
+      motion.time);
+  }
+  last_motion_ = motion;
+}
+
+void ImuUnit::sample(const Eigen::Vector3d& force, const Eigen::Vector3d& rate, double time)
+{
   const double dt = last_sample_time_ ? time - *last_sample_time_ : 0.0;
   last_sample_time_ = time;
   control::RawImuReading reading{ .stamp = clock_.stamp(time) };
   for (int axis = 0; axis < 3; ++axis) {
     const auto index = static_cast<std::size_t>(axis);
-    reading.specific_force[axis] = acceleration_errors_[index].read(unit_force[axis], dt);
-    reading.angular_rate[axis] = angular_rate_errors_[index].read(unit_rate[axis], dt);
+    reading.specific_force[axis] = acceleration_errors_[index].read(force[axis], dt);
+    reading.angular_rate[axis] = angular_rate_errors_[index].read(rate[axis], dt);
   }
   stream_->push(reading, time);
 }
@@ -70,8 +95,13 @@ void ImuUnit::update(const control::MountedImuReading& truth,
 auto ImuUnit::arrived(double time) -> std::vector<control::RawImuReading>
 {
   std::vector<control::RawImuReading> readings;
-  for (auto& sample : stream_->arrived(time)) { readings.push_back(sample.value); }
+  for (auto& sample : arrivals(time)) { readings.push_back(sample.value); }
   return readings;
+}
+
+auto ImuUnit::arrivals(double time) -> std::vector<StreamSample<control::RawImuReading>>
+{
+  return stream_->arrived(time);
 }
 
 }// namespace sim

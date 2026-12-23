@@ -57,6 +57,14 @@ namespace {
     return square(error.random_walk) + markov;
   }
 
+  // [unit²/s] The noise that stands for a scale factor error while the vehicle does one maneuver of this duration: the
+  // error keeps its sign over it, and the next one has another sign.
+  auto scale_noise(double scale, const Eigen::Vector3d& value) -> Eigen::Matrix3d
+  {
+    constexpr double maneuver{ 2.0 };// [s]
+    return (2.0 * maneuver * square(scale) * value.array().square()).matrix().asDiagonal();
+  }
+
   auto position_source(control::GnssFix fix) -> control::PositionSource
   {
     switch (fix) {
@@ -133,7 +141,9 @@ NavigationFilter::NavigationFilter(const NavigationFilterParams& params, const N
     square(start.tilt_deviation), square(start.tilt_deviation), square(start.yaw_deviation)
   };
   set_variance(gyro_bias_at, start_variance(params.angular_rate));
-  set_variance(accelerometer_bias_at, start_variance(params.acceleration));
+  // The scale factor of the accelerometer turns gravity into a constant error, as a bias.
+  set_variance(accelerometer_bias_at,
+    start_variance(params.acceleration) + square(params.acceleration.scale * control::standard_gravity));
   covariance_(compass_bias_at, compass_bias_at) = start_variance(params.compass);
   // The start states the errors of base_link. The IMU moves about it with the error of the attitude.
   Covariance with_turn = Covariance::Identity();
@@ -182,6 +192,11 @@ void NavigationFilter::predict(const control::RawImuReading& reading)
   };
   add_variance(velocity_at, square(params_.acceleration.white * dt));
   add_variance(turn_at, square(params_.angular_rate.white * dt));
+  const Eigen::Vector3d force_of_motion = middle_attitude.transpose() * acceleration;
+  covariance_.block<3, 3>(velocity_at, velocity_at) +=
+    dt * middle_attitude * scale_noise(params_.acceleration.scale, force_of_motion) * middle_attitude.transpose();
+  covariance_.block<3, 3>(turn_at, turn_at) +=
+    dt * middle_attitude * scale_noise(params_.angular_rate.scale, angular_rate_) * middle_attitude.transpose();
   add_variance(gyro_bias_at, walk_rate(params_.angular_rate) * dt);
   add_variance(accelerometer_bias_at, walk_rate(params_.acceleration) * dt);
   add_variance(gnss_offset_at, offset_growth);
@@ -319,8 +334,9 @@ auto NavigationFilter::estimate() const -> control::StateEstimate
 {
   const auto base = motion_of_point(state_, angular_rate_, -params_.imu_mount.translation());
   const auto heading = heading_of(state_);
-  const RowJacobian speed_jacobian = heading.forward.transpose() * base.velocity_jacobian.topRows<2>()
-                                     + heading.left.dot(base.velocity.head<2>()) * heading.jacobian;
+  const Eigen::Vector3d nose = state_.attitude.col(0);
+  RowJacobian speed_jacobian = nose.transpose() * base.velocity_jacobian;
+  speed_jacobian.segment<3>(turn_at) += nose.transpose() * skew(base.velocity);
   Eigen::Matrix<double, 3, error_size> pose_jacobian;
   pose_jacobian << base.position_jacobian.topRows<2>(), heading.jacobian;
 
@@ -329,7 +345,7 @@ auto NavigationFilter::estimate() const -> control::StateEstimate
   estimate.state = { .x = base.position.x(),
     .y = base.position.y(),
     .yaw = heading.yaw,
-    .speed = heading.forward.dot(base.velocity.head<2>()) };
+    .speed = nose.dot(base.velocity) };
   estimate.pose_covariance = pose_jacobian * covariance_ * pose_jacobian.transpose();
   estimate.speed_variance = (speed_jacobian * covariance_ * speed_jacobian.transpose()).value();
   const double yaw_variance = estimate.pose_covariance(2, 2);

@@ -12,6 +12,7 @@
 #include "control/gnss_reading.hpp"
 #include "control/sensor_spec.hpp"
 #include "control/vehicle_state.hpp"
+#include "sim/body_motion.hpp"
 #include "sim/sensor_errors.hpp"
 
 namespace sim {
@@ -43,8 +44,14 @@ public:
   // heading since the last call.
   void update(const control::VehicleState& truth, double lateral_velocity, double time);
 
+  // The true motion of the body, each physics step. The fixes have a vertical part, with 1.5 times the errors of the
+  // horizontal part.
+  void update(const BodyMotion& motion);
+
   // The fixes that arrived by `time`, in the order of their arrival.
   [[nodiscard]] auto arrived(double time) -> std::vector<control::GnssReading>;
+  // The same, each with the time of its arrival: an interface that dates each reading when it comes in.
+  [[nodiscard]] auto arrivals(double time) -> std::vector<StreamSample<control::GnssReading>>;
 
   // Applies `fault` from its start to its end. Faults that overlap apply together.
   void add_fault(const GnssFault& fault) { faults_.push_back(fault); }
@@ -53,18 +60,21 @@ public:
   void reset();
 
 private:
-  // The error processes of one kind of fix: east and north position, east and north velocity.
+  // The error processes of one kind of fix: east and north position, east and north velocity, then the height and the
+  // velocity up.
   struct FixProcesses
   {
-    std::array<ErrorProcess, 4> channels;
+    std::array<ErrorProcess, 6> channels;
   };
 
   [[nodiscard]] auto processes(control::GnssFix fix) -> FixProcesses&;
   [[nodiscard]] auto errors(control::GnssFix fix) const -> const control::GnssFixErrors&;
   void start();
+  // Sends a fix of the true position and velocity of the antenna, with the errors and the faults of its time.
+  void sample(const Eigen::Vector3d& position, const Eigen::Vector3d& velocity, bool with_vertical, double time);
 
   control::GnssSpec spec_;
-  Eigen::Vector2d antenna_;
+  Eigen::Vector3d antenna_;
   std::uint32_t seed_;
   SourceClock clock_;
   std::optional<SampleStream<control::GnssReading>> stream_;
