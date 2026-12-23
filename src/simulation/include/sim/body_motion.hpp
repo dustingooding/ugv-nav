@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <optional>
 
 #include <Eigen/Geometry>
@@ -24,6 +25,10 @@ struct BodyMotion
   {
     return velocity + pose.linear() * angular_rate.cross(point);
   }
+
+  // [rad] The heading that the nose of the body points to. On ground that slopes along and across, it is not the yaw of
+  // the plant: the plant turns its yaw into the plane of the ground, and drives along the result.
+  [[nodiscard]] auto heading() const -> double { return std::atan2(pose.linear()(1, 0), pose.linear()(0, 0)); }
 };
 
 // The turn from attitude `from` to attitude `to` as a rotation vector [rad], in the axes of the body.

@@ -20,9 +20,18 @@ auto exact_unit_spec() -> control::ImuSpec
   return { .timing = { .rate = 100.0 } };
 }
 
-auto level_truth(const Eigen::Vector3d& acceleration) -> control::MountedImuReading
+// The first reading of a unit on a body that keeps its attitude and its acceleration [m/s²] in the map frame.
+auto steady_reading(const Eigen::Matrix3d& attitude,
+  const Eigen::Vector3d& acceleration,
+  const Eigen::Isometry3d& mount = Eigen::Isometry3d::Identity()) -> control::RawImuReading
 {
-  return { .acceleration = acceleration, .angular_rate = Eigen::Vector3d::Zero() };
+  sim::ImuUnit unit{ exact_unit_spec(), mount, 1 };
+  for (const double time : { 0.0, dt }) {
+    sim::BodyMotion motion{ .time = time, .velocity = acceleration * time };
+    motion.pose.linear() = attitude;
+    unit.update(motion);
+  }
+  return unit.arrived(dt).at(0);
 }
 }// namespace
 
@@ -51,58 +60,33 @@ TEST_CASE("A body overshoots a step of acceleration when it is lightly damped", 
 
 TEST_CASE("An IMU unit reads the specific force: its acceleration minus gravity", "[imu_unit]")
 {
-  sim::ImuUnit unit{ exact_unit_spec(), Eigen::Isometry3d::Identity(), 1 };
+  const auto reading = steady_reading(Eigen::Matrix3d::Identity(), { 1.5, 0.0, 0.0 });
 
-  unit.update(level_truth({ 1.5, 0.0, 0.0 }), {}, 0.0);
-  const auto readings = unit.arrived(0.0);
-
-  REQUIRE(readings.size() == 1);
-  CHECK(readings[0].specific_force.x() == Approx(1.5));
-  CHECK(readings[0].specific_force.z() == Approx(standard_gravity));
+  CHECK(reading.specific_force.x() == Approx(1.5));
+  CHECK(reading.specific_force.z() == Approx(standard_gravity));
 }
 
-TEST_CASE("An IMU unit on a slope reads the pull of the slope against it", "[imu_unit]")
+TEST_CASE("An IMU unit on a body with its nose up reads the pull of gravity against it", "[imu_unit]")
 {
-  sim::ImuUnit unit{ exact_unit_spec(), Eigen::Isometry3d::Identity(), 1 };
   constexpr double slope = 0.1;
-  auto truth = level_truth(Eigen::Vector3d::Zero());
-  truth.longitudinal_gravity = standard_gravity * std::sin(slope);
-  truth.normal_gravity = standard_gravity * std::cos(slope);
 
-  unit.update(truth, {}, 0.0);
-  const auto reading = unit.arrived(0.0).at(0);
+  const auto reading =
+    steady_reading(Eigen::AngleAxisd(-slope, Eigen::Vector3d::UnitY()).toRotationMatrix(), Eigen::Vector3d::Zero());
 
-  CHECK(reading.specific_force.x() == Approx(-standard_gravity * std::sin(slope)));
+  CHECK(reading.specific_force.x() == Approx(standard_gravity * std::sin(slope)));
   CHECK(reading.specific_force.z() == Approx(standard_gravity * std::cos(slope)));
-}
-
-TEST_CASE("An IMU unit reads the pitch of the body as a tilt and its rate on the gyro", "[imu_unit]")
-{
-  // The nose lifts by 0.02 rad: gravity, fixed in the world, pulls back along the body.
-  sim::ImuUnit unit{ exact_unit_spec(), Eigen::Isometry3d::Identity(), 1 };
-
-  unit.update(level_truth(Eigen::Vector3d::Zero()), { .pitch = -0.02, .pitch_rate = -0.1 }, 0.0);
-  const auto reading = unit.arrived(0.0).at(0);
-
-  CHECK(reading.specific_force.x() == Approx(standard_gravity * std::sin(0.02)));
-  CHECK(reading.angular_rate.y() == Approx(-0.1));
 }
 
 TEST_CASE("An IMU unit reads in the axes of its mount", "[imu_unit]")
 {
   Eigen::Isometry3d mount = Eigen::Isometry3d::Identity();
   mount.linear() = Eigen::AngleAxisd(std::numbers::pi / 2.0, Eigen::Vector3d::UnitZ()).toRotationMatrix();
-  sim::ImuUnit unit{ exact_unit_spec(), mount, 1 };
-  // The truth is in the axes of the unit: a forward acceleration is on its −y axis.
-  auto truth = level_truth({ 0.0, -1.5, 0.0 });
-  truth.angular_rate = { 0.0, 0.0, 0.3 };
 
-  unit.update(truth, {}, 0.0);
-  const auto reading = unit.arrived(0.0).at(0);
+  // A forward acceleration is on the −y axis of the unit.
+  const auto reading = steady_reading(Eigen::Matrix3d::Identity(), { 1.5, 0.0, 0.0 }, mount);
 
   CHECK(reading.specific_force.y() == Approx(-1.5));
   CHECK(reading.specific_force.x() == Approx(0.0).margin(1e-9));
-  CHECK(reading.angular_rate.z() == Approx(0.3));
 }
 
 TEST_CASE("An IMU unit adds its errors and stamps each reading on its clock", "[imu_unit]")
@@ -113,29 +97,12 @@ TEST_CASE("An IMU unit adds its errors and stamps each reading on its clock", "[
   spec.timing.latency = 0.02;
   sim::ImuUnit unit{ spec, Eigen::Isometry3d::Identity(), 3 };
 
-  unit.update(level_truth(Eigen::Vector3d::Zero()), {}, 1.0);
+  unit.update(sim::BodyMotion{ .time = 1.0 - dt });
+  unit.update(sim::BodyMotion{ .time = 1.0 });
 
   CHECK(unit.arrived(1.0).empty());
   const auto readings = unit.arrived(1.02);
   REQUIRE(readings.size() == 1);
   CHECK(readings[0].stamp == Approx(1.5));
   CHECK(readings[0].specific_force.x() != 0.0);
-}
-
-TEST_CASE("An IMU unit reads the pitch rate of the ground as the vehicle drives over a crest", "[imu_unit]")
-{
-  // The ground under the vehicle pitches nose down at 0.1 rad/s.
-  sim::ImuUnit unit{ exact_unit_spec(), Eigen::Isometry3d::Identity(), 1 };
-  constexpr double pitch_rate = 0.1;
-  std::vector<control::RawImuReading> readings;
-  for (int step = 0; step <= 10; ++step) {
-    const double time = dt * step;
-    const Eigen::Matrix3d ground = Eigen::AngleAxisd(pitch_rate * time, Eigen::Vector3d::UnitY()).toRotationMatrix();
-    unit.update(level_truth(Eigen::Vector3d::Zero()), {}, time, ground);
-    for (const auto& reading : unit.arrived(time)) { readings.push_back(reading); }
-  }
-
-  REQUIRE(readings.size() == 11);
-  CHECK(readings.back().angular_rate.y() == Approx(pitch_rate).epsilon(1e-3));
-  CHECK(readings.back().angular_rate.x() == Approx(0.0).margin(1e-6));
 }

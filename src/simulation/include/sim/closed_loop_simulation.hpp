@@ -29,6 +29,7 @@
 #include "control/waypoint_mission.hpp"
 #include "control/wheel_speed_motion.hpp"
 #include "sim/body_attitude.hpp"
+#include "sim/body_motion.hpp"
 #include "sim/gnss_receiver.hpp"
 #include "sim/imu_unit.hpp"
 #include "sim/scalar_sensor.hpp"
@@ -589,7 +590,11 @@ private:
     }
     if constexpr (requires { plant_.wheel_speed(); }) { record.wheel_speed = plant_.wheel_speed(); }
     if constexpr (requires { plant_.lateral_slip(); }) { record.lateral_velocity = plant_.lateral_slip(); }
-    if (gnss_) { gnss_->update(record.state, record.lateral_velocity, record.time); }
+    if (gnss_ or imu_unit_ or compass_) {
+      motion_ = body_motion(record);
+      if (gnss_) { gnss_->update(motion_); }
+      if (imu_unit_) { imu_unit_->update(motion_); }
+    }
     if (wheel_sensor_ and record.wheel_speed) {
       wheel_sensor_->update(motor_wheel_speed(config_.sensors.wheel_speed, *record.wheel_speed), record.time);
     }
@@ -600,15 +605,38 @@ private:
     if constexpr (requires { plant_.applied_drive(); }) {
       record.drive = plant_.applied_drive();
       if (compass_) {
-        const double fraction = config_.full_drive > 0.0 ? *record.drive / config_.full_drive : 0.0;
-        compass_->update(
-          compass_heading(record.state.yaw, config_.sensors.compass.drive_coupling, fraction), record.time);
+        // The brakes hold a vehicle at rest, with no motor current.
+        const bool motor_drives = config_.full_drive > 0.0 and record.state.speed > 0.0;
+        const double fraction = motor_drives ? *record.drive / config_.full_drive : 0.0;
+        compass_->update(compass_heading(motion_.heading(), config_.sensors.compass.drive_coupling, fraction), record.time);
       }
       if constexpr (requires { plant_.applied_side_drives(); }) {
         record.side_drives = plant_.applied_side_drives();
       }
     }
     sensor_history_.push_back(std::move(record));
+  }
+
+  // The true motion of the body on the ground, tilted on its suspension by the force on its IMU. A plant with no terrain
+  // drives on level ground, and one with no IMU at a mount does not tilt.
+  [[nodiscard]] auto body_motion(const SensorRecord& record) -> BodyMotion
+  {
+    BodyTilt tilt;
+    if constexpr (requires { plant_.imu(); }) {
+      if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
+        const Eigen::Vector3d force = config_.imu_mount.linear() * plant_.imu().acceleration;
+        tilt = body_attitude_.update(force.x(), force.y(), physics_dt_);
+      }
+    }
+    control::Terrain terrain;
+    if constexpr (requires { plant_.terrain(); }) { terrain = plant_.terrain(); }
+    const auto& at = record.state;
+    return motion_tracker_.update(at,
+      record.lateral_velocity,
+      contact_frame(terrain, at.x, at.y, at.yaw),
+      terrain.height(at.x, at.y),
+      tilt,
+      record.time);
   }
 
   // The record that is one sensing delay old, or the first record when less than one sensing delay has passed. The
@@ -683,27 +711,12 @@ private:
   }
 
   // An IMU at a mount samples every physics step, in its own axes, with its noise there. The yaw acceleration filter
-  // runs on each sample. A raw IMU unit reads the plant's IMU with the tilt of the body, at the end of the step.
+  // runs on each sample. A raw IMU unit reads the motion of the body instead (see record_sensors).
   void sample_imu()
   {
     if constexpr (requires { plant_.imu(); }) {
       if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
-        if (imu_unit_) {
-          const auto truth = plant_.imu();
-          const Eigen::Vector3d acceleration = config_.imu_mount.linear() * truth.acceleration;
-          const auto tilt = body_attitude_.update(acceleration.x(), acceleration.y(), physics_dt_);
-          std::optional<Eigen::Matrix3d> ground;
-          if constexpr (requires { plant_.terrain(); }) {
-            const auto& state = plant_.state();
-            const auto frame = contact_frame(plant_.terrain(), state.x, state.y, state.yaw);
-            ground = Eigen::Matrix3d{};
-            ground->col(0) = frame.forward;
-            ground->col(1) = frame.left;
-            ground->col(2) = frame.normal;
-          }
-          imu_unit_->update(truth, tilt, time() + physics_dt_, ground);
-          return;
-        }
+        if (imu_unit_) { return; }
         auto reading = plant_.imu();
         for (int axis = 0; axis < 3; ++axis) {
           add_noise(reading.acceleration[axis], config_.noise.acceleration);
@@ -834,6 +847,7 @@ private:
     last_estimate_.reset();
     wheel_motion_ = control::WheelSpeedMotion{ config_.wheel_motion };
     body_attitude_ = BodyAttitude{ config_.suspension };
+    motion_tracker_.reset();
     if (config_.sensors.ground_truth or config_.sensors.imu.timing.rate <= 0.0) { return; }
     if constexpr (not over_mavlink and requires { plant_.imu(); }) {
       if constexpr (std::same_as<decltype(plant_.imu()), MountedImuReading>) {
@@ -901,6 +915,8 @@ private:
   std::optional<StateEstimate> last_estimate_;// for the wheel speed's motion
   control::WheelSpeedMotion wheel_motion_;
   BodyAttitude body_attitude_;
+  BodyMotionTracker motion_tracker_;
+  BodyMotion motion_;// the true motion that the GNSS receiver, the raw IMU unit and the compass read
   std::optional<ScalarSensor> wheel_sensor_;
   std::optional<ScalarSensor> compass_;
   std::optional<ScalarSensor> steering_sensor_;

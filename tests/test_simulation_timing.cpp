@@ -548,9 +548,9 @@ auto config_with_receiver(double latency) -> sim::SimulationConfig
 
 TEST_CASE("With a sensor set, the estimate is the newest fix of the receiver at base_link", "[simulation][estimate]")
 {
-  sim::ClosedLoopSimulation simulation{
-    config_with_receiver(0.05), sim::AckermannPlant{ {}, {} }, RequestRecordingController{}
-  };
+  auto config = config_with_receiver(0.05);
+  config.suspension = { .pitch_gradient = 0.0, .roll_gradient = 0.0 };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, RequestRecordingController{} };
   simulation.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
   double true_x_at_fix = 0.0;
   while (simulation.time() < 1.0 - 1e-9) {
@@ -563,6 +563,51 @@ TEST_CASE("With a sensor set, the estimate is the newest fix of the receiver at 
   CHECK(estimate.position_source == control::PositionSource::rtk_fixed);
   CHECK(estimate.valid_at == Catch::Approx(0.9));
   CHECK(estimate.state.x == Catch::Approx(true_x_at_fix).margin(1e-3));
+}
+
+TEST_CASE("On a slope, the antenna of the vehicle leans downhill", "[simulation][estimate]")
+{
+  constexpr double grade{ 0.1 };
+  auto config = config_with_receiver(0.0);
+  config.gnss_antenna = control::pose_at(0.0, 0.0, 2.0);
+  sim::ClosedLoopSimulation simulation{
+    config, sim::AckermannPlant{ {}, {}, control::Terrain{ .grade_east = grade } }, RequestRecordingController{}
+  };
+
+  simulation.step();
+
+  // The latest-value adapter does not know the tilt, so the lean stays in its estimate.
+  REQUIRE(simulation.controller().last.has_value());
+  CHECK(simulation.controller().last->estimate.state.x == Catch::Approx(-2.0 * std::sin(std::atan(grade))).margin(1e-6));
+}
+
+namespace {
+struct BrakingController
+{
+  std::optional<control::ControlRequest> last;
+
+  auto compute(const control::ControlRequest& request) -> control::ControllerOutput
+  {
+    last = request;
+    return control::ControllerOutput{ .command = { .acceleration = -5.0, .turn = 0.0 } };
+  }
+  void reset() { last.reset(); }
+  [[nodiscard]] auto horizon_steps() const -> int { return 5; }
+  [[nodiscard]] auto step_dt() const -> double { return 0.1; }
+};
+}// namespace
+
+TEST_CASE("The brakes of a vehicle at rest do not turn the compass", "[simulation][estimate]")
+{
+  auto config = config_with_receiver(0.0);
+  config.sensors.compass = { .timing = { .rate = 50.0 }, .drive_coupling = 0.1 };
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, BrakingController{} };
+
+  while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.plant().applied_drive() < -1.0);
+  REQUIRE(simulation.controller().last.has_value());
+  CHECK(simulation.controller().last->estimate.state.yaw == Catch::Approx(0.0).margin(1e-9));
 }
 
 TEST_CASE("With a sensor set, the controller waits for the first fix", "[simulation][estimate]")

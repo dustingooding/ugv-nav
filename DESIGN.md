@@ -315,7 +315,7 @@ plant. The QP code stays the same.
   velocity along the heading, less the turn over the lever arm of the antenna. The covariance has the position, the
   heading over the lever arm, and the speed. The estimate is for the time of the fix (`valid_at`), and the adapter
   does not predict it forward. In direct drive with a sensor set that is not `perfect`, the simulation's GNSS receiver
-  (`gnss_receiver.hpp`) feeds it. The heading is the measured yaw, and the controller waits for the first fix.
+  (`gnss_receiver.hpp`) feeds it. Its antenna leans with the body, and the adapter does not correct the lean. The heading is the measured yaw, and the controller waits for the first fix.
 - **The controller compares readings of one time.** The estimate can be older than the wheel speed by the sensing
   delay of its source. The controller keeps one second of wheel speed (`ReadingHistory`, `reading_history.hpp`), and
   the slip, spin and rest checks use the wheel speed at the estimate's `valid_at`. Before the oldest kept reading there
@@ -325,9 +325,10 @@ plant. The QP code stays the same.
   filter keeps its state.
 - **Raw IMU** (`raw_imu.hpp`, `tilt_filter.hpp`, `wheel_speed_motion.hpp`). With a sensor set that is not `perfect`, in
   direct drive, the simulation's IMU unit (`imu_unit.hpp`) reads the specific force and the angular rate in its own
-  axes, with the tilt of the body on its suspension (`body_attitude.hpp`, `Chassis::suspension`: pitch and roll
-  gradients and a second-order response; the plant's tire loads do not use it) and the errors of the preset. Its gyro
-  also reads the pitch and roll rate of the ground frame under the vehicle (over a crest, into a dip).
+  axes, averaged between its samples, with the errors of the preset. They come from the true motion of the body
+  (`body_motion.hpp`): its pose on the ground, with the tilt on its suspension (`body_attitude.hpp`,
+  `Chassis::suspension`: pitch and roll gradients and a second-order response; the plant's tire loads do not use it).
+  Over a crest and into a dip, the unit thus reads the turn of the ground and the force of its curve.
   `RawImuAdapter` turns each reading into the axes of base_link, removes the lever arm, and removes gravity with the
   `TiltFilter`: the gyro turns gravity each sample, and the accelerometer pulls it with a time constant of 3 s toward
   the acceleration from the wheel speed minus the specific force. `WheelSpeedMotion` gives that acceleration (along:
@@ -340,7 +341,7 @@ plant. The QP code stays the same.
   `perfect`, in direct drive, each is a `ScalarSensor`: the errors of its channel through its timing, dated at its
   arrival less the nominal latency, stating the steady deviation of its errors. The compass gives the heading of the
   latest-value adapter; the field of the motor current turns it by `drive_coupling` at full drive, with the sign of the
-  drive, and the reading states that coupling as well. The wheel speed is the motor speed (`motor_wheel_speed`): the
+  drive (none at rest, where the brakes hold), and the reading states that coupling as well. The wheel speed is the motor speed (`motor_wheel_speed`): the
   tire's growth makes it read low at speed, and below the `min_speed` of a sensorless motor controller it reads zero,
   which the vehicle interface passes as no reading. The turn is the steering sensor's reading; without one there is no
   turn, as over MAVLink. The understeer check and the demanded yaw rate take the turn that the steering surely
@@ -1653,9 +1654,12 @@ This section records why the design is as it is, and which approaches it replace
   times its covariance. The noise of a maneuver of 2 s covers it, and states a somewhat large heading error.
 - **The wheels state more side slip with more side force.** The IMU reads that force, from a bend and from a side slope.
   The skid-steer creeps down a side slope, and with a deviation from the bend alone its heading was 0.01 rad off.
-- **Recorded drives test the estimator with one true motion of the body.** `sim::BodyMotion` gives the IMU and the
-  antenna their truth, with the tilt of the body and the curve of the ground. The closed loop feeds its IMU no force
-  from the curve of the ground and holds its antenna level, and a filter in three dimensions cannot join those readings.
+- **The IMU, the GNSS antenna and the compass read one true motion of the body** (`sim::BodyMotion`): the pose of the
+  body on the ground, tilted on its suspension. The IMU then feels the curve of the ground, and the antenna leans with
+  the vehicle, as on a real vehicle. A filter in three dimensions needs readings that agree. The compass reads where the
+  nose points, which on ground that slopes along and across is up to 0.0135 rad from the yaw of the plant. The truth
+  provider keeps the yaw of the plant.
+- **The brakes of a vehicle at rest do not turn the compass.** They hold it with no motor current.
 - **The start of the filter is much less certain than its readings, which the filter then uses again.** A start as
   certain as the readings hides that the error of the heading is the bias of the compass, and that the error of the
   tilt is the bias of the accelerometer. From a wide start, the corrections find these relations.

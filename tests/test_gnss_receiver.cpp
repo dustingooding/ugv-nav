@@ -20,6 +20,17 @@ auto exact_receiver_spec() -> control::GnssSpec
 
 constexpr double physics_dt{ 0.01 };
 
+// The motion of a vehicle on level ground at `state`, with a speed to the left and a yaw rate.
+auto on_level_ground(const control::VehicleState& state, double time, double lateral_velocity = 0.0, double yaw_rate = 0.0)
+  -> sim::BodyMotion
+{
+  sim::BodyMotion motion{ .time = time, .angular_rate = { 0.0, 0.0, yaw_rate } };
+  motion.pose.linear() = Eigen::AngleAxisd{ state.yaw, Eigen::Vector3d::UnitZ() }.toRotationMatrix();
+  motion.pose.translation() = Eigen::Vector3d{ state.x, state.y, 0.0 };
+  motion.velocity = motion.pose.linear() * Eigen::Vector3d{ state.speed, lateral_velocity, 0.0 };
+  return motion;
+}
+
 // Drives the receiver with the vehicle on a straight line along the heading, every physics step to `end_time`.
 auto drive_straight(sim::GnssReceiver& receiver,
   control::VehicleState state,
@@ -30,7 +41,7 @@ auto drive_straight(sim::GnssReceiver& receiver,
     auto moved = state;
     moved.x += state.speed * std::cos(state.yaw) * time;
     moved.y += state.speed * std::sin(state.yaw) * time;
-    receiver.update(moved, 0.0, time);
+    receiver.update(on_level_ground(moved, time));
     for (auto& reading : receiver.arrived(time)) { readings.push_back(reading); }
   }
   return readings;
@@ -40,7 +51,7 @@ auto drive_straight(sim::GnssReceiver& receiver,
 TEST_CASE("The receiver gives the position of its antenna in the map frame", "[gnss]")
 {
   sim::GnssReceiver receiver{ exact_receiver_spec(), control::pose_at(1.0, 0.0, 2.0), 1 };
-  receiver.update({ .x = 10.0, .y = 5.0, .yaw = std::numbers::pi / 2.0, .speed = 0.0 }, 0.0, 0.0);
+  receiver.update(on_level_ground({ .x = 10.0, .y = 5.0, .yaw = std::numbers::pi / 2.0, .speed = 0.0 }, 0.0));
 
   const auto readings = receiver.arrived(0.0);
   REQUIRE(readings.size() == 1);
@@ -53,7 +64,7 @@ TEST_CASE("The receiver gives the velocity of its antenna, with the turn of the 
   sim::GnssReceiver receiver{ exact_receiver_spec(), control::pose_at(1.0, 0.0, 0.0), 1 };
   const double yaw_rate = 0.5;
   for (double time = 0.0; time < 0.1 + 1e-9; time += physics_dt) {
-    receiver.update({ .x = 0.0, .y = 0.0, .yaw = yaw_rate * time, .speed = 0.0 }, 0.0, time);
+    receiver.update(on_level_ground({ .yaw = yaw_rate * time }, time, 0.0, yaw_rate));
   }
 
   const auto readings = receiver.arrived(0.1);
@@ -72,7 +83,7 @@ TEST_CASE("The receiver samples at its rate, and each fix arrives after its late
   std::vector<double> arrivals;
   std::vector<double> stamps;
   for (double time = 0.0; time < 0.3 - 1e-9; time += physics_dt) {
-    receiver.update({ .x = time, .y = 0.0, .yaw = 0.0, .speed = 1.0 }, 0.0, time);
+    receiver.update(on_level_ground({ .x = time, .speed = 1.0 }, time));
     for (const auto& reading : receiver.arrived(time)) {
       arrivals.push_back(time);
       stamps.push_back(reading.stamp);
@@ -92,7 +103,7 @@ TEST_CASE("A fix states its kind and the deviation of the errors of that kind", 
   spec.rtk_float = { .position = { .white = 0.03, .markov_deviation = 0.04, .markov_time = 60.0 },
     .velocity = { .white = 0.05 } };
   sim::GnssReceiver receiver{ spec, control::pose_at(0.0, 0.0, 0.0), 1 };
-  receiver.update({}, 0.0, 0.0);
+  receiver.update(on_level_ground({}, 0.0));
 
   const auto readings = receiver.arrived(0.0);
   REQUIRE(readings.size() == 1);
@@ -131,8 +142,8 @@ TEST_CASE("A reset of the receiver starts its errors and its stream again", "[gn
 TEST_CASE("The receiver gives the velocity of the vehicle at the time of the fix, with its slide", "[gnss]")
 {
   sim::GnssReceiver receiver{ exact_receiver_spec(), control::pose_at(0.0, 0.0, 0.0), 1 };
-  receiver.update({ .x = 0.0, .y = 0.0, .yaw = 0.0, .speed = 2.0 }, 0.0, 0.0);
-  receiver.update({ .x = 0.01, .y = 0.0, .yaw = 0.0, .speed = 3.0 }, 0.4, 0.1);
+  receiver.update(on_level_ground({ .speed = 2.0 }, 0.0));
+  receiver.update(on_level_ground({ .x = 0.01, .speed = 3.0 }, 0.1, 0.4));
 
   const auto readings = receiver.arrived(0.1);
   REQUIRE(readings.size() == 2);

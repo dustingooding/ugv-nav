@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cmath>
 #include <string>
 #include <variant>
 #include <vector>
@@ -16,7 +15,7 @@ namespace recorded {
 struct Moment
 {
   sim::BodyMotion motion;
-  control::VehicleState state;// with the heading that the nose of the body points to (see record)
+  control::VehicleState state;// with the heading that the nose of the body points to (see sim::BodyMotion::heading)
   double lateral_velocity{};// [m/s] of base_link, positive to the left
   double wheel_speed{};// [m/s]
   double drive_fraction{};// of the motor over the full drive: the brakes hold a vehicle at rest
@@ -39,14 +38,6 @@ struct DriveRequest
 };
 
 inline constexpr double rest_time{ 3.0 };// [s] that the vehicle stands in Park before it drives
-
-// The heading that the nose of the body points to. On ground that slopes along and across, it is not the yaw of the
-// plant: the plant turns its yaw into the plane of the ground, and drives along the result.
-inline auto heading_of(const sim::BodyMotion& motion) -> double
-{
-  const Eigen::Vector3d nose = motion.pose.linear().col(0);
-  return std::atan2(nose.y(), nose.x());
-}
 
 inline auto record(const DriveRequest& request) -> Drive
 {
@@ -85,7 +76,7 @@ inline auto record(const DriveRequest& request) -> Drive
           .drive_fraction =
             state.speed > 0.0 ? vehicle.applied_drive() / simulation.config().full_drive : 0.0 });
         auto& moment = drive.moments.back();
-        moment.state.yaw = heading_of(moment.motion);
+        moment.state.yaw = moment.motion.heading();
         simulation.step();
         (void)simulation.take_ground_readings();
       }

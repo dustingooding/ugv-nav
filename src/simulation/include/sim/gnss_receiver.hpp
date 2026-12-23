@@ -11,7 +11,6 @@
 #include "control/chassis.hpp"
 #include "control/gnss_reading.hpp"
 #include "control/sensor_spec.hpp"
-#include "control/vehicle_state.hpp"
 #include "sim/body_motion.hpp"
 #include "sim/sensor_errors.hpp"
 
@@ -38,11 +37,6 @@ class GnssReceiver
 {
 public:
   GnssReceiver(const control::GnssSpec& spec, const Eigen::Isometry3d& antenna, std::uint32_t seed);
-
-  // The true pose and speed of base_link and its lateral velocity [m/s] (positive left) at true time `time`, each
-  // physics step. The velocity of the antenna adds the turn over its lever arm, with the yaw rate from the change of
-  // heading since the last call.
-  void update(const control::VehicleState& truth, double lateral_velocity, double time);
 
   // The true motion of the body, each physics step. The fixes have a vertical part, with 1.5 times the errors of the
   // horizontal part.
@@ -71,7 +65,7 @@ private:
   [[nodiscard]] auto errors(control::GnssFix fix) const -> const control::GnssFixErrors&;
   void start();
   // Sends a fix of the true position and velocity of the antenna, with the errors and the faults of its time.
-  void sample(const Eigen::Vector3d& position, const Eigen::Vector3d& velocity, bool with_vertical, double time);
+  void sample(const Eigen::Vector3d& position, const Eigen::Vector3d& velocity, double time);
 
   control::GnssSpec spec_;
   Eigen::Vector3d antenna_;
@@ -79,8 +73,6 @@ private:
   SourceClock clock_;
   std::optional<SampleStream<control::GnssReading>> stream_;
   std::vector<FixProcesses> processes_;
-  std::optional<double> last_yaw_;
-  double last_time_{};
   std::optional<double> last_sample_time_;
   std::vector<GnssFault> faults_;
 };

@@ -1,8 +1,6 @@
 #include "sim/gnss_receiver.hpp"
 
-#include <cmath>
-
-#include "control/angles.hpp"
+#include <algorithm>
 
 namespace sim {
 
@@ -43,8 +41,6 @@ void GnssReceiver::start()
                              ErrorProcess{ scaled(fix_errors.position, vertical_ratio), ++vertical_seed },
                              ErrorProcess{ scaled(fix_errors.velocity, vertical_ratio), ++vertical_seed } } });
   }
-  last_yaw_.reset();
-  last_time_ = 0.0;
   last_sample_time_.reset();
 }
 
@@ -72,28 +68,13 @@ auto GnssReceiver::processes(control::GnssFix fix) -> FixProcesses&
   return processes_[static_cast<std::size_t>(std::ranges::find(fixes, fix) - fixes.begin())];
 }
 
-void GnssReceiver::update(const control::VehicleState& truth, double lateral_velocity, double time)
-{
-  double yaw_rate = 0.0;
-  if (last_yaw_ and time > last_time_) { yaw_rate = control::wrap_angle(truth.yaw - *last_yaw_) / (time - last_time_); }
-  last_yaw_ = truth.yaw;
-  last_time_ = time;
-  const Eigen::Rotation2Dd heading{ truth.yaw };
-  const Eigen::Vector2d position = Eigen::Vector2d{ truth.x, truth.y } + heading * antenna_.head<2>();
-  const Eigen::Vector2d body_velocity =
-    Eigen::Vector2d{ truth.speed, lateral_velocity } + yaw_rate * Eigen::Vector2d{ -antenna_.y(), antenna_.x() };
-  const Eigen::Vector2d velocity = heading * body_velocity;
-  sample({ position.x(), position.y(), 0.0 }, { velocity.x(), velocity.y(), 0.0 }, false, time);
-}
-
 void GnssReceiver::update(const BodyMotion& motion)
 {
-  sample(motion.pose * antenna_, motion.velocity_of(antenna_), true, motion.time);
+  sample(motion.pose * antenna_, motion.velocity_of(antenna_), motion.time);
 }
 
 void GnssReceiver::sample(const Eigen::Vector3d& position,
   const Eigen::Vector3d& velocity,
-  bool with_vertical,
   double time)
 {
   if (not stream_->due(time)) { return; }
@@ -119,20 +100,20 @@ void GnssReceiver::sample(const Eigen::Vector3d& position,
   }
   auto& channels = processes(fix).channels;
   const auto& fix_errors = errors(fix);
-  control::GnssReading reading{ .x = channels[0].read(position.x(), dt) + jump.x(),
+  const double position_deviation = control::steady_deviation(fix_errors.position);
+  const double velocity_deviation = control::steady_deviation(fix_errors.velocity);
+  const control::GnssReading reading{ .x = channels[0].read(position.x(), dt) + jump.x(),
     .y = channels[1].read(position.y(), dt) + jump.y(),
     .velocity_east = channels[2].read(velocity.x(), dt),
     .velocity_north = channels[3].read(velocity.y(), dt),
     .fix = fix,
-    .position_deviation = control::steady_deviation(fix_errors.position),
-    .velocity_deviation = control::steady_deviation(fix_errors.velocity),
-    .stamp = clock_.stamp(time) };
-  if (with_vertical) {
-    reading.vertical = { .z = channels[4].read(position.z(), dt),
+    .position_deviation = position_deviation,
+    .velocity_deviation = velocity_deviation,
+    .stamp = clock_.stamp(time),
+    .vertical = control::GnssVertical{ .z = channels[4].read(position.z(), dt),
       .velocity_up = channels[5].read(velocity.z(), dt),
-      .position_deviation = vertical_ratio * reading.position_deviation,
-      .velocity_deviation = vertical_ratio * reading.velocity_deviation };
-  }
+      .position_deviation = vertical_ratio * position_deviation,
+      .velocity_deviation = vertical_ratio * velocity_deviation } };
   if (not outage) { stream_->push(reading, time); }
 }
 
