@@ -5,6 +5,7 @@
 #include <Eigen/Geometry>
 
 #include "control/gnss_reading.hpp"
+#include "control/imu_mount.hpp"
 #include "control/raw_imu.hpp"
 #include "control/sensor_spec.hpp"
 #include "control/state_estimate.hpp"
@@ -15,8 +16,9 @@
 
 namespace estimation {
 
-// When the vehicle stands still: over `window`, the IMU readings vary by no more than their noise, the wheels do not
-// turn, and the last fix shows no speed.
+// When the vehicle stands still: its command holds it, and over `window` the IMU readings vary by no more than their
+// noise, the wheels do not turn, and the last fix shows no speed. The sensors alone do not show a crawl: at a constant
+// 0.1 m/s the IMU reads as at rest, the speed is within the noise of a fix, and a motor controller cannot read it.
 struct StandstillParams
 {
   double window{ 0.5 };// [s]
@@ -54,6 +56,7 @@ struct StateEstimatorParams
   RollingParams rolling;
   CompassParams compass;
   double start_rest{ 1.0 };// [s] of standstill before the start
+  double turn_time_constant{ 0.03 };// [s] of the angular acceleration (see control::LeverArmFilter)
 };
 
 // The parameters for the sensors of a vehicle with these mounts in base_link.
@@ -83,11 +86,18 @@ public:
   // The speed of the driven wheels. Empty: the wheel speed sensor cannot read so low a speed, or there is none.
   void receive_wheel_speed(const std::optional<control::Reading>& speed) { wheel_speed_ = speed; }
 
+  // Whether the command holds the vehicle: the drive does not push it, or its sides have to stand still.
+  void set_held(bool held) { held_ = held; }
+
   // In a slide the wheels do slip sideways: the filter then gets no rolling reading.
   void set_sliding(bool sliding) { sliding_ = sliding; }
 
   // The estimate for the time of the newest IMU reading. Empty before the start.
   [[nodiscard]] auto estimate() const -> std::optional<control::StateEstimate>;
+
+  // The motion of base_link from the newest IMU reading, less the biases, and gravity from the attitude of the filter.
+  // Empty before the start.
+  [[nodiscard]] auto imu() const -> const std::optional<control::ImuReading>& { return imu_; }
 
   [[nodiscard]] auto stands_still() const -> bool { return stands_still_; }
   // The filter. Empty before the start.
@@ -100,6 +110,7 @@ private:
   [[nodiscard]] auto shows_standstill() const -> bool;
   void try_start();
   void tell_motion();
+  [[nodiscard]] auto motion_of_base_link(const control::RawImuReading& reading) -> control::ImuReading;
 
   StateEstimatorParams params_;
   ClockMapping imu_clock_;
@@ -109,12 +120,15 @@ private:
   std::optional<CompassReading> compass_;// the newest
   std::optional<control::Reading> wheel_speed_;
   std::optional<ReplayingFilter> filter_;
+  control::LeverArmFilter lever_arm_;
+  std::optional<control::ImuReading> imu_;
   Eigen::Vector3d rest_force_sum_{ Eigen::Vector3d::Zero() };
   int rest_readings_{};
   std::optional<double> rest_since_;
   std::optional<double> last_motion_reading_;
   std::optional<double> last_compass_used_;
   bool stands_still_{ false };
+  bool held_{ true };
   bool sliding_{ false };
 };
 

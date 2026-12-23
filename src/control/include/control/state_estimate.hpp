@@ -57,8 +57,9 @@ struct SlopeTrend
 struct Reading
 {
   double value{};
-  double standard_deviation{};
+  double standard_deviation{};// of the part that averages out over many readings
   double measured_at{};// [s]
+  double scale_deviation{};// of the scale error, a fraction of the value that stays the same over many readings
 };
 
 // What the control side knows of the vehicle's state at one time, and how well it knows it. A navigation filter, an

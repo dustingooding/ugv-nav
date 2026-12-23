@@ -17,5 +17,5 @@ add_library(
   scalar_sensor.cpp)
 add_library(sim::simulation ALIAS vehicle_simulation)
 target_include_directories(vehicle_simulation PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(vehicle_simulation PUBLIC control::control mavlink_link::link)
+target_link_libraries(vehicle_simulation PUBLIC control::control estimation::estimation mavlink_link::link)
 target_compile_options(vehicle_simulation PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)

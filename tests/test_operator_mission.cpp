@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <variant>
 
 #include <nlohmann/json.hpp>
@@ -301,7 +302,7 @@ TEST_CASE("A mission GNSS fault step fails without a GNSS receiver", "[operator_
   CHECK_FALSE(runner.outcomes()[0].met);
 }
 
-TEST_CASE("A mission GNSS outage leaves the estimate on the last fix", "[operator_mission][fault]")
+TEST_CASE("In a mission GNSS outage, the IMU carries the estimate, which states that it is less certain", "[operator_mission][fault]")
 {
   auto settings = shipped::settings();
   settings.vehicle = "f150";
@@ -311,13 +312,25 @@ TEST_CASE("A mission GNSS outage leaves the estimate on the last fix", "[operato
     { "gear": "drive" },
     { "waypoints": [[0, 0], [100, 0]] },
     { "wait_s": 5 },
-    { "gnss_fault": { "outage": true, "duration_s": 3 } },
-    { "wait_s": 2 } ] })");
-
-  run_mission(runner, simulation, 7.0);
+    { "gnss_fault": { "outage": true, "duration_s": 4 } },
+    { "wait_s": 3 } ] })");
+  double deviation_before = 0.0;
+  while (not runner.finished() and simulation.time() < 8.0) {
+    runner.advance(simulation);
+    if (simulation.time() < 5.0) {
+      deviation_before = simulation.last_estimate() ? simulation.last_estimate()->position_standard_deviation() : 0.0;
+    }
+    if (not runner.finished()) { simulation.step(); }
+  }
+  runner.stop(simulation.time());
 
   REQUIRE(runner.outcomes().size() == 5);
   CHECK(runner.outcomes()[3].met);
   REQUIRE(simulation.last_estimate().has_value());
-  CHECK(simulation.time() - simulation.last_estimate()->valid_at > 1.5);
+  const auto& estimate = *simulation.last_estimate();
+  const auto& truth = simulation.plant().state();
+  CHECK(simulation.time() - estimate.valid_at < 0.1);
+  CHECK(estimate.position_standard_deviation() > 2.0 * deviation_before);
+  CHECK(std::hypot(estimate.state.x - truth.x, estimate.state.y - truth.y)
+        < 3.0 * estimate.position_standard_deviation() + 0.06 * truth.speed);
 }

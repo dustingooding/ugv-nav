@@ -108,6 +108,12 @@ struct WheelSpeedSpec
   auto operator==(const WheelSpeedSpec&) const -> bool = default;
 };
 
+// The deviation of the scale error of a wheel speed of `speed` [m/s]: the rolling radius at rest, and its growth.
+inline auto scale_deviation(const WheelSpeedSpec& spec, double speed) -> double
+{
+  return std::hypot(spec.speed.scale, spec.tire_growth * speed * speed);
+}
+
 // A sensor of the steering angle of an Ackermann vehicle.
 struct SteeringSpec
 {

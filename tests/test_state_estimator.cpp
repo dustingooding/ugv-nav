@@ -44,6 +44,7 @@ struct Sources
   bool fixes{ true };
   bool compass{ true };
   std::optional<double> wheel_speed{};// [m/s] a reading that the wheels give all the time
+  double held_until{ 1e9 };// [s] the command holds the vehicle until then
 };
 
 // Gives the estimator the readings of a drive, exact but late, in the order of their arrival.
@@ -57,6 +58,7 @@ void drive_estimator(estimation::StateEstimator& estimator,
   const auto fix_delay = static_cast<std::size_t>(std::lround(fix_latency / imu_period));
   for (std::size_t index = 1; index < moments.size(); ++index) {
     const double now = moments[index].time;
+    estimator.set_held(now < sources.held_until);
     if (sources.wheel_speed) {
       estimator.receive_wheel_speed(control::Reading{ .value = *sources.wheel_speed, .measured_at = now });
     }
@@ -133,6 +135,29 @@ TEST_CASE("State estimator: turning wheels are no standstill", "[state_estimator
   CHECK_FALSE(estimator.stands_still());
 }
 
+TEST_CASE("State estimator: a slow crawl on a command to drive is no standstill", "[state_estimator]")
+{
+  // 0.1 m/s, straight, constant: the IMU reads as at rest, the fix is within its noise and the wheels cannot be read.
+  auto drive = at_rest();
+  drive.speed = [](double time) { return 0.1 * std::clamp(time - leave_time, 0.0, 1.0); };
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, drive, 8.0, { .held_until = leave_time });
+
+  CHECK_FALSE(estimator.stands_still());
+  REQUIRE(estimator.estimate());
+  CHECK(estimator.estimate()->state.speed == Approx(0.1).margin(0.03));
+}
+
+TEST_CASE("State estimator: it does not start on a vehicle with a command to drive", "[state_estimator]")
+{
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, at_rest(), 3.0, { .held_until = 0.0 });
+
+  CHECK_FALSE(estimator.estimate());
+}
+
 TEST_CASE("State estimator: it follows a drive with late fixes from another clock", "[state_estimator]")
 {
   constexpr double duration{ 20.0 };
@@ -167,6 +192,26 @@ TEST_CASE("State estimator: in a slide it is less certain of the heading", "[sta
   REQUIRE(rolls.estimate());
   REQUIRE(slides.estimate());
   CHECK(slides.estimate()->pose_covariance(2, 2) > 1.5 * rolls.estimate()->pose_covariance(2, 2));
+}
+
+TEST_CASE("State estimator: it gives the acceleration of base_link and the pull of the slope", "[state_estimator]")
+{
+  // 0.8 m/s² uphill, with the nose 0.05 rad up.
+  auto drive = leaving();
+  drive.yaw = [](double) { return 0.7; };
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, drive, 7.0);
+
+  REQUIRE(estimator.imu());
+  const auto& imu = *estimator.imu();
+  CHECK(imu.measured_at == Approx(7.0).margin(1e-6));
+  CHECK(imu.longitudinal_acceleration == Approx(0.8).margin(0.03));
+  CHECK(imu.lateral_acceleration == Approx(0.0).margin(0.03));
+  CHECK(imu.longitudinal_gravity == Approx(-control::standard_gravity * std::sin(0.05)).margin(0.03));
+  CHECK(imu.normal_gravity == Approx(control::standard_gravity * std::cos(0.05)).margin(0.01));
+  CHECK(imu.yaw_rate == Approx(0.0).margin(0.001));
+  CHECK(imu.deviations.lateral_acceleration >= params().acceleration.white);
 }
 
 TEST_CASE("State estimator: the parameters come from the sensors of the vehicle", "[state_estimator]")

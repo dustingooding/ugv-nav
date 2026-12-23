@@ -76,6 +76,8 @@ class NavigationFilter
 {
 public:
   static constexpr int error_size = 19;
+  static constexpr int gyro_bias_index = 9;// of its first part in the covariance
+  static constexpr int accelerometer_bias_index = 12;
   using Covariance = Eigen::Matrix<double, error_size, error_size>;
 
   NavigationFilter(const NavigationFilterParams& params, const NavigationStart& start);

@@ -451,6 +451,55 @@ TEST_CASE("Ground estimator reads the slip of driven wheels against their own sp
   CHECK(estimator.estimate().grip.value() == Approx(dry).epsilon(0.02));
 }
 
+namespace {
+// Holds 3 m/s on dry ground for 5 s, with a light drive. The tires hardly slip, but the wheel speed reads 2% high.
+auto after_wheel_scale_error(double scale_deviation) -> control::GroundEstimate
+{
+  auto config = control::GroundEstimatorConfig{};
+  config.grip.nominal = 8.8;
+  config.grip.tire_stiffness = slip_test_stiffness;
+  config.grip.slip_min_drive = 0.2;
+  config.slip_ratio_tolerance = 0.0005;
+  AckermannEstimator estimator{ control::AckermannModel{}, config };
+  constexpr double drive = 0.4;
+  const control::VehicleState state{ .speed = 3.0 };
+  auto input = input_for(state);
+  input.turn = control::Reading{ .value = 0.0 };
+  input.wheel_speed = control::Reading{ .value = 1.02 * state.speed, .scale_deviation = scale_deviation };
+  input.drive = control::DriveMeasurement{ .value = drive, .tolerance = 0.0 };
+  input.imu = control::ImuReading{ .longitudinal_acceleration = 0.0, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
+  for (int cycle = 0; cycle < 100; ++cycle) { estimator.update(input, { .acceleration = drive, .turn = 0.0 }); }
+  return estimator.estimate();
+}
+}// namespace
+
+TEST_CASE("Ground estimator does not read a scale error that the wheel speed states as low grip",
+  "[ground_estimator][grip]")
+{
+  const AckermannEstimator untouched{ control::AckermannModel{}, { .grip = { .nominal = 8.8 } } };
+  const double start = untouched.estimate().grip.value();
+
+  CHECK(after_wheel_scale_error(0.0).grip.value() < 0.5 * start);
+  CHECK(after_wheel_scale_error(0.02).grip.value() >= start);
+}
+
+TEST_CASE("Ground estimator does not read a scale error that the wheel speed states as a slide",
+  "[ground_estimator][grip]")
+{
+  AckermannEstimator estimator{ control::AckermannModel{}, { .grip = { .nominal = 8.8 } } };
+  const control::VehicleState state{ .speed = 10.0 };
+  auto input = input_for(state);
+  input.imu = control::ImuReading{};
+  // 0.9 m/s fast: more than the threshold of 0.2 m/s and 5% of the speed, and less than three deviations of 4%.
+  input.wheel_speed = control::Reading{ .value = 10.9 };
+  estimator.update(input, {});
+  CHECK(estimator.estimate().sliding);
+
+  input.wheel_speed->scale_deviation = 0.04;
+  estimator.update(input, {});
+  CHECK_FALSE(estimator.estimate().sliding);
+}
+
 TEST_CASE("Ground estimator does not read for grip the slip of a vehicle that turns faster than its slip reading allows",
   "[ground_estimator][grip]")
 {

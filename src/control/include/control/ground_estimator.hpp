@@ -65,7 +65,8 @@ struct GroundEstimatorConfig
   // drive. Reasons: an unmodeled load (mud) can put the inferred drive off by more than the drive until the load is
   // learned, and the learned load also includes actuator lag.
   double inferred_drive_tolerance{ std::numeric_limits<double>::infinity() };
-  // Tolerance of the slip ratio that comes from the tire rolling radius. The speed tolerance is separate.
+  // Tolerance of the slip ratio that comes from the tire rolling radius. The speed tolerance is separate. The scale
+  // error that the wheel speed states adds speed_noise_deviations times its deviation (see Reading::scale_deviation).
   double slip_ratio_tolerance{ 0.0 };
   // [m/s] Tolerance of each of the measured ground speed and wheel speed that does not average out. At low speed it
   // hides more of the slip. The noise that the speed readings state adds to it (see TireSlip::ratio_deviation).
@@ -147,6 +148,7 @@ private:
   [[nodiscard]] auto slip_reference_speed(double ground_speed, double wheel_speed) const -> double;
   [[nodiscard]] auto wheels_slipping(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto speed_difference_deviation() const -> double;
+  [[nodiscard]] auto wheel_scale_bound() const -> double;
   [[nodiscard]] auto demanded_yaw_rate(const VehicleState& measured, const ControlCycleInput& input) const -> double;
   [[nodiscard]] auto surely_steered_yaw_rate(const VehicleState& measured, const ControlCycleInput& input) const
     -> double;

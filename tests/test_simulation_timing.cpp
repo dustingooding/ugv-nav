@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #include <vector>
 
@@ -699,6 +700,105 @@ TEST_CASE("With a compass, the estimate's heading is the compass reading", "[sim
   // The bias of the compass, less the turn since the last reading.
   CHECK(std::abs(error) > 0.02);
   CHECK(std::abs(error) < 0.2);
+}
+
+TEST_CASE("The wheel speed of a sensor set states its scale error and the growth of the tire", "[simulation][estimate]")
+{
+  auto config = config_with_receiver(0.0);
+  config.sensors.wheel_speed.timing = { .rate = 50.0 };
+  config.sensors.wheel_speed.speed.scale = 0.02;
+  config.sensors.wheel_speed.tire_growth = 0.001;
+  sim::ClosedLoopSimulation simulation{ config, sim::AckermannPlant{ {}, {} }, TurningController{}, InputRecordingEstimator{} };
+
+  while (simulation.time() < 5.0 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.ground_estimator().last.has_value());
+  const auto& wheel_speed = simulation.ground_estimator().last->wheel_speed;
+  REQUIRE(wheel_speed.has_value());
+  CHECK(wheel_speed->value > 3.0);
+  CHECK(wheel_speed->scale_deviation
+        == Catch::Approx(std::hypot(0.02, 0.001 * wheel_speed->value * wheel_speed->value)));
+}
+
+namespace {
+// An IMU, a GNSS receiver and a compass: the parts of the state estimator.
+auto config_with_estimator() -> sim::SimulationConfig
+{
+  auto config = config_with_raw_imu();
+  config.full_drive = 5.0;
+  config.sensors.imu.acceleration.white = 0.03;
+  config.sensors.imu.angular_rate.white = 0.002;
+  config.sensors.gnss.rtk_fixed = { .position = { .white = 0.01 }, .velocity = { .white = 0.03 } };
+  config.sensors.compass.timing = { .rate = 50.0 };
+  config.sensors.compass.heading = { .white = 0.005, .bias = 0.1 };
+  return config;
+}
+}// namespace
+
+TEST_CASE("With an IMU, a receiver and a compass, driving shows the bias of the compass", "[simulation][estimate]")
+{
+  sim::ClosedLoopSimulation simulation{
+    config_with_estimator(), sim::AckermannPlant{ {}, {} }, RequestRecordingController{}
+  };
+
+  while (simulation.time() < 10.0 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.controller().last.has_value());
+  const auto& request = *simulation.controller().last;
+  const auto& truth = simulation.plant().state();
+  CHECK(truth.speed > 5.0);
+  CHECK(std::abs(std::remainder(request.estimate.state.yaw - truth.yaw, 2.0 * std::numbers::pi)) < 0.04);
+  CHECK(request.estimate.state.speed == Catch::Approx(truth.speed).margin(0.15));
+  REQUIRE(request.imu.has_value());
+  CHECK(request.imu->measured_at == Catch::Approx(request.estimate.valid_at));
+}
+
+TEST_CASE("The brakes hold the vehicle on a slope until the state estimator starts", "[simulation][estimate]")
+{
+  sim::ClosedLoopSimulation simulation{ config_with_estimator(),
+    sim::AckermannPlant{ {}, {}, control::Terrain{ .grade_east = -0.15 } },
+    RequestRecordingController{} };
+
+  while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
+  CHECK_FALSE(simulation.controller().last.has_value());
+  CHECK(simulation.plant().state().speed == Catch::Approx(0.0).margin(1e-6));
+
+  while (simulation.time() < 3.0 - 1e-9) { simulation.step(); }
+  CHECK(simulation.controller().last.has_value());
+  CHECK(simulation.plant().state().speed > 0.5);
+}
+
+TEST_CASE("The sides hold a skid-steer on a slope until the state estimator starts", "[simulation][estimate]")
+{
+  sim::ClosedLoopSimulation simulation{ config_with_estimator(),
+    sim::SkidSteerPlant{ {}, {}, control::Terrain{ .grade_east = -0.15 } },
+    RequestRecordingController{},
+    control::NoGroundEstimator{},
+    control::SideSpeedDrive{ {} } };
+
+  while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
+  CHECK(simulation.drive_command().acceleration == 0.0);
+  CHECK(simulation.plant().state().speed == Catch::Approx(0.0).margin(0.01));
+
+  while (simulation.time() < 3.0 - 1e-9) { simulation.step(); }
+  CHECK(simulation.controller().last.has_value());
+}
+
+TEST_CASE("A reset starts the state estimator again", "[simulation][estimate]")
+{
+  sim::ClosedLoopSimulation simulation{
+    config_with_estimator(), sim::AckermannPlant{ {}, {} }, RequestRecordingController{}
+  };
+  while (simulation.time() < 4.0 - 1e-9) { simulation.step(); }
+
+  simulation.reset({ .x = 20.0, .y = -5.0 });
+  while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
+  CHECK_FALSE(simulation.controller().last.has_value());
+
+  while (simulation.time() < 2.0 - 1e-9) { simulation.step(); }
+  REQUIRE(simulation.controller().last.has_value());
+  CHECK(simulation.controller().last->estimate.state.x == Catch::Approx(simulation.plant().state().x).margin(0.1));
+  CHECK(simulation.controller().last->estimate.state.y == Catch::Approx(-5.0).margin(0.2));
 }
 
 TEST_CASE("With a motor-speed sensor, the ground estimator gets no wheel speed below its least speed", "[simulation][estimate]")

@@ -19,6 +19,36 @@ struct RawImuReading
   double stamp{};
 };
 
+// The motion of base_link in its own axes, from a unit at a mount.
+struct BaseLinkMotion
+{
+  Eigen::Vector3d specific_force{ Eigen::Vector3d::Zero() };// [m/s²]
+  Eigen::Vector3d angular_rate{ Eigen::Vector3d::Zero() };// [rad/s]
+  double yaw_acceleration{};// [rad/s²]
+};
+
+// Takes the readings of a unit at `mount` to base_link. The turn of the body moves the unit over its lever arm: in a
+// bend, and as the body sways on its suspension. The angular acceleration comes from the gyro through a low-pass
+// filter, and the specific force goes through the same filter, so that the sway leaves both at the same time.
+class LeverArmFilter
+{
+public:
+  LeverArmFilter(const Eigen::Isometry3d& mount, double time_constant)
+    : mount_{ mount }, time_constant_{ time_constant }
+  {}
+
+  // `dt` [s] since the last reading.
+  auto update(const RawImuReading& reading, double dt) -> BaseLinkMotion;
+
+  void reset();
+
+private:
+  Eigen::Isometry3d mount_;
+  double time_constant_;
+  std::optional<Eigen::Vector3d> filtered_rate_;
+  Eigen::Vector3d filtered_force_{ Eigen::Vector3d::Zero() };
+};
+
 struct RawImuAdapterSettings
 {
   Eigen::Isometry3d mount{ Eigen::Isometry3d::Identity() };// the pose of the unit in base_link
@@ -43,7 +73,8 @@ public:
 
 private:
   RawImuAdapterSettings settings_;
-  YawAccelerationFilter yaw_acceleration_;
+  YawAccelerationFilter yaw_acceleration_;// for its deviation
+  LeverArmFilter lever_arm_;
   TiltFilter tilt_;
   std::optional<double> last_stamp_;
 };

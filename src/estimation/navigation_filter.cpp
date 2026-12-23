@@ -14,8 +14,8 @@ namespace {
   constexpr int velocity_at{ 3 };
   constexpr int turn_at{ 6 };
   constexpr int heading_at{ turn_at + 2 };// the vertical part of the turn
-  constexpr int gyro_bias_at{ 9 };
-  constexpr int accelerometer_bias_at{ 12 };
+  constexpr int gyro_bias_at{ NavigationFilter::gyro_bias_index };
+  constexpr int accelerometer_bias_at{ NavigationFilter::accelerometer_bias_index };
   constexpr int gnss_offset_at{ 15 };
   constexpr int compass_bias_at{ 18 };
 

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include "control/vehicle_body.hpp"
+
 namespace estimation {
 
 namespace {
@@ -45,7 +47,7 @@ auto state_estimator_params(const control::SensorSet& sensors,
 
 StateEstimator::StateEstimator(const StateEstimatorParams& params)
   : params_{ params }, imu_clock_{ params.imu_clock }, gnss_clock_{ params.gnss_clock },
-    recent_{ most_recent_readings, {} }
+    recent_{ most_recent_readings, {} }, lever_arm_{ params.filter.imu_mount, params.turn_time_constant }
 {}
 
 void StateEstimator::reset() { *this = StateEstimator{ params_ }; }
@@ -67,6 +69,7 @@ void StateEstimator::receive(const control::RawImuReading& reading, double arriv
   } else {
     try_start();
   }
+  if (filter_) { imu_ = motion_of_base_link(dated); }
 }
 
 void StateEstimator::receive(const control::GnssReading& fix, double arrival)
@@ -98,9 +101,8 @@ auto StateEstimator::shows_standstill() const -> bool
   const auto fix_moves = fix_
                          and std::hypot(fix_->velocity_east, fix_->velocity_north)
                                > limits.fix_deviations * fix_->velocity_deviation;
-  if (count < 2 or recent_[count - 1].stamp - recent_[0].stamp < limits.window or wheels_turn or fix_moves) {
-    return false;
-  }
+  if (not held_ or wheels_turn or fix_moves) { return false; }
+  if (count < 2 or recent_[count - 1].stamp - recent_[0].stamp < limits.window) { return false; }
   Eigen::Array3d force_sum = Eigen::Array3d::Zero();
   Eigen::Array3d rate_sum = Eigen::Array3d::Zero();
   for (std::size_t index = 0; index < count; ++index) {
@@ -170,6 +172,41 @@ void StateEstimator::tell_motion()
       .stamp = newest.stamp });
   }
   last_motion_reading_ = newest.stamp;
+}
+
+auto StateEstimator::motion_of_base_link(const control::RawImuReading& reading) -> control::ImuReading
+{
+  const auto& filter = filter_->filter();
+  const auto& state = filter.state();
+  const auto& mount = params_.filter.imu_mount;
+  const Eigen::Matrix3d to_unit = mount.linear().transpose();
+  const Eigen::Vector3d gravity = state.attitude.transpose() * Eigen::Vector3d{ 0.0, 0.0, -control::standard_gravity };
+  auto motion = reading;
+  motion.specific_force += to_unit * (gravity - state.accelerometer_bias);
+  motion.angular_rate -= to_unit * state.gyro_bias;
+  const double dt = imu_ ? reading.stamp - imu_->measured_at : 0.0;
+  // With gravity in it, the force is the acceleration.
+  const auto base = lever_arm_.update(motion, dt);
+
+  const auto bias_deviation = [&](int part) {
+    return std::sqrt(filter.covariance().diagonal().segment<3>(part).maxCoeff());
+  };
+  const control::MountedImuDeviations deviations{
+    .acceleration =
+      std::hypot(params_.filter.acceleration.white, bias_deviation(NavigationFilter::accelerometer_bias_index)),
+    .angular_rate = std::hypot(params_.filter.angular_rate.white, bias_deviation(NavigationFilter::gyro_bias_index))
+  };
+  const double turn_deviation =
+    control::YawAccelerationFilter{ params_.turn_time_constant }.deviation(params_.filter.angular_rate.white, dt);
+  return { .longitudinal_acceleration = base.specific_force.x(),
+    .lateral_acceleration = base.specific_force.y(),
+    .yaw_rate = base.angular_rate.z(),
+    .yaw_acceleration = base.yaw_acceleration,
+    .longitudinal_gravity = gravity.x(),
+    .lateral_gravity = gravity.y(),
+    .normal_gravity = -gravity.z(),
+    .measured_at = reading.stamp,
+    .deviations = control::base_link_deviations(mount, deviations, turn_deviation) };
 }
 
 auto StateEstimator::estimate() const -> std::optional<control::StateEstimate>

@@ -25,7 +25,8 @@ auto ReadingHistory::at(double time) const -> std::optional<Reading>
   const double fraction = (time - before.measured_at) / (after.measured_at - before.measured_at);
   return Reading{ .value = before.value + fraction * (after.value - before.value),
     .standard_deviation = std::max(before.standard_deviation, after.standard_deviation),
-    .measured_at = time };
+    .measured_at = time,
+    .scale_deviation = std::max(before.scale_deviation, after.scale_deviation) };
 }
 
 }// namespace control

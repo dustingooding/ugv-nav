@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -66,12 +67,14 @@ TEST_CASE("A raw IMU adapter turns the reading of a yawed mount into the axes of
   Eigen::Isometry3d mount = Eigen::Isometry3d::Identity();
   mount.linear() = Eigen::AngleAxisd(std::numbers::pi / 2.0, Eigen::Vector3d::UnitZ()).toRotationMatrix();
   control::RawImuAdapter adapter{ settings_for(mount) };
-  adapter.update(level_at_rest(), std::nullopt);
-
-  const control::RawImuReading sample{ .specific_force = { 0.0, -1.5, standard_gravity },
+  const control::PlanarMotion motion{ .longitudinal_acceleration = 1.5 };
+  control::RawImuReading sample{ .specific_force = { 0.0, -1.5, standard_gravity },
     .angular_rate = { 0.0, 0.0, 0.2 },
-    .stamp = 0.01 };
-  const auto reading = adapter.update(sample, control::PlanarMotion{ .longitudinal_acceleration = 1.5 });
+    .stamp = 0.0 };
+  adapter.update(sample, motion);
+
+  sample.stamp = 0.01;
+  const auto reading = adapter.update(sample, motion);
 
   CHECK(reading.longitudinal_acceleration == Approx(1.5));
   CHECK(reading.lateral_acceleration == Approx(0.0).margin(1e-9));
@@ -109,4 +112,34 @@ TEST_CASE("A raw IMU adapter states the deviations of the unit in base_link", "[
   CHECK(reading.deviations.longitudinal_acceleration == Approx(0.03));
   CHECK(reading.deviations.yaw_rate == Approx(0.002));
   CHECK(reading.deviations.yaw_acceleration > 0.0);
+}
+
+TEST_CASE("A raw IMU adapter removes the sway of the body on its suspension", "[raw_imu]")
+{
+  // The body rolls about base_link at 3 Hz, and the unit is 0.3 m above it.
+  constexpr double height{ 0.3 };
+  constexpr double amplitude{ 0.03 };
+  constexpr double frequency{ 2.0 * std::numbers::pi * 3.0 };
+  constexpr double period{ 0.01 };
+  constexpr double largest_sway{ amplitude * frequency * frequency * height };
+  auto settings = settings_for(control::pose_at(0.0, 0.0, height));
+  settings.yaw_acceleration_time_constant = 0.03;
+  control::RawImuAdapter adapter{ settings };
+  double largest_reading = 0.0;
+
+  for (int index = 0; index < 200; ++index) {
+    const double time = index * period;
+    const double roll = amplitude * std::sin(frequency * time);
+    const double roll_rate = amplitude * frequency * std::cos(frequency * time);
+    const double roll_acceleration = -frequency * frequency * roll;
+    const control::RawImuReading sample{ .specific_force = { 0.0,
+                                           standard_gravity * std::sin(roll) - roll_acceleration * height,
+                                           standard_gravity * std::cos(roll) - roll_rate * roll_rate * height },
+      .angular_rate = { roll_rate, 0.0, 0.0 },
+      .stamp = time };
+    const auto reading = adapter.update(sample, std::nullopt);
+    if (time > 0.5) { largest_reading = std::max(largest_reading, std::abs(reading.lateral_acceleration)); }
+  }
+
+  CHECK(largest_reading < 0.15 * largest_sway);
 }

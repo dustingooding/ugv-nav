@@ -195,7 +195,8 @@ void GroundEstimator<Model>::observe_grip(const VehicleState& measured,
                    const double reference_speed = slip_reference_speed(measured.speed, wheel_speed);
                    return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
                      .ratio_tolerance =
-                       config_.slip_ratio_tolerance + 2.0 * config_.speed_sensing_tolerance / reference_speed,
+                       config_.slip_ratio_tolerance + wheel_scale_bound()
+                       + 2.0 * config_.speed_sensing_tolerance / reference_speed,
                      .ratio_deviation = speed_difference_deviation() / reference_speed,
                      .drive = drive_applied.value,
                      .drive_tolerance = drive_applied.tolerance,
@@ -308,7 +309,14 @@ auto GroundEstimator<Model>::wheels_slipping(const VehicleState& measured) const
   const double slip = std::abs(wheel_speed_->value - measured.speed);
   const double stated_noise = config_.speed_noise_deviations * speed_difference_deviation();
   const double threshold = std::max(config_.wheel_slip_threshold, stated_noise);
-  return slip > threshold + config_.wheel_slip_ratio_threshold * std::abs(measured.speed);
+  const double ratio_threshold = std::max(config_.wheel_slip_ratio_threshold, wheel_scale_bound());
+  return slip > threshold + ratio_threshold * std::abs(measured.speed);
+}
+
+// The largest scale error that the wheel speed can have, from the deviation that its reading states.
+template<MotionModel Model> auto GroundEstimator<Model>::wheel_scale_bound() const -> double
+{
+  return wheel_speed_ ? config_.speed_noise_deviations * wheel_speed_->scale_deviation : 0.0;
 }
 
 // [m/s] The standard deviation of the difference of the wheel speed and the ground speed that their readings state.

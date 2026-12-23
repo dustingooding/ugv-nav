@@ -28,6 +28,7 @@
 #include "control/tracking_controller.hpp"
 #include "control/waypoint_mission.hpp"
 #include "control/wheel_speed_motion.hpp"
+#include "estimation/state_estimator.hpp"
 #include "sim/body_attitude.hpp"
 #include "sim/body_motion.hpp"
 #include "sim/gnss_receiver.hpp"
@@ -102,7 +103,9 @@ struct SimulationConfig
   Eigen::Isometry3d imu_mount{ Eigen::Isometry3d::Identity() };
   // [s] Filter of the gyro derivative (see YawAccelerationFilter). The filter runs at the IMU rate, every physics step.
   double yaw_acceleration_time_constant{ 0.03 };
-  // The sensors of the vehicle. With ground_truth, the truth provider gives the estimate. Otherwise, in direct drive:
+  // The sensors of the vehicle. With ground_truth, the truth provider gives the estimate. Otherwise, in direct drive,
+  // the state estimator gives it from the IMU, the GNSS receiver and the compass (see estimation::StateEstimator). A
+  // set without one of the three uses the parts that need no filter:
   // - the latest-value adapter gives the position and the speed from the GNSS receiver, with the heading of the
   //   compass (or the measured yaw without one);
   // - the wheel speed is the motor speed (see motor_wheel_speed), and the turn is the steering sensor's reading, or
@@ -204,6 +207,7 @@ public:
     start_receiver();
     start_imu_unit();
     start_scalar_sensors();
+    start_estimator();
   }
 
   void step()
@@ -243,6 +247,7 @@ public:
     gnss_adapter_.reset();
     start_imu_unit();
     start_scalar_sensors();
+    start_estimator();
     score_log_ = control::WaypointLog{};
     if (mission_) {
       // Copy the course first: emplace destroys the current mission and its course before it constructs the new one.
@@ -339,6 +344,7 @@ public:
     if (sensors_changed) { start_receiver(); }
     if (imu_changed) { start_imu_unit(); }
     if (config.sensors != previous_sensors or config.full_drive != previous_full_drive) { start_scalar_sensors(); }
+    if (sensors_changed or imu_changed or config.full_drive != previous_full_drive) { start_estimator(); }
     if (physics_dt != physics_dt_) {
       time_at_step_change_ = time();
       step_at_step_change_ = step_count_;
@@ -413,6 +419,7 @@ private:
   auto measure_directly() -> ControlCycleInput
   {
     auto& record = delayed_record();
+    if (estimator_) { return measure_with_estimator(record); }
     const auto measured = measure(record);
     auto estimate = truth_estimate(measured, record.time);
     std::optional<ImuReading> imu;
@@ -432,11 +439,7 @@ private:
       if (not from_fix) { return {}; }
       estimate = *from_fix;
     }
-    if constexpr (requires { plant_.terrain(); }) {
-      const auto truth = ground_truth_slope(plant_.terrain(), record.state);
-      estimate.slope = truth.slope;
-      estimate.slope_trend = truth.trend;
-    }
+    add_true_slope(estimate, record);
     last_estimate_ = estimate;
     if (not raw_imu_) { wheel_speed = read_wheel_speed(record); }
     return { .estimate = estimate,
@@ -689,6 +692,53 @@ private:
     return Reading{ .value = reading, .standard_deviation = config_.noise.wheel_speed, .measured_at = record.time };
   }
 
+  // The state estimator gives the estimate and the IMU reading, from the readings that arrived since the last cycle.
+  // Nothing until it starts.
+  auto measure_with_estimator(const SensorRecord& record) -> ControlCycleInput
+  {
+    const auto wheel_speed = read_wheel_speed(record);
+    const auto drive = measure_drive(record);
+    estimator_->receive_wheel_speed(wheel_speed);
+    estimator_->set_sliding(runtime_.ground().sliding);
+    estimator_->set_held(command_holds());
+    if (const auto heading = compass_->latest(time())) {
+      const bool motor_drives = drive and config_.full_drive > 0.0 and not estimator_->stands_still();
+      estimator_->receive_compass(*heading, motor_drives ? drive->value / config_.full_drive : 0.0);
+    }
+    for (const auto& fix : gnss_->arrivals(time())) { estimator_->receive(fix.value, fix.arrives_at); }
+    for (const auto& reading : imu_unit_->arrivals(time())) { estimator_->receive(reading.value, reading.arrives_at); }
+    auto estimate = estimator_->estimate();
+    if (not estimate) { return {}; }
+    add_true_slope(*estimate, record);
+    return { .estimate = *estimate,
+      .imu = estimator_->imu(),
+      .turn = read_turn(record),
+      .wheel_speed = wheel_speed,
+      .drive = drive };
+  }
+
+  // Whether the applied command holds a vehicle at rest: a torque drive that does not push it, or sides that stand
+  // still.
+  [[nodiscard]] auto command_holds() const -> bool
+  {
+    if constexpr (std::same_as<typename Drive::Command, ControlInput>) {
+      return drive_command_.acceleration <= 0.0;
+    } else {
+      constexpr double least_speed{ 0.01 };// [m/s]
+      constexpr double least_yaw_rate{ 0.01 };// [rad/s]
+      return std::abs(drive_command_.speed) < least_speed and std::abs(drive_command_.yaw_rate) < least_yaw_rate;
+    }
+  }
+
+  void add_true_slope(StateEstimate& estimate, const SensorRecord& record) const
+  {
+    if constexpr (requires { plant_.terrain(); }) {
+      const auto truth = ground_truth_slope(plant_.terrain(), record.state);
+      estimate.slope = truth.slope;
+      estimate.slope_trend = truth.trend;
+    }
+  }
+
   // The drive that the motors of the plant apply, with the tolerance of the sensors, when the plant senses it. A plant
   // with a motor for each side gives the reading of each motor, and the drive is their sum.
   [[nodiscard]] auto measure_drive(const SensorRecord& record) -> std::optional<DriveMeasurement>
@@ -786,6 +836,7 @@ private:
     if (not wheel_sensor_) { return measure_wheel_speed(record); }
     auto reading = wheel_sensor_->latest(time());
     if (reading and std::abs(reading->value) < config_.sensors.wheel_speed.min_speed) { return std::nullopt; }
+    if (reading) { reading->scale_deviation = control::scale_deviation(config_.sensors.wheel_speed, reading->value); }
     return reading;
   }
 
@@ -863,6 +914,22 @@ private:
     }
   }
 
+  // The state estimator when the sensor set has an IMU, a GNSS receiver and a compass. It starts on a vehicle at rest,
+  // so the brakes hold the vehicle until the first command. Call it after the sensors start.
+  void start_estimator()
+  {
+    estimator_.reset();
+    if (not imu_unit_ or not gnss_ or not compass_) { return; }
+    auto params = estimation::state_estimator_params(config_.sensors, config_.imu_mount, config_.gnss_antenna);
+    params.turn_time_constant = config_.yaw_acceleration_time_constant;
+    estimator_.emplace(params);
+    drive_command_ = {};
+    if constexpr (std::same_as<typename Drive::Command, ControlInput>) {
+      drive_command_.acceleration = -config_.full_drive;
+    }
+    commands_in_flight_.clear();
+  }
+
   // A GNSS receiver when the sensor set has one and the truth provider does not give the estimate.
   void start_receiver()
   {
@@ -920,6 +987,7 @@ private:
   std::optional<ScalarSensor> wheel_sensor_;
   std::optional<ScalarSensor> compass_;
   std::optional<ScalarSensor> steering_sensor_;
+  std::optional<estimation::StateEstimator> estimator_;
   std::optional<WaypointMission> mission_;
   control::WaypointLog score_log_;
   typename Drive::Command drive_command_{};

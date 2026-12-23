@@ -483,7 +483,8 @@ src/estimation/           library estimation::estimation (namespace estimation):
   navigation_filter       error-state Kalman filter: IMU prediction, GNSS and vehicle readings, covariance
   start_at_rest           start of the filter from the mean acceleration, a fix and a compass reading
   replaying_filter        uses late readings at their own time: snapshots of the filter and a bounded replay
-  state_estimator         the estimate from the readings as they arrive: clocks, standstill, start, filter
+  state_estimator         the estimate and the IMU reading from the readings as they arrive: clocks, standstill, start,
+                          filter
   ring_buffer             queue of fixed size, with no allocation after construction
 src/simulation/           library sim::simulation (namespace sim): the simulated vehicles and the closed-loop harness
   tire                    brush-model tire force: slip curve, sliding force, wheel spin and lockup

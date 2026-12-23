@@ -130,10 +130,10 @@ The libraries, each with its headers in `include/<namespace>/`:
   `ReplayingFilter` uses each reading at its own time: it keeps the filter after each reading of the last 0.5 s, puts a
   late reading in at its time, and does the later readings again. A reading older than that is dropped and counted. The
   `StateEstimator` joins these parts. It takes the readings of the sensors as they arrive, starts the filter after one
-  second of standstill, and tells the filter when the vehicle stands still and when its wheels roll. No producer of the
-  estimate in the simulation uses the library yet.
+  second of standstill, and tells the filter when the vehicle stands still and when its wheels roll. It also gives the
+  IMU reading of base_link, less the biases of the filter, with gravity from the attitude of the filter.
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
-  depends on `control`.
+  depends on `control` and `estimation`.
 - `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner.
 - `src/costmap/` (`costmap::costmap`, namespace `costmap`): the traversability map. It holds the ground properties
   fused by confidence and a layered costmap with the nav2 cost values. It has no vehicle physics and does not depend on
@@ -177,6 +177,7 @@ flowchart TD
   PLANT --> PHYS
   SIM --> PLANT
   SIM --> RT
+  SIM --> EST
   SIM --> MAV
   MAV --> VS
   EST --> VS
@@ -310,12 +311,21 @@ plant. The QP code stays the same.
   to simulate the sensors (`sensor_errors.hpp`), and a navigation filter can use it to model them. The mounts are in
   the chassis (`imu`, `gnss_antenna`). The presets are in `config/sensor_sets/` (`sensor_set`, `--sensors`). `perfect`
   states `ground_truth`: the truth provider gives the estimate.
+- **The state estimator** (`estimation::StateEstimator`, §3b) gives the estimate and the IMU reading in direct drive
+  with a sensor set that has an IMU, a GNSS receiver and a compass, as each preset but `perfect` has. The harness passes
+  it the readings as they arrive, the slide flag of the last cycle, and whether the applied command holds the vehicle.
+  The vehicle stands still only while its command holds it: at a constant crawl of 0.1 m/s the IMU reads as at rest, the
+  speed is within the noise of a fix, and a sensorless motor controller cannot read it. The estimator starts on a
+  vehicle at rest, after about 1.5 s. The controller gives no command before that, so the brakes hold an Ackermann
+  vehicle and the sides of a skid-steer hold zero speed. The slope of the estimate is the true slope. The filter does
+  not use the wheel speed as a speed.
 - **`LatestValueAdapter`** (`latest_value_adapter.hpp`) is the plainest producer of the estimate, with no filter. It
   keeps the newest GNSS fix by its stamp. It takes the fix to base_link with the heading, and gives the speed as the
   velocity along the heading, less the turn over the lever arm of the antenna. The covariance has the position, the
-  heading over the lever arm, and the speed. The estimate is for the time of the fix (`valid_at`), and the adapter
-  does not predict it forward. In direct drive with a sensor set that is not `perfect`, the simulation's GNSS receiver
-  (`gnss_receiver.hpp`) feeds it. Its antenna leans with the body, and the adapter does not correct the lean. The heading is the measured yaw, and the controller waits for the first fix.
+  heading over the lever arm, and the speed. The estimate is for the time of the fix (`valid_at`), and the adapter does
+  not predict it forward. In direct drive with a sensor set that has no IMU or no compass, the simulation's GNSS
+  receiver (`gnss_receiver.hpp`) feeds it. Its antenna leans with the body, and the adapter does not correct the lean.
+  The heading is the measured yaw, and the controller waits for the first fix.
 - **The controller compares readings of one time.** The estimate can be older than the wheel speed by the sensing
   delay of its source. The controller keeps one second of wheel speed (`ReadingHistory`, `reading_history.hpp`), and
   the slip, spin and rest checks use the wheel speed at the estimate's `valid_at`. Before the oldest kept reading there
@@ -323,30 +333,37 @@ plant. The QP code stays the same.
   The slip filter counts the reading of one estimate once: while the estimate is no newer than the one of the last
   reading (a lost fix, or a control rate above the fix rate), the reading is a repeat (`TireSlip::repeat`) and the
   filter keeps its state.
-- **Raw IMU** (`raw_imu.hpp`, `tilt_filter.hpp`, `wheel_speed_motion.hpp`). With a sensor set that is not `perfect`, in
+- **Raw IMU** (`raw_imu.hpp`, `imu_unit.hpp`). With a sensor set that is not `perfect`, in
   direct drive, the simulation's IMU unit (`imu_unit.hpp`) reads the specific force and the angular rate in its own
   axes, averaged between its samples, with the errors of the preset. They come from the true motion of the body
   (`body_motion.hpp`): its pose on the ground, with the tilt on its suspension (`body_attitude.hpp`,
   `Chassis::suspension`: pitch and roll gradients and a second-order response; the plant's tire loads do not use it).
-  Over a crest and into a dip, the unit thus reads the turn of the ground and the force of its curve.
-  `RawImuAdapter` turns each reading into the axes of base_link, removes the lever arm, and removes gravity with the
-  `TiltFilter`: the gyro turns gravity each sample, and the accelerometer pulls it with a time constant of 3 s toward
-  the acceleration from the wheel speed minus the specific force. `WheelSpeedMotion` gives that acceleration (along:
-  the change of the wheel speed; across: the wheel speed times the gyro) only while the wheel speed and the estimate's
-  speed agree at the estimate's time, and the newest wheel speed is no older than `max_age` (0.25 s) then; while the
-  wheels spin, lock or slide, and below the floor of a sensorless motor controller, the gyro alone carries the tilt. The tilt
-  cannot tell the slope of the ground from the pitch and roll of the body, so the gravity terms include the body's
-  tilt.
+  Over a crest and into a dip, the unit thus reads the turn of the ground and the force of its curve. As the body sways
+  on its suspension, the unit moves over its lever arm. `LeverArmFilter` turns each reading into the axes of base_link
+  and removes the lever arm, with the angular acceleration about all three axes. That acceleration comes from the gyro
+  through a low-pass filter (0.03 s), and the specific force goes through the same filter, so the sway leaves both at
+  the same time. The state estimator and `RawImuAdapter` use it.
+- **`RawImuAdapter`** (`raw_imu.hpp`, `tilt_filter.hpp`, `wheel_speed_motion.hpp`) gives the IMU reading of base_link to
+  a sensor set with an IMU and without a receiver or a compass, for which there is no filter. It removes gravity with
+  the `TiltFilter`: the gyro turns gravity each sample, and the accelerometer pulls it with a time constant of 3 s
+  toward the acceleration from the wheel speed minus the specific force. `WheelSpeedMotion` gives that acceleration
+  (along: the change of the wheel speed; across: the wheel speed times the gyro) only while the wheel speed and the
+  estimate's speed agree at the estimate's time, and the newest wheel speed is no older than `max_age` (0.25 s) then;
+  while the wheels spin, lock or slide, and below the floor of a sensorless motor controller, the gyro alone carries the
+  tilt. The tilt cannot tell the slope of the ground from the pitch and roll of the body, so the gravity terms include
+  the body's tilt.
 - **Compass, motor-speed wheel speed and steering sensor** (`scalar_sensor.hpp`). With a sensor set that is not
   `perfect`, in direct drive, each is a `ScalarSensor`: the errors of its channel through its timing, dated at its
-  arrival less the nominal latency, stating the steady deviation of its errors. The compass gives the heading of the
-  latest-value adapter; the field of the motor current turns it by `drive_coupling` at full drive, with the sign of the
-  drive (none at rest, where the brakes hold), and the reading states that coupling as well. The wheel speed is the motor speed (`motor_wheel_speed`): the
-  tire's growth makes it read low at speed, and below the `min_speed` of a sensorless motor controller it reads zero,
-  which the vehicle interface passes as no reading. The turn is the steering sensor's reading; without one there is no
-  turn, as over MAVLink. The understeer check and the demanded yaw rate take the turn that the steering surely
-  demands: the model discount less `grip.noise_deviations` standard deviations of the turn reading and of the gyro;
-  with none surely demanded, there is no understeer.
+  arrival less the nominal latency, stating the steady deviation of its errors. The compass gives the heading to the
+  state estimator, or to the latest-value adapter; the field of the motor current turns it by `drive_coupling` at full
+  drive, with the sign of the drive (none at rest, where the brakes hold), and the reading states that coupling as well.
+  The wheel speed is the motor speed (`motor_wheel_speed`): the tire's growth makes it read low at speed. Its reading
+  states that growth and the error of the rolling radius as `Reading::scale_deviation`, the part of the error that does
+  not average out. Below the `min_speed` of a sensorless motor controller it reads zero, which the vehicle interface
+  passes as no reading. The turn is the steering sensor's reading; without one there is no turn, as over MAVLink. The
+  understeer check and the demanded yaw rate take the turn that the steering surely demands: the model discount less
+  `grip.noise_deviations` standard deviations of the turn reading and of the gyro; with none surely demanded, there is
+  no understeer.
 - **Scripted GNSS faults** (`GnssFault`, `GnssReceiver::add_fault`): from a start to an end, the receiver's fixes jump
   by an offset, stop, or are of another kind with its errors. The `gnss_fault` step of an operator mission starts one
   (`ClosedLoopSimulation::add_gnss_fault`); without a receiver the step is not met.
@@ -723,7 +740,8 @@ lower of two ceilings:
   proportion to the drive, at the tire stiffness for the normal load that the IMU senses. The extra slip past that
   proportion shows how much of the grip the drive used. Each reading gives an interval of grip, from the tolerances
   of the slip ratio and the drive. The slip ratio has two tolerances: a bound that does not average out (the rolling
-  radius, `slip_ratio_tolerance`, and twice `speed_sensing_tolerance` over the reference speed) and the white noise
+  radius, `slip_ratio_tolerance`, twice `speed_sensing_tolerance` over the reference speed, and
+  `speed_noise_deviations` times the scale deviation that the wheel speed states) and the white noise
   that the speed readings state. A scalar Kalman filter averages the noisy samples of the slip ratio, and the drive
   with the same gain; `slip_change_deviation` sets how fast the true slip can change. The interval then holds
   `noise_deviations` standard deviations of the filtered ratio. One noisy sample does not read a bend, and samples
@@ -1663,6 +1681,17 @@ This section records why the design is as it is, and which approaches it replace
 - **The start of the filter is much less certain than its readings, which the filter then uses again.** A start as
   certain as the readings hides that the error of the heading is the bias of the compass, and that the error of the
   tilt is the bias of the accelerometer. From a wide start, the corrections find these relations.
+- **The state estimator closes the loop on sensors that are not perfect.** Over 45 quick rows and 3 noise seeds it
+  passes 134 of 135 on `rtk` (88 with the latest-value adapter), 133 on `rtk_degraded` (78) and 35 on `low_cost` (21).
+  The rows that fail on the RTK sets are the F-150 on ice. On `low_cost` the position of the receiver is off by more
+  than the courses allow. Perfect sensors and guided mode do not use it.
+- **The wheel speed states its scale error, and the slip reading allows for it.** The tire radius is known to 2%, and a
+  light drive slips the tires by a tenth of that. Against the accurate speed of the filter, a wheel that read 1.3% fast
+  showed a grip of 0.4 m/s² on dry ground, and the vehicle stopped.
+- **The vehicle stands still only while its command holds it.** From the sensors alone, a crawl of 0.1 m/s on mud read
+  as standstill. The filter then stated 0.02 ± 0.007 m/s, and the wheels seemed to spin.
+- **The specific force goes through the filter of the angular acceleration.** The sway of the body then leaves the IMU
+  reading in phase. Without this, the sway of the X-Maxx read as a slide on flat dry ground.
 - **The ground estimate updates before the guidance.** The guidance then brakes and slows within the grip of the same
   measurement as the controller. With the estimate of the cycle before, a vehicle at 6 m/s that first measured ice
   (1 m/s²) got a stop reference of 5.2 m/s² for one cycle. The change moves 139 of 176 comparison runs, most a little. On
