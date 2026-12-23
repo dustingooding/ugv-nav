@@ -50,6 +50,10 @@ out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --scenario sla
 out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_routes.json  # a scripted operator mission
 ```
 
+GitHub Actions (`.github/workflows/ci.yml`) builds `gcc-release` on each push to `main` and on each pull request. Three
+jobs then run the test presets `gcc-release-unit`, `gcc-release-missions` and `gcc-release-quick`. The first two are the
+two parts of `gcc-release`. The full, guided and timing sweeps run only locally.
+
 ## Operator workflow: gear, routes and approval
 
 - **Gear.** *Drive* follows the route or the heading command. *Park* stops the vehicle along its path at the comfort

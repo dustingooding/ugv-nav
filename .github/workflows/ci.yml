@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    # This image has the GCC 13.3 of spack.yaml, with CMake and Ninja.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install ccache
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ccache
+
+      - name: Restore the compiler cache
+        id: compiler-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-gcc-release-${{ github.sha }}-${{ github.run_attempt }}
+          restore-keys: ccache-gcc-release-
+
+      - name: Configure
+        run: cmake --preset=gcc-release
+
+      - name: Build
+        run: cmake --build --preset=gcc-release --parallel "$(nproc)"
+
+      - name: Save the compiler cache
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
+      # A tar file keeps the executable bits, which an artifact drops. The tests need no object files or dependencies.
+      - name: Pack the build
+        run: >
+          tar --create --zstd --file=build.tar.zst --exclude='*.o' --exclude='out/build/gcc-release/_deps'
+          out/build/gcc-release
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: build
+          path: build.tar.zst
+          compression-level: 0
+          retention-days: 1
+
+  test:
+    name: ${{ matrix.name }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Unit tests
+            preset: gcc-release-unit
+          - name: Operator missions
+            preset: gcc-release-missions
+          - name: Quick sweep sample
+            preset: gcc-release-quick
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download the build
+        uses: actions/download-artifact@v8
+        with:
+          name: build
+
+      # The test files hold absolute paths: the workspace has the same path in each job.
+      - name: Unpack the build
+        run: tar --extract --file=build.tar.zst
+
+      - name: Test
+        run: ctest --preset=${{ matrix.preset }} --parallel "$(nproc)" --output-junit test-results.xml
+
+      - name: Upload the test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-${{ matrix.preset }}
+          path: out/build/gcc-release/test-results.xml
+          if-no-files-found: ignore
