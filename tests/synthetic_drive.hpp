@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <functional>
+#include <random>
 #include <vector>
 
 #include <Eigen/Geometry>
@@ -10,6 +11,7 @@
 #include "control/raw_imu.hpp"
 #include "control/vehicle_state.hpp"
 #include "estimation/navigation_filter.hpp"
+#include "estimation/vehicle_readings.hpp"
 
 // Drives given by formulas, with the exact readings of an IMU and a GNSS antenna on the vehicle.
 namespace synthetic {
@@ -48,6 +50,14 @@ inline auto winding() -> Drive
   return { .yaw = [](double t) { return 0.9 * std::sin(0.5 * t); },
     .pitch = [](double t) { return 0.06 * std::sin(0.3 * t); },
     .speed = [](double t) { return 4.0 + 1.5 * std::sin(0.4 * t); } };
+}
+
+// A straight at a constant speed.
+inline auto cruising() -> Drive
+{
+  return { .yaw = [](double) { return 0.4; },
+    .pitch = [](double) { return 0.0; },
+    .speed = [](double) { return 4.0; } };
 }
 
 struct Moment
@@ -120,7 +130,8 @@ inline auto params(const Mounts& mounts = {}) -> estimation::NavigationFilterPar
     .angular_rate = { .white = 0.002, .bias = 0.005, .random_walk = 0.0001 },
     .rtk_fixed = { .deviation = 0.01, .time = 60.0 },
     .rtk_float = { .deviation = 0.2, .time = 120.0 },
-    .code_only = { .deviation = 0.7, .time = 300.0 } };
+    .code_only = { .deviation = 0.7, .time = 300.0 },
+    .compass = { .white = 0.005, .bias = 0.035, .random_walk = 0.0005 } };
 }
 
 inline auto fix_of(const Moment& moment, const Drive& drive, const Mounts& mounts) -> control::GnssReading
@@ -157,5 +168,64 @@ inline auto start_of(const Moment& moment) -> estimation::NavigationStart
     .tilt_deviation = 0.01,
     .yaw_deviation = 0.05 };
 }
+
+// The errors of one run, as params() states them.
+class RandomErrors
+{
+public:
+  explicit RandomErrors(unsigned seed) : random_{ seed }
+  {
+    const auto model = params();
+    gyro_bias_ = model.angular_rate.bias * draw();
+    accelerometer_bias_ = model.acceleration.bias * draw();
+    offset_ = model.rtk_fixed.deviation * draw();
+    compass_bias_ = model.compass.bias * draw().x();
+  }
+
+  auto draw() -> Eigen::Vector3d { return { normal_(random_), normal_(random_), normal_(random_) }; }
+
+  void add_to(control::RawImuReading& reading)
+  {
+    const auto model = params();
+    gyro_bias_ += model.angular_rate.random_walk * std::sqrt(imu_period) * draw();
+    accelerometer_bias_ += model.acceleration.random_walk * std::sqrt(imu_period) * draw();
+    reading.angular_rate += gyro_bias_ + model.angular_rate.white * draw();
+    reading.specific_force += accelerometer_bias_ + model.acceleration.white * draw();
+  }
+
+  void add_to(control::GnssReading& fix)
+  {
+    const auto model = params().rtk_fixed;
+    const double keep = std::exp(-imu_period * readings_per_fix / model.time);
+    offset_ = keep * offset_ + model.deviation * std::sqrt(1.0 - keep * keep) * draw();
+    const Eigen::Vector3d position = offset_ + position_noise * draw();
+    const Eigen::Vector3d velocity = velocity_noise * draw();
+    fix.x += position.x();
+    fix.y += position.y();
+    fix.vertical->z += position.z();
+    fix.velocity_east += velocity.x();
+    fix.velocity_north += velocity.y();
+    fix.vertical->velocity_up += velocity.z();
+  }
+
+  void add_to(estimation::CompassReading& compass)
+  {
+    const auto model = params().compass;
+    compass_bias_ += model.random_walk * std::sqrt(imu_period) * draw().x();
+    compass.yaw += compass_bias_ + model.white * draw().x();
+  }
+
+private:
+  std::mt19937 random_;
+  std::normal_distribution<double> normal_{ 0.0, 1.0 };
+  Eigen::Vector3d gyro_bias_;
+  Eigen::Vector3d accelerometer_bias_;
+  Eigen::Vector3d offset_;
+  double compass_bias_{};
+};
+
+// The mean of `runs` chi-squared values with `freedom` degrees of freedom stays within this of `freedom`: three
+// standard deviations.
+inline auto chi_squared_band(int freedom, int runs) -> double { return 3.0 * std::sqrt(2.0 * freedom / runs); }
 
 }// namespace synthetic

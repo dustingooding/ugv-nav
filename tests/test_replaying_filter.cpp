@@ -162,6 +162,33 @@ TEST_CASE("Replaying filter: a fix that is newer than the IMU waits for it", "[r
   check_same(early.filter(), on_time.filter());
 }
 
+TEST_CASE("Replaying filter: corrections of one time give the same result in any order of arrival",
+  "[replaying_filter]")
+{
+  const auto drive = winding();
+  const auto moments = moments_of(drive, 1.0);
+  const Mounts mounts;
+  auto fix_first = filter_at(moments.front());
+  auto fix_last = filter_at(moments.front());
+  auto fix = fix_of(moments[50], drive, mounts);
+  fix.x += 0.1;
+  const estimation::CompassReading compass{ .yaw = 0.2, .deviation = 0.01, .stamp = fix.stamp };
+  const estimation::RollingStraight rolling{ .lateral_deviation = 0.05, .stamp = fix.stamp };
+  for (std::size_t index = 1; index <= 60; ++index) {
+    fix_first.add(imu_reading(drive, moments[index], mounts));
+    fix_last.add(imu_reading(drive, moments[index], mounts));
+  }
+
+  fix_first.add(fix);
+  fix_first.add(compass);
+  fix_first.add(rolling);
+  fix_last.add(rolling);
+  fix_last.add(compass);
+  fix_last.add(fix);
+
+  check_same(fix_first.filter(), fix_last.filter());
+}
+
 TEST_CASE("Replaying filter: a fix that comes twice counts once", "[replaying_filter]")
 {
   const auto drive = winding();

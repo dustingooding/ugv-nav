@@ -7,6 +7,7 @@
 #include "control/raw_imu.hpp"
 #include "estimation/navigation_filter.hpp"
 #include "estimation/ring_buffer.hpp"
+#include "estimation/vehicle_readings.hpp"
 
 namespace estimation {
 
@@ -26,10 +27,13 @@ class ReplayingFilter
 public:
   ReplayingFilter(const NavigationFilterParams& filter, const NavigationStart& start, const ReplayParams& params = {});
 
+  // A reading that corrects the filter: a fix, a compass reading, or what the vehicle is known to do.
+  using Correction = std::variant<control::GnssReading, CompassReading, RollingStraight, Standstill>;
+
   void add(const control::RawImuReading& reading);
 
-  // A fix that is newer than the newest IMU reading waits until the IMU comes to its time.
-  void add(const control::GnssReading& fix);
+  // A correction that is newer than the newest IMU reading waits until the IMU comes to its time.
+  void add(const Correction& correction);
 
   // The filter at the time of the newest IMU reading.
   [[nodiscard]] auto filter() const -> const NavigationFilter&;
@@ -38,7 +42,7 @@ public:
   [[nodiscard]] auto dropped() const -> int { return dropped_; }
 
 private:
-  using Reading = std::variant<control::RawImuReading, control::GnssReading>;
+  using Reading = std::variant<control::RawImuReading, Correction>;
   struct Entry
   {
     Reading reading;
@@ -47,14 +51,14 @@ private:
 
   void insert(const Reading& reading);
   void replay_from(std::size_t index);
-  void use_waiting_fixes();
+  void use_waiting();
   void forget_old();
   [[nodiscard]] auto filter_before(std::size_t index) const -> const NavigationFilter&;
 
   ReplayParams params_;
   NavigationFilter oldest_;// the filter before the first entry
   RingBuffer<Entry> entries_;// in the order of their times
-  RingBuffer<control::GnssReading> waiting_;// in the order of their arrival
+  RingBuffer<Correction> waiting_;// in the order of their arrival
   double newest_imu_time_{};
   int dropped_{};
 };

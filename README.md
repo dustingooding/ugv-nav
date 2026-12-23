@@ -479,7 +479,9 @@ src/mavlink/              library mavlink_link::link (namespace mavlink_link): t
   telemetry_receiver      the companion side: the latest of each message as the controller's measurement
 src/estimation/           library estimation::estimation (namespace estimation): parts of the state estimator
   clock_mapping           local time of the stamps of a sensor's own clock, from the least delay of its samples
-  navigation_filter       error-state Kalman filter: IMU prediction, GNSS position and velocity, covariance
+  vehicle_readings        readings of a compass, of a vehicle that stands still and of wheels with no side slip
+  navigation_filter       error-state Kalman filter: IMU prediction, GNSS and vehicle readings, covariance
+  start_at_rest           start of the filter from the mean acceleration, a fix and a compass reading
   replaying_filter        uses late readings at their own time: snapshots of the filter and a bounded replay
   ring_buffer             queue of fixed size, with no allocation after construction
 src/simulation/           library sim::simulation (namespace sim): the simulated vehicles and the closed-loop harness

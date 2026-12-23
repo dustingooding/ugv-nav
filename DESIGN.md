@@ -122,8 +122,11 @@ The libraries, each with its headers in `include/<namespace>/`:
 - `src/estimation/` (`estimation::estimation`, namespace `estimation`): the parts of the state estimator. It runs on the
   vehicle and depends on `control`, never the reverse. It has the clock mapping (`ClockMapping`), which gives the local
   time of the stamps of each sensor's own clock, and the filter (`NavigationFilter`), an error-state Kalman filter that
-  the IMU predicts and the GNSS position and velocity of the antenna correct. Its error has 18 parts: the position, the
-  velocity, the attitude, the gyro and accelerometer biases and the correlated error of the GNSS position. The
+  the IMU predicts. The GNSS position and velocity of the antenna correct it, and so do the readings of
+  `vehicle_readings`: a compass, a vehicle that stands still, and wheels that roll without a side slip. Its error has 19
+  parts: the position, the velocity, the attitude, the gyro and accelerometer biases, the correlated error of the GNSS
+  position and the bias of the compass. The heading is `initializing` while its standard deviation is above 0.1 rad.
+  `start_at_rest` gives the start of the filter from the mean acceleration, a fix and a compass reading. The
   `ReplayingFilter` uses each reading at its own time: it keeps the filter after each reading of the last 0.5 s, puts a
   late reading in at its time, and does the later readings again. A reading older than that is dropped and counted. No
   producer of the estimate uses the library yet.
@@ -154,7 +157,7 @@ flowchart TD
     PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
     SIM["closed_loop_simulation · ground_truth_slope"]
   end
-  EST["src/estimation — namespace estimation<br/>clock_mapping · navigation_filter<br/>replaying_filter"]
+  EST["src/estimation — namespace estimation<br/>clock_mapping · vehicle_readings<br/>navigation_filter · start_at_rest<br/>replaying_filter"]
   CFG["src/config — namespace config<br/>fields (strict JSON) · control_fields · document"]
   MAV["src/mavlink — namespace mavlink_link<br/>codec · telemetry_receiver"]
   APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
@@ -1634,10 +1637,18 @@ This section records why the design is as it is, and which approaches it replace
 - **A late reading goes in at its own time, not at its arrival.** The result is then the same, bit for bit, as if each
   reading had come in time, and a test compares them. The cost is the replay of the readings after it. The number of
   readings that the filter keeps bounds the replay.
-- **The heading needs a reading of its own on a straight and at rest.** There the readings do not show the heading, but
-  their noise does: the covariance states 0.08 rad after 60 s for an error of 0.37 rad. Three forms of the error (in
-  the axes of the vehicle, in the map frame, and invariant) and a smoothed acceleration gave the same result. With
-  exact readings the covariance is right in all of them. The simplest form, in the map frame, stays.
+- **The heading needs a reading of its own on a straight and at rest.** There GNSS does not show the heading, but the
+  noise makes it look known: the covariance states 0.08 rad after 60 s for an error of 0.37 rad. Three forms of the
+  error (in the axes of the vehicle, in the map frame, and invariant) and a smoothed acceleration gave the same result.
+  With exact readings the covariance is right in all of them. The simplest form, in the map frame, stays. The readings
+  of wheels with no side slip and of a vehicle that stands still make the covariance true for 60 s of each.
+- **At standstill only the compass changes the heading of the filter.** A vehicle that does not move cannot show its
+  heading, but the noise of the standstill readings made it more certain: 0.027 rad stated for an error of 0.045 rad
+  after 180 s. The gain of all the other readings for the heading is zero there. The form of the covariance update is
+  true for any gain, so the covariance stays true.
+- **The start of the filter is much less certain than its readings, which the filter then uses again.** A start as
+  certain as the readings hides that the error of the heading is the bias of the compass, and that the error of the
+  tilt is the bias of the accelerometer. From a wide start, the corrections find these relations.
 - **The ground estimate updates before the guidance.** The guidance then brakes and slows within the grip of the same
   measurement as the controller. With the estimate of the cycle before, a vehicle at 6 m/s that first measured ice
   (1 m/s²) got a stop reference of 5.2 m/s² for one cycle. The change moves 139 of 176 comparison runs, most a little. On

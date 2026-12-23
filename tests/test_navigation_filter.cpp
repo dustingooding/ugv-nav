@@ -19,13 +19,16 @@ using namespace synthetic;
 
 using ImuErrors = std::function<void(control::RawImuReading&)>;
 using FixErrors = std::function<void(control::GnssReading&)>;
+using Corrections = std::function<void(estimation::NavigationFilter&)>;
 
-// Runs the filter over a drive from `start`, with the readings changed by the error functions.
+// Runs the filter over a drive from `start`, with the readings changed by the error functions. `corrections` comes
+// after each IMU reading.
 auto run(const Drive& drive,
   const std::vector<Moment>& moments,
   const estimation::NavigationStart& start,
   const ImuErrors& imu_errors = [](control::RawImuReading&) {},
-  const FixErrors& fix_errors = [](control::GnssReading&) {}) -> estimation::NavigationFilter
+  const FixErrors& fix_errors = [](control::GnssReading&) {},
+  const Corrections& corrections = [](estimation::NavigationFilter&) {}) -> estimation::NavigationFilter
 {
   const Mounts mounts;
   estimation::NavigationFilter filter{ params(mounts), start };
@@ -33,6 +36,7 @@ auto run(const Drive& drive,
     auto reading = imu_reading(drive, moments[index], mounts);
     imu_errors(reading);
     filter.predict(reading);
+    corrections(filter);
     if (index % readings_per_fix == 0) {
       auto fix = fix_of(moments[index], drive, mounts);
       fix_errors(fix);
@@ -209,59 +213,16 @@ TEST_CASE("Navigation filter: a source with no vertical part corrects the horizo
 
 namespace {
 
-// The errors of one run, as params() states them.
-class RandomErrors
-{
-public:
-  explicit RandomErrors(unsigned seed) : random_{ seed }
-  {
-    const auto model = params();
-    gyro_bias_ = model.angular_rate.bias * draw();
-    accelerometer_bias_ = model.acceleration.bias * draw();
-    offset_ = model.rtk_fixed.deviation * draw();
-  }
-
-  auto draw() -> Eigen::Vector3d { return { normal_(random_), normal_(random_), normal_(random_) }; }
-
-  void add_to(control::RawImuReading& reading)
-  {
-    const auto model = params();
-    gyro_bias_ += model.angular_rate.random_walk * std::sqrt(imu_period) * draw();
-    accelerometer_bias_ += model.acceleration.random_walk * std::sqrt(imu_period) * draw();
-    reading.angular_rate += gyro_bias_ + model.angular_rate.white * draw();
-    reading.specific_force += accelerometer_bias_ + model.acceleration.white * draw();
-  }
-
-  void add_to(control::GnssReading& fix)
-  {
-    const auto model = params().rtk_fixed;
-    const double keep = std::exp(-imu_period * readings_per_fix / model.time);
-    offset_ = keep * offset_ + model.deviation * std::sqrt(1.0 - keep * keep) * draw();
-    const Eigen::Vector3d position = offset_ + position_noise * draw();
-    const Eigen::Vector3d velocity = velocity_noise * draw();
-    fix.x += position.x();
-    fix.y += position.y();
-    fix.vertical->z += position.z();
-    fix.velocity_east += velocity.x();
-    fix.velocity_north += velocity.y();
-    fix.vertical->velocity_up += velocity.z();
-  }
-
-private:
-  std::mt19937 random_;
-  std::normal_distribution<double> normal_{ 0.0, 1.0 };
-  Eigen::Vector3d gyro_bias_;
-  Eigen::Vector3d accelerometer_bias_;
-  Eigen::Vector3d offset_;
-};
-
 struct MeanSquaredErrors
 {
   double pose{};// normalized, over x, y and yaw: 3 on average for a true covariance
   double speed{};// normalized: 1 on average
 };
 
-auto mean_normalized_errors(const Drive& drive, double duration, int runs) -> MeanSquaredErrors
+auto mean_normalized_errors(const Drive& drive,
+  double duration,
+  int runs,
+  const Corrections& corrections = [](estimation::NavigationFilter&) {}) -> MeanSquaredErrors
 {
   const auto moments = moments_of(drive, duration);
   const auto& truth = moments.back();
@@ -278,7 +239,8 @@ auto mean_normalized_errors(const Drive& drive, double duration, int runs) -> Me
       moments,
       start,
       [&](control::RawImuReading& reading) { errors.add_to(reading); },
-      [&](control::GnssReading& fix) { errors.add_to(fix); })
+      [&](control::GnssReading& fix) { errors.add_to(fix); },
+      corrections)
                             .estimate();
     const Eigen::Vector3d pose_error{ estimate.state.x - truth.position.x(),
       estimate.state.y - truth.position.y(),
@@ -291,10 +253,6 @@ auto mean_normalized_errors(const Drive& drive, double duration, int runs) -> Me
   return mean;
 }
 
-// The mean of `runs` chi-squared values with `freedom` degrees of freedom stays within this of `freedom`: three
-// standard deviations.
-auto chi_squared_band(int freedom, int runs) -> double { return 3.0 * std::sqrt(2.0 * freedom / runs); }
-
 }// namespace
 
 TEST_CASE("Navigation filter: the covariance states the true size of the errors on a drive over hills",
@@ -306,4 +264,144 @@ TEST_CASE("Navigation filter: the covariance states the true size of the errors 
 
   CHECK(mean.pose == Approx(3.0).margin(chi_squared_band(3, runs)));
   CHECK(mean.speed == Approx(1.0).margin(chi_squared_band(1, runs)));
+}
+
+namespace {
+
+void stand_still(estimation::NavigationFilter& filter)
+{
+  filter.correct(estimation::Standstill{ .velocity_deviation = 0.01, .turn_rate_deviation = 0.0005 });
+}
+
+void roll_straight(estimation::NavigationFilter& filter)
+{
+  filter.correct(estimation::RollingStraight{ .lateral_deviation = 0.05 });
+}
+
+auto yaw_deviation_of(const control::StateEstimate& estimate) -> double
+{
+  return std::sqrt(estimate.pose_covariance(2, 2));
+}
+
+}// namespace
+
+TEST_CASE("Navigation filter: a standstill shows the bias of the gyro and holds the heading", "[navigation_filter]")
+{
+  const auto drive = at_rest();
+  const auto moments = moments_of(drive, 60.0);
+  const auto start = start_of(moments.front());
+
+  const auto filter = run(
+    drive,
+    moments,
+    start,
+    [](control::RawImuReading& reading) { reading.angular_rate.z() += 0.005; },
+    [](control::GnssReading&) {},
+    stand_still);
+
+  CHECK(filter.state().gyro_bias.z() == Approx(0.005).margin(0.0001));
+  CHECK(filter.estimate().state.yaw == Approx(0.0).margin(0.002));
+  CHECK(yaw_deviation_of(filter.estimate()) < 1.1 * start.yaw_deviation);
+}
+
+TEST_CASE("Navigation filter: tires that roll straight show the heading on a straight at constant speed",
+  "[navigation_filter]")
+{
+  const auto drive = cruising();
+  const auto moments = moments_of(drive, 10.0);
+  auto start = start_of(moments.front());
+  start.attitude = Eigen::AngleAxisd{ 0.1, Eigen::Vector3d::UnitZ() } * start.attitude;
+  start.yaw_deviation = 0.1;
+
+  const auto estimate =
+    run(drive, moments, start, [](control::RawImuReading&) {}, [](control::GnssReading&) {}, roll_straight).estimate();
+
+  CHECK(estimate.state.yaw == Approx(0.4).margin(0.005));
+  CHECK(yaw_deviation_of(estimate) < 0.01);
+}
+
+TEST_CASE("Navigation filter: with standstill readings the covariance states the true size of the errors at rest",
+  "[navigation_filter][nees]")
+{
+  constexpr int runs{ 40 };
+
+  const auto mean = mean_normalized_errors(at_rest(), 60.0, runs, stand_still);
+
+  CHECK(mean.pose == Approx(3.0).margin(chi_squared_band(3, runs)));
+}
+
+TEST_CASE("Navigation filter: with rolling tires the covariance states the true size of the errors on a straight",
+  "[navigation_filter][nees]")
+{
+  constexpr int runs{ 40 };
+
+  const auto mean = mean_normalized_errors(cruising(), 60.0, runs, roll_straight);
+
+  CHECK(mean.pose == Approx(3.0).margin(chi_squared_band(3, runs)));
+  CHECK(mean.speed == Approx(1.0).margin(chi_squared_band(1, runs)));
+}
+
+TEST_CASE("Navigation filter: before the vehicle moves, the compass gives the heading within its bias",
+  "[navigation_filter]")
+{
+  const auto drive = at_rest();
+  const auto moments = moments_of(drive, 10.0);
+  auto start = start_of(moments.front());
+  start.yaw_deviation = 1.0;
+  start.position_deviation = 10.0;
+
+  const auto estimate = run(drive, moments, start, [](control::RawImuReading&) {}, [](control::GnssReading&) {},
+    [](estimation::NavigationFilter& filter) {
+      stand_still(filter);
+      filter.correct(estimation::CompassReading{ .yaw = 0.3, .deviation = 0.005 });
+    }).estimate();
+
+  CHECK(estimate.state.yaw == Approx(0.3).margin(0.005));
+  CHECK(yaw_deviation_of(estimate) == Approx(params().compass.bias).epsilon(0.1));
+}
+
+TEST_CASE("Navigation filter: a drive shows the bias of the compass", "[navigation_filter]")
+{
+  constexpr double compass_bias{ 0.06 };
+  const auto drive = winding();
+  const auto moments = moments_of(drive, 30.0);
+
+  const auto filter = run(drive, moments, start_of(moments.front()), [](control::RawImuReading&) {},
+    [](control::GnssReading&) {}, [&](estimation::NavigationFilter& at) {
+      at.correct(estimation::CompassReading{
+        .yaw = control::wrap_angle(drive.yaw(at.state().time) + compass_bias), .deviation = 0.005 });
+    });
+
+  CHECK(filter.state().compass_bias == Approx(compass_bias).margin(0.005));
+  CHECK(filter.estimate().state.yaw == Approx(drive.yaw(30.0)).margin(0.005));
+}
+
+TEST_CASE("Navigation filter: a compass reading on the other side of the south is near the heading",
+  "[navigation_filter]")
+{
+  auto drive = at_rest();
+  drive.yaw = [](double) { return 3.13; };
+  const auto moments = moments_of(drive, 1.0);
+
+  const auto estimate = run(drive, moments, start_of(moments.front()), [](control::RawImuReading&) {},
+    [](control::GnssReading&) {}, [](estimation::NavigationFilter& filter) {
+      filter.correct(estimation::CompassReading{ .yaw = -3.13, .deviation = 0.005 });
+    }).estimate();
+
+  CHECK(std::abs(control::wrap_angle(estimate.state.yaw - 3.13)) < 0.03);
+}
+
+TEST_CASE("Navigation filter: the heading is initializing until the drive shows it", "[navigation_filter]")
+{
+  const auto drive = cruising();
+  const auto moments = moments_of(drive, 10.0);
+  auto start = start_of(moments.front());
+  start.yaw_deviation = 0.3;
+
+  const auto at_start = estimation::NavigationFilter{ params(), start }.estimate();
+  const auto later =
+    run(drive, moments, start, [](control::RawImuReading&) {}, [](control::GnssReading&) {}, roll_straight).estimate();
+
+  CHECK(at_start.status.heading == control::EstimateStatus::initializing);
+  CHECK(later.status.heading == control::EstimateStatus::aligned);
 }
