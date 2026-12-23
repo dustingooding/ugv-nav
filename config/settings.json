@@ -7,9 +7,10 @@
 {
   "vehicle": "f150",// name of a file in vehicles/
   "time_scale": 1.0,// real-time multiplier of the visualizer
-  // Geodetic origin [latitude, longitude] of the map (east/north) frame: the open meadow of Upper Beaver
-  // Meadows, near the Beaver Meadows entrance of Rocky Mountain National Park, with trails and slopes of about 12%.
-  "datum": [40.3770, -105.6120],
+  // Geodetic origin [latitude, longitude] of the map (east/north) frame: a clearing above Beaver
+  // Brook, northwest of Upper Beaver Meadows in Rocky Mountain National Park. The course presets lie clear of the
+  // forest, the brook and the trail, on slopes of about 11%.
+  "datum": [40.3748, -105.6198],
   "terrain": "flat",// name of a file in terrains/
   "terrain_scale": 1.0,// scales every height and grade (0 = flat)
   // When false, the controller predicts flat ground while the plant drives the real terrain.

@@ -1378,7 +1378,7 @@ function parsePosition(text) {
   const tokens = text.replace(/[()]/g, " ").split(/[\s,;]+/).filter(Boolean);
   const [latitude, longitude] = tokens.map(Number);
   if (tokens.length !== 2 || !Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-    throw new Error("Enter a latitude and a longitude in decimal degrees, for example 40.3770, -105.6120");
+    throw new Error("Enter a latitude and a longitude in decimal degrees, for example 40.3748, -105.6198");
   }
   if (Math.abs(latitude) > MAX_MAP_LATITUDE) throw new Error(`The latitude must be from -${MAX_MAP_LATITUDE} to ${MAX_MAP_LATITUDE}.`);
   if (Math.abs(longitude) > 180) throw new Error("The longitude must be from -180 to 180.");
