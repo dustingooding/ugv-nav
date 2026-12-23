@@ -98,6 +98,30 @@
       }
     },
     {
+      "name": "gcc-release-unit",
+      "configurePreset": "gcc-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "exclude": {
+          "label": "sweep|timing|guided|mission"
+        }
+      }
+    },
+    {
+      "name": "gcc-release-missions",
+      "configurePreset": "gcc-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "mission"
+        }
+      }
+    },
+    {
       "name": "gcc-release-quick",
       "configurePreset": "gcc-release",
       "output": {
