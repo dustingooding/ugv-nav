@@ -9,8 +9,9 @@ The frames follow the ROS conventions: REP-103 for axes, REP-105 for frame names
 | `base_link` | the vehicle reference point (rear axle for the Ackermann, center for the skid-steer) | vehicle state |
 
 Planning, control and simulation all run in `map`. `control::MapFrame` (`control/geodesy.hpp`) is the only
-translation between `wgs84` and `map`. It converts exactly through ECEF. Within a few kilometers of the datum, the
-tangent plane matches the ground to millimeters. The project has only these frames. The simulation has no odometry
+translation between `wgs84` and `map`. It converts exactly through ECEF. Within a few kilometers of the datum, horizontal
+distances on the tangent plane match those on the ellipsoid to millimeters. The ellipsoid falls away below the plane, by
+about 0.7 m at 3 km. The project has only these frames. The simulation has no odometry
 drift, so an `odom` frame is the identity and is not modeled.
 
 Waypoints can be in either frame. The `POST /api/waypoints` body and `--waypoints FILE` use the same format (see
@@ -28,17 +29,19 @@ These rules set the datum:
   place in `map`.
 - `wgs84` waypoints use the `datum` of the request if it has one. Otherwise they use the current datum.
 - If a point is more than 20 km from the datum, the datum moves to the first point. The vehicle then restarts at the
-  start of the course.
+  start of the course, with no preview and no approval. An appended route cannot move the datum.
 - A teleport moves it with the vehicle. In the UI, paste `latitude, longitude` in decimal degrees into the toolbar and
   press *Teleport*. The vehicle is then at rest at that place, in Park and heading east, on the real elevation of the
-  ground there. The route, the zones and the learned ground stay behind. An emergency stop stays engaged. When the
+  ground there. A teleport removes the route and the zones, and the vehicle forgets the ground that it learned. An
+  emergency stop stays engaged. When the
   elevation does not load, the UI says so and the ground is that of the terrain preset. The endpoint is
   `POST /api/teleport {"position": [lat, lon], "elevation": {grid}}`, with the grid of `/api/elevation` or none. On
   ground steeper than about 70% the brakes do not hold the F-150, so it slides.
 
 With real elevation on the map (*Load elevation* or *Teleport*), the UI loads more of it before it sends a route that
-leaves the loaded area, and when the vehicle comes near the edge. An area is at most 10 km long. Past it the ground is
-flat.
+leaves the loaded area, and when the vehicle comes near the edge. An area is at most 10 km long. Past its
+edge, the ground keeps the height of the edge. The terrain preset lies on top of the real elevation everywhere, also past
+the edge.
 
 In the UI, *Enter coordinates* opens a panel for points in either frame. The panel starts with the active course,
 converted to the selected frame. The readout shows the latitude and longitude of the vehicle.

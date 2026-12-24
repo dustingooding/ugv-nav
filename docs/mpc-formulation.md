@@ -1,6 +1,6 @@
 # MPC formulation
 
-The state is `z = [x, y, ψ, v]` (reference-point position, heading, speed). The input is `u = [a, turn]`. Both vehicles
+The state is `z = [x, y, ψ, v]` (reference-point position, heading, speed). The input is `u = [a, turn]`. Both vehicle types
 share `ẋ = v cos ψ`, `ẏ = v sin ψ` and `v̇ = a`. They differ in the turn input:
 
 | | Ackermann | Skid-steer |
@@ -14,42 +14,55 @@ share `ẋ = v cos ψ`, `ẏ = v sin ψ` and `v̇ = a`. They differ in the turn 
 | Can turn at v = 0 | no | yes (pivot) |
 | Solver-failure fallback | hold steering, brake gently | ω = 0, brake gently |
 
-The skid-steer plant receives `[a, ω]` and mixes it into side speed targets, `v_l,r = v_sp ∓ ω B/2`. Each side then
-lags, has a rate limit and saturates independently. A turn efficiency below 1 models side slip. The MPC sees only the
-vehicle speed and yaw rate. The coupled limit lets it trade forward speed for yaw rate, so it plans only turns that the
-sides can make.
+The skid-steer plant takes a speed setpoint and a yaw rate, and mixes them into side speed targets,
+`v_l,r = v_sp ∓ ω m B/2`. The factor `m` is the `track_width_multiplier` of the vehicle file (1.2 for the Warthog). The
+sides scrub in a turn, so they must run faster than the geometry says. With `m`, the body yaws at about the commanded
+rate on firm ground. Each side then lags, has a rate limit and saturates independently.
+
+The MPC sees only the vehicle speed and yaw rate. Its coupled limit has the plain half track width `B/2`, without `m`. The
+limit lets the MPC trade forward speed for yaw rate. The ground estimator learns how much of the commanded yaw rate the
+vehicle reaches.
 
 At each control period:
 
 1. **Reference.**
-   - Heading mode: a constant heading and speed over the horizon. The controller does not track position.
+   - Heading mode: a constant heading over the horizon. The speed rises from the measured speed to the commanded
+     speed, at no more than the acceleration that the vehicle can reach. The controller does not track position.
    - Waypoint mode: the controller projects the measured position onto the path. It makes N+1 points that advance
      along the arc at the profiled speed, `s_{k+1} = s_k + v(s_k)·dt`. This spatial re-anchoring keeps the reference
      near a slow vehicle.
    - Off the path and facing away from it, the reference follows a Dubins path back to the course.
    - The reference yaw is unwrapped to be continuous with the vehicle heading.
-   - The feedforward inputs are the curvature feedforward of the model (above) and `a_ff` = road load + `Δv_ref / dt`.
+   - The feedforward inputs `u_ff` are the curvature feedforward of the model (above) and `a_ff` = road load +
+     `Δv_ref / dt`. The part that the ground and the path impose is `w`: the road load and the curvature, without the
+     speed plan.
 2. **Nominal trajectory.** The previous optimal inputs, shifted by the elapsed time, are rolled out from the measured
    state with the nonlinear RK4 model. The first solve uses the feedforward inputs.
 3. **Linearize** along that trajectory: `z_{k+1} = A_k z_k + B_k u_k + c_k`. The affine term `c_k` makes the linear
    model match RK4 exactly at the nominal point.
-4. **Solve the QP** over `[z_0..z_N, u_0..u_{N-1}]`:
+4. **Solve the QP** over `[z_0..z_N, u_0..u_{N-1}]` and the slacks. The slacks are `s^v_1..s^v_N` for the speed range,
+   `s^f_0..s^f_{N-1}` for the friction polygon, and `s^c_0..s^c_{N-1}` for the coupled limits, if the model has any:
 
    ```
    min  Σ_{k=1..N} ½ (z_k − r_k)ᵀ Q_k (z_k − r_k)       (Q_N scaled by the terminal factor)
       + Σ_{k=0..N-1} ½ (u_k − u_ff,k)ᵀ R (u_k − u_ff,k)
-      + Σ_{k=0..N-1} ½ ((u_k − u_{k−1}) / dt)ᵀ R_Δ ((u_k − u_{k−1}) / dt)     (u_{−1} = last applied command)
+      + Σ_{k=0..N-1} (dt_k / dt) · ½ ρ_kᵀ R_Δ ρ_k,   ρ_k = ((u_k − u_{k−1}) − (w_k − w_{k−1})) / dt_k
+      + Σ_{all slacks} w_viol (s + ½ s²)
    s.t. z_0 = measured state
         z_{k+1} = A_k z_k + B_k u_k + c_k
         −a_brake ≤ a_k ≤ a_max,  |turn_k| ≤ turn_max
-        |turn_k − turn_{k−1}| ≤ turn_rate_max · dt
-        0 ≤ v_k ≤ v_max                                          (soft)
-        lower ≤ α v_k + β turn_k ± s_k ≤ upper,  s_k ≥ 0       (coupled limits, if the model has any)
-        drive and lateral force within the friction polygon      (soft)
+        |turn_k − turn_{k−1}| ≤ turn_rate_max · dt_k
+        −s^v_k ≤ v_k ≤ v_max + s^v_k
+        lower − s^c_k ≤ α v_k + β turn_k ≤ upper + s^c_k     (coupled limits)
+        drive and lateral force within the friction polygon, widened by s^f_k
+        all slacks ≥ 0
    ```
 
-   Slacks `s_k` cost `w_viol·(s + s²)`. The L1 term makes a limit exact when the QP can meet it. The slack keeps the
-   QP feasible when the measured state already violates the limit.
+   - **Rate cost.** `u_{−1}` is the last applied command. `dt_0` is the time since that command, one control period. All
+     other `dt_k` are `dt`. The cost takes off the change of the imposed feedforward `w`, so a crest or a bend is not
+     jerk. Before the first step there is no feedforward: `w_0 − w_{−1}` is `(w_1 − w_0) · dt_0 / dt`.
+   - **Slacks.** The linear term makes a limit exact when the QP can meet it. The slack keeps the QP feasible when the
+     measured state already violates the limit.
 
    The position block of `Q_k` is `w_lon·t tᵀ + w_lat·n nᵀ`, where `t` and `n` are the tangent and normal of the
    reference. Cross-track and along-track errors thus have separate weights.

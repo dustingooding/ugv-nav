@@ -1,4 +1,5 @@
-# Expected outcome of every headless combination: vehicle scenario terrain surface expectation.
+# Expected outcome of each headless combination: vehicle scenario terrain surface expectation. Of the combinations with
+# cliffs, only the dry circuit is here.
 #   pass        the planner judges the route traversable, and the vehicle completes the mission.
 #   impassable  the planner judges the route impassable: a climb the vehicle cannot carry itself up from rest, a
 #               descent it cannot hold, a side slope that takes the grip, or a turn it cannot make within the waypoint
@@ -11,8 +12,8 @@
 # F-150:
 # - hairpins (every terrain and surface): impassable. The planner's turn check drives the path within full lock
 #   (minimum radius 5.25 m from the 47.8 ft turning circle and the 145.4 in wheelbase). That path passes the hairpin
-#   exit waypoint by 1.8 m (tolerance 1 m); the F-150 itself, at full lock through the hairpin, passes it by 1.16 to
-#   1.6 m.
+#   exit waypoint by 1.8 m (tolerance 1 m); the F-150 itself, at full lock through the hairpin, passes it by 1.79
+#   to 1.97 m.
 # Warthog:
 # - hairpins steep_hill dry: impassable. The planner judges the 35% flanks beyond the 4 kW drive.
 # - circuit crater ice: marginal. On the 8.3% descent into the crater the robot slides 5.6 m off the path.

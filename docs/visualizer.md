@@ -33,8 +33,8 @@
   new one: click the map for each corner. *Edit* opens a zone again. A click on an edge adds a corner there, a drag moves a
   corner, and a right-click removes the corner under the mouse, or the last one. Nothing changes for the vehicle until
   *Save*; then it obeys the zones at once, also while it drives. *Delete* asks first. *ZONE BREACH* in the state badge
-  means that the vehicle is in a keep-out zone or outside the keep-in zones; the tooltip says which. The zones last for the
-  session. To keep them, save `GET /api/config`.
+  means that the vehicle is in a keep-out zone or outside the keep-in zones; the tooltip says which. The zones last until
+  the end of the session or a teleport. To keep them, save `GET /api/config`.
 - **Driver HUD** (bottom left of the world view; `H` or the *HUD* checkbox shows or hides it):
   - A steering wheel that turns with the steering, full lock at 135°. The arc fills toward the turn and turns amber
     at full lock. A white ring marks the commanded steering. For the skid-steer, the wheel shows the yaw rate.
@@ -48,7 +48,9 @@
   - acceleration and command, with limits
   - cross-track error
   - heading error
-  - QP solve time.
+  - QP solve time
+  - elevation
+  - grade along the heading.
 - **Waypoint objectives** table: each passed waypoint by route and index, its closest approach, and whether it was
   within tolerance. Suggested waypoints show grey as *near* or *wide*, not scored.
 - **Approval panel** (top right, while a route waits): replace or append, the verdict, the number of waypoints, the

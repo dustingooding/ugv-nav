@@ -49,7 +49,7 @@ void print_usage()
                "  --port N           port for the visualizer (default 8080)\n"
                "  --web DIR          directory containing the web UI\n"
                "session:\n"
-               "  --vehicle NAME     vehicle: the name of a file in vehicles/ (ackermann, skid_steer, x_maxx, ...)\n"
+               "  --vehicle NAME     vehicle: the name of a file in vehicles/ (f150, warthog, x_maxx, ...)\n"
                "  --drive KIND       drive: direct or guided (behind an ArduRover autopilot, x_maxx only)\n"
                "  --terrain NAME     terrain: the name of a file in terrains/\n"
                "  --terrain-unaware  the controller predicts on flat ground (plant still drives the terrain)\n"

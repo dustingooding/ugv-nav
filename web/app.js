@@ -1513,7 +1513,7 @@ async function sendRoute(body) {
     const swing = 0.2 * longestLeg;
     await extendElevation(points, ELEVATION_CLEARANCE + swing, ELEVATION_MARGIN + swing);
   } catch (error) {
-    alert(`The elevation around the route did not load: ${error.message}. The ground is flat past the loaded area.`);
+    alert(`The elevation around the route did not load: ${error.message}. Past the loaded area, the ground keeps the height of its edge.`);
   }
   return api("/api/waypoints", body);
 }

@@ -277,11 +277,12 @@ add_test(NAME "mission: refuses a mission file with an unknown step"
   COMMAND vehicle_sim --headless --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/bad_step.json)
 set_tests_properties("mission: refuses a mission file with an unknown step" PROPERTIES WILL_FAIL TRUE LABELS mission)
 
-# Headless sweep over every vehicle, scenario, terrain and surface (label "sweep", run by the sweep test presets). A
-# combination expected to pass must have its route judged traversable and complete its mission; one expected
-# impassable must have its route judged so by the planner, after a short drive. One marginal is run to its end
-# without judging how it ends. The guided sweep runs the X-Maxx combinations behind an ArduRover autopilot (label
-# "guided", run by the guided test preset). A vehicle named x_maxx_guided runs with --vehicle x_maxx --drive guided.
+# Headless sweep over the combinations of vehicle, scenario, terrain and surface in sweep_expectations.txt (label
+# "sweep", run by the sweep test presets). Of the combinations with cliffs, it has only the dry circuit. A combination
+# expected to pass must have its route judged traversable and complete its mission; one expected impassable must have its
+# route judged so by the planner, after a short drive. One marginal is run to its end without judging how it ends. The
+# guided sweep runs the X-Maxx combinations behind an ArduRover autopilot (label "guided", run by the guided test
+# preset). A vehicle named x_maxx_guided runs with --vehicle x_maxx --drive guided.
 # The quick test preset runs a sample of both for checks between slices; run the full sweeps before a slice ends and
 # before a push.
 function(add_sweep_tests expectations label)

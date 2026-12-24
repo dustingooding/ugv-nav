@@ -2,8 +2,9 @@
 
 This document describes the structure, the key algorithms and the decisions of ugv-nav. It gives enough detail for
 another engineer to rebuild the project. The [README](README.md) is the quickstart for users, and it links
-the user guides in `docs/`. This document is the architecture specification and its rationale. The decision log (§15)
-records the reasons for decisions that took several attempts, so that nobody has to find them again.
+the user guides in `docs/`. [Architecture](docs/architecture.md) shows the structure in C4 diagrams. This document is
+the specification and its rationale. The decision log (§15) records the reasons for decisions that took several
+attempts, so that nobody has to find them again.
 
 ## 1. Purpose and scope
 
@@ -26,7 +27,7 @@ grip from the slip of the wheels. These items are out of scope for now:
 - transient tire dynamics
 - tire loads that follow the suspension, and load transfer between the left and right wheels of an axle
 - reverse driving
-- obstacle avoidance and a global replanner.
+- perception: no sensor finds obstacles or lethal ground.
 
 §16 lists them as roadmap items.
 
@@ -53,17 +54,19 @@ grip from the slip of the wheels. These items are out of scope for now:
 
 ## 3. Layered architecture
 
-There are three layers. They follow ROS conventions (REP-103 axes, REP-105 frame names):
+[Architecture](docs/architecture.md) has the diagrams: the system context, the containers, the components, the concepts,
+the dynamic views, the libraries and the deployment. This section gives the text that goes with them.
 
-```mermaid
-flowchart TD
-  G["<b>Mission / guidance</b><br/>GuidanceRunner + WaypointMission<br/><i>has the map / goal</i>"]
-  C["<b>Controller (MPC)</b><br/>tracks a reference; local measurements only<br/><i>no map</i>"]
-  P["<b>Plant (simulated)</b><br/>true vehicle: lag, limits, terrain, surface slip<br/><i>ground truth</i>"]
-  G -->|"ReferenceTrajectory<br/>(path + v(s), map frame)"| C
-  C -->|"ControlInput (a, turn)<br/>zero-order hold @ control rate"| P
-  P -->|"VehicleState (measured, + noise)"| C
-```
+There are four layers. Each one gives its result only to the next, apart from the reports that go back:
+
+| Layer | Parts | Gives | Knows of the ground |
+|---|---|---|---|
+| Planner | `RoutePlanner`, `PlannerMap` | a route, through the approval gate | the planner map |
+| Guidance | `GuidanceRunner`, `WaypointMission` | `ReferenceTrajectory`: the path and v(s) in `map` | the ground under its course, the zones, a local costmap |
+| Controller | `MpcController`, drive interface | the command of the drive, held between control cycles | no map: the estimated slope and the learned grip and load |
+| Vehicle | the plant and its sensors, simulated | the readings, from which a state estimator makes the `StateEstimate` | the true terrain and surface |
+
+The frames follow the ROS conventions (REP-103 axes, REP-105 frame names).
 
 Frames:
 
@@ -80,159 +83,55 @@ its inertia tensor, the IMU mount, the axle and wheel contacts and the body outl
 the x-y plane of `base_link`. The costmap uses it as the footprint. Lever arms, the wheelbase, the static weight
 split and the height of the center of mass all come from these poses. A payload can later add a mass at its own pose.
 
-### 3a. Closed-loop data flow (with interface types on the edges)
+### 3a. Closed-loop data flow
 
-```mermaid
-flowchart TD
-  CMD["waypoints / heading+speed command<br/>(HTTP /api/* or headless flags)"]
-  KN["AppSettings / knobs<br/>(per-vehicle setup)"]
-  G["<b>GUIDANCE</b><br/>GuidanceRunner + WaypointMission<br/>Course = Path (Catmull-Rom) + speed v(s)"]
-  C["<b>CONTROLLER</b> — MpcController&lt;Model&gt;<br/>compute(): linearize nominal → assemble QP →<br/>warm-start → apply u0 (fallback if unusable)"]
-  Q["QpSolver<br/>persistent, in-place OSQP"]
-  GE["<b>GROUND ESTIMATOR</b> — GroundEstimator&lt;Model&gt;<br/>grip, road load and turn response<br/>from the local sensors"]
-  HK["local_ground<br/>prediction terrain = estimated local slope<br/>+ easing slope trend, no map"]
-  PL["<b>PLANT</b> — Ackermann / SkidSteerPlant<br/>actuator lag, power limits, road load,<br/>Ackermann: two-axle rigid body · skid-steer: two-side rigid body<br/>brush-model tire slip"]
-  GT["Terrain h(x,y) + SurfaceField μ(x,y)<br/><i>ground truth — controller never sees these</i>"]
-  TEL["telemetry JSON → SSE /api/stream → browser / CSV"]
+[Architecture §3b](docs/architecture.md#3b-the-control-runtime) shows the parts of the control runtime, and
+[§5a](docs/architecture.md#5a-one-control-cycle) shows the order of one cycle.
 
-  CMD --> G
-  KN -. "pushes config into plant &amp; controller" .-> G
-  G -->|"ReferenceTrajectory<br/>(project pose → path, N+1 pts @ profiled v,<br/>reachable-speed ramp + recovery governor)"| C
-  C <-->|"QpProblem / QpResult (warm-started)"| Q
-  HK -. "each control cycle" .-> C
-  HK -. "each control cycle" .-> GE
-  GE -->|"GroundEstimate"| C
-  GE -->|"GroundEstimate"| G
-  C -->|"ControllerOutput: ControlInput command,<br/>predicted states, SolverDiagnostics<br/>zero-order hold @ control_period"| PL
-  GT -. "ground truth" .-> PL
-  PL -->|"VehicleState (true) → measure() + noise"| C
-  PL -->|"ControlCycleInput: estimate + readings"| GE
-  PL --> TEL
-```
+These types cross between the layers:
 
-The seams are `ReferenceTrajectory` in, `ControlInput` out and `VehicleState` back. Only these cross between layers.
-The controller sees only a reference and a measured state.
+- `ControlCycleInput` goes into the control runtime: the `StateEstimate` and the readings of the IMU, the turn, the wheel
+  speed and the drive.
+- `ReferenceTrajectory` goes from the guidance to the controller.
+- `GroundEstimate` goes from the ground estimator to the guidance and to the controller.
+- `ControllerOutput` goes from the controller to the drive interface, which gives the command of the drive.
+- `PlanRequest`, `PlanResult`, `VerdictRequest` and `RouteVerdict` go between the route supervisor and the planner (§3d).
 
-### 3b. Module hierarchy (an arrow means "depends on")
+The controller sees only the reference, the estimate, the IMU reading, the ground estimate and its last command. The
+true state of the plant goes only to the simulated sensors, the waypoint score and the reports. With the sensor set
+`perfect`, the truth provider makes the estimate from it (§4).
 
-The libraries, each with its headers in `include/<namespace>/`:
+### 3b. Libraries
+
+[Architecture §6](docs/architecture.md#6-libraries) shows which library depends on which. The libraries, each with its
+headers in `include/<namespace>/`:
 
 - `src/control/` (`control::control`, namespace `control`): guidance and control. It runs on the vehicle, so it has
   no I/O and no plant.
-- `src/estimation/` (`estimation::estimation`, namespace `estimation`): the parts of the state estimator. It runs on the
-  vehicle and depends on `control`, never the reverse. It has the clock mapping (`ClockMapping`), which gives the local
-  time of the stamps of each sensor's own clock, and the filter (`NavigationFilter`), an error-state Kalman filter that
-  the IMU predicts. The GNSS position and velocity of the antenna correct it, and so do the readings of
-  `vehicle_readings`: a compass, a vehicle that stands still, wheels that roll without a side slip, and the wheel speed.
-  Its error has 21 parts: the position, the velocity, the attitude, the gyro and accelerometer biases, the correlated
-  error of the GNSS position, the bias of the compass, and the scale and the slip of the wheels. While fixes come, the
-  wheel speed corrects only the last two. After 1 s without a fix it corrects the motion too, unless it is more than
-  three standard deviations from the estimate. The heading is `initializing` while its standard deviation is above 0.1
-  rad, and `invalid` above 0.5 rad. The speed is `invalid` above 1 m/s. A fix whose position is five standard deviations
-  or more from the estimate corrects only the velocity. When such fixes agree with each other for 3 s, the estimate is
-  what is wrong, and the position starts again at the fix. Over a gap in the IMU readings of more than 0.1 s, the filter
-  adds to its covariance how the vehicle can move in that time. After a time with no fix, or for a better kind of fix, 0.3 s
-  is enough. `start_at_rest` gives the start of the filter from the mean acceleration, a fix and a compass reading. The
-  `ReplayingFilter` uses each reading at its own time: it keeps the filter after each reading of the last 0.5 s, puts a
-  late reading in at its time, and does the later readings again. A reading older than that is dropped and counted. The
-  `StateEstimator` joins these parts. It takes the readings of the sensors as they arrive, starts the filter after one
-  second of standstill, and tells the filter when the vehicle stands still and when its wheels roll. It also gives the
-  IMU reading of base_link, less the biases of the filter, with gravity from the attitude of the filter.
-  `SlopeEstimator` gives the slope of the ground from two readings with their joint covariance. The attitude of the
-  body, less the deflection of its suspension (`Chassis::suspension` times the acceleration, with a first-order lag),
-  shows the slope along and across. The velocity of base_link shows it in the direction of the movement, with no part
-  from the suspension, but only at speed. The deviation includes 30% of the deflection for what the suspension model
-  misses, and all of the change that the lag still has to follow. The slope trend is the turn of the ground from the
-  gyro over the speed, less the turn of the deflection. Its deviation includes that turn.
+- `src/estimation/` (`estimation::estimation`, namespace `estimation`): the parts of the state estimator (§4a). It runs on
+  the vehicle and depends on `control`, never the reverse.
+- `src/config/` (`config::config`, namespace `config`): strict JSON documents for the control-side parameters (§13). It
+  depends on `control`.
+- `src/mavlink/` (`mavlink_link::link`, namespace `mavlink_link`): the MAVLink messages of guided mode, for the companion
+  and for the simulated autopilot (§6). It depends on `control`.
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
-  depends on `control` and `estimation`.
-- `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner.
+  depends on `control`, `estimation` and `mavlink_link`.
+- `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner, and
+  the route supervisor and the planner. The last two have on-vehicle roles, but `app::support` depends on the simulation,
+  so a vehicle program cannot link to them yet (§18).
 - `src/costmap/` (`costmap::costmap`, namespace `costmap`): the traversability map. It holds the ground properties
   fused by confidence and a layered costmap with the nav2 cost values. It has no vehicle physics and does not depend on
   `control`. The control library depends on it and builds the vehicle's cost layers.
 
 The control library does not see the simulation headers. `guidance_tests` links only the control library, and the
 CTest case "build: the control library has no simulation symbols" fails if the control library defines one.
-`estimation_tests` and a CTest case of its own do the same for the estimation library.
+`estimation_tests` and a CTest case of its own do the same for the estimation library, and `config_tests` and a CTest case
+for the configuration library.
 
-```mermaid
-flowchart TD
-  subgraph control["src/control — namespace control"]
-    VS["vehicle_state · angles<br/>shared types"]
-    MODELS["motion_model (concept, step, linearize)<br/>ackermann_model · skid_steer_model"]
-    PHYS["terrain · surface · vehicle_body<br/>chassis · drivetrain · imu_mount<br/>axle_grip · side_grip · terrain_aware_model"]
-    QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;"]
-    GEST["ground_estimator — GroundEstimator&lt;Model&gt;<br/>grip_estimator · disturbance_estimator · turn_response"]
-    RT["control_runtime — ControlRuntime&lt;Controller, Ground, Drive&gt;"]
-    GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission · impasse_monitor · motion_state · guidance_runner<br/>geodesy (MapFrame)"]
-    DRIVE["drive_interface · side_speed_drive · guided_drive"]
-  end
-  subgraph sim["src/simulation — namespace sim"]
-    PLANT["tire · surface_contact · wheeled_body<br/>vehicle_plant (concept) · ackermann_plant · skid_steer_plant · autopilot_plant"]
-    SIM["closed_loop_simulation · ground_truth_slope"]
-  end
-  EST["src/estimation — namespace estimation<br/>clock_mapping · vehicle_readings<br/>navigation_filter · start_at_rest<br/>replaying_filter · slope_estimator · state_estimator"]
-  CFG["src/config — namespace config<br/>fields (strict JSON) · control_fields · document"]
-  MAV["src/mavlink — namespace mavlink_link<br/>codec · telemetry_receiver"]
-  APP["src/app — namespace app<br/>variant sim, knobs, telemetry, server, headless"]
-  WEB["web/ — dashboard (HTML/CSS/JS)"]
+### 3c. Concept seams
 
-  MODELS --> VS
-  PHYS --> MODELS
-  QP --> MODELS
-  QP --> PHYS
-  GUID --> VS
-  DRIVE --> QP
-  RT --> GUID
-  RT --> QP
-  RT --> DRIVE
-  PLANT --> PHYS
-  SIM --> PLANT
-  SIM --> RT
-  SIM --> EST
-  SIM --> MAV
-  MAV --> VS
-  EST --> VS
-  APP --> SIM
-  APP --> CFG
-  CFG --> QP
-  CFG --> GUID
-  WEB --> APP
-```
-
-### 3c. Concept seams (the three interfaces and who plugs in)
-
-```mermaid
-classDiagram
-  class MotionModel
-  class VehiclePlant
-  class TrackingController
-  class DriveInterface
-  <<concept>> MotionModel
-  <<concept>> VehiclePlant
-  <<concept>> TrackingController
-  <<concept>> DriveInterface
-
-  MotionModel <|.. AckermannModel
-  MotionModel <|.. SkidSteerModel
-  MotionModel <|.. TerrainAwareModel~Kinematics~
-  VehiclePlant <|.. AckermannPlant
-  VehiclePlant <|.. SkidSteerPlant
-  TrackingController <|.. MpcController~Model~
-  DriveInterface <|.. DirectDrive
-  DriveInterface <|.. SideSpeedDrive
-
-  LearnsGround <|.. GroundEstimator~Model~
-
-  MpcController~Model~ ..> MotionModel : templated on
-  GroundEstimator~Model~ ..> MotionModel : templated on
-  ClosedLoopSimulation ..> VehiclePlant : templated on
-  ClosedLoopSimulation ..> ControlRuntime : owns one
-  ControlRuntime ..> TrackingController : templated on
-  ControlRuntime ..> LearnsGround : templated on
-  ControlRuntime ..> DriveInterface : templated on
-  TerrainAwareModel~Kinematics~ ..> MotionModel : wraps + is one
-```
+[Architecture §4](docs/architecture.md#4-code-the-concepts) shows the concepts and the types that satisfy them. §4 of this
+document describes each one.
 
 The app has one type for each vehicle with its drive (`app_settings.hpp`): `AckermannVehicle`, `GuidedAckermannVehicle`
 and `SkidSteerVehicle`. Each one names its setup, its grip layout (axles or sides), its controller, its ground
@@ -242,33 +141,25 @@ The loader refuses a vehicle file that gives the grip layout of the other type.
 
 ### 3d. Runtime (app / server / web)
 
-```mermaid
-flowchart LR
-  B(["browser"])
-  S["SimulationServer<br/>jthread sim loop @ time_scale<br/>RouteSupervisor, mutex-guarded state"]
-  P["PlannerThread<br/>RoutePlanner, PlannerMap"]
-  V["std::variant&lt;<br/>AckermannSimulation,<br/>SkidSteerSimulation&gt;"]
-  H["headless_runner<br/>stats + CPU-time WCET + CSV"]
-
-  B -->|"POST /api/… (knobs, heading, waypoints, vehicle,<br/>terrain, surface, preset, action, datum, teleport)"| S
-  S -->|"GET /api/stream (SSE, 30 Hz frames)"| B
-  S -->|"std::visit(step)"| V
-  S -->|"PlanRequest"| P
-  P -->|"PlanResult"| S
-  H -->|"drives the same ClosedLoopSimulation"| V
-```
+[Architecture §3a](docs/architecture.md#3a-the-visualizer-process-and-its-threads) shows the process and its threads, and
+[§5b](docs/architecture.md#5b-one-route-from-the-operator-to-the-vehicle) shows the way of a route through them.
 
 **The thread boundary is the one of a vehicle.** The control side is the guidance, the MPC and the `RouteSupervisor`.
-The planner is on the other side, with its map. Only messages cross: a `PlanRequest` holds all that the planner needs
-from the vehicle, as values, and a `PlanResult` holds its answer. The simulator is only the plant below the control side,
-so on a vehicle the boundary stays as it is.
+The planner is on the other side, with its map. Only messages cross. A `PlanRequest` holds all that the planner needs from
+the vehicle for a route, and a `PlanResult` holds its answer. A `VerdictRequest` and a `RouteVerdict` do the same for the
+rest of a route. The ground readings and the position of the vehicle go to the planner once a second. The simulator is
+only the plant and the sensors below the control side, so on a vehicle the boundary stays as it is.
+
+The settings do not cross as such messages. The application gives the same terrain and surface presets to the planner map,
+and to the speed profile and the local costmap of the guidance.
 
 > A hard-real-time build replaces the server's mutex and the queue of the planner thread with a lock-free handoff. Then
 > the control loop does not wait for the telemetry or for a message to be written.
 
 ## 4. Core abstractions (the spine of the design)
 
-Four C++ concepts connect the pieces, and dispatch occurs at compile time. To add a vehicle, write a model and a
+Five C++ concepts connect the pieces: `MotionModel`, `VehiclePlant`, `DriveInterface`, `TrackingController` and
+`LearnsGround`. Dispatch occurs at compile time. To add a vehicle, write a model and a
 plant. The QP code stays the same.
 
 - **`MotionModel`** (`motion_model.hpp`) is the *prediction* model of the controller. It requires
@@ -295,7 +186,8 @@ plant. The QP code stays the same.
   The difference is the age of the estimate. The controller does not use the two times yet: delay compensation will.
   It also carries the `GroundEstimate` that the controller plans with. The controller learns nothing itself.
 - **`LearnsGround`** (`ground_estimator.hpp`) learns the ground under the vehicle. It requires
-  `update(input, previous_command)`, `reset()` and `estimate()`. The `GroundEstimate` has the grip, the resistance
+  `update(input, previous_command)`, `reset()`, `forget_last_cycle()` and `estimate()`.
+  The `GroundEstimate` has the grip, the resistance
   beyond the model, the turn response, whether the tires slide, and what the cycle measured (`GroundReadings`).
   `GroundEstimator<Model>` (§7) is the estimator of the vehicles. `NoGroundEstimator` learns nothing: no grip, no
   resistance and a full turn response.
@@ -339,13 +231,13 @@ plant. The QP code stays the same.
   to simulate the sensors (`sensor_errors.hpp`), and a navigation filter can use it to model them. The mounts are in
   the chassis (`imu`, `gnss_antenna`). The presets are in `config/sensor_sets/` (`sensor_set`, `--sensors`). `perfect`
   states `ground_truth`: the truth provider gives the estimate.
-- **The state estimator** (`estimation::StateEstimator`, §3b) gives the estimate and the IMU reading in direct drive
+- **The state estimator** (`estimation::StateEstimator`, §4a) gives the estimate and the IMU reading in direct drive
   with a sensor set that has an IMU, a GNSS receiver and a compass, as each preset but `perfect` has. The harness passes
   it the readings as they arrive, the slide flag of the last cycle, and whether the applied command holds the vehicle.
   The vehicle stands still only while its command holds it: at a constant crawl of 0.1 m/s the IMU reads as at rest, the
   speed is within the noise of a fix, and a sensorless motor controller cannot read it. The estimator starts on a
   vehicle at rest, after about 1.5 s. The controller gives no command before that, so the brakes hold an Ackermann
-  vehicle and the sides of a skid-steer hold zero speed. `SlopeEstimator` gives the slope and the trend (§3b). In a
+  vehicle and the sides of a skid-steer hold zero speed. `SlopeEstimator` gives the slope and the trend (§4a). In a
   GNSS outage the wheel speed carries the speed of the estimate, and `wheels_aid` in the estimate says so. The filter
   gets no wheel speed in a slide and for 3 s after one. After 1 s without a fix the status of the position is
   `dead_reckoning`, and so is the status of the speed unless the wheels carry it.
@@ -406,12 +298,52 @@ plant. The QP code stays the same.
 
 `MpcController<Model>` has one definition. The library instantiates it explicitly for `AckermannModel`,
 `SkidSteerModel` and their `TerrainAwareModel<…>` wrappers. `GroundEstimator<Model>` has the same instances.
-`ClosedLoopSimulation<Plant, Controller, Ground, Drive>` composes any plant with the control runtime of any controller,
-ground estimator and drive interface.
+`ClosedLoopSimulation<Plant, Controller, Ground, Drive, Link>` composes any plant with the control runtime of any
+controller, ground estimator and drive interface, over a direct link or MAVLink.
+
+### 4a. The state estimator
+
+`estimation::StateEstimator` joins these parts. It takes the readings of the sensors as they arrive, starts the filter
+after one second of standstill, and tells the filter when the vehicle stands still and when its wheels roll. It also gives
+the IMU reading of base_link, less the biases of the filter, with gravity from the attitude of the filter.
+
+**Clocks.** `ClockMapping` gives the local time of the stamps of each sensor's own clock.
+
+**Start.** `start_at_rest` gives the start of the filter from the mean acceleration, a fix and a compass reading.
+
+**Filter.** `NavigationFilter` is an error-state Kalman filter that the IMU predicts.
+
+- These readings correct it: the GNSS position and velocity of the antenna, and the readings of `vehicle_readings` (a
+  compass, a vehicle that stands still, wheels that roll without a side slip, and the wheel speed).
+- Its error has 21 parts: the position, the velocity, the attitude, the gyro and accelerometer biases, the correlated
+  error of the GNSS position, the bias of the compass, and the scale and the slip of the wheels.
+- While fixes come, the wheel speed corrects only the scale and the slip of the wheels. After 1 s without a fix it corrects
+  the motion too, unless it is more than three standard deviations from the estimate.
+- The heading is `initializing` while its standard deviation is above 0.1 rad, and `invalid` above 0.5 rad. The speed is
+  `invalid` above 1 m/s.
+- Over a gap in the IMU readings of more than 0.1 s, the filter adds to its covariance how the vehicle can move in that
+  time.
+
+**Wrong fixes.** A fix whose position is five standard deviations or more from the estimate corrects only the velocity. When
+such fixes agree with each other for 3 s, the estimate is what is wrong, and the position starts again at the fix. After a
+time with no fix, or for a better kind of fix, 0.3 s is enough.
+
+**Late readings.** `ReplayingFilter` uses each reading at its own time. It keeps the filter after each reading of the last
+0.5 s, puts a late reading in at its time, and does the later readings again. It drops and counts a reading older than that.
+
+**Slope.** `SlopeEstimator` gives the slope of the ground from two readings with their joint covariance.
+
+- The attitude of the body, less the deflection of its suspension (`Chassis::suspension` times the acceleration, with a
+  first-order lag), shows the slope along and across.
+- The velocity of base_link shows it in the direction of the movement, with no part from the suspension, but only at speed.
+- The deviation includes 30% of the deflection for what the suspension model misses, and all of the change that the lag
+  still has to follow.
+- The slope trend is the turn of the ground from the gyro over the speed, less the turn of the deflection. Its deviation
+  includes that turn.
 
 ## 5. State and models
 
-Both vehicles share one state type and one input type (`vehicle_state.hpp`). The state is `z = [x, y, ψ, v]` (4) and
+Both vehicle types share one state type and one input type (`vehicle_state.hpp`). The state is `z = [x, y, ψ, v]` (4) and
 the input is `u = [a, turn]` (2). Each vehicle gives its own meaning to `turn`. `state_size` and `input_size` are
 compile-time constants, so the blocks of each step are fixed-size Eigen.
 
@@ -548,11 +480,11 @@ skid-steer plant has two contacts for each side, at the middles of the front and
 **Plant sensors** (what a real vehicle reports over CAN):
 
 - an IMU: longitudinal and lateral acceleration, yaw rate, the gravity component across the slope, and the gravity
-  component that pushes the vehicle onto the ground. The reading is at the level of a navigation filter: gravity is
-  out of the acceleration, and the gravity components come from the attitude. The Ackermann plant reports the
-  acceleration of the mount point (`Chassis::imu`, 1.2 m ahead of the rear axle and 0.8 m above it) and the angular
-  rate, in the axes of the IMU (`MountedImuReading`, `imu_mount.hpp`). The measurement path takes the reading to
-  `base_link` (§11). The skid-steer IMU is at (0.3, 0, 0.7) m from the middle of its side patches.
+  component that pushes the vehicle onto the ground. The reading is at the level of a navigation filter: gravity is out
+  of the acceleration, and the gravity components come from the attitude. The Ackermann plant reports the acceleration
+  of the mount point (`Chassis::imu`: for the F-150, 1.9 m ahead of the rear axle and 0.9 m above the ground) and the
+  angular rate, in the axes of the IMU (`MountedImuReading`, `imu_mount.hpp`). The measurement path takes the reading
+  to `base_link` (§11). The IMU of the Warthog is at (0.2, 0, 0.85) m from the middle of its side patches.
 - the wheel or side speed. For the Ackermann, the mean of the driven axles, with the steered wheels taken along the
   body (`speed·cos δ`): without slip it is the speed of `base_link`. The raw front wheels roll faster than the rear in
   a turn, and the grip estimator would read that as slip.
@@ -577,9 +509,9 @@ The plants wrap `step_wheeled_body` with their actuators (`ackermann_plant.*`, `
 - actuator lag and power limits
 - steering-rate limits (Ackermann)
 - lagged side drives (skid-steer). The drive mixes the yaw rate command into side speeds with the track width times
-  `track_width_multiplier` (1.35), as the wheel separation multiplier of a ROS `diff_drive_controller` does. The
-  calibration makes the body yaw at about the commanded rate on firm ground. On ice the body still yaws slower, so the
-  controller sees the understeer.
+  `track_width_multiplier` (1.2 for the Warthog), as the wheel separation multiplier of a ROS `diff_drive_controller`
+  does. The calibration makes the body yaw at about the commanded rate on firm ground. On ice the body still yaws
+  slower, so the controller sees the understeer.
 
 The **autopilot plant** (`autopilot_plant.*`) puts an Ackermann plant behind an ArduRover autopilot in guided mode. It
 takes the speed and yaw-rate setpoints of `GuidedDrive`. Every 20 ms it runs the loops of ArduRover's
@@ -681,7 +613,7 @@ acceleration well below the limit. On flat dry ground the truck runs all five co
 
 The sparse **LTV-MPC** (`mpc_controller.cpp`) solves one QP per SQP iteration. The default is one iteration, which is
 the real-time iteration scheme. The decision vector is `[z_0..z_N, u_0..u_{N-1}, speed slacks (z_1..z_N),
-coupled-limit slacks (k=0..N-1 for models that have them)]`.
+friction slacks (k=0..N-1), coupled-limit slacks (k=0..N-1 for models that have them)]`.
 
 Each control cycle has these steps:
 
@@ -1006,7 +938,8 @@ lower turn weights because its turn input is a yaw rate.
     that this path passes farther than `turn_tolerance` (the waypoint tolerance) from is the impasse. A suggested
     waypoint that the turn misses is not an impasse. A short tight
     kink that the vehicle passes within the tolerance stays traversable. The follower turns only when the path does,
-    so it swings wide and overpredicts the miss: 1.8 m against the 1.2 m that the F-150 drives at the hairpin exit.
+    so it swings wide. At the hairpin exit of the F-150 it predicts a miss of 1.8 m, and the vehicle misses by 1.8 m on
+    flat dry ground.
     This check needs no ground map, and it runs before the drive check reaches that waypoint.
 
   The headless runner prints the result for the course from its start.
@@ -1214,7 +1147,7 @@ lower turn weights because its turn input is a yaw rate.
     poses. The planner then judges the route again. It changes each leg at most once. A route that search does not
     make traversable stays as drawn, with its own impasse. A searched waypoint counts as a suggested waypoint, and
     the waypoint log leaves it out: the log numbers only the operator's waypoints.
-  - **Searched previews:** the supervisor shapes each route before the approval gate. Search of an append starts at
+  - **Searched previews:** the planner shapes each route before the approval gate. Search of an append starts at
     the leg that joins it to the course. The preview gives the operator's waypoints (`drawn`) and the changed legs
     (`shaped`, each with its waypoints and the added length). The visualizer draws the route as drawn faintly under
     the searched course, and the approval panel names the changed legs. A mission route step notes them.
@@ -1285,7 +1218,7 @@ lower turn weights because its turn input is a yaw rate.
     path goes from the vehicle pose to the course point `2R + cross-track` ahead. Its turns are no tighter than R, the
     `turning_radius` of the speed profile. The reference then continues along the course. Its speed is the planned
     speed at the join, no faster than its turns allow. When the vehicle faces the path, the ordinary reference brings
-    it back. R is 80% of full lock for the Ackermann (about 5.7 m) and 2 m for the skid-steer.
+    it back. R is 80% of full lock for the Ackermann (6.9 m for the F-150) and 2 m for the skid-steer.
   - **Replan within the learned grip:** each cycle, guidance replans the speeds ahead with the grip estimate of the
     controller as a ceiling. The vehicle thus corners and brakes within the grip that it felt. The window reaches as
     far as a stop from cruise speed needs. Guidance walks the window along the path, so the gravity of a descent makes
@@ -1295,8 +1228,9 @@ lower turn weights because its turn input is a yaw rate.
 
 ## 9. Controller inputs: local measurements only (a hard rule)
 
-**The MPC uses only local measurements. It holds no terrain map and no surface map.** The global planner uses the map.
-This is the usual split between planner and controller.
+**The MPC uses only local measurements. It holds no terrain map and no surface map.** The planner uses the map. The speed
+profile of the guidance uses the terrain and the surface under the course, and gives the MPC only the reference. This is
+the usual split between planner and controller.
 
 Grade reaches the controller through the state estimate and `local_ground` (`local_ground.hpp`). Each control cycle,
 the control runtime (§4) sets the terrain of the prediction models of the controller and the ground estimator to a
@@ -1327,7 +1261,7 @@ datum to the first point. The waypoint input (`waypoint_input.*`) accepts `{"fra
 
 ## 11. Closed-loop simulation harness
 
-`ClosedLoopSimulation<Plant, Controller>` (`closed_loop_simulation.hpp`) has these parts:
+`ClosedLoopSimulation<Plant, Controller, Ground, Drive, Link>` (`closed_loop_simulation.hpp`) has these parts:
 
 - The control runtime (`ControlRuntime`, §4) runs with ZOH every `control_period`, at any rate (for example 20 Hz to 1 kHz).
 - The plant integrates at the physics step: the longest step that is not longer than `max_physics_dt` (10 ms) and that
@@ -1430,7 +1364,7 @@ The timing design has these parts:
 4. **Thread CPU time** (`CLOCK_THREAD_CPUTIME_ID`): the measurement excludes OS preemption.
 5. **Execution environment:** the CPU **frequency** governs even the CPU time. The development host runs the
    `powersave` governor at about 1.78 of 4.55 GHz. The same work then measures about 2× slower than at boost clock.
-   Normalized for frequency, both vehicles meet the 1 ms budget (mean compute about 0.2–0.3 ms). A real guarantee needs
+   Normalized for frequency, both vehicle types meet the 1 ms budget (mean compute about 0.2–0.3 ms). A real guarantee needs
    a real-time **execution environment**: the `performance` governor, an isolated core, `SCHED_FIFO` and `mlockall`.
    That is a deployment task. Do not optimize against a `powersave` measurement.
 
@@ -1464,10 +1398,11 @@ These open items lower the mean or improve determinism:
     scenario presets, the session).
     `drive` holds the parameters of the drive interface (`SideSpeedDriveParams` for the skid-steer,
     `AckermannDriveParams` with the autopilot overrides for the Ackermann).
-  - `make_simulation` returns `std::variant<AckermannSimulation, SkidSteerSimulation>` (`AnySimulation`).
+  - `make_simulation` returns `AnySimulation`:
+    `std::variant<AckermannSimulation, GuidedAckermannSimulation, SkidSteerSimulation>`.
   - `apply_settings` pushes settings into a running simulation. `install_local_ground` sets how the controller
     and the ground estimator predict the ground.
-  - This module fills the `GroundCapability` of the planner. The planner gets the map, and the control
+  - This module fills the `GroundCapability` of the speed profile, which the planner and the guidance use. The control
     runtime gives the controller only the local gradient.
 - **`knobs.*`:** `KnobRegistry` builds the set of live-tunable knobs for each vehicle. Shared knobs act on the active
   setup. Vehicle-specific knobs set geometry, limits, body, terrain and surface. Physical limits set both the plant and
@@ -1504,14 +1439,11 @@ These open items lower the mean or improve determinism:
   arrived, route, hold, the last 60 logged waypoints), and the course and the preview carry the kind of each
   waypoint.
 - **`simulation_server.*`:** a jthread simulation loop and cpp-httplib.
-  - Endpoints: `GET /api/config`, `GET/POST /api/knobs`, `/api/heading`, `/api/waypoints` (with `mode` replace or
-    append; and `/api/datum`), `/api/teleport`, `/api/gear`, `GET /api/pending`, `/api/approve`, `/api/reject`,
-    `/api/clear`, `/api/auto_approve`,
-    `/api/estop`, `/api/estop/release`, `/api/vehicle`, `/api/terrain`, `/api/surface`, `/api/preset`, `/api/action`,
-    `GET /api/sensor_sets`, `/api/sensor_set`, `/api/sensors`, `GET /api/course`, `GET /api/costmap` (the planner map),
-    `GET /api/stream` (SSE). Drive during an emergency stop gives 409.
-  - It starts with the circuit loaded, in Park, with approval required. Each route goes through its `RouteSupervisor`
-    to the `PlannerThread`, and the loop takes the answer (`exchange_with_planner`), also while it is paused. A change of vehicle keeps the gear and the emergency stop.
+  - [HTTP endpoints](docs/http-api.md) lists the endpoints.
+  - It starts with the circuit loaded, in Park, with approval required. Each route that the operator sends goes
+    through its `RouteSupervisor` to the `PlannerThread`, and the loop takes the answer (`exchange_with_planner`), also
+    while it is paused. A preset course (`/api/preset`), a route that moves the datum and a heading command go to the
+    guidance at once, with no planner and no approval. A change of vehicle keeps the gear and the emergency stop.
   - A change of vehicle, terrain, surface, DEM or knobs makes the planner thread build its map again. The control loop
     does not wait for the build.
   - `POST /api/elevation` with `extend` gives the elevation of more ground around the same place (`apply_elevation`).
@@ -1536,13 +1468,12 @@ These open items lower the mean or improve determinism:
     browser loads the elevation before it sends the request.
   - It holds the `AnySimulation` variant and dispatches with `std::visit`.
   - A lock protects the simulation state. A real-time build uses a lock-free handoff.
-- **`headless_runner.*`, `main.cpp`:** `--config-dir --config --set --dump-config --headless --vehicle --scenario --laps --heading/--speed --duration --csv --waypoints
-  --mission --terrain[-unaware] --surface --datum`. A scenario or waypoint run starts in Drive with auto-approve. It
-  prints the route verdict and the route cost on the planner map. Then it prints the result for each waypoint, the
-  error and solve-time statistics, and the controller CPU-time breakdown with
-  the deadline misses. A mission run (`--mission`) starts parked at the start of the first route, with auto-approve
-  until a step sets it off. It prints each step with its time and result, and the scored waypoints of every route. It
-  passes when every step did what it states and every required waypoint is within tolerance.
+- **`headless_runner.*`, `main.cpp`:** `vehicle_sim --help` lists the flags. A scenario or waypoint run starts in Drive
+  with auto-approve. It prints the route verdict and the route cost on the planner map. Then it prints the result for
+  each waypoint, the error and solve-time statistics, and the controller CPU-time breakdown with the deadline misses. A
+  mission run (`--mission`) starts parked at the start of the first route, with auto-approve until a step sets it off.
+  It prints each step with its time and result, and the scored waypoints of every route. It passes when every step did
+  what it states and every required waypoint is within tolerance.
 - **`web/`:** plain HTML, CSS and JS, with no build step.
   - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its trail and
     its slip.
@@ -1551,7 +1482,8 @@ These open items lower the mean or improve determinism:
     are dark red, lethal cells magenta and unknown cells grey.
   - The real elevation reaches past the route and the vehicle. The UI loads it before it sends a route, and again when
     the vehicle comes within 80 m of its edge. The samples are at multiples of 5 m from the datum, so that the heights
-    agree where two windows overlap. An area is at most 10 km long. Past it the ground is flat.
+    agree where two windows overlap. An area is at most 10 km long. Past its edge, the ground keeps the height
+    of the edge.
   - The zones and their editor (`zones.js`): a panel over the map and not a mode tab, because the tabs send commands to
     the vehicle. An edit is a draft in the browser until Save, which sends the whole list. An edit of a zone is refused
     when the list changed since it started. The server checks the polygons.
@@ -1585,8 +1517,9 @@ under `gcc-release` and `gcc-asan` (ASan and UBSan). The suite has these levels:
 - closed-loop acceptance tests
 - a timing-rate double that verifies the control schedule.
 
-The **headless sweep** (`ctest --preset=gcc-release-sweep`) runs every combination of vehicle, scenario, terrain and
-surface against `tests/sweep_expectations.txt`. A run of a closed course ends after one lap and the first two waypoints
+The **headless sweep** (`ctest --preset=gcc-release-sweep`) runs each combination of vehicle, scenario, terrain and
+surface in `tests/sweep_expectations.txt`. These are all combinations but those with `cliffs`, which has only the dry
+`circuit`. Nine more runs have noisy sensors. A run of a closed course ends after one lap and the first two waypoints
 of the next. The **quick sample** (`ctest --preset=gcc-release-quick`, label `quick`) runs each vehicle on every
 scenario, terrain and surface once, from both sweeps: use it between slices, and the full sweeps before a slice ends
 and before a push. Each combination has one of these expectations:
@@ -1612,8 +1545,9 @@ delay, an actuation delay of one control period and one of 50 ms. Each run must 
 (`tests/timing_expectations.txt`). Each run writes a summary row (`--summary`), and the `timing_table` target collects
 the rows into `tests/timing_table.md` in the build directory.
 
-The **guided sweep** (`ctest --preset=gcc-release-guided`) runs every combination of the X-Maxx behind the autopilot
-(`--drive guided`, `tests/guided_expectations.txt`), over MAVLink. Direct drive: 131 of 180 pass, 47 impassable, 2
+The **guided sweep** (`ctest --preset=gcc-release-guided`) runs the X-Maxx behind the autopilot
+(`--drive guided`, `tests/guided_expectations.txt`), over MAVLink, on all combinations but those with `cliffs`. On the
+same combinations, direct drive: 131 of 180 pass, 47 impassable, 2
 marginal. Guided over MAVLink: 117 pass, 47 impassable, 16 marginal. The marginal direct-drive runs are marginal
 behind the autopilot too, except hairpins ridge ice_patches. The others come from two costs of guided mode that the
 controller cannot reach:
@@ -1637,7 +1571,7 @@ encodes in about 0.02 ms per cycle, against a QP solve of 2 to 6 ms.
 
 This section records why the design is as it is, and which approaches it replaced.
 
-- **One 4-state, 2-input form for both vehicles.** Each vehicle gives its own meaning to `turn`. One QP serves two
+- **One 4-state, 2-input form for both vehicle types.** Each type gives its own meaning to `turn`. One QP serves two
   models.
 - **Our own navigation filter.** The open-source filter FusionCore was measured against `estimation::StateEstimator` on
   recorded drives. Ours is more accurate, states its uncertainty correctly on dry ground, and shows the wheel slip. The
@@ -1924,11 +1858,9 @@ This section records why the design is as it is, and which approaches it replace
   hands the plan to the controller, so the control loop does not wait. A triple buffer lets the planner publish and
   the controller read the latest plan with no lock and no copy in the control loop. This goes with the work for the
   deployment target (§18).
-- **Route search around an impasse:** the closed loop reports stalls and slides off, and judges the rest of the route
-  on the ground that the vehicle learned (§11). The next step is a terrain-aware search on the map (for example
-  hybrid A* with a cost for grade, side slope and surface) that routes around the impasse that the verdict names. It
-  must also decide what to do when a waypoint itself is on the impasse. The same search gives **obstacle avoidance**,
-  and the controller stays the same.
+- **Obstacle avoidance:** route search (§8) goes around zones and around lethal ground of the map. No perception puts
+  obstacles on the map. A waypoint that is itself on an impasse has no way around: the route stays impassable, and the
+  operator must move the waypoint.
 - **Braking late into a steepening descent:** the controller feels only the grade where it is, and it follows only
   easing trends. As a descent steepens, it brakes a little late. Down a flank beyond the brakes (the skid-steer over
   `steep_hill`), it cannot shed that lateness. It turns across the slope, about 5 m off its path on the two-side
@@ -1988,12 +1920,15 @@ guarantee, not an average.
 
 These parts already fit the target:
 
-- **The `control/` library has no I/O and no framework.** It depends only on Eigen and a QP solver. The visualization,
-  server, JSON and httplib are all in `app/`, which is for the development host. The deployed image links only
-  `control/`.
+- **`control/` and `estimation/` have no I/O and no framework.** `control/` depends on Eigen, a QP solver and `costmap/`,
+  which has no dependencies. `estimation/` depends on `control/`. The visualization, the server and httplib are in `app/`,
+  which is for the development host. A direct-drive image links `control/` and `estimation/`. It also links `config/`, with
+  its JSON library, when it reads its settings from files.
 - **Concepts for dispatch.** Dispatch is at compile time, with no RTTI and no vtable in the hot loop.
-- **A local-measurement controller.** It needs only the IMU, the wheel speed, the steering position and the drive, all
-  on CAN. It needs no map. The map and the global planner are on the application core and send reference paths down.
+- **A local-measurement controller.** It needs the state estimate, the IMU, the wheel speed, the steering position and the
+  drive. The state estimator also needs GNSS and a compass. The controller needs no map. The planner and its map are on
+  the application core and send routes down. The guidance needs the ground under its course for the speed profile (§9).
+  Map tiles (GIS or similar) and local data from the sensors are expected to supply it. That source is not designed yet.
 - **Soft constraints in the MPC** pair with **hard limits in firmware or FPGA** as a deterministic safety backstop
   (defense in depth). The FPGA owns CAN, translates `ControlInput` to frames, and clamps to the hard actuator limits
   whatever the optimizer asks.
@@ -2008,25 +1943,9 @@ These changes are needed for the target, in order:
 3. **Own the execution environment:** a fixed CPU clock (not `powersave`), a pinned core and RT scheduling. This removes
    the measurement jitter of §12. Some silicon pairs application cores, real-time cores and FPGA fabric (for example a
    Zynq UltraScale+-class MPSoC). There the control loop can run on a real-time core for a hard guarantee.
-4. **Keep `app/` (visualization, HTTP, JSON) out of the deployed image.** It is a target for the development host only.
+4. **Move the route supervisor and the planner out of `app/`.** They have on-vehicle roles, but `app::support` depends on
+   the simulation. `RouteSupervisor` is a template on the simulation type, and `PlannerMap::build` takes `AppSettings`.
+5. **Keep the rest of `app/` (visualization, HTTP) out of the deployed image.** It is a target for the development host
+   only.
 
-```mermaid
-flowchart LR
-  subgraph A["Application core (Linux)"]
-    PLAN["global planner / map<br/>receding-horizon replan"]
-  end
-  subgraph R["Real-time core"]
-    MPC["MPC control loop<br/>condensed QP, static memory<br/>bounded WCET"]
-  end
-  subgraph F["FPGA fabric"]
-    IO["CAN I/O + hard actuator limits<br/>+ watchdog (safety backstop)"]
-  end
-  SENS["IMU · wheel speed · steering · drive (via CAN)"]
-  ACT["motor / steering controllers"]
-
-  PLAN -->|"reference path (shared memory / AXI)"| MPC
-  MPC -->|"ControlInput (a, turn)"| IO
-  IO -->|"CAN frames"| ACT
-  SENS -->|"CAN"| IO
-  IO -->|"measured state"| MPC
-```
+[Architecture §7b](docs/architecture.md#7b-target) shows the target.

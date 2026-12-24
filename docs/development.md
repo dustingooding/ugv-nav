@@ -1,7 +1,10 @@
 # Build, test and CI
 
-CMake fetches the dependencies: Eigen 3.4, OSQP 1.0, nlohmann/json, cpp-httplib, Catch2 and the MAVLink C library. The
-toolchain (GCC 13, CMake, Ninja) comes from the `ugv-nav` Spack environment (see [`spack.yaml`](../spack.yaml)).
+CMake fetches the dependencies: Eigen 3.4, OSQP 1.0, nlohmann/json, cpp-httplib, Catch2 and the MAVLink C library.
+
+The build needs GCC 13, CMake and Ninja. On the development machine, they come from the `ugv-nav` Spack environment (see
+[`spack.yaml`](../spack.yaml)). `.envrc` activates it from the Spack installation in `/data/spack`. On another machine,
+change that path, or put the three tools on the `PATH` and skip the first command.
 
 ```sh
 direnv allow                       # or: source .envrc (it also sets CTEST_PARALLEL_LEVEL to the core count)
@@ -9,9 +12,9 @@ cmake --preset=gcc-release
 cmake --build --preset=gcc-release
 ctest --preset=gcc-release           # unit and closed-loop tests, and the operator missions in tests/missions/
 ctest --preset=gcc-release-quick   # a sample of the two sweeps below (60 runs), for checks between slices
-ctest --preset=gcc-release-sweep   # every vehicle × scenario × terrain × surface against tests/sweep_expectations.txt
-ctest --preset=gcc-release-guided  # every X-Maxx combination behind an autopilot (guided_expectations)
-ctest --preset=gcc-release-timing  # control rates × actuation delays against tests/timing_expectations.txt (about 20 min)
+ctest --preset=gcc-release-sweep   # the runs of tests/sweep_expectations.txt, and nine runs with noisy sensors
+ctest --preset=gcc-release-guided  # the runs of tests/guided_expectations.txt: the X-Maxx behind an autopilot
+ctest --preset=gcc-release-timing  # the runs of tests/timing_expectations.txt: control rates and actuation delays
 cmake --build --preset=gcc-release --target timing_table   # the timing results as one table
 
 # Real-time visualizer, then open http://127.0.0.1:8080/
@@ -31,10 +34,21 @@ out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --scenario sla
 out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_routes.json  # a scripted operator mission
 ```
 
+The sweeps cover these combinations of vehicle, scenario, terrain and surface:
+
+| Preset | Combinations | Not covered |
+|---|---|---|
+| `gcc-release-sweep` | 543: three vehicles, five scenarios, six terrains and six surfaces, and `cliffs` on the dry `circuit` | The other 87 combinations with `cliffs` |
+| `gcc-release-guided` | 180: the X-Maxx on five scenarios, six terrains and six surfaces | `cliffs` |
+
+The wall time depends on the machine and on `CTEST_PARALLEL_LEVEL`. In the timing sweep, a 120 s run at 1000 Hz takes
+about 6 min.
+
 `.envrc` compiles new build directories through the ccache of the Spack environment, and all worktrees of the repo share
 the cache. The debug information of a cached object can name the checkout that compiled it
 first. To debug with the correct source paths, build with `CCACHE_DISABLE=1`.
 
-GitHub Actions (`.github/workflows/ci.yml`) builds `gcc-release` on each push to `main` and on each pull request. Three
-jobs then run the test presets `gcc-release-unit`, `gcc-release-missions` and `gcc-release-quick`. The first two are the
-two parts of `gcc-release`. The full, guided and timing sweeps run only locally.
+GitHub Actions (`.github/workflows/ci.yml`) builds `gcc-release` on each push to `main` and on each pull request. It
+uses the GCC 13, CMake and Ninja of the `ubuntu-24.04` image, not Spack. Three jobs then run the test presets
+`gcc-release-unit`, `gcc-release-missions` and `gcc-release-quick`. The first two are the two parts of `gcc-release`.
+The full, guided and timing sweeps run only locally.

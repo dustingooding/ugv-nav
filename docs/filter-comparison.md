@@ -1,6 +1,11 @@
 # Our state estimator and FusionCore: a comparison
 
-Measured 2026-12-23, with this repository at 63d2d4e and FusionCore at 94d4be0 (v0.5.1).
+This page is the record of one measurement. It does not follow later changes of our filter.
+
+- Measured 2026-12-23, with this repository at 63d2d4e and FusionCore at 94d4be0 (v0.5.1).
+- The one result "with the wheel speed in our filter" is from the next commit, 61971eb.
+- The code that ran the two filters side by side is not in this repository. The tests `[recorded_drive]` check only our
+  filter.
 
 **Question.** Is an open-source navigation filter better for this vehicle than `estimation::StateEstimator`?
 

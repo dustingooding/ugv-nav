@@ -16,7 +16,8 @@ in 3D.
 | Power | drive ≤ P / (m v) | the speed planner |
 | At rest on a slope | the brakes hold the vehicle if they can grip | a soft `v ≥ 0` keeps the QP feasible |
 
-**The controller holds no terrain map.** The global planner uses the map. The local MPC uses only local measurements.
+**The controller holds no terrain map.** The planner uses the map, and the speed profile of the guidance uses the ground
+under the course. The local MPC uses only local measurements.
 Each control cycle, the control runtime sets the terrain of the prediction model to a *constant-gradient plane*. The
 plane is the ground slope of the state estimate (`StateEstimate::slope`), which comes from the attitude. It also
 passes the slope trend of the estimate (the pitch rate over the speed), and the model follows that trend only toward

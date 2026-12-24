@@ -1,24 +1,29 @@
 # Tuning knobs
 
-Both vehicles have these knobs. Each vehicle type keeps its own values.
+These knobs are in the *Tuning knobs* panel of the [visualizer](visualizer.md), in these groups. Each one is also a value in
+the [configuration files](configuration.md).
+
+Most knobs belong to the active vehicle, and each vehicle keeps its own values. The knobs marked (session) are shared by
+all vehicles.
 
 | Group | Knob | Effect |
 |---|---|---|
 | MPC horizon | Horizon steps N, prediction step | Look-ahead = N·dt (default 3 s). A longer look-ahead is smoother and sees corners sooner, with more compute |
-| | Control period | How often the controller solves the QP (default 20 Hz) |
+| | Control period (session) | How often the controller solves the QP (default 20 Hz) |
 | | SQP iterations | Linearizations per solve. More iterations help on aggressive maneuvers |
-| Cost weights (log sliders) | Lateral / longitudinal / heading / speed | Tracking stiffness for each error |
+| | Terrain-aware prediction (session) | 0 takes the grade out of the prediction of the controller. The plant still drives on the terrain |
+| Cost weights (log sliders) | Lateral / longitudinal / heading / speed error | Tracking stiffness for each error |
 | | Acceleration / turn effort | Penalty on deviation from the feedforward. A higher value is gentler, with more lag |
 | | Jerk / turn rate | Smoothness. The turn-rate weight is the main damping knob for weaving |
 | | Terminal factor | Extra weight on the end of the horizon. It improves stability for short horizons |
-| Actuator limits | Accel, decel, top speed | Hard limits for both the plant and the QP |
-| True vehicle | Sensor noise σ (position, heading, speed, IMU acceleration, gyro, wheel speed) | Measurement noise that the controller sees |
-| Guidance | Cruise speed, max lateral accel, profile accel/decel, waypoint tolerance | The shape of the speed profile, and the distance that counts as "achieved" |
-| | Soft-limit violation | Slack penalty on soft limits: speed range, and the skid-steer side speeds |
-| True vehicle | Mass, rolling resistance, drag area, traction μ, max drive power | Body physics. The controller uses the same values |
-| Terrain | Height scale, surface grip scale, *Terrain-aware prediction* | Scale the selected terrain and the surface grip. Turn off the grade knowledge of the controller |
+| | Soft-limit violation | Slack penalty on the soft limits: the speed range, the friction polygon, and the side speeds of a skid-steer |
+| Actuator limits | Max acceleration, max deceleration, top speed | Hard limits for both the plant and the QP |
+| True vehicle | Noise σ (session): position, heading, speed, IMU acceleration, gyro, wheel speed | Measurement noise of the sensor set `perfect`, and of the autopilot in guided drive. The other sensor sets state their own errors |
+| | Mass, rolling resistance, drag area, traction μ, max drive power | Body physics of the plant. See below for what the controller takes over |
+| Terrain | Height scale, surface grip scale (session) | Scale the selected terrain and the surface grip |
+| Guidance | Cruise speed, max lateral accel, profile acceleration/deceleration, waypoint tolerance | The shape of the speed profile, and the distance that counts as "achieved" |
 | QP solver | Max ADMM iterations, tolerance | Accuracy against solve time |
-| Simulation | Time scale | 0.1× to 5× real time |
+| Simulation | Time scale (session) | 0.1× to 5× real time |
 
 Knobs for one vehicle type:
 
@@ -27,22 +32,35 @@ Knobs for one vehicle type:
 | Ackermann | Model wheelbase | The wheelbase that the controller uses. Set it different from the true wheelbase to study model mismatch |
 | | Max steering angle / rate | Hard limits for both the plant and the QP |
 | | True wheelbase, steering lag τ, drive/brake lag τ | Plant dynamics that the controller does not model |
+| | Center of mass ahead of rear axle, center of mass height, front brake share | Loads and braking of the two axles of the plant |
 | Skid-steer | Model track width | The track width that the controller uses in the side-speed limits |
 | | Max side speed, max yaw rate | Hard limits for both the plant and the QP |
 | | Max yaw acceleration | The turn-rate limit of the MPC |
+| | Side slip lead | How far the speed setpoint of the sides can lead the measured speed. It limits the wheel slip |
 | | True track width, side drive lag τ, side acceleration limit | Plant dynamics that the controller does not model |
-| | Turn efficiency | The fraction of the commanded yaw rate that the sides achieve (slip). A value below 1 is a model mismatch that the MPC must reject |
+| | Side patch length, center of mass height | The contact of each side with the ground, and the loads on it |
+
+**What a body knob changes.** The body knobs are mass, rolling resistance, drag area, traction and power.
+
+- The plant, the prediction model of the controller and the checks of the planner use the new value at once.
+- Two copies of the controller keep the values of the start-up: the nominal grip of the ground estimator, and the axle or
+  side layout with its mass. The plant and the controller then disagree a little, as with a payload that is not declared.
+- To change all copies, set the value with `--set` or in a file, and start again.
+
+The center of mass, the brake share, the true wheelbase and the true track width belong to the plant. The controller does
+not follow these knobs. The tip-over check of the planner uses the center of mass and the wheel positions.
 
 Things to try:
 
-- Raise *Steering lag τ* to 0.5 s. The vehicle starts to weave. To recover, raise the *steering rate* weight or make the
+- Raise *Steering lag τ* to 0.5 s. The vehicle starts to weave. To recover, raise the *Steering rate* weight or make the
   horizon longer.
 - Set *Model wheelbase* 30% off the true value. The vehicle still tracks, with a small curvature bias.
 - Decrease *lateral* to 0.1. The vehicle cuts corners.
 - Decrease *Horizon steps* to 5. The vehicle overshoots on hairpins.
 - Terrain `ridge`, heading mode east at 8 m/s: toggle *Terrain-aware prediction* and watch the speed chart.
 - Terrain `steep_hill`: the planner stops the vehicle at the foot of the climb, and the QP stays feasible.
-- Skid-steer: decrease *Turn efficiency* to 0.6. Turns lag at first, then feedback closes the gap.
+- Skid-steer on the `s_curve`: raise *Side drive lag τ* from 0.15 s to 0.3 s. The largest lateral error doubles, and the
+  vehicle still passes. At 0.5 s it misses waypoints.
 - Skid-steer: in heading mode, set the speed to 0 and select a new heading. The vehicle pivots in place.
 - Skid-steer: decrease *Max side speed* toward the cruise speed. The MPC slows in corners to give the sides the speed
   difference that a turn needs.

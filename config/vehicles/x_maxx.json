@@ -2,7 +2,7 @@
 // 77096-4): 8.66 kg without batteries, wheelbase 0.480 m, track 0.540 m, 8.4 in tires, shaft-driven four-wheel drive,
 // 42 mph on stock gearing. The batteries (two 4S packs), the payload (compute, cameras, GNSS), the center of mass, the
 // steering lock, the lags, the tires and the power are estimates: start values for system identification.
-// See vehicles/ackermann.json for the sections of a vehicle file.
+// See vehicles/f150.json for the sections of a vehicle file.
 {
   "type": "ackermann",
   "label": "Traxxas X-Maxx (1/5-scale truck)",

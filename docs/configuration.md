@@ -1,7 +1,8 @@
 # Configuration files
 
 Every vehicle, terrain, surface and scenario, and the simulation settings, are files in `config/`. Change them, or add
-a file, and run again: no rebuild. The files are JSON with `//` and `/* */` comments, in SI units (m, s, rad).
+a file, and run again: no rebuild. The files are JSON with `//` and `/* */` comments. Values are in SI units (m, s, rad).
+Only geodetic coordinates (`datum`, `wgs84` points) are in degrees.
 
 ```
 config/settings.json      the session (vehicle, terrain, surface, datum, ...) and the simulation (timing, noise, seed)
@@ -18,6 +19,8 @@ The name of a file is the name of its preset: a new file `config/vehicles/heavy_
 copies of plant values (its model geometry, limits, nominal grip, tire stiffness and axle or side layout) follow the
 plant unless the file states them, so a plant/model mismatch is one stated value.
 
+`type` in a vehicle file is the kind of steering: `ackermann` or `skid_steer`. It is not the name of a vehicle.
+
 ## Layers
 
 Layers apply in this order, each over the one before:
@@ -30,19 +33,21 @@ Layers apply in this order, each over the one before:
 
 ```sh
 vehicle_sim --headless --vehicle x_maxx --config config/overlays/x_maxx_heavy_payload.json
-vehicle_sim --headless --set vehicles.ackermann.mpc.weights.turn_rate=8 --set simulation.noise.position=0.05
+vehicle_sim --headless --set vehicles.f150.mpc.weights.turn_rate=8 --set simulation.noise.position=0.05
 vehicle_sim --vehicle x_maxx --set vehicles.x_maxx.plant.body.mass=13 --dump-config   # every resolved value
 curl -s http://127.0.0.1:8080/api/config > tuned.json   # the session with the knob edits, as an overlay
 ```
 
 A key that names no setting, or a value of the wrong type, is an error that names its full path, for example
-`vehicles.x_maxx.plant.body.mas: unknown key`. The `--summary` CSV records the layers of each run in its `config`
-column.
+`vehicles.x_maxx.plant.body.mas: unknown key`. The `config` column of the `--summary` CSV names the `--config-dir`,
+the overlays and the `--set` assignments of the run. It does not name the session flags. The vehicle with its drive, the
+scenario, the terrain, the surface and the timing have their own columns. No column names the sensor set.
 
 ## Scenarios
 
-`s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops on one shared
-footprint (core band x 0..100 m, y 0..40 m), and each terrain or surface preset lies over the course. A headless run
+`s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops on one shared footprint. Its core band is
+x 0..100 m and y 0..40 m. The outer waypoints reach x -11..110 m and y -10..50 m. Each terrain or surface preset lies
+over the course. A headless run
 ends after one lap and the first two waypoints of the next (`--laps N` for more, `--laps 0` to drive the whole
 `--duration`).
 

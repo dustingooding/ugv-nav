@@ -1,4 +1,5 @@
-# Expected outcome of every combination of the X-Maxx behind an ArduRover autopilot in guided mode (--drive guided):
+# Expected outcome of each combination of the X-Maxx behind an ArduRover autopilot in guided mode (--drive guided),
+# without the terrain cliffs:
 # vehicle scenario terrain surface expectation. The expectations mean the same as in sweep_expectations.txt. Only the
 # X-Maxx has an autopilot; the F-150 drives directly.
 # The autopilot has the loop gains of tuned_autopilot (crossover at half the bandwidth of each actuator lag), and the
