@@ -3,10 +3,12 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <variant>
 #include <vector>
 
 #include "control/ground_estimate.hpp"
 #include "control/impasse_monitor.hpp"
+#include "control/motion_state.hpp"
 #include "control/recovery_governor.hpp"
 #include "control/reference.hpp"
 #include "control/state_estimate.hpp"
@@ -85,6 +87,9 @@ struct GuidanceStatus
 {
   GuidanceMode mode{ GuidanceMode::heading_speed };
   Gear gear{ Gear::drive };
+  // Whether the vehicle drives, stops or holds, and why. The stop is the one that satisfies all stop requests of the
+  // cycle (see resolve_stops).
+  MotionState motion{};
   // In Park: the vehicle stayed slower than stopped_speed for arrival_dwell.
   bool parked{ false };
   // On a route of waypoints, from the measured position:
@@ -116,8 +121,8 @@ struct GuidanceStatus
   // urgent stop brakes and holds. Only a route or a heading command that it took while it was in the zone drives it out
   // (a heading command: at nudge_speed at most). It is not latched: it ends when the zones change or the vehicle is out.
   std::optional<costmap::ZoneKind> zone_breach;
-  // The guidance brakes with an urgent stop for a zone breach, or for a zone or lethal ground that is nearer than the
-  // planned braking. In Park too, where `blocked` stays empty.
+  // The vehicle moves, and the guidance brakes with an urgent stop for a zone breach, or for a zone or lethal ground
+  // that is nearer than the planned braking. In Park too, where `blocked` stays empty.
   bool urgent_stop{};
 };
 
@@ -192,12 +197,13 @@ public:
   [[nodiscard]] auto params() const -> const GuidanceParams& { return params_; }
   [[nodiscard]] auto status() const -> const GuidanceStatus& { return status_; }
   // Whether the vehicle drives its command out of the zone that it was in when it took the command.
-  [[nodiscard]] auto leaving_zone() const -> bool { return commanded_ and leaving_zone_.value_or(false); }
+  [[nodiscard]] auto leaving_zone() const -> bool { return has_command() and leaving_zone_.value_or(false); }
   // The vehicle's state in the last update. Empty before the first one.
   [[nodiscard]] auto last_measured() const -> const std::optional<VehicleState>& { return last_measured_; }
-  [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return heading_command_; }
-  // The progress of the route, from the measurements. Empty in heading mode.
-  [[nodiscard]] auto mission() const -> const std::optional<WaypointMission>& { return mission_; }
+  // The heading command. At rest on heading zero while the vehicle has another command or none.
+  [[nodiscard]] auto heading_command() const -> HeadingSpeedCommand;
+  // The progress of the route, from the measurements. Null without a route.
+  [[nodiscard]] auto mission() const -> const WaypointMission* { return route(); }
   // The route and index of each waypoint of the course. Empty for the start that the guidance put at the vehicle.
   [[nodiscard]] auto course_origins() const -> const std::vector<std::optional<WaypointOrigin>>& { return log_.origins(); }
 
@@ -213,34 +219,55 @@ private:
   [[nodiscard]] auto append_points(const std::vector<Waypoint>& waypoints, int route) const -> std::vector<RoutePoint>;
   void start_course(const std::vector<RoutePoint>& points, PathClosure closure, const SpeedProfileParams& profile, int route);
   void log_passed_waypoints();
-  [[nodiscard]] auto hold_reference(const VehicleState& measured, int steps) -> ReferenceTrajectory;
+  [[nodiscard]] auto has_command() const -> bool { return not std::holds_alternative<std::monostate>(command_); }
+  // The route that the vehicle follows, or null.
+  [[nodiscard]] auto route() const -> const WaypointMission* { return std::get_if<WaypointMission>(&command_); }
+  [[nodiscard]] auto route() -> WaypointMission* { return std::get_if<WaypointMission>(&command_); }
+
+  // How the vehicle follows its command in this cycle: along its course, or on a heading.
+  struct DrivePlan
+  {
+    std::optional<HeadingSpeedCommand> heading{};// what the vehicle does in place of tracking its course
+    double speed_scale{ 1.0 };// fraction of the profiled speed on the course
+    std::optional<StopRequest> stop{};
+    double position{};// [m] of the vehicle, as the place of the stop counts it
+  };
+  [[nodiscard]] auto standing_stops(const VehicleState& measured) const -> std::vector<StopRequest>;
+  [[nodiscard]] auto park_stop_ahead(const GuidanceObservation& observation) -> std::optional<StopRequest>;
+  [[nodiscard]] auto plan_drive(const GuidanceObservation& observation) -> DrivePlan;
+  [[nodiscard]] auto plan_course(const GuidanceObservation& observation) -> DrivePlan;
+  [[nodiscard]] auto plan_heading(const GuidanceObservation& observation, HeadingSpeedCommand command) -> DrivePlan;
+  void report_motion();
+  [[nodiscard]] auto reference_for(const DrivePlan& plan, const GuidanceObservation& observation, int steps, double dt)
+    const -> ReferenceTrajectory;
   void report_progress();
   void watch_for_arrival(const GuidanceObservation& observation);
   void watch_for_parked(const GuidanceObservation& observation);
   void watch_for_breach(const VehicleState& measured);
   [[nodiscard]] auto must_stop_in_zone(const VehicleState& measured) const -> bool;
-  [[nodiscard]] auto park_reference(const GuidanceObservation& observation, int steps, double dt)
-    -> ReferenceTrajectory;
-  [[nodiscard]] auto park_on_course(const GuidanceObservation& observation, int steps, double dt)
-    -> ReferenceTrajectory;
   [[nodiscard]] auto must_brake_hard_off_course(const GuidanceObservation& observation) -> bool;
-  [[nodiscard]] auto stop_reference(const GuidanceObservation& observation, StopKind kind, int steps, double dt)
-    -> ReferenceTrajectory;
-  [[nodiscard]] auto heading_reference(const GuidanceObservation& observation,
-    HeadingSpeedCommand command,
+  [[nodiscard]] auto stop_way(const VehicleState& measured) const -> StopWay;
+  [[nodiscard]] auto stop_reference(const StopRequest& stop,
+    double speed_scale,
+    const GuidanceObservation& observation,
     int steps,
-    double dt) -> ReferenceTrajectory;
-  [[nodiscard]] auto waypoint_reference(const GuidanceObservation& observation, int steps, double dt)
-    -> ReferenceTrajectory;
+    double dt) const -> ReferenceTrajectory;
+  [[nodiscard]] auto heading_reference(const DrivePlan& plan,
+    const GuidanceObservation& observation,
+    int steps,
+    double dt) const -> ReferenceTrajectory;
+  [[nodiscard]] auto course_reference(const DrivePlan& plan,
+    const GuidanceObservation& observation,
+    int steps,
+    double dt) const -> ReferenceTrajectory;
   // The way back to the course of a vehicle that is off it, kept short of the zones and the lethal ground ahead of the
   // vehicle. Empty when nothing is near ahead, or when the vehicle is on its course, which watch_course_ahead checks.
   struct WayBack
   {
     double speed{};// [m/s] the speed from which the vehicle can stop short of what is ahead
-    std::optional<ReferenceTrajectory> instead;// what the vehicle does in place of tracking its course
+    std::optional<DrivePlan> instead;// what the vehicle does in place of tracking its course
   };
-  auto way_back_to_course(const GuidanceObservation& observation, const PathPoint& nearest, int steps, double dt)
-    -> std::optional<WayBack>;
+  auto way_back_to_course(const GuidanceObservation& observation, const PathPoint& nearest) -> std::optional<WayBack>;
   [[nodiscard]] auto straight_ahead(const VehicleState& measured, double reach) const -> std::optional<Impasse>;
   [[nodiscard]] auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) const -> bool;
   void watch_for_impasse(const GuidanceObservation& observation, const ReferenceTrajectory& reference);
@@ -257,17 +284,14 @@ private:
 
   GuidanceParams params_;
   GuidanceStatus status_{};
-  HeadingSpeedCommand heading_command_{};
-  std::optional<WaypointMission> mission_;
+  std::variant<std::monostate, HeadingSpeedCommand, WaypointMission> command_;
   RecoveryGovernor recovery_;
   ImpasseMonitor impasse_;
   std::optional<double> stopped_since_;// [s] when the vehicle last stopped within the tolerance of the end
   SpeedProfileParams profile_{};// the braking limits of a stop in Park
-  std::optional<double> held_yaw_;// [rad] in a hold: the heading at which the vehicle stopped
   std::optional<double> parked_since_;// [s] in Park: when the vehicle last became slower than stopped_speed
   WaypointLog log_;
   std::optional<VehicleState> last_measured_;
-  bool commanded_{ false };
   std::shared_ptr<costmap::Costmap> local_costmap_;
   ZoneGuard zones_;
   // Whether the vehicle drives its command (a route or a heading) out of the zone that it was in when it took the
@@ -276,7 +300,7 @@ private:
   std::optional<double> stop_at_;// [m] along the path: the stop short of the block, or where the vehicle waits
   std::optional<double> wait_at_;// [m] along the path
   std::optional<double> last_grip_;// the learned grip in the last update
-  std::optional<double> failing_since_;// [s] the measurement time of the first failed solve without a usable one since// a command (a heading and a speed, or a route) arrived
+  std::optional<double> failing_since_;// [s] the measurement time of the first failed solve without a usable one since
 };
 
 }// namespace control

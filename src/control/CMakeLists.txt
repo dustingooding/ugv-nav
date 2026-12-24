@@ -34,6 +34,7 @@ add_library(
   mpc_controller.cpp
   waypoint_mission.cpp
   zone_guard.cpp
+  motion_state.cpp
   guidance_runner.cpp
   ground_costmap.cpp
   tipping.cpp

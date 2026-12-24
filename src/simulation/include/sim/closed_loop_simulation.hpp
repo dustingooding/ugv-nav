@@ -432,7 +432,7 @@ public:
   [[nodiscard]] auto score_log() const -> const std::vector<control::LoggedWaypoint>& { return score_log_.entries(); }
   [[nodiscard]] auto guidance() const -> const GuidanceRunner& { return runtime_.guidance(); }
   [[nodiscard]] auto mode() const -> GuidanceMode { return runtime_.guidance().status().mode; }
-  [[nodiscard]] auto heading_command() const -> const HeadingSpeedCommand& { return runtime_.guidance().heading_command(); }
+  [[nodiscard]] auto heading_command() const -> HeadingSpeedCommand { return runtime_.guidance().heading_command(); }
   [[nodiscard]] auto errors() const -> const TrackingErrors& { return errors_; }
   // What the vehicle learned of the ground, with the readings of the last control cycle.
   [[nodiscard]] auto ground() const -> control::GroundEstimate { return runtime_.ground(); }

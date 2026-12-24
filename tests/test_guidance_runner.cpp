@@ -495,7 +495,7 @@ TEST_CASE("A route appended after arrival starts a new leg from rest at the vehi
   const auto reference = runner.update(at_time(1.6, 99.8, 0.0, 0.0, 0.0), steps, dt);
 
   CHECK_FALSE(runner.status().arrived);
-  REQUIRE(runner.mission().has_value());
+  REQUIRE(runner.mission());
   const auto& waypoints = runner.mission()->course().waypoints();
   REQUIRE(waypoints.size() == 2);
   CHECK(waypoints.front().x == Approx(99.8));
@@ -521,7 +521,7 @@ TEST_CASE("A route appended with no route to follow becomes the route, from the 
   runner.append_waypoints({ { 40.0, 5.0 } });
 
   CHECK(runner.status().mode == control::GuidanceMode::waypoints);
-  REQUIRE(runner.mission().has_value());
+  REQUIRE(runner.mission());
   CHECK(runner.mission()->course().waypoints().front().x == Approx(5.0));
   CHECK(runner.status().route == 1);
 }
@@ -807,7 +807,7 @@ TEST_CASE("A cleared route leaves a vehicle at rest held where it stands, with n
   runner.clear_command();
   const auto reference = runner.update(at(40.0, 0.0, 0.0), steps, dt);
 
-  CHECK_FALSE(runner.mission().has_value());
+  CHECK_FALSE(runner.mission());
   CHECK(runner.status().mode == control::GuidanceMode::waypoints);
   CHECK(reference.tracking == control::TrackingMode::hold);
   CHECK(reference.points.back().x == Approx(40.0));
@@ -820,7 +820,7 @@ TEST_CASE("A moving vehicle keeps its route when it is asked to clear it", "[gui
   (void)runner.update(at(40.0, 0.0, 0.0, 5.0), steps, dt);
 
   CHECK_THROWS_AS(runner.clear_command(), std::logic_error);
-  CHECK(runner.mission().has_value());
+  CHECK(runner.mission());
 }
 
 TEST_CASE("A route sent after a clear drives the vehicle", "[guidance][clear]")

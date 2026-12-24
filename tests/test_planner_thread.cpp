@@ -151,7 +151,7 @@ TEST_CASE("The supervisor drops an answer that comes after the plans were cleare
   routes.clear_pending();
 
   CHECK(routes.take(simulation, std::move(late)) == app::Taken::dropped);
-  CHECK_FALSE(simulation.guidance().mission().has_value());
+  CHECK_FALSE(simulation.guidance().mission());
 }
 
 TEST_CASE("With no answer from the planner, a vehicle stops short of a zone on its course and holds", "[planner_thread]")
@@ -193,7 +193,7 @@ TEST_CASE("The supervisor drops a way around for a route that the vehicle no lon
   simulation.command_heading_speed({ .heading = 1.5, .speed = 1.0 });
 
   CHECK(routes.take(simulation, planner.plan(std::move(*request))) == app::Taken::dropped);
-  CHECK_FALSE(simulation.guidance().mission().has_value());
+  CHECK_FALSE(simulation.guidance().mission());
 }
 
 namespace {

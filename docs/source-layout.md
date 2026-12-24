@@ -20,6 +20,7 @@ src/control/              library control::control (namespace control): guidance
   ground_estimator        GroundEstimator<MotionModel>: the grip, the load and the turn response in one GroundEstimate
   path                    centripetal Catmull-Rom spline through waypoints, arc-length sampled; projection
   dubins                  shortest forward path between two poses at a turning radius
+  motion_state            driving, stopping or holding: stop requests, their rank and the transition
   speed_profile           v(s) from cruise speed, lateral accel, grade, grip, drive swing; impasse check
   reference               heading/speed references; Course::reference_from(s) and the rejoining reference
   qp_solver               persistent RAII wrapper over OSQP (Eigen sparse in, status/solution/timing out)

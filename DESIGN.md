@@ -160,7 +160,7 @@ flowchart TD
     QP["qp_solver (OSQP) · tracking_controller<br/>mpc_controller — MpcController&lt;Model&gt;"]
     GEST["ground_estimator — GroundEstimator&lt;Model&gt;<br/>grip_estimator · disturbance_estimator · turn_response"]
     RT["control_runtime — ControlRuntime&lt;Controller, Ground, Drive&gt;"]
-    GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission · impasse_monitor · guidance_runner<br/>geodesy (MapFrame)"]
+    GUID["path · dubins · speed_profile · reference (Course)<br/>waypoint_mission · impasse_monitor · motion_state · guidance_runner<br/>geodesy (MapFrame)"]
     DRIVE["drive_interface · side_speed_drive · guided_drive"]
   end
   subgraph sim["src/simulation — namespace sim"]
@@ -867,6 +867,23 @@ lower turn weights because its turn input is a yaw rate.
     `arrived`: the vehicle stayed within the waypoint tolerance of the final waypoint, slower than `stopped_speed`
     (0.2 m/s), for `arrival_dwell` (1 s). `parked`: in Park, the vehicle stayed slower than `stopped_speed` for
     `arrival_dwell`.
+  - **Motion state** (`motion_state.hpp`): the vehicle is `Driving`, `Stopping` or `Holding`
+    (`GuidanceStatus::motion`). Each cycle, the guidance collects a `StopRequest` for each reason to stop: its cause,
+    how hard it brakes (`StopKind`), whether it follows the course or a heading, and the place where the vehicle must be
+    at rest. `resolve_stops` gives the one stop that satisfies them. The hardest braking wins. Of equal kinds, the first
+    cause in this rank wins: emergency stop, zone breach, near block, Park, planned stop, arrival, no command. A
+    comfortable stop keeps the nearest place of the comfortable requests on its way. `next_motion` is a pure function
+    of the state before, that stop and the measurements:
+    - No stop: the vehicle drives.
+    - Emergency stop, zone breach and Park: the vehicle holds once it is slower than `stopped_speed`, and the hold goes
+      on when it slides.
+    - Planned stop (short of a block, or where the vehicle waits for a new route): the vehicle follows its command to
+      the place. It holds only while it is at rest there.
+    - Arrival and no command: the vehicle holds at once.
+
+    A hold keeps the heading at which it started, also when its cause changes. A change of the gear starts it again. The
+    guidance looks ahead for blocks only in Drive, and in Park while the vehicle still moves. The command is one of
+    three: none, a heading command or a route. The gear and the latch of the emergency stop are separate from both.
   - **Gear** (`Gear`, `set_gear`): Drive follows the command. Park stops the vehicle and holds it:
     - It stops along the path with the stopping reference (`Course::stopping_reference`). In heading mode it stops on the
       heading of the command. When the vehicle is beside its path (past `cross_track_deadband`) or faces away from it, it

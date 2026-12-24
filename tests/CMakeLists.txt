@@ -78,7 +78,7 @@ catch_discover_tests(controller_tests)
 
 # The control runtime and the guidance run on the vehicle: their tests link only the control library, with no simulation.
 add_executable(guidance_tests test_control_runtime.cpp test_ground_estimator.cpp
-  test_guidance_runner.cpp test_guidance_lethal.cpp test_guidance_zones.cpp test_ground_costmap.cpp test_tipping.cpp
+  test_motion_state.cpp test_guidance_runner.cpp test_guidance_lethal.cpp test_guidance_zones.cpp test_ground_costmap.cpp test_tipping.cpp
   test_ground_recorder.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)

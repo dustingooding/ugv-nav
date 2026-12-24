@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <optional>
+#include <variant>
 #include <vector>
 
 #include "control/guidance_runner.hpp"
@@ -585,4 +587,59 @@ TEST_CASE("Park beside the path stops short of a zone ahead of the vehicle", "[g
 
   CHECK(reference.points.back().x < 49.0);
   CHECK(runner.status().urgent_stop);
+}
+
+namespace {
+// Why the vehicle stops or holds. Empty while it drives.
+auto stop_cause(const control::GuidanceRunner& runner) -> std::optional<control::StopCause>
+{
+  const auto& motion = runner.status().motion;
+  if (const auto* stopping = std::get_if<control::Stopping>(&motion)) { return stopping->stop.cause; }
+  if (const auto* hold = std::get_if<control::Holding>(&motion)) { return hold->cause; }
+  return std::nullopt;
+}
+}// namespace
+
+TEST_CASE("The guidance reports the first cause in rank for a vehicle that stops for more than one",
+  "[guidance][motion]")
+{
+  auto runner = runner_east({});
+  (void)runner.update(at(55.0, 8.0), steps, dt);
+  CHECK_FALSE(stop_cause(runner).has_value());
+
+  runner.set_gear(control::Gear::park);
+  (void)runner.update(at(55.0, 8.0), steps, dt);
+  CHECK(stop_cause(runner) == control::StopCause::park);
+
+  runner.set_zones({ pond }, two_meter_square);
+  (void)runner.update(at(55.0, 8.0), steps, dt);
+  CHECK(stop_cause(runner) == control::StopCause::zone_breach);
+
+  runner.emergency_stop();
+  (void)runner.update(at(55.0, 8.0), steps, dt);
+  CHECK(stop_cause(runner) == control::StopCause::emergency);
+}
+
+TEST_CASE("The guidance reports a planned stop before a zone, and a near block when the zone is too near",
+  "[guidance][motion]")
+{
+  auto planned = runner_east({ pond });
+  (void)planned.update(at(25.0, 8.0), steps, dt);
+  CHECK(stop_cause(planned) == control::StopCause::planned_stop);
+
+  auto near = runner_east({ pond });
+  (void)near.update(at(40.0, 8.0), steps, dt);
+  CHECK(stop_cause(near) == control::StopCause::near_block);
+}
+
+TEST_CASE("A vehicle that moves without a command stops on its own heading in Park", "[guidance][motion][gear]")
+{
+  auto runner = runner_with({});
+  runner.set_gear(control::Gear::park);
+
+  const auto reference = runner.update(at(0.0, 5.0, 0.0, std::numbers::pi / 2.0), steps, dt);
+
+  CHECK(comes_to_rest(reference));
+  CHECK(reference.points.back().x == Approx(0.0).margin(1e-6));
+  CHECK(reference.points.back().y > 1.0);
 }
