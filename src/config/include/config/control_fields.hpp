@@ -77,6 +77,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::Chassis& cha
   visitor.field("gnss_antenna", chassis.gnss_antenna);
   visitor.field("outline", chassis.outline);
   visitor.field("suspension", chassis.suspension);
+  visitor.field("side_slip", chassis.side_slip);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::Axles& axles)

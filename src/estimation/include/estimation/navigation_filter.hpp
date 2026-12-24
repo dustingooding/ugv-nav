@@ -81,6 +81,7 @@ struct NavigationState
   Eigen::Vector3d accelerometer_bias{ Eigen::Vector3d::Zero() };// [m/s²] in the axes of base_link
   Eigen::Vector3d gnss_offset{ Eigen::Vector3d::Zero() };// [m] the correlated error of the GNSS position
   double compass_bias{};// [rad]
+  double gyro_scale{};// the gyro reads this fraction of the turn rate about the vertical axis of base_link too much
   double wheel_scale{};// the wheels read this fraction of the speed too much, at all times
   double wheel_slip{};// and this fraction for a time, as the tires slip
 };
@@ -102,8 +103,8 @@ struct NavigationStart
 // An error-state Kalman filter for the motion of the vehicle. The IMU predicts the state. The GNSS position and
 // velocity of the antenna, the compass and what the vehicle is known to do correct it. The covariance is that of the
 // error: the position, the velocity, the turn of the attitude in the map frame, the two biases and the GNSS offset,
-// three each and in this order, and then the bias of the compass, the scale of the wheel speed and the slip of the
-// wheels.
+// three each and in this order, and then the bias of the compass, the scale of the wheel speed, the slip of the wheels
+// and the scale of the gyro in a turn.
 //
 // The GNSS offset is a state because the slow error of the fixes looks like a movement of the vehicle. No reading here
 // shows it, so the position is never more certain than that error, however many fixes come.
@@ -124,7 +125,7 @@ struct NavigationStart
 class NavigationFilter
 {
 public:
-  static constexpr int error_size = 21;
+  static constexpr int error_size = 22;
   static constexpr int gyro_bias_index = 9;// of its first part in the covariance
   static constexpr int accelerometer_bias_index = 12;
   using Covariance = Eigen::Matrix<double, error_size, error_size>;

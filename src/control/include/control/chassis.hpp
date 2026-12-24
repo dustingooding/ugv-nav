@@ -50,6 +50,9 @@ struct Chassis
   // The body's outline on the ground: a polygon in the x-y plane of base_link, in order around it [m].
   std::vector<Eigen::Vector2d> outline{ { -1.0, -0.95 }, { 3.7, -0.95 }, { 3.7, 0.95 }, { -1.0, 0.95 } };
   SuspensionResponse suspension{};
+  // [m/s per m/s²] How fast the tires slip sideways for each unit of side force per mass, as the state estimator
+  // assumes. A skid-steer scrubs its tires in a turn and slips more.
+  double side_slip{ 0.1 };
 };
 
 // [kg·m²] Moment of inertia about the z axis of `base_link` through the center of mass.

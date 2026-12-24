@@ -20,6 +20,7 @@ namespace {
   constexpr int compass_bias_at{ 18 };
   constexpr int wheel_scale_at{ 19 };
   constexpr int wheel_slip_at{ 20 };
+  constexpr int gyro_scale_at{ 21 };
 
   using PartJacobian = Eigen::Matrix<double, 3, NavigationFilter::error_size>;
   using RowJacobian = Eigen::Matrix<double, 1, NavigationFilter::error_size>;
@@ -101,6 +102,8 @@ namespace {
     point.velocity_jacobian.block<3, 3>(0, velocity_at).setIdentity();
     point.velocity_jacobian.block<3, 3>(0, turn_at) = -skew(state.attitude * swing);
     point.velocity_jacobian.block<3, 3>(0, gyro_bias_at) = state.attitude * skew(lever);
+    const Eigen::Vector3d swing_by_yaw_rate = Eigen::Vector3d::UnitZ().cross(lever);
+    point.velocity_jacobian.col(gyro_scale_at) = -angular_rate.z() * (state.attitude * swing_by_yaw_rate);
     return point;
   }
 
@@ -165,6 +168,7 @@ NavigationFilter::NavigationFilter(const NavigationFilterParams& params, const N
   covariance_(compass_bias_at, compass_bias_at) = start_variance(params.compass);
   covariance_(wheel_scale_at, wheel_scale_at) = square(params.wheel_scale_deviation);
   covariance_(wheel_slip_at, wheel_slip_at) = square(params.wheel_slip_deviation);
+  covariance_(gyro_scale_at, gyro_scale_at) = square(params.angular_rate.scale);
   // The start states the errors of base_link. The IMU moves about it with the error of the attitude.
   Covariance with_turn = Covariance::Identity();
   with_turn.block<3, 3>(position_at, turn_at) = -skew(start.attitude * lever);
@@ -179,6 +183,7 @@ void NavigationFilter::predict(const control::RawImuReading& reading)
   const Eigen::Matrix3d& to_base = params_.imu_mount.linear();
   const Eigen::Vector3d force = to_base * reading.specific_force - state_.accelerometer_bias;
   angular_rate_ = to_base * reading.angular_rate - state_.gyro_bias;
+  angular_rate_.z() /= 1.0 + state_.gyro_scale;
   const Eigen::Vector3d turn = angular_rate_ * dt;
   const Eigen::Matrix3d middle_attitude = state_.attitude * rotation(0.5 * turn);
   const Eigen::Vector3d gravity{ 0.0, 0.0, -control::standard_gravity };
@@ -192,6 +197,7 @@ void NavigationFilter::predict(const control::RawImuReading& reading)
   transition.block<3, 3>(velocity_at, turn_at) = velocity_by_turn;
   transition.block<3, 3>(velocity_at, accelerometer_bias_at) = -dt * middle_attitude;
   transition.block<3, 3>(turn_at, gyro_bias_at) = -dt * middle_attitude;
+  transition.block<3, 1>(turn_at, gyro_scale_at) = -dt * angular_rate_.z() * middle_attitude.col(2);
   double offset_growth = 0.0;
   if (fix_) {
     const auto& error = correlated_error(*fix_);
@@ -219,8 +225,10 @@ void NavigationFilter::predict(const control::RawImuReading& reading)
   const Eigen::Vector3d force_of_motion = middle_attitude.transpose() * acceleration;
   covariance_.block<3, 3>(velocity_at, velocity_at) +=
     dt * middle_attitude * scale_noise(params_.acceleration.scale, force_of_motion) * middle_attitude.transpose();
+  // The scale about the vertical axis is a state.
+  const Eigen::Vector3d tilt_rate{ angular_rate_.x(), angular_rate_.y(), 0.0 };
   covariance_.block<3, 3>(turn_at, turn_at) +=
-    dt * middle_attitude * scale_noise(params_.angular_rate.scale, angular_rate_) * middle_attitude.transpose();
+    dt * middle_attitude * scale_noise(params_.angular_rate.scale, tilt_rate) * middle_attitude.transpose();
   add_variance(gyro_bias_at, walk_rate(params_.angular_rate) * dt);
   add_variance(accelerometer_bias_at, walk_rate(params_.acceleration) * dt);
   add_variance(gnss_offset_at, offset_growth);
@@ -446,7 +454,10 @@ void NavigationFilter::apply(const Eigen::Vector<double, Size>& innovation,
   const Eigen::Matrix<double, Size, Size> innovation_covariance = shared * jacobian.transpose() + noise;
   Eigen::Matrix<double, error_size, Size> gain = innovation_covariance.ldlt().solve(shared).transpose();
   if (stands_still() and corrects == Corrects::motion) { gain.row(heading_at).setZero(); }
-  if (corrects == Corrects::only_wheels) { gain.topRows(wheel_scale_at).setZero(); }
+  if (corrects == Corrects::only_wheels) {
+    gain.topRows(wheel_scale_at).setZero();
+    gain.row(gyro_scale_at).setZero();
+  }
   const Eigen::Vector<double, error_size> error = gain * innovation;
   const Eigen::Vector3d turn = error.segment<3>(turn_at);
   state_.position += error.segment<3>(position_at);
@@ -458,7 +469,9 @@ void NavigationFilter::apply(const Eigen::Vector<double, Size>& innovation,
   state_.compass_bias += error[compass_bias_at];
   state_.wheel_scale += error[wheel_scale_at];
   state_.wheel_slip += error[wheel_slip_at];
+  state_.gyro_scale += error[gyro_scale_at];
   angular_rate_ -= error.segment<3>(gyro_bias_at);
+  angular_rate_.z() *= 1.0 - error[gyro_scale_at];
 
   const Covariance kept = Covariance::Identity() - gain * jacobian;
   covariance_ = (kept * covariance_ * kept.transpose() + gain * noise * gain.transpose()).eval();

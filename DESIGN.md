@@ -315,8 +315,9 @@ the IMU reading of base_link, less the biases of the filter, with gravity from t
 
 - These readings correct it: the GNSS position and velocity of the antenna, and the readings of `vehicle_readings` (a
   compass, a vehicle that stands still, wheels that roll without a side slip, and the wheel speed).
-- Its error has 21 parts: the position, the velocity, the attitude, the gyro and accelerometer biases, the correlated
-  error of the GNSS position, the bias of the compass, and the scale and the slip of the wheels.
+- Its error has 22 parts: the position, the velocity, the attitude, the gyro and accelerometer biases, the correlated
+  error of the GNSS position, the bias of the compass, the scale and the slip of the wheels, and the scale of
+  the gyro in a turn.
 - While fixes come, the wheel speed corrects only the scale and the slip of the wheels. After 1 s without a fix it corrects
   the motion too, unless it is more than three standard deviations from the estimate.
 - The heading is `initializing` while its standard deviation is above 0.1 rad, and `invalid` above 0.5 rad. The speed is
@@ -1726,11 +1727,14 @@ This section records why the design is as it is, and which approaches it replace
   heading, but the noise of the standstill readings made it more certain: 0.027 rad stated for an error of 0.045 rad
   after 180 s. The gain of all the other readings for the heading is zero there. The form of the covariance update is
   true for any gain, so the covariance stays true.
-- **The filter has noise, not states, for the scale factors of the IMU.** An error of 0.5% keeps its sign through a
-  bend, so white noise of the size of the sensor's does not cover it: the speed error of the F-150 on `rtk` was 1.7
-  times its covariance. The noise of a maneuver of 2 s covers it, and states a somewhat large heading error.
+- **The filter has one state for the scale factors of the IMU, that of the gyro in a turn, and noise for the others.**
+  Its error adds up over turns to one side. As noise, the heading error of a vehicle that circles for 50 s without fixes
+  was 2.4 times what the filter stated. For the others, an error of 0.5% keeps its sign through a bend, so white noise
+  of the size of the sensor's does not cover it: the speed error of the F-150 on `rtk` was 1.7 times its covariance. The
+  noise of a maneuver of 2 s covers it, and states a somewhat large heading error.
 - **The wheels state more side slip with more side force.** The IMU reads that force, from a bend and from a side slope.
-  The skid-steer creeps down a side slope, and with a deviation from the bend alone its heading was 0.01 rad off.
+  The skid-steer creeps down a side slope, and with a deviation from the bend alone its heading was 0.01 rad off. It
+  also slips twice as much as the trucks for the same force (`side_slip`), because its tires scrub in a turn.
 - **The IMU, the GNSS antenna and the compass read one true motion of the body** (`sim::BodyMotion`): the pose of the
   body on the ground, tilted on its suspension. The IMU then feels the curve of the ground, and the antenna leans with
   the vehicle, as on a real vehicle. A filter in three dimensions needs readings that agree. The compass reads where the

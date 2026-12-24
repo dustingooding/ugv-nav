@@ -134,6 +134,7 @@ struct SimulationConfig
   // How the body pitches and rolls on its suspension, as the raw IMU reads it. The state estimator takes this
   // deflection out of the slope.
   control::SuspensionResponse suspension{};
+  double side_slip{ 0.1 };// [m/s per m/s²] for the state estimator (see control::Chassis)
   // [s] The tilt filter of the raw IMU adapter (see control::TiltFilter).
   double tilt_time_constant{ 3.0 };
   // [m/s²] The full drive of the plant, against which the compass's drive coupling scales.
@@ -380,7 +381,7 @@ public:
     const auto previous_sensors = config_.sensors;
     const double previous_full_drive = config_.full_drive;
     const bool imu_changed = config.sensors != config_.sensors or not config.imu_mount.isApprox(config_.imu_mount)
-                             or config.suspension != config_.suspension
+                             or config.suspension != config_.suspension or config.side_slip != config_.side_slip
                              or config.tilt_time_constant != config_.tilt_time_constant
                              or config.wheel_motion != config_.wheel_motion
                              or config.yaw_acceleration_time_constant != config_.yaw_acceleration_time_constant;
@@ -976,7 +977,8 @@ private:
     runtime_.restart_estimate();
     if (not imu_unit_ or not gnss_ or not compass_) { return; }
     auto params =
-      estimation::state_estimator_params(config_.sensors, config_.imu_mount, config_.gnss_antenna, config_.suspension);
+      estimation::state_estimator_params(
+        config_.sensors, config_.imu_mount, config_.gnss_antenna, config_.suspension, config_.side_slip);
     params.turn_time_constant = config_.yaw_acceleration_time_constant;
     estimator_.emplace(params);
     drive_command_ = {};

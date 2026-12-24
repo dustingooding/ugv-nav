@@ -30,6 +30,7 @@ struct Drive
   Eigen::Isometry3d imu_mount{ Eigen::Isometry3d::Identity() };
   Eigen::Isometry3d antenna{ Eigen::Isometry3d::Identity() };
   control::SuspensionResponse suspension{};
+  double side_slip{ 0.1 };// [m/s per m/s²]
 };
 
 struct DriveRequest
@@ -58,6 +59,7 @@ inline auto record(const DriveRequest& request) -> Drive
       drive.imu_mount = simulation.config().imu_mount;
       drive.antenna = simulation.config().gnss_antenna;
       drive.suspension = simulation.config().suspension;
+      drive.side_slip = simulation.config().side_slip;
       simulation.reset(app::start_pose(scenario));
       simulation.follow_waypoints(scenario.waypoints, scenario.closure);
       simulation.set_gear(control::Gear::park);

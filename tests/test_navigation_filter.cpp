@@ -423,6 +423,41 @@ TEST_CASE("Navigation filter: the covariance is large enough for an IMU with sca
   CHECK(mean.speed < 1.0 + chi_squared_band(1, runs));
 }
 
+TEST_CASE("Navigation filter: without fixes the heading of a vehicle that turns one way is as uncertain as its error",
+  "[navigation_filter][nees]")
+{
+  // The scale factor error of the gyro then adds up over the turns. The fixes end after 10 s.
+  constexpr int runs{ 100 };
+  constexpr double last_fix{ 10.0 };
+  auto drive = cruising();
+  drive.yaw = [](double time) { return 0.4 * time; };
+  auto model = params();
+  model.angular_rate = { .white = 0.002, .bias = 0.001, .scale = 0.01 };
+  const Mounts mounts;
+  const auto moments = moments_of(drive, 60.0);
+
+  double mean = 0.0;
+  for (int index = 0; index < runs; ++index) {
+    RandomErrors errors{ static_cast<unsigned>(300 + index), model };
+    estimation::NavigationFilter filter{ model, start_of(moments.front()) };
+    for (std::size_t step = 1; step < moments.size(); ++step) {
+      auto reading = imu_reading(drive, moments[step], mounts);
+      errors.add_to(reading);
+      filter.predict(reading);
+      if (moments[step].time <= last_fix and step % readings_per_fix == 0) {
+        auto fix = fix_of(moments[step], drive, mounts);
+        errors.add_to(fix);
+        filter.correct(fix);
+      }
+    }
+    const auto estimate = filter.estimate();
+    const double error = control::wrap_angle(estimate.state.yaw - yaw_of(moments.back().attitude));
+    mean += error * error / estimate.pose_covariance(2, 2) / runs;
+  }
+
+  CHECK(mean < 1.0 + chi_squared_band(1, runs));
+}
+
 namespace {
 
 struct WheelRun

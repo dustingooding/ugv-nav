@@ -77,11 +77,13 @@ struct StateEstimatorParams
   double turn_time_constant{ 0.03 };// [s] of the angular acceleration (see control::LeverArmFilter)
 };
 
-// The parameters for the sensors of a vehicle with these mounts in base_link and this suspension.
+// The parameters for the sensors of a vehicle with these mounts in base_link, this suspension and
+// this side slip [m/s per m/s²] (see control::Chassis).
 auto state_estimator_params(const control::SensorSet& sensors,
   const Eigen::Isometry3d& imu_mount,
   const Eigen::Isometry3d& antenna,
-  const control::SuspensionResponse& suspension) -> StateEstimatorParams;
+  const control::SuspensionResponse& suspension,
+  double side_slip) -> StateEstimatorParams;
 
 // The producer of the state estimate from the readings of the sensors as they arrive. It gives each reading its time on
 // the local clock, starts the filter while the vehicle stands still, and tells the filter when the vehicle stands still

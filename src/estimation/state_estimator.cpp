@@ -35,7 +35,8 @@ namespace {
 auto state_estimator_params(const control::SensorSet& sensors,
   const Eigen::Isometry3d& imu_mount,
   const Eigen::Isometry3d& antenna,
-  const control::SuspensionResponse& suspension) -> StateEstimatorParams
+  const control::SuspensionResponse& suspension,
+  double side_slip) -> StateEstimatorParams
 {
   const auto& gnss = sensors.gnss;
   return { .filter = { .imu_mount = imu_mount,
@@ -51,7 +52,7 @@ auto state_estimator_params(const control::SensorSet& sensors,
     .imu_clock = { .least_latency = sensors.imu.timing.latency },
     .gnss_clock = { .least_latency = gnss.timing.latency },
     .standstill = { .wheel_deviation = control::steady_deviation(sensors.wheel_speed.speed) },
-    .rolling = {},
+    .rolling = { .slip_per_force = side_slip },
     .compass = { .white = sensors.compass.heading.white, .drive_coupling = sensors.compass.drive_coupling },
     .wheels = { .noise = control::steady_deviation(sensors.wheel_speed.speed) },
     .slope = { .suspension = suspension, .angular_rate_noise = sensors.imu.angular_rate.white } };
@@ -245,7 +246,9 @@ auto StateEstimator::motion_of_base_link(const control::RawImuReading& reading, 
   const Eigen::Vector3d gravity = state.attitude.transpose() * Eigen::Vector3d{ 0.0, 0.0, -control::standard_gravity };
   auto motion = reading;
   motion.specific_force += to_unit * (gravity - state.accelerometer_bias);
-  motion.angular_rate -= to_unit * state.gyro_bias;
+  Eigen::Vector3d angular_rate = mount.linear() * motion.angular_rate - state.gyro_bias;
+  angular_rate.z() /= 1.0 + state.gyro_scale;
+  motion.angular_rate = to_unit * angular_rate;
   // With gravity in it, the force is the acceleration.
   const auto base = lever_arm_.update(motion, dt);
 

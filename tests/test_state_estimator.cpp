@@ -348,7 +348,7 @@ TEST_CASE("State estimator: the parameters come from the sensors of the vehicle"
   const Eigen::Isometry3d antenna{ Eigen::Translation3d{ 0.0, 0.0, 1.0 } };
 
   const auto from_sensors = estimation::state_estimator_params(
-    sensors, Eigen::Isometry3d::Identity(), antenna, { .pitch_gradient = 0.01 });
+    sensors, Eigen::Isometry3d::Identity(), antenna, { .pitch_gradient = 0.01 }, 0.2);
 
   CHECK(from_sensors.imu_clock.least_latency == 0.004);
   CHECK(from_sensors.gnss_clock.least_latency == 0.1);
@@ -357,4 +357,5 @@ TEST_CASE("State estimator: the parameters come from the sensors of the vehicle"
   CHECK(from_sensors.filter.antenna.z() == 1.0);
   CHECK(from_sensors.compass.drive_coupling == 0.1);
   CHECK(from_sensors.slope.suspension.pitch_gradient == 0.01);
+  CHECK(from_sensors.rolling.slip_per_force == 0.2);
 }
