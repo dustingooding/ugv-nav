@@ -117,3 +117,17 @@ TEST_CASE("Side speed drive: after a reset it starts again at the measured speed
 
   CHECK(drive.command(request(plan(1.0, 0.0), 1.0)).speed == Approx(1.0));
 }
+
+TEST_CASE("Side speed drive: the brakes of a plan at rest take its setpoint to zero", "[side_speed_drive]")
+{
+  // Without sensors the vehicle holds on a speed that it carries on, while its sides still turn at the last setpoint.
+  control::SideSpeedDrive drive{ {} };
+  (void)drive.command(request(plan(1.0, 0.0), 1.0));
+  auto hold = plan(0.0, 0.0);
+  hold.command.acceleration = -3.0;
+
+  control::SideDriveCommand command;
+  for (int cycle = 0; cycle < 10; ++cycle) { command = drive.command(request(hold, 0.0)); }
+
+  CHECK(command.speed == Approx(0.0).margin(1e-9));
+}

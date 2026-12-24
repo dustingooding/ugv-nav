@@ -1,16 +1,21 @@
 #include "control/side_speed_drive.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace control {
 
 namespace {
-  // [m/s²] The net acceleration of the first step of the plan.
+  // [m/s²] The net acceleration of the first step of the plan. For a plan at rest it is that of the brakes: the plan
+  // has no speed to lose, but the sides can still turn.
   auto planned_net_acceleration(const DriveRequest& request) -> double
   {
     const auto& states = request.output.predicted_states;
     if (states.size() < 2 or request.plan_step <= 0.0) { return request.output.command.acceleration; }
-    return (states[1].speed - states[0].speed) / request.plan_step;
+    const double planned = (states[1].speed - states[0].speed) / request.plan_step;
+    constexpr double at_rest{ 1e-3 };// [m/s]
+    const bool rests = std::abs(states[0].speed) < at_rest and std::abs(states[1].speed) < at_rest;
+    return rests ? std::min(planned, request.output.command.acceleration) : planned;
   }
 }// namespace
 

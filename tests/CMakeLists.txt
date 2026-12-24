@@ -48,7 +48,7 @@ add_executable(
   test_wheeled_body.cpp
   test_imu_mount.cpp
   test_state_estimate.cpp
-  test_estimate_faults.cpp
+  test_estimate_faults.cpp test_sensor_loss.cpp
   test_sensor_errors.cpp
   test_gnss_receiver.cpp
   test_latest_value_adapter.cpp
