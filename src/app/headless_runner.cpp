@@ -473,13 +473,14 @@ void report_learned_ground(const Supervisor& supervisor)
     if (not file) { throw std::invalid_argument("cannot open waypoint file " + path); }
     const auto request = parse_waypoint_request(nlohmann::json::parse(file));
     if (not request) { throw std::invalid_argument(request.error()); }
-    const auto resolved = resolve_waypoints(*request, MapFrame{ default_datum });
+    const auto map_frame = map_of_route(*request, MapFrame{ default_datum });
+    const auto points = resolve_waypoints(*request, map_frame);
 
-    const auto& datum = resolved.map_frame.origin();
+    const auto& datum = map_frame.origin();
     std::cout << std::format("datum: {:.7f}, {:.7f}\n", datum.latitude_deg, datum.longitude_deg);
-    for (std::size_t index = 0; index < resolved.points.size(); ++index) {
-      const auto& point = resolved.points[index];
-      const auto geodetic = resolved.map_frame.to_geodetic(point);
+    for (std::size_t index = 0; index < points.size(); ++index) {
+      const auto& point = points[index];
+      const auto geodetic = map_frame.to_geodetic(point);
       std::cout << std::format("  wp {:2}: {:12.7f}, {:12.7f}  ->  east {:9.2f} m, north {:9.2f} m\n",
         index,
         geodetic.latitude_deg,
@@ -490,7 +491,7 @@ void report_learned_ground(const Supervisor& supervisor)
     const char* frame = request->frame == WaypointFrame::wgs84 ? "lat/lon" : "map x/y";
     return Scenario{ .name = path,
       .description = std::format("{} waypoints from file, {}", frame, is_closed(request->closure) ? "closed" : "open"),
-      .waypoints = resolved.points,
+      .waypoints = points,
       .closure = request->closure };
   }
 
@@ -632,6 +633,16 @@ void report_learned_ground(const Supervisor& supervisor)
     return std::move(*steps);
   }
 
+  // The map of a mission: that of its first route.
+  auto mission_map(const std::vector<MissionStep>& steps, const GeodeticPosition& default_datum) -> MapFrame
+  {
+    const MapFrame default_map{ default_datum };
+    for (const auto& step : steps) {
+      if (const auto* route = std::get_if<RouteStep>(&step)) { return map_of_route(route->request, default_map); }
+    }
+    return default_map;
+  }
+
   // The vehicle starts at the first waypoint of the first route, toward its second waypoint. With no route, at the
   // origin of the map.
   auto mission_start_pose(const std::vector<MissionStep>& steps, const MapFrame& map_frame) -> VehicleState
@@ -639,8 +650,8 @@ void report_learned_ground(const Supervisor& supervisor)
     for (const auto& step : steps) {
       const auto* route = std::get_if<RouteStep>(&step);
       if (route == nullptr) { continue; }
-      const auto resolved = resolve_waypoints(route->request, map_frame);
-      return start_pose(Scenario{ .name = {}, .description = {}, .waypoints = resolved.points, .closure = route->request.closure });
+      return start_pose(Scenario{
+        .name = {}, .description = {}, .waypoints = resolve_waypoints(route->request, map_frame), .closure = route->request.closure });
     }
     return {};
   }
@@ -687,8 +698,8 @@ void report_learned_ground(const Supervisor& supervisor)
   auto run_mission(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options) -> int
   {
     report_timing(simulation);
-    const MapFrame map_frame{ settings.datum };
     auto steps = load_mission_file(*options.mission_path);
+    const auto map_frame = mission_map(steps, settings.datum);
     std::cout << std::format("mission: {} ({} steps)\n", *options.mission_path, steps.size());
     simulation.reset(mission_start_pose(steps, map_frame));
     simulation.set_gear(control::Gear::park);

@@ -30,7 +30,8 @@ Both have `{"error": "..."}`. [Operator workflow](operator-workflow.md) explains
 
 `POST /api/waypoints` answers before the route is planned. The frames of the stream then give `planning`, and after that
 `pending`, a new course or `planner_error`. [Coordinate frames](coordinate-frames.md) gives the format of the points. With
-the frame `wgs84`, points and corners are latitude and longitude in degrees.
+the frame `wgs84`, points and corners are latitude and longitude in degrees. A route never
+moves the datum: each point keeps its place on the earth.
 
 ## The world
 

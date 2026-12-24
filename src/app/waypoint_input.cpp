@@ -1,7 +1,10 @@
 #include "app/waypoint_input.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <string>
+#include <utility>
 
 namespace app {
 
@@ -101,23 +104,29 @@ namespace {
   }
 }// namespace
 
-auto resolve_waypoints(const WaypointRequest& request, const MapFrame& current) -> ResolvedWaypoints
+auto resolve_waypoints(const WaypointRequest& request, const MapFrame& map) -> std::vector<Waypoint>
 {
-  if (request.frame == WaypointFrame::map) {
-    ResolvedWaypoints resolved{ .points = request.map_points, .map_frame = current, .datum_changed = false };
-    apply_kinds(resolved.points, request.kinds);
-    return resolved;
+  std::vector<Waypoint> points;
+  if (request.frame == WaypointFrame::wgs84) {
+    std::ranges::transform(
+      request.geodetic_points, std::back_inserter(points), [&](const auto& position) { return map.to_map(position); });
+  } else if (request.datum) {
+    const MapFrame stated{ *request.datum };
+    std::ranges::transform(request.map_points, std::back_inserter(points), [&](const auto& point) {
+      return map.to_map(stated.to_geodetic(point));
+    });
+  } else {
+    points = request.map_points;
   }
+  apply_kinds(points, request.kinds);
+  return points;
+}
 
-  const auto map_frame = request.datum ? MapFrame{ *request.datum }
-                                   : datum_covering(request.geodetic_points, current, max_datum_range);
-  ResolvedWaypoints resolved{ .points = {},
-    .map_frame = map_frame,
-    .datum_changed = map_frame.origin().latitude_deg != current.origin().latitude_deg
-                     or map_frame.origin().longitude_deg != current.origin().longitude_deg };
-  for (const auto& position : request.geodetic_points) { resolved.points.push_back(map_frame.to_map(position)); }
-  apply_kinds(resolved.points, request.kinds);
-  return resolved;
+auto map_of_route(const WaypointRequest& request, const MapFrame& default_map) -> MapFrame
+{
+  constexpr double max_range = 20'000.0;// [m]
+  if (request.datum) { return MapFrame{ *request.datum }; }
+  return datum_covering(request.geodetic_points, default_map, max_range);
 }
 
 auto geodetic_to_json(const GeodeticPosition& position) -> nlohmann::json

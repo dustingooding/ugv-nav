@@ -254,3 +254,14 @@ TEST_CASE("Planner map: what the vehicle learned past the area counts on the wid
   REQUIRE(wider.has_value());
   CHECK(wider->costmap().at(300.0, 0.0)->value > wider->costmap().at(300.0, 20.0)->value);
 }
+
+TEST_CASE("Planner map: ground that the vehicle sensed 25 km from the datum is lethal on the wider map", "[planner_map][area]")
+{
+  auto map = app::PlannerMap::build(on_ground("flat", "dry"));
+  map->add_sensed({ { .x = 25'000.25, .y = 0.25 } });
+
+  const auto wider = map->widened_for({ { { 24'950.0, 0.0 }, { 25'050.0, 0.0 } } });
+
+  REQUIRE(wider.has_value());
+  CHECK(wider->costmap().nav2_value(25'000.25, 0.25) == costmap::lethal);
+}

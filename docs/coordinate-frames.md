@@ -11,15 +11,16 @@ The frames follow the ROS conventions: REP-103 for axes, REP-105 for frame names
 Planning, control and simulation all run in `map`. `control::MapFrame` (`control/geodesy.hpp`) is the only
 translation between `wgs84` and `map`. It converts exactly through ECEF. Within a few kilometers of the datum, horizontal
 distances on the tangent plane match those on the ellipsoid to millimeters. The ellipsoid falls away below the plane, by
-about 0.7 m at 3 km. The project has only these frames. The simulation has no odometry
-drift, so an `odom` frame is the identity and is not modeled.
+about 0.7 m at 3 km. The position in `map` can jump when a GNSS fix corrects the
+estimate, as REP-105 allows. There is no `odom` frame. `PoseSmoother` does a part of its work: the controller steers by a
+position that does not jump, and the progress, the zones and the planner use the estimate.
 
 Waypoints can be in either frame. The `POST /api/waypoints` body and `--waypoints FILE` use the same format (see
 [`examples/`](../examples)):
 
 ```json
-{ "frame": "map",   "closed": true,  "points": [[0, 0], [40, 0], [55, 20]] }
-{ "frame": "wgs84", "closed": false, "points": [[40.0, -105.0], [40.0, -104.9997]], "datum": [40.0, -105.0] }
+{ "frame": "map",   "closed": true,  "points": [[0, 0], [40, 0], [55, 20]], "datum": [40.0, -105.0] }
+{ "frame": "wgs84", "closed": false, "points": [[40.0, -105.0], [40.0, -104.9997]] }
 ```
 
 These rules set the datum:
@@ -27,9 +28,12 @@ These rules set the datum:
 - The default datum is a clearing above Beaver Brook, northwest of Upper Beaver Meadows in Rocky Mountain National Park.
   `--datum LAT,LON` overrides it. `POST /api/datum {"datum": [lat, lon]}` moves it, and the course stays at the same
   place in `map`.
-- `wgs84` waypoints use the `datum` of the request if it has one. Otherwise they use the current datum.
-- If a point is more than 20 km from the datum, the datum moves to the first point. The vehicle then restarts at the
-  start of the course, with no preview and no approval. An appended route cannot move the datum.
+- A route never moves the datum. The server converts each point to the map that the vehicle is on, so the point keeps its
+  place on the earth. `wgs84` points are places on the earth, whatever `datum` the request states. For `map` points,
+  `datum` is the origin that they are measured from. Without it, they are on the map of the vehicle.
+- A headless `--waypoints` or `--mission` run starts at the first point of its first route, so its map can go there. It
+  uses the `datum` of that route if there is one. When a `wgs84` point is more than 20 km from the default datum, the
+  first point becomes the datum.
 - A teleport moves it with the vehicle. In the UI, paste `latitude, longitude` in decimal degrees into the toolbar and
   press *Teleport*. The vehicle is then at rest at that place, in Park and heading east, on the real elevation of the
   ground there. A teleport removes the route and the zones, and the vehicle forgets the ground that it learned. An

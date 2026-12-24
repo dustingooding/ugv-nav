@@ -176,7 +176,7 @@ flowchart TB
   `ClosedLoopSimulation` owns the `ControlRuntime` and the `StateEstimator`, because it takes the place of the program
   that would run them on a vehicle. The diagrams show the roles, not the ownership.
 - **Commands that do not go through the planner.** A preset course and a heading command go to the guidance at once, by
-  design, with no preview and no approval. A route that moves the datum does too. All other routes go through the planner
+  design, with no preview and no approval. All other routes go through the planner
   and the gate.
 - [§3e](#3e-the-headless-mode) shows the same parts in the headless mode.
 

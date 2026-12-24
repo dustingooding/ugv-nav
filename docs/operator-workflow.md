@@ -12,7 +12,7 @@
   drive, the planner's verdict on the ground the vehicle knows, its length and its time from rest. It also gives the
   route cost on the [traversability map](traversability.md). The operator approves or rejects it.
   With auto-approve, a route goes to the vehicle at once. Headless runs use auto-approve. A preset course in the
-  visualizer, and a route that moves the datum, replace the course at once with no approval.
+  visualizer replaces the course at once with no approval.
 - **Planning.** In the visualizer, the planner works in its own thread, as on a vehicle: the control loop never waits
   for it, and the vehicle drives, stops or holds while it works. A panel shows that it searches. A newer route takes the
   place of the one that it works on.

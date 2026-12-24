@@ -1035,7 +1035,7 @@ lower turn weights because its turn input is a yaw rate.
       (1 km²), it is the box around the course alone. When that is too large too, it is a strip of the margin on each
       side of the course and of the lines between its waypoints. A way around is then possible on the strip only.
     - The cells stay on one lattice, so a wider map equals a map built there. What the vehicle sensed and learned is on
-      that lattice out to 20 km, also where the map did not reach.
+      that lattice out to 1000 km, also where the map did not reach.
     - 500 × 500 m takes about 1.4 s, and a strip for a course of 3.4 km about 2.5 s (3.6 million cells, 8 threads).
       The control side does not wait for it.
     - A change of the surface, the terrain, the vehicle or a knob builds the map again over the same area. Only a
@@ -1256,8 +1256,9 @@ can explain, and the grip readings for the planner's map use the same deviations
 
 `geodesy.hpp` (`MapFrame`) converts exactly between `wgs84` and `map` through ECEF: geodetic to ECEF to ENU and back,
 with a fixed-point latitude iteration. Within a few km of the datum, the tangent-plane projection matches the ground to
-millimeters. A datum (`datum` in `settings.json`) anchors the plane. Waypoints farther than about 20 km from it move the
-datum to the first point. The waypoint input (`waypoint_input.*`) accepts `{"frame":"map"|"wgs84", "points":[...],
+millimeters. A datum (`datum` in `settings.json`) anchors the plane. A route never
+moves the datum: `resolve_waypoints` converts each point to the map of the vehicle, so the point keeps its place on the
+earth. A headless run starts at its route, so its map comes from the route (`map_of_route`). The waypoint input (`waypoint_input.*`) accepts `{"frame":"map"|"wgs84", "points":[...],
 "closed":bool, "datum":[lat,lon]?}` for the HTTP API and for `--waypoints FILE`.
 
 ## 11. Closed-loop simulation harness
@@ -1445,7 +1446,7 @@ These open items lower the mean or improve determinism:
   - [HTTP endpoints](docs/http-api.md) lists the endpoints.
   - It starts with the circuit loaded, in Park, with approval required. Each route that the operator sends goes
     through its `RouteSupervisor` to the `PlannerThread`, and the loop takes the answer (`exchange_with_planner`), also
-    while it is paused. A preset course (`/api/preset`), a route that moves the datum and a heading command go to the
+    while it is paused. A preset course (`/api/preset`) and a heading command go to the
     guidance at once, with no planner and no approval. A change of vehicle keeps the gear and the emergency stop.
   - A change of vehicle, terrain, surface, DEM or knobs makes the planner thread build its map again. The control loop
     does not wait for the build.
@@ -1897,7 +1898,13 @@ This section records why the design is as it is, and which approaches it replace
   friction limit and non-convex costs directly, with a fixed, deterministic amount of work per cycle. The cost is
   compute. It is attractive only with a spare vector unit or FPGA fabric (§18). On an SoC with no GPU, the condensed QP
   fits better.
-- **Additive items:** longitudinal backslide, an `odom` frame with odometry drift, reverse driving, and a dynamic (tire)
+- **Move the origin of the map during a long mission.** The map is a plane that touches the earth at the datum. At 20 km
+  from it, a distance is about 3 cm short and the plane is 0.18° off the level. At 100 km it is 4 m and 0.9°. REP-105
+  moves to another map for this: the vehicle keeps its place on the earth, and the route, the zones, the elevation, the
+  estimate and the learned ground change to the new map together.
+- **An explicit `odom` frame.** `PoseSmoother` gives the controller a position that does not jump. A frame of its own is of
+  use for a ROS stack, and for a local obstacle map that must not shift with a GNSS correction.
+- **Additive items:** longitudinal backslide, reverse driving, and a dynamic (tire)
   model. Each fits behind the same `MotionModel` and `VehiclePlant` interfaces, and none of them changes the QP.
 
 ## 17. Suggested reconstruction order

@@ -7,7 +7,6 @@
 #include <utility>
 #include <vector>
 
-#include "app/waypoint_input.hpp"
 #include "control/ground_costmap.hpp"
 
 namespace app {
@@ -54,10 +53,11 @@ namespace {
       { .x = area.min_x, .y = area.min_y }, { .x = area.max_x, .y = area.max_y }, area.resolution);
   }
 
-  // The cells of `home` and the cells around it, out to 20 km, where a route moves the datum (see max_datum_range).
+  // The cells of `home` and the cells around it, out to 1000 km. A cell takes memory only when something is known of it.
   auto lattice_around(const costmap::GridGeometry& home) -> costmap::GridGeometry
   {
-    const int reach = static_cast<int>(std::ceil(max_datum_range / home.resolution));
+    constexpr double range = 1.0e6;// [m]
+    const int reach = static_cast<int>(std::ceil(range / home.resolution));
     auto lattice = home;
     lattice.origin_x -= reach * home.resolution;
     lattice.origin_y -= reach * home.resolution;

@@ -362,20 +362,12 @@ void SimulationServer::after_route_applied()
   ++course_version_;
 }
 
-// Asks the planner for the route. Its answer goes through the approval gate (see exchange_with_planner). A new datum
-// makes the map-frame pose of the vehicle invalid: the vehicle then starts again at the start of the route, with no
-// approval, and an append is refused.
+// Asks the planner for the route. Its answer goes through the approval gate (see exchange_with_planner).
 void SimulationServer::send_route(const WaypointRequest& request, RouteMode mode)
 {
-  auto resolved = resolve_waypoints(request, map_frame_);
-  if (resolved.datum_changed) {
-    if (mode == RouteMode::append) { throw std::invalid_argument("an appended route must use the current datum"); }
-    map_frame_ = resolved.map_frame;
-    load_scenario(
-      Scenario{ .name = {}, .description = {}, .waypoints = std::move(resolved.points), .closure = request.closure });
-    return;
-  }
-  const RouteRequest route{ .waypoints = std::move(resolved.points), .closure = request.closure, .mode = mode };
+  const RouteRequest route{
+    .waypoints = resolve_waypoints(request, map_frame_), .closure = request.closure, .mode = mode
+  };
   planner_error_.clear();
   planner_.submit(
     std::visit([&](const auto& simulation) { return supervisor_.request(simulation, route); }, simulation_));

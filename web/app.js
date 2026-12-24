@@ -1556,7 +1556,7 @@ $("btn-drive").addEventListener("click", async () => {
 
 const COORD_FORMAT = {
   map: { digits: 2, hint: "One point per line: x, y in meters (x east, y north from the datum)." },
-  wgs84: { digits: 8, hint: "One point per line: latitude, longitude in degrees. Points over 20 km from the datum re-anchor it at the first point." },
+  wgs84: { digits: 8, hint: "One point per line: latitude, longitude in degrees. The points keep their place on the earth, whatever the datum of the map is." },
 };
 
 // Fill in the active course in the chosen frame, so the conversion is visible and editable.
