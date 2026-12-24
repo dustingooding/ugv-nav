@@ -10,8 +10,8 @@ namespace control {
 // - required: the vehicle must pass it within the waypoint tolerance. A turn that misses it makes the route impassable.
 // - suggested: a breadcrumb that shapes the path. Its closest approach is recorded but not scored, and a turn that
 //   misses it does not make the route impassable.
-// - searched: a point that route search put on a leg between the operator's waypoints. It counts as a suggested
-//   waypoint, but the waypoint log does not record it.
+// - searched: a point on a leg between the operator's waypoints, from route search or to hold the shape of the
+//   leg. It counts as a suggested waypoint, but the waypoint log does not record it.
 enum class WaypointKind { required, suggested, searched };
 
 struct Waypoint
@@ -23,6 +23,9 @@ struct Waypoint
 
 // Whether a waypoint list is an open path or a closed loop that returns to its start.
 enum class PathClosure { open, closed };
+
+// The waypoints that a path through `waypoints` has: consecutive waypoints at one place merge into the first of them.
+auto distinct_waypoints(std::span<const Waypoint> waypoints, PathClosure closure) -> std::vector<Waypoint>;
 
 [[nodiscard]] constexpr auto is_closed(PathClosure closure) -> bool { return closure == PathClosure::closed; }
 

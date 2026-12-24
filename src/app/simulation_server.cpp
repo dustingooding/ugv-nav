@@ -350,13 +350,10 @@ void SimulationServer::exchange_with_planner()
 // The vehicle starts again at the start of its course on a reset.
 void SimulationServer::after_route_applied()
 {
-  std::visit(
-    [&](const auto& simulation) {
-      const auto& course = simulation.mission()->course();
-      start_pose_ = start_pose(Scenario{ .name = {},
-        .description = {},
-        .waypoints = course.waypoints(),
-        .closure = path_closure(course.path().is_closed()) });
+  start_pose_ = std::visit(
+    [](const auto& simulation) {
+      const auto start = simulation.mission()->course().path().sample(0.0);
+      return VehicleState{ .x = start.x, .y = start.y, .yaw = start.yaw, .speed = 0.0 };
     },
     simulation_);
   ++course_version_;

@@ -318,7 +318,14 @@ public:
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure)
   {
     runtime_.follow_waypoints(waypoints, closure, config_.speed_profile);
-    mission_.emplace(runtime_.guidance().mission()->course(), control::mission_params(config_.guidance));
+    start_score();
+  }
+  // The same with a course that is ready (see GuidanceRunner::follow_course). A course for another speed profile gets
+  // the speeds of the profile of now.
+  void follow_course(control::Course course)
+  {
+    if (course.profile() != config_.speed_profile) { course.set_speed_profile(config_.speed_profile); }
+    runtime_.follow_course(std::move(course));
     start_score();
   }
 
@@ -328,7 +335,12 @@ public:
   void append_waypoints(const std::vector<Waypoint>& waypoints)
   {
     runtime_.append_waypoints(waypoints);
-    mission_.emplace(runtime_.guidance().mission()->course(), control::mission_params(config_.guidance));
+    start_score();
+  }
+  // The same with a course that is ready (see GuidanceRunner::append_course).
+  void append_course(control::Course course, const std::vector<Waypoint>& waypoints)
+  {
+    runtime_.append_course(std::move(course), waypoints);
     start_score();
   }
 
@@ -578,6 +590,7 @@ private:
   // The score of a new course: its waypoints take their routes from the guidance.
   void start_score()
   {
+    mission_.emplace(runtime_.guidance().mission()->course(), control::mission_params(config_.guidance));
     score_log_.start_course(runtime_.guidance().course_origins());
     mission_->update(plant_.state(), time());
     score_log_.record(mission_->history());

@@ -5,6 +5,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <stdexcept>
 #include <utility>
 
@@ -107,7 +108,14 @@ void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
   const SpeedProfileParams& profile)
 {
   const int route = status_.route + 1;
-  start_course(route_points(waypoints, route), closure, profile, route);
+  build_course(route_points(waypoints, route), closure, profile, route);
+}
+
+void GuidanceRunner::follow_course(Course course)
+{
+  const int route = status_.route + 1;
+  auto origins = origins_on(course, route_points(course.waypoints(), route));
+  start_course(std::move(course), std::move(origins), route);
 }
 
 // The points of a route, each with its origin: its index among the route's waypoints that route search did not add.
@@ -129,19 +137,32 @@ auto GuidanceRunner::route_points(const std::vector<Waypoint>& waypoints, int ro
 void GuidanceRunner::append_waypoints(const std::vector<Waypoint>& waypoints)
 {
   const int route = status_.route + 1;
-  start_course(append_points(waypoints, route), PathClosure::open, profile_, route);
+  build_course(append_points(waypoints, route), PathClosure::open, profile_, route);
 }
 
-auto GuidanceRunner::append_course(const std::vector<Waypoint>& waypoints) const -> Course
+auto GuidanceRunner::waypoints_after_append(const std::vector<Waypoint>& waypoints) const -> std::vector<Waypoint>
 {
-  const auto points = append_points(waypoints, status_.route + 1);
   std::vector<Waypoint> course_waypoints;
-  std::ranges::transform(points, std::back_inserter(course_waypoints), &RoutePoint::waypoint);
-  return Course{ course_waypoints, PathClosure::open, profile_ };
+  std::ranges::transform(
+    append_points(waypoints, status_.route + 1), std::back_inserter(course_waypoints), &RoutePoint::waypoint);
+  return course_waypoints;
+}
+
+void GuidanceRunner::append_course(Course course, const std::vector<Waypoint>& waypoints)
+{
+  const int route = status_.route + 1;
+  const auto points = append_points(waypoints, route);
+  auto origins = origins_left_on(course, points);
+  if (not origins) {
+    build_course(points, PathClosure::open, profile_, route);
+    return;
+  }
+  if (course.profile() != profile_) { course.set_speed_profile(profile_); }
+  start_course(std::move(course), std::move(*origins), route);
 }
 
 // The points of the course that an append of `waypoints` as `route` follows: the vehicle's position, the waypoints of
-// the route not yet passed, then the new waypoints.
+// the route not yet passed with the shape of their legs, then the new waypoints.
 auto GuidanceRunner::append_points(const std::vector<Waypoint>& waypoints, int route) const -> std::vector<RoutePoint>
 {
   if (mission() and mission()->course().path().is_closed()) {
@@ -152,6 +173,7 @@ auto GuidanceRunner::append_points(const std::vector<Waypoint>& waypoints, int r
     const auto& course_waypoints = mission()->course().waypoints();
     const auto& origins = log_.origins();
     for (std::size_t index = mission()->next_waypoint(); index < course_waypoints.size(); ++index) {
+      std::ranges::move(shape_of_leg(index), std::back_inserter(points));
       points.push_back({ .waypoint = course_waypoints[index], .origin = origins[index] });
     }
   }
@@ -167,9 +189,34 @@ auto GuidanceRunner::append_points(const std::vector<Waypoint>& waypoints, int r
   return points;
 }
 
-// Each waypoint of the course takes the origin of the route point at its position. The course merges consecutive
-// duplicates into the first of them, and keeps the positions of the points within rounding.
-void GuidanceRunner::start_course(const std::vector<RoutePoint>& points,
+// Points on the leg of the course that ends at waypoint `index`, from the vehicle when it is on that leg. With them, a
+// course that takes more waypoints keeps the curve of this leg: a spline alone bends it towards the new waypoints.
+// A leg with searched waypoints has such points already.
+auto GuidanceRunner::shape_of_leg(std::size_t index) const -> std::vector<RoutePoint>
+{
+  const auto& course = mission()->course();
+  const auto& waypoints = course.waypoints();
+  const auto is_searched = [&](std::size_t at) { return waypoints[at].kind == WaypointKind::searched; };
+  if (index == 0 or is_searched(index - 1) or is_searched(index)) { return {}; }
+  constexpr double most_pieces = 10.0;
+  const double end = course.waypoint_distances()[index];
+  const double begin = std::max(course.waypoint_distances()[index - 1], mission()->progress());
+  const double least_piece = std::max(1.0, profile_.turning_radius);
+  const double piece = std::max(least_piece, (end - begin) / most_pieces);
+  std::vector<RoutePoint> shape;
+  const auto add = [&](double distance) {
+    const auto point = course.path().sample(distance);
+    shape.push_back({ .waypoint = { .x = point.x, .y = point.y, .kind = WaypointKind::searched }, .origin = {} });
+  };
+  double left = end - begin;
+  for (; left >= 2.0 * piece; left -= piece) { add(end - left + piece); }
+  // The turn to the new waypoints starts on the last piece of the course, so that piece is short.
+  const bool last_leg = index + 1 == waypoints.size();
+  for (; last_leg and left >= 4.0 * least_piece; left /= 2.0) { add(end - left / 2.0); }
+  return shape;
+}
+
+void GuidanceRunner::build_course(const std::vector<RoutePoint>& points,
   PathClosure closure,
   const SpeedProfileParams& profile,
   int route)
@@ -177,20 +224,78 @@ void GuidanceRunner::start_course(const std::vector<RoutePoint>& points,
   std::vector<Waypoint> waypoints;
   std::ranges::transform(points, std::back_inserter(waypoints), &RoutePoint::waypoint);
   Course course{ waypoints, closure, profile };
-  std::vector<std::optional<WaypointOrigin>> origins;
+  auto origins = origins_on(course, points);
+  start_course(std::move(course), std::move(origins), route);
+}
+
+auto GuidanceRunner::RoutePoint::is_at(const Waypoint& place) const -> bool
+{
   constexpr double same_position = 1e-6;// [m]
-  const auto at = [&](const RoutePoint& point, const Waypoint& waypoint) {
-    return std::hypot(point.waypoint.x - waypoint.x, point.waypoint.y - waypoint.y) <= same_position;
-  };
+  return std::hypot(waypoint.x - place.x, waypoint.y - place.y) <= same_position;
+}
+
+// Each waypoint of the course takes the origin of the route point at its position. The course merges consecutive
+// duplicates into the first of them, and keeps the positions of the points within rounding.
+auto GuidanceRunner::origins_on(const Course& course, const std::vector<RoutePoint>& points) -> Origins
+{
+  Origins origins;
   auto point = points.begin();
   for (const auto& waypoint : course.waypoints()) {
-    while (point != points.end() and not at(*point, waypoint)) { ++point; }
+    while (point != points.end() and not point->is_at(waypoint)) { ++point; }
     origins.push_back(point != points.end() ? point->origin : std::nullopt);
     if (point != points.end()) { ++point; }
   }
+  return origins;
+}
 
+// The origins on a ready course that ends with `points`, the ones that are left to drive. The waypoints before them have
+// none: the vehicle passed them. Empty when the course does not fit: it does not go through each point that is a
+// waypoint of a route, or the vehicle is not between the passed waypoints and the ones that are left.
+auto GuidanceRunner::origins_left_on(const Course& course, const std::vector<RoutePoint>& points) const
+  -> std::optional<Origins>
+{
+  const auto& waypoints = course.waypoints();
+  Origins origins(waypoints.size());
+  auto left = points.size();
+  auto first_left = waypoints.size();
+  while (first_left > 0 and left > 0 and points[left - 1].is_at(waypoints[first_left - 1])) {
+    --first_left;
+    // The course merges consecutive duplicates into the first of them.
+    while (left > 0 and points[left - 1].is_at(waypoints[first_left])) { origins[first_left] = points[--left].origin; }
+  }
+  const auto unmatched = std::span{ points }.first(left);
+  const bool misses_waypoint =
+    std::ranges::any_of(unmatched, [](const RoutePoint& point) { return point.origin.has_value(); });
+  if (misses_waypoint or not is_between(course, first_left)) { return std::nullopt; }
+  return origins;
+}
+
+// Whether the vehicle is on `course`, past the waypoints before `first_left` and not past the others.
+auto GuidanceRunner::is_between(const Course& course, std::size_t first_left) const -> bool
+{
+  if (not last_measured_) { return true; }
+  const auto& vehicle = *last_measured_;
+  const auto mission = mission_params(params_);
+  const double progress = course.path().project_along(vehicle.x, vehicle.y, vehicle.yaw, mission.start_slack);
+  const auto nearest = course.path().sample(progress);
+  if (std::hypot(nearest.x - vehicle.x, nearest.y - vehicle.y) > mission.tolerance) { return false; }
+  const auto& distances = course.waypoint_distances();
+  // A vehicle at rest within the tolerance of the last waypoint of a route passed it.
+  const double passed_margin = std::max(mission.tolerance, mission.pass_margin);
+  for (std::size_t index = 0; index < distances.size(); ++index) {
+    const bool passed = index < first_left;
+    // A point that only shapes a leg is no waypoint to pass.
+    if (passed and course.waypoints()[index].kind == WaypointKind::searched) { continue; }
+    if (passed and distances[index] > progress + passed_margin) { return false; }
+    if (not passed and distances[index] < progress - mission.pass_margin) { return false; }
+  }
+  return true;
+}
+
+void GuidanceRunner::start_course(Course course, Origins origins, int route)
+{
   if (this->route()) { log_passed_waypoints(); }
-  profile_ = profile;
+  profile_ = course.profile();
   status_.route = route;
   command_.emplace<WaypointMission>(std::move(course), mission_params(params_));
   log_.start_course(std::move(origins));

@@ -100,9 +100,13 @@ public:
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile)
   {
     guidance_.follow_waypoints(waypoints, closure, profile);
-    ground_.reset();
-    start_ground_pass();
-    controller_.reset();
+    start_route();
+  }
+  // The same with a course that is ready (see GuidanceRunner::follow_course).
+  void follow_course(Course course)
+  {
+    guidance_.follow_course(std::move(course));
+    start_route();
   }
 
   // Adds waypoints after the end of the open route (see GuidanceRunner::append_waypoints). The controller keeps its
@@ -110,6 +114,12 @@ public:
   void append_waypoints(const std::vector<Waypoint>& waypoints)
   {
     guidance_.append_waypoints(waypoints);
+    start_ground_pass();
+  }
+  // The same with a course that is ready (see GuidanceRunner::append_course).
+  void append_course(Course course, const std::vector<Waypoint>& waypoints)
+  {
+    guidance_.append_course(std::move(course), waypoints);
     start_ground_pass();
   }
 
@@ -251,6 +261,14 @@ private:
       estimate.position_standard_deviation(),
       readings.grip,
       readings.resistance);
+  }
+
+  // The controller starts its plan again, and the vehicle forgets the ground that it learned.
+  void start_route()
+  {
+    ground_.reset();
+    start_ground_pass();
+    controller_.reset();
   }
 
   void start_ground_pass()

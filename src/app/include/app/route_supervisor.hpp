@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -39,7 +40,9 @@ public:
   // The request for a route of the operator. Throws std::invalid_argument for a route that makes no course: fewer than
   // two distinct waypoints, or an append to a closed route.
   // - A route that replaces the course starts at the vehicle's position.
-  // - A route that is appended is the course that the guidance follows after the append (GuidanceRunner::append_course).
+  // - A route that is appended is the course that the guidance follows after the append (see
+  //   GuidanceRunner::waypoints_after_append).
+  // The planner builds the course. The request has only its waypoints, so a long route does not hold the control side.
   template<typename Simulation> auto request(const Simulation& simulation, RouteRequest route) -> PlanRequest
   {
     return request(simulation, std::move(route), simulation.measured_state());
@@ -57,7 +60,7 @@ public:
       simulation.wait_at(place_ ? std::optional<double>{ place_->distance } : std::nullopt);
     }
     if (not way_ or not at_place(simulation)) { return false; }
-    const auto released = std::exchange(way_, std::nullopt);
+    auto released = std::exchange(way_, std::nullopt);
     const auto place = *std::exchange(place_, std::nullopt);
     const auto vehicle = simulation.measured_state();
     constexpr double off_place = 3.0;// [m]
@@ -67,7 +70,7 @@ public:
       blocked_before_ = false;
       return false;
     }
-    apply(simulation, *released);
+    apply(simulation, std::move(*released));
     return true;
   }
 
@@ -245,7 +248,7 @@ private:
       way_ = std::move(released);
       return advance(simulation);
     }
-    apply(simulation, released);
+    apply(simulation, std::move(released));
     return true;
   }
 
@@ -304,21 +307,18 @@ private:
   {
     const bool append = route.mode == RouteMode::append;
     const auto closure = append ? control::PathClosure::open : route.closure;
-    const control::Course drawn = append
-                                    ? simulation.guidance().append_course(route.waypoints)
-                                    : control::Course{ replacement_waypoints(
-                                                         route.waypoints, route.closure, vehicle),
-                                        route.closure,
-                                        simulation.config().speed_profile };
-    const auto count = drawn.waypoints().size();
-    const auto appended_from = append ? count - std::min(count, route.waypoints.size()) : 0;
+    auto drawn = control::distinct_waypoints(append ? simulation.guidance().waypoints_after_append(route.waypoints)
+                                                    : replacement_waypoints(route.waypoints, closure, vehicle),
+      closure);
+    if (drawn.size() < 2) { throw std::invalid_argument("a route needs at least two distinct waypoints"); }
+    const auto appended_from = append ? drawn.size() - std::min(drawn.size(), route.waypoints.size()) : 0;
     return ask({ .id = 0,
       .reason = PlanReason::operator_route,
       .route = std::move(route),
-      .drawn = drawn.waypoints(),
+      .drawn = std::move(drawn),
       .closure = closure,
       .appended_from = appended_from,
-      .profile = drawn.profile(),
+      .profile = simulation.config().speed_profile,
       .vehicle = vehicle,
       .vehicle_route = simulation.guidance().status().route,
       .learned = control::learned_ground(simulation.ground()),
@@ -379,16 +379,15 @@ private:
     return request;
   }
 
-  template<typename Simulation> static void apply(Simulation& simulation, const RoutePreview& released)
+  template<typename Simulation> static void apply(Simulation& simulation, RoutePreview released)
   {
-    const auto& request = released.request;
-    const auto& waypoints = released.course.waypoints();
-    if (request.mode == RouteMode::append) {
+    if (released.request.mode == RouteMode::append) {
+      const auto& waypoints = released.course.waypoints();
       const auto kept = static_cast<std::ptrdiff_t>(std::min(released.appended_from, waypoints.size()));
-      const auto first = waypoints.begin() + kept;
-      simulation.append_waypoints({ first, waypoints.end() });
+      const std::vector<control::Waypoint> added{ waypoints.begin() + kept, waypoints.end() };
+      simulation.append_course(released.take_driven_course(), added);
     } else {
-      simulation.follow_waypoints(waypoints, request.closure);
+      simulation.follow_course(released.take_driven_course());
     }
   }
 

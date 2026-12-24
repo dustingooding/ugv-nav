@@ -171,9 +171,18 @@ public:
   // With no route, the new waypoints become the route, from the vehicle's position. Throws std::invalid_argument on a
   // closed route, and when the course has fewer than two distinct waypoints.
   void append_waypoints(const std::vector<Waypoint>& waypoints);
-  // The course that append_waypoints(waypoints) follows, from the state of now. The runner does not change. Throws as
-  // append_waypoints does.
-  [[nodiscard]] auto append_course(const std::vector<Waypoint>& waypoints) const -> Course;
+  // The waypoints of the course that append_waypoints(waypoints) follows, from the state of now. The runner does not
+  // change. Throws as append_waypoints does.
+  [[nodiscard]] auto waypoints_after_append(const std::vector<Waypoint>& waypoints) const -> std::vector<Waypoint>;
+
+  // The same as follow_waypoints and append_waypoints, with a course that is ready. To build a long course takes seconds,
+  // so the planner builds it, and the control cycle does not wait.
+  // - The course of an append goes through waypoints_after_append(waypoints) of an earlier state. The vehicle can have
+  //   passed some of those waypoints since. The log does not take them again.
+  // - The runner builds a new course, as append_waypoints does, when the ready one does not fit the state of now: the
+  //   vehicle is off it, or other waypoints are left.
+  void follow_course(Course course);
+  void append_course(Course course, const std::vector<Waypoint>& waypoints);
   // Starts the route again from its beginning, with the same course. Keeps the command. Clears the waypoint log.
   void reset();
   // The estimator starts again: the vehicle crawls until the heading is aligned.
@@ -229,12 +238,25 @@ private:
   {
     Waypoint waypoint;
     std::optional<WaypointOrigin> origin;
+
+    [[nodiscard]] auto is_at(const Waypoint& place) const -> bool;
   };
+  // The origin of each waypoint of a course, for the waypoint log.
+  using Origins = std::vector<std::optional<WaypointOrigin>>;
 
   static auto route_points(const std::vector<Waypoint>& waypoints, int route) -> std::vector<RoutePoint>;
 
   [[nodiscard]] auto append_points(const std::vector<Waypoint>& waypoints, int route) const -> std::vector<RoutePoint>;
-  void start_course(const std::vector<RoutePoint>& points, PathClosure closure, const SpeedProfileParams& profile, int route);
+  [[nodiscard]] auto shape_of_leg(std::size_t index) const -> std::vector<RoutePoint>;
+  static auto origins_on(const Course& course, const std::vector<RoutePoint>& points) -> Origins;
+  [[nodiscard]] auto origins_left_on(const Course& course, const std::vector<RoutePoint>& points) const
+    -> std::optional<Origins>;
+  [[nodiscard]] auto is_between(const Course& course, std::size_t first_left) const -> bool;
+  void build_course(const std::vector<RoutePoint>& points,
+    PathClosure closure,
+    const SpeedProfileParams& profile,
+    int route);
+  void start_course(Course course, Origins origins, int route);
   void log_passed_waypoints();
   [[nodiscard]] auto has_command() const -> bool { return not std::holds_alternative<std::monostate>(command_); }
   // The route that the vehicle follows, or null.

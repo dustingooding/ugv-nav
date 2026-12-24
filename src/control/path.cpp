@@ -231,6 +231,16 @@ namespace {
   }
 }// namespace
 
+auto distinct_waypoints(std::span<const Waypoint> waypoints, PathClosure closure) -> std::vector<Waypoint>
+{
+  const auto [points, kinds] = remove_consecutive_duplicates(waypoints, closure);
+  std::vector<Waypoint> distinct;
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    distinct.push_back({ .x = points[i].x, .y = points[i].y, .kind = kinds[i] });
+  }
+  return distinct;
+}
+
 auto Path::through_waypoints(std::span<const Waypoint> waypoints, PathClosure closure, double spacing) -> Path
 {
   const auto [points, kinds] = remove_consecutive_duplicates(waypoints, closure);

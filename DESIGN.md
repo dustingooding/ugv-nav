@@ -146,7 +146,8 @@ The loader refuses a vehicle file that gives the grip layout of the other type.
 
 **The thread boundary is the one of a vehicle.** The control side is the guidance, the MPC and the `RouteSupervisor`.
 The planner is on the other side, with its map. Only messages cross. A `PlanRequest` holds all that the planner needs from
-the vehicle for a route, and a `PlanResult` holds its answer. A `VerdictRequest` and a `RouteVerdict` do the same for the
+the vehicle for a route, and a `PlanResult` holds its answer, with the finished course for the vehicle: the control side
+only swaps it in. A `VerdictRequest` and a `RouteVerdict` do the same for the
 rest of a route. The ground readings and the position of the vehicle go to the planner once a second. The simulator is
 only the plant and the sensors below the control side, so on a vehicle the boundary stays as it is.
 
@@ -872,13 +873,20 @@ lower turn weights because its turn input is a yaw rate.
       yaw where the vehicle stopped, at zero speed. The MPC answers it with the full service brake (§7).
     - Drive resumes the route from the vehicle's projection. In Drive, before any command and after an open route
       arrives, guidance also gives the hold. A parked vehicle gives no impasse report (§11).
-  - **Append** (`append_waypoints`, `append_course`): an open route takes more waypoints after its end. The new course
+  - **Append** (`append_waypoints`): an open route takes more waypoints after its end. The new course
     starts at the vehicle (when it is more than 1 m from the first point), goes through the waypoints not yet passed,
     then through the new ones, which are the next route. The controller keeps its plan, so the vehicle drives on
     through the join. After arrival the append starts a new leg from rest. A closed route takes no append
-    (`std::invalid_argument`). `append_course` gives the course that an append follows, without the change, for a
-    preview. The log keeps each passed waypoint with its route and its index in that route (`WaypointLog`), across
-    replaced and appended routes.
+    (`std::invalid_argument`). `waypoints_after_append` gives the waypoints of that course, without the change, for the
+    request to the planner. The log keeps each passed waypoint with its route and its index in that route
+    (`WaypointLog`), across replaced and appended routes.
+  - **Ready course** (`follow_course`, `append_course`): the same as `follow_waypoints` and `append_waypoints`, with a
+    course that the planner built. The course of a long route takes seconds to build, and a control cycle cannot wait
+    for it. While the planner builds the course of an append, the vehicle drives on. So that course keeps the curve of
+    the old legs, with `searched` points on them (`shape_of_leg`). A spline alone bends the last leg towards the new
+    waypoints. The guidance takes the course when the vehicle is on it, within the waypoint tolerance, and has the same
+    waypoints left. If not, the guidance builds the course again from where the vehicle is. That occurs, for example,
+    on the last meters before the old end, where the turn to the new waypoints starts.
 - **Path** (`path.hpp`): a centripetal Catmull-Rom spline through the waypoints, sampled by arc length, with
   projection. Each waypoint is `required` or `suggested` (`WaypointKind`). The path passes through both, and the
   vehicle drives for both. A suggested waypoint (a breadcrumb) is recorded but not scored: `mission_passed` counts only
@@ -1422,10 +1430,13 @@ These open items lower the mean or improve determinism:
     the vehicle cannot start). With the verdict of the planner map, the preview also gives the route cost (mean and
     highest). Its impasse is then the first of the course impasse and the lethal ground (`first_impasse`). A route
     that replaces the course starts at the vehicle (`replacement_waypoints`, when the vehicle is more than 1 m from
-    its first point). An appended route is previewed as `append_course` gives it.
+    its first point). An appended route is previewed through the waypoints that `waypoints_after_append` gives.
+    The planner judges the course on the ground of its map. For the vehicle, the preview also has the course with the
+    speeds of the vehicle's own speed profile (`RoutePreview::driven`).
   - `RouteSupervisor` is the control side: it makes the requests to the planner, takes the answers through the gate, and
-    applies the released route: the previewed course for a replacement, `append_waypoints` for an append. It never waits
-    for the planner. It drops the answers to all requests but the last.
+    gives the course of the released route to the guidance (`follow_course`, `append_course`). It never waits for the
+    planner, and it builds no course. When the speed profile changed after the request, the control side computes the
+    speeds of the course again. It drops the answers to all requests but the last.
   - `RoutePlanner` is the planner side: it holds the planner map, and makes a searched preview from a request. It reads
     nothing of the vehicle but the request.
   - `PlannerThread` runs a `RoutePlanner` in its own thread. The newest request replaces the one that it works on, which

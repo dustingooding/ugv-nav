@@ -2,13 +2,26 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <exception>
+#include <span>
 #include <string>
 #include <utility>
 
 #include "app/route_shaping.hpp"
 
 namespace app {
+
+namespace {
+  // The course for the vehicle takes seconds to build for a long route. The planner builds it, because the control side
+  // cannot wait for it.
+  void add_driven_course(RoutePreview& preview, const control::SpeedProfileParams& profile)
+  {
+    if (preview.course.profile() == profile) { return; }
+    preview.driven = preview.course;
+    preview.driven->set_speed_profile(profile);
+  }
+}// namespace
 
 void RoutePlanner::set_map(std::optional<PlannerMap> map)
 {
@@ -60,12 +73,19 @@ auto RoutePlanner::plan(PlanRequest request, const std::function<bool()>& cancel
     judged.profile = on_map_ground(std::move(judged.profile));
     if (result.request.reason == PlanReason::zone_breach) {
       result.preview = way_out(judged, cancelled);
-      if (not result.preview) { result.error = "found no way out of the zone"; }
+      if (not result.preview) {
+        result.error = "found no way out of the zone";
+      } else {
+        add_driven_course(*result.preview, result.request.profile);
+      }
       return result;
     }
     auto proposed = preview(judged, cancelled);
     const bool way_around = proposed.traversable() and not proposed.shaped_legs.empty();
-    if (result.request.reason != PlanReason::hold or way_around) { result.preview = std::move(proposed); }
+    if (result.request.reason != PlanReason::hold or way_around) {
+      add_driven_course(proposed, result.request.profile);
+      result.preview = std::move(proposed);
+    }
   } catch (const std::exception& failure) {
     result.error = std::string{ "failed: " } + failure.what();
   }
@@ -141,7 +161,10 @@ auto RoutePlanner::preview(const PlanRequest& request, const std::function<bool(
   std::vector<ShapedLeg> shaped_legs;
   if (map_) {
     // Search of an append starts at the leg that joins it.
-    const auto first_leg = request.appended_from > 0 ? request.appended_from - 1 : 0;
+    const auto before = std::span{ request.drawn }.first(std::min(request.appended_from, request.drawn.size()));
+    const auto drawn_before = std::ranges::count_if(
+      before, [](const control::Waypoint& waypoint) { return waypoint.kind != control::WaypointKind::searched; });
+    const auto first_leg = static_cast<std::size_t>(std::max<std::ptrdiff_t>(0, drawn_before - 1));
     // A replacement from the vehicle starts on the vehicle's heading.
     const bool from_vehicle = request.route.mode == RouteMode::replace
                               and std::hypot(waypoints.front().x - vehicle.x, waypoints.front().y - vehicle.y) < 1e-6;

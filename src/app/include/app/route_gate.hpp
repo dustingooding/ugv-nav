@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "app/planner_map.hpp"
@@ -26,7 +27,7 @@ struct RouteRequest
 struct RoutePreview
 {
   RouteRequest request;
-  control::Course course;
+  control::Course course;// with the speeds on the ground of the planner's map
   bool ground_known{ false };// the planner has a map of the ground, so it judges climbs, descents and side slopes
   std::optional<control::Impasse> impasse;// the first place where the vehicle stops on the course or meets lethal ground
   std::optional<costmap::PathCost> cost;// on the planner's traversability map, when the planner has one
@@ -35,8 +36,12 @@ struct RoutePreview
   std::vector<ShapedLeg> shaped_legs;// the legs that route search changed
   std::size_t appended_from{};// of an append: the index of the first course waypoint that the append adds
   bool leaves_zone{ false };// the planner's way out of the zone that the vehicle is in
+  // The course with the speeds of the vehicle's own speed profile, ready for the guidance. Empty: `course` has them.
+  std::optional<control::Course> driven{};
 
   [[nodiscard]] auto traversable() const -> bool { return not impasse; }
+  // Moves out the course that the vehicle drives.
+  auto take_driven_course() -> control::Course { return driven ? std::move(*driven) : std::move(course); }
 };
 
 // The preview of `request`, which the vehicle drives as `course`. The planner judges the course from its start (the

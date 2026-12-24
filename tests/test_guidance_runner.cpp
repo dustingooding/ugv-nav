@@ -620,7 +620,7 @@ TEST_CASE("A reset of the route clears the waypoint log", "[guidance][log]")
   CHECK(runner.status().waypoint_log.empty());
 }
 
-TEST_CASE("The course that an append would follow is the course that the append follows, and asking for it changes "
+TEST_CASE("The waypoints after an append are those of the course that the append follows, and asking for them changes "
           "nothing",
   "[guidance][append]")
 {
@@ -629,19 +629,121 @@ TEST_CASE("The course that an append would follow is the course that the append 
   (void)drive_along_x(runner, 0.0, 0.0, 60.0, 5.0);
   const auto length_before = runner.mission()->course().path().length();
 
-  const auto preview = runner.append_course({ { 150.0, 20.0 } });
+  const auto expected = runner.waypoints_after_append({ { 150.0, 20.0 } });
 
   CHECK(runner.status().route == 1);
   CHECK(runner.mission()->course().path().length() == Approx(length_before));
 
   runner.append_waypoints({ { 150.0, 20.0 } });
-  const auto& followed = runner.mission()->course();
-  REQUIRE(preview.waypoints().size() == followed.waypoints().size());
-  for (std::size_t i = 0; i < followed.waypoints().size(); ++i) {
-    CHECK(preview.waypoints()[i].x == Approx(followed.waypoints()[i].x));
-    CHECK(preview.waypoints()[i].y == Approx(followed.waypoints()[i].y));
+  const auto& followed = runner.mission()->course().waypoints();
+  REQUIRE(expected.size() == followed.size());
+  for (std::size_t i = 0; i < followed.size(); ++i) {
+    CHECK(expected[i].x == Approx(followed[i].x));
+    CHECK(expected[i].y == Approx(followed[i].y));
   }
-  CHECK(preview.path().length() == Approx(followed.path().length()));
+}
+
+TEST_CASE("A ready course is followed as a course from its waypoints is", "[guidance][ready_course]")
+{
+  const std::vector<control::Waypoint> waypoints{ { 0.0, 0.0 }, { 50.0, 10.0 }, { 100.0, 0.0 } };
+  control::GuidanceRunner from_waypoints{ control::GuidanceParams{} };
+  from_waypoints.follow_waypoints(waypoints, control::PathClosure::open, {});
+  control::GuidanceRunner ready{ control::GuidanceParams{} };
+
+  ready.follow_course(control::Course{ waypoints, control::PathClosure::open, {} });
+
+  CHECK(ready.status().route == 1);
+  CHECK(ready.course_origins() == from_waypoints.course_origins());
+  CHECK(ready.mission()->course().speeds() == from_waypoints.mission()->course().speeds());
+}
+
+namespace {
+const std::vector<control::Waypoint> appended{ { 150.0, 0.0 } };
+
+// The course of an append, ready for the state of now.
+auto ready_append(const control::GuidanceRunner& runner) -> control::Course
+{
+  return { runner.waypoints_after_append(appended), control::PathClosure::open, {} };
+}
+}// namespace
+
+TEST_CASE("A ready append does not log the waypoints again that the vehicle passed since", "[guidance][ready_course]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_three_waypoints(runner);
+  double time = drive_along_x(runner, 0.0, 0.0, 20.0, 5.0);
+  auto course = ready_append(runner);
+  const auto waypoint_count = course.waypoints().size();
+  time = drive_along_x(runner, time, 20.0, 60.0, 5.0);
+  const auto passed = runner.status().waypoint_log.size();
+
+  runner.append_course(std::move(course), appended);
+  (void)drive_along_x(runner, time, 60.0, 62.0, 5.0);
+
+  CHECK(runner.mission()->course().waypoints().size() == waypoint_count);
+  CHECK(runner.mission()->progress() == Approx(42.0).margin(1.0));
+  CHECK(runner.status().waypoint_log.size() == passed);
+}
+
+TEST_CASE("After a ready append, the vehicle logs each waypoint of both routes once", "[guidance][ready_course]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_three_waypoints(runner);
+  double time = drive_along_x(runner, 0.0, 0.0, 20.0, 5.0);
+  auto course = ready_append(runner);
+  time = drive_along_x(runner, time, 20.0, 60.0, 5.0);
+
+  runner.append_course(std::move(course), appended);
+  (void)drive_along_x(runner, time, 60.0, 150.0, 5.0);
+
+  const auto& log = runner.status().waypoint_log;
+  REQUIRE(log.size() == 4);
+  CHECK(log[2].route == 1);
+  CHECK(log[2].index == 2);
+  CHECK(log[3].route == 2);
+  CHECK(log[3].index == 0);
+}
+
+TEST_CASE("An append does not bend the leg that the vehicle is on", "[guidance][append]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 1000.0, 0.0 } }, control::PathClosure::open, { .turning_radius = 3.0 });
+  (void)drive_along_x(runner, 0.0, 0.0, 20.0, 5.0);
+
+  runner.append_waypoints({ { 1000.0, 500.0 } });
+
+  const auto points = runner.mission()->course().path().points();
+  for (const auto& point : points) {
+    if (point.x < 950.0 and point.y < 100.0) { REQUIRE(std::abs(point.y) < 0.1); }
+  }
+}
+
+TEST_CASE("A ready append that the vehicle is off starts at the vehicle", "[guidance][ready_course]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_three_waypoints(runner);
+  (void)drive_along_x(runner, 0.0, 0.0, 20.0, 5.0);
+  auto course = ready_append(runner);
+  (void)runner.update(at(60.0, 4.0, 0.0), steps, dt);
+
+  runner.append_course(std::move(course), appended);
+
+  CHECK(runner.mission()->course().waypoints().front().x == Approx(60.0));
+  CHECK(runner.mission()->course().waypoints().front().y == Approx(4.0));
+}
+
+TEST_CASE("A ready append does not take a vehicle to a route that it left", "[guidance][ready_course]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  follow_three_waypoints(runner);
+  (void)drive_along_x(runner, 0.0, 0.0, 20.0, 5.0);
+  auto course = ready_append(runner);
+  runner.command_heading_speed({ .heading = 0.0, .speed = 1.0 });
+
+  runner.append_course(std::move(course), appended);
+
+  CHECK(runner.mission()->course().waypoints().size() == 2);
+  CHECK(runner.mission()->course().waypoints().back().x == Approx(150.0));
 }
 
 namespace {

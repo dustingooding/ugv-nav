@@ -9,6 +9,8 @@
 
 #include "app/app_settings.hpp"
 #include "app/planner_map.hpp"
+#include "app/route_planner.hpp"
+#include "app/route_supervisor.hpp"
 #include "app/supervisor.hpp"
 #include "shipped_vehicles.hpp"
 
@@ -142,6 +144,110 @@ TEST_CASE("The preview of a route that the vehicle cannot turn names the impasse
   REQUIRE(preview.impasse.has_value());
   CHECK(preview.impasse->kind == control::ImpasseKind::turn);
   CHECK(supervisor.last_preview().has_value());
+}
+
+namespace {
+// The course of the vehicle has the speeds of a course that is built for its speed profile of now.
+void check_own_speeds(const app::AckermannSimulation& simulation)
+{
+  const auto& course = simulation.guidance().mission()->course();
+  CHECK(course.profile() == simulation.config().speed_profile);
+  const control::Course own{ course.waypoints(), control::PathClosure::open, simulation.config().speed_profile };
+  REQUIRE(course.speeds().size() == own.speeds().size());
+  for (std::size_t i = 0; i < own.speeds().size(); ++i) { REQUIRE(course.speeds()[i] == Approx(own.speeds()[i])); }
+}
+}// namespace
+
+TEST_CASE("The vehicle drives a planned route at the speeds of its own speed profile", "[supervisor]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.terrain = "cliffs";
+  auto simulation =
+    std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
+  app::Supervisor supervisor{ true };
+  supervisor.set_map(app::PlannerMap::build(settings));
+
+  REQUIRE(supervisor.send(simulation, open_route({ { 0, 0 }, { 30, 0 } })));
+
+  check_own_speeds(simulation);
+}
+
+TEST_CASE("A route that waits while the speed profile changes gets the speeds of the new profile", "[supervisor]")
+{
+  auto simulation = f150_simulation();
+  app::Supervisor supervisor{ false };
+  (void)supervisor.send(simulation, open_route(second_route));
+  auto config = simulation.config();
+  config.speed_profile.cruise_speed = 2.0;
+  simulation.set_config(config);
+
+  REQUIRE(supervisor.approve(simulation));
+
+  CHECK(std::ranges::max(simulation.guidance().mission()->course().speeds()) <= Approx(2.0));
+  check_own_speeds(simulation);
+}
+
+TEST_CASE("A route of one place is refused", "[supervisor]")
+{
+  auto simulation = f150_simulation();
+  app::Supervisor supervisor{ true };
+
+  CHECK_THROWS_AS(supervisor.send(simulation, open_route({ { 0, 0 }, { 0, 0 } })), std::invalid_argument);
+}
+
+namespace {
+void drive_until(app::AckermannSimulation& simulation, double time)
+{
+  while (simulation.time() < time) { simulation.step(); }
+}
+
+// An F-150 on a curved route. It asks for an append and drives on for 3 s while the planner works.
+struct AppendedOnTheMove
+{
+  AppendedOnTheMove()
+  {
+    simulation.follow_waypoints({ { 0, 0 }, { 40, 0 }, { 80, 30 }, { 120, 0 } }, control::PathClosure::open);
+    simulation.set_gear(control::Gear::drive);
+    drive_until(simulation, 10.0);
+    const auto append = open_route({ { 160, 30 } }, app::RouteMode::append);
+    auto result = app::RoutePlanner{}.plan(supervisor.request(simulation, append));
+    planned_speeds = result.preview->course.speeds();
+    drive_until(simulation, 13.0);
+    taken = supervisor.take(simulation, std::move(result));
+  }
+
+  app::AckermannSimulation simulation{ f150_simulation() };
+  app::RouteSupervisor supervisor{ true };
+  std::vector<double> planned_speeds;
+  app::Taken taken{};
+};
+}// namespace
+
+TEST_CASE("A vehicle that drove on while the planner worked takes the planner's course, and stays on it", "[supervisor]")
+{
+  AppendedOnTheMove session;
+  REQUIRE(session.taken == app::Taken::applied);
+
+  CHECK(session.simulation.guidance().mission()->course().speeds() == session.planned_speeds);
+  drive_until(session.simulation, 14.0);
+  CHECK(std::abs(session.simulation.guidance().mission()->lateral_error()) < 0.3);
+}
+
+TEST_CASE("A vehicle that took an append on the move logs each waypoint of both routes once", "[supervisor]")
+{
+  AppendedOnTheMove session;
+
+  drive_until(session.simulation, 60.0);
+
+  const auto& log = session.simulation.guidance().status().waypoint_log;
+  REQUIRE(log.size() == 5);
+  for (std::size_t i = 0; i < 4; ++i) {
+    CHECK(log[i].route == 1);
+    CHECK(log[i].index == i);
+  }
+  CHECK(log[4].route == 2);
+  CHECK(log[4].record.within_tolerance);
 }
 
 TEST_CASE("An appended route on a closed course is refused", "[supervisor]")

@@ -428,12 +428,12 @@ sequenceDiagram
   S->>P: submit(PlanRequest)
   S-->>W: planning
   Note over C: the vehicle drives, stops or holds as before
-  P->>P: widen the map, judge the route, search around an impasse
+  P->>P: widen the map, judge the route, search around an impasse,<br/>build the course for the vehicle
   S->>P: take()
   P-->>S: PlanResult with a RoutePreview
   S->>R: take(PlanResult)
   alt auto-approve
-    R->>C: follow_waypoints or append_waypoints
+    R->>C: follow_course or append_course
   else approval required
     R->>R: hold the route in RouteGate
     S-->>W: frame with pending
@@ -442,9 +442,13 @@ sequenceDiagram
     O->>W: approve
     W->>S: POST /api/approve
     S->>R: approve()
-    R->>C: follow_waypoints or append_waypoints
+    R->>C: follow_course or append_course
   end
 ```
+
+The course of a long route takes seconds to build. The planner builds it, and the control side only swaps it in. While the
+vehicle waits for the planner or for the approval, it can drive on. So the course of an append keeps the curve of the old
+legs. When the vehicle is not on that course, the guidance builds the course again from where the vehicle is.
 
 ### 5c. A new route after a block
 
@@ -472,7 +476,7 @@ sequenceDiagram
   end
   G-->>R: released route
   Note over R: keeps the route until<br/>the vehicle is at the place
-  R->>C: follow_waypoints
+  R->>C: follow_course
   C-->>R: status: new route
 ```
 
