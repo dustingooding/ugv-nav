@@ -92,5 +92,6 @@
     "impasse": { "stall_distance": 0.25, "slide_growth": 0.25 }
   },
 
-  "drive": { "kind": "direct" }
+  // The autopilot can drive the vehicle in guided mode (--drive guided).
+  "drive": { "kind": "direct", "has_autopilot": true }
 }

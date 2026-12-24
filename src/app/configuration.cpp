@@ -39,6 +39,7 @@ template<> struct EnumNames<app::AckermannDrive>
 template<typename Visitor> void describe(Visitor& visitor, app::AckermannDriveParams& drive)
 {
   visitor.field("kind", drive.kind);
+  visitor.field("has_autopilot", drive.has_autopilot);
   visitor.field("autopilot", drive.autopilot);
 }
 
@@ -313,6 +314,9 @@ namespace {
     read_member(document, "speed_profile", setup.speed_profile, path);
     read_member(document, "drive", setup.drive, path);
     if constexpr (std::is_same_v<Setup, AckermannSetup>) {
+      if (setup.drive.kind == AckermannDrive::guided and not setup.drive.has_autopilot) {
+        throw ConfigError(member_path(member_path(path, "drive"), "kind") + ": guided needs a vehicle with an autopilot");
+      }
       // Refuses a bad override now, not when the vehicle first drives guided.
       sim::AutopilotParams autopilot;
       config::read_onto(setup.drive.autopilot, autopilot, member_path(member_path(path, "drive"), "autopilot"));

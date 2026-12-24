@@ -64,7 +64,7 @@ private:
   void emergency_stop();
   [[nodiscard]] auto emergency_stopped() const -> bool;
   void perform_action(const std::string& action);
-  void switch_vehicle(const std::string& vehicle);
+  void switch_vehicle(const std::string& choice);
   void go_to(const TeleportRequest& request);
   [[nodiscard]] auto vehicle_pose() const -> VehicleState;
   [[nodiscard]] auto knobs_response() const -> nlohmann::json;

@@ -136,6 +136,9 @@ add_test(NAME "headless: writes a summary of the run"
 add_test(NAME "headless: refuses guided mode for a skid-steer" COMMAND vehicle_sim --headless --vehicle warthog
   --drive guided --duration 1)
 set_tests_properties("headless: refuses guided mode for a skid-steer" PROPERTIES WILL_FAIL TRUE)
+add_test(NAME "headless: refuses guided mode for a vehicle without an autopilot" COMMAND vehicle_sim --headless
+  --vehicle f150 --drive guided --duration 1)
+set_tests_properties("headless: refuses guided mode for a vehicle without an autopilot" PROPERTIES WILL_FAIL TRUE)
 add_test(NAME "headless: drives the X-Maxx" COMMAND vehicle_sim --headless --vehicle x_maxx --duration 1)
 set_tests_properties("headless: drives the X-Maxx" PROPERTIES PASS_REGULAR_EXPRESSION "vehicle: x_maxx")
 add_test(NAME "headless: drives the X-Maxx behind an autopilot in guided mode"

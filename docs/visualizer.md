@@ -5,8 +5,9 @@
   - *Park* (`P`) and *Drive* (`G`). *Drive* is disabled while the emergency stop is latched.
   - The *vehicle* state badge: *e-stopped*, *stopping*, *parked*, *driving*, *holding*, *position lost* or *arrived*,
     with the route number.
-- **Vehicle selector** (top bar): changes the vehicle type in place. The current pose and guidance stay (heading
-  command or waypoint course), and each type keeps its own tuning.
+- **Vehicle selector** (top bar): changes the vehicle in place. The current pose and guidance stay (heading command or
+  waypoint course), and each vehicle keeps its own tuning. The X-Maxx has two entries: *Direct*, and *Guided* behind an
+  ArduRover autopilot.
 - **World view**:
   - The vehicle: for the Ackermann, a body with steered front wheels. For the skid-steer, a body, two sides, and an
     arrow for each side proportional to its speed.

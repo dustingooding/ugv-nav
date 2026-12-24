@@ -43,7 +43,7 @@ const state = {
   editing: false,
   draft: [],// [x, y, kind]
   pending: { version: -1, preview: null },
-  knobDefaults: {},// per vehicle kind: { key: value }
+  knobDefaults: {},// per vehicle: { key: value }
   terrain: { version: -1, image: null, contours: null, interval: 1, window: null },// window: the area with real elevation
   surface: { version: -1, image: null },
   costmap: { enabled: false, version: -1, image: null, grid: null },
@@ -1749,7 +1749,7 @@ function syncKnobs(knobs) {
 
 function buildKnobs(config) {
   state.vehicle = config.vehicle;
-  $("vehicle").value = config.vehicle;
+  $("vehicle").value = config.vehicle_choice;
   $("terrain").value = config.terrain;
   $("surface").value = config.surface;
   if (!state.knobDefaults[config.vehicle]) {
@@ -1822,7 +1822,7 @@ $("surface").addEventListener("change", async () => {
 
 $("vehicle").addEventListener("change", async () => {
   try {
-    buildKnobs(await api("/api/vehicle", { kind: $("vehicle").value }));
+    buildKnobs(await api("/api/vehicle", { name: $("vehicle").value }));
     state.trail = [];
   } catch (error) {
     alert(error.message);
@@ -1835,7 +1835,7 @@ async function start() {
   const config = await api("/api/knobs");
   for (const vehicle of config.vehicles) {
     const option = document.createElement("option");
-    option.value = vehicle.kind;
+    option.value = vehicle.name;
     option.textContent = vehicle.label;
     $("vehicle").append(option);
   }

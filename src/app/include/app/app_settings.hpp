@@ -87,6 +87,7 @@ auto parse_ackermann_drive(std::string_view text) -> std::optional<AckermannDriv
 struct AckermannDriveParams
 {
   AckermannDrive kind{ AckermannDrive::direct };
+  bool has_autopilot{ false };// the vehicle carries an ArduRover autopilot, so it can drive guided
   // Overrides of the autopilot tuning that autopilot_params derives (an AutopilotParams document). Empty: no override.
   config::Json autopilot = config::Json::object();
 };
@@ -300,6 +301,19 @@ template<typename Simulation> auto vehicle_of(Simulation& simulation) -> auto&
 
 // The label of the active vehicle and its drive, for reports: the vehicle kind, with _guided behind an autopilot.
 auto vehicle_label(const AppSettings& settings) -> std::string;
+
+// A vehicle and its drive as the operator selects them. A vehicle with an autopilot gives two choices.
+struct VehicleChoice
+{
+  std::string name;// see vehicle_label
+  std::string label;// for the UI
+  std::string vehicle;
+  AckermannDrive drive{ AckermannDrive::direct };
+};
+
+auto vehicle_choices(const AppSettings& settings) -> std::vector<VehicleChoice>;
+// Makes the choice with this name active. False when there is none.
+auto choose_vehicle(AppSettings& settings, std::string_view name) -> bool;
 
 template<typename Simulation> auto setup_for(const AppSettings& settings) -> const auto&
 {

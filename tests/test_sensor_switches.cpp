@@ -202,7 +202,7 @@ TEST_CASE("The switches refuse an unknown sensor and one that the vehicle does n
 TEST_CASE("Behind an autopilot no sensor can be switched", "[sensor_switches]")
 {
   auto settings = shipped::settings();
-  settings.vehicle = "f150";
+  settings.vehicle = "x_maxx";
   app::active_ackermann_setup(settings).drive.kind = app::AckermannDrive::guided;
   const auto simulation = app::make_simulation(settings, {});
 

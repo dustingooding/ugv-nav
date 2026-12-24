@@ -48,8 +48,8 @@ namespace {
   auto vehicles_to_json(const AppSettings& settings) -> json
   {
     json vehicles = json::array();
-    for (const auto& [name, vehicle] : settings.vehicles) {
-      vehicles.push_back({ { "kind", name }, { "label", vehicle.label.empty() ? name : vehicle.label } });
+    for (const auto& choice : vehicle_choices(settings)) {
+      vehicles.push_back({ { "name", choice.name }, { "label", choice.label } });
     }
     return vehicles;
   }
@@ -71,7 +71,9 @@ auto knobs_to_json(const KnobRegistry& registry, const AppSettings& settings) ->
       { "value", knob.get(settings) } };
   });
   json knobs = knob_entries;
+  // The knobs of a vehicle are the same for each of its drives.
   return { { "vehicle", settings.vehicle },
+    { "vehicle_choice", vehicle_label(settings) },
     { "vehicles", vehicles_to_json(settings) },
     { "knobs", knobs },
     { "presets", named_presets_to_json(settings.scenarios) },

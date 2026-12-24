@@ -51,7 +51,8 @@ ends after one lap and the first two waypoints of the next (`--laps N` for more,
 Each is modeled on a real vehicle, with its published specifications and marked estimates for the rest:
 `f150` (default; a Ford F-150 SuperCrew 4x4 full-size pickup with an autonomy kit), `warthog` (a Clearpath Warthog,
 a wheeled skid-steer UGV) and `x_maxx` (a Traxxas X-Maxx 8S, a 1/5-scale RC monster truck with an autonomy payload,
-also driven behind an ArduRover autopilot with `--drive guided`).
+also driven behind an ArduRover autopilot with `--drive guided`). Only a vehicle with `drive.has_autopilot` can drive
+guided.
 
 ## Terrains
 

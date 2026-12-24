@@ -176,17 +176,29 @@ TEST_CASE("The sides of a skid-steer are speed-driven with no key for it")
   CHECK(app::ground_estimator_config<app::SkidSteerVehicle>(std::get<app::SkidSteerSetup>(vehicle.setup)).speed_driven);
 }
 
+TEST_CASE("Only a vehicle with an autopilot can drive guided")
+{
+  auto document = minimal_car();
+  document["drive"] = Json::parse(R"({ "kind": "guided" })");
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "vehicles.car"), ContainsSubstring("vehicles.car.drive.kind"));
+
+  document["drive"]["has_autopilot"] = true;
+  CHECK_NOTHROW(app::resolve_vehicle(document, "vehicles.car"));
+}
+
 TEST_CASE("A bad autopilot override is refused when the vehicle loads")
 {
   auto document = minimal_car();
-  document["drive"] = Json::parse(R"({ "kind": "guided", "autopilot": { "speed": { "q": 1.0 } } })");
+  document["drive"] =
+    Json::parse(R"({ "kind": "guided", "has_autopilot": true, "autopilot": { "speed": { "q": 1.0 } } })");
   CHECK_THROWS_WITH(app::resolve_vehicle(document, "car"), ContainsSubstring("car.drive.autopilot.speed.q"));
 }
 
 TEST_CASE("An autopilot override applies over the derived autopilot tuning")
 {
   auto document = minimal_car();
-  document["drive"] = Json::parse(R"({ "kind": "guided", "autopilot": { "turn_max_g": 0.3, "speed": { "imax": 0.5 } } })");
+  document["drive"] = Json::parse(R"({ "kind": "guided", "has_autopilot": true,
+    "autopilot": { "turn_max_g": 0.3, "speed": { "imax": 0.5 } } })");
   const auto setup = car_setup(document);
 
   const auto autopilot = app::autopilot_params(setup);

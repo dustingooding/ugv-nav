@@ -70,12 +70,45 @@ auto parse_ackermann_drive(std::string_view text) -> std::optional<AckermannDriv
   return std::nullopt;
 }
 
+namespace {
+  auto choice_name(const std::string& vehicle, AckermannDrive drive) -> std::string
+  {
+    return drive == AckermannDrive::guided ? vehicle + "_guided" : vehicle;
+  }
+}// namespace
+
 auto vehicle_label(const AppSettings& settings) -> std::string
 {
-  if (is_ackermann(active_kind(settings)) and active_ackermann_setup(settings).drive.kind == AckermannDrive::guided) {
-    return settings.vehicle + "_guided";
+  const bool steers = is_ackermann(active_kind(settings));
+  return choice_name(settings.vehicle, steers ? active_ackermann_setup(settings).drive.kind : AckermannDrive::direct);
+}
+
+auto vehicle_choices(const AppSettings& settings) -> std::vector<VehicleChoice>
+{
+  std::vector<VehicleChoice> choices;
+  for (const auto& [name, vehicle] : settings.vehicles) {
+    const auto label = vehicle.label.empty() ? name : vehicle.label;
+    const auto* setup = std::get_if<AckermannSetup>(&vehicle.setup);
+    if (not setup or not setup->drive.has_autopilot) {
+      choices.push_back({ .name = name, .label = label, .vehicle = name });
+      continue;
+    }
+    for (const auto& [drive, suffix] :
+      { std::pair{ AckermannDrive::direct, " – Direct" }, std::pair{ AckermannDrive::guided, " – Guided" } }) {
+      choices.push_back({ .name = choice_name(name, drive), .label = label + suffix, .vehicle = name, .drive = drive });
+    }
   }
-  return settings.vehicle;
+  return choices;
+}
+
+auto choose_vehicle(AppSettings& settings, std::string_view name) -> bool
+{
+  const auto choices = vehicle_choices(settings);
+  const auto choice = std::ranges::find(choices, name, &VehicleChoice::name);
+  if (choice == choices.end()) { return false; }
+  settings.vehicle = choice->vehicle;
+  if (is_ackermann(active_kind(settings))) { active_ackermann_setup(settings).drive.kind = choice->drive; }
+  return true;
 }
 
 auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> AnySimulation

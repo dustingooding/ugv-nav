@@ -121,6 +121,29 @@ TEST_CASE("A guided X-Maxx drives behind the autopilot and has its own label")
   CHECK(app::vehicle_label(settings) == "x_maxx_guided");
 }
 
+TEST_CASE("Only a vehicle with an autopilot is offered in a direct and a guided form")
+{
+  std::vector<std::string> names;
+  for (const auto& choice : app::vehicle_choices(shipped::settings())) { names.push_back(choice.name); }
+  CHECK(names == std::vector<std::string>{ "f150", "warthog", "x_maxx", "x_maxx_guided" });
+}
+
+TEST_CASE("The choice of a vehicle sets the vehicle and its drive")
+{
+  auto settings = shipped::settings();
+
+  REQUIRE(app::choose_vehicle(settings, "x_maxx_guided"));
+  CHECK(settings.vehicle == "x_maxx");
+  CHECK(app::vehicle_label(settings) == "x_maxx_guided");
+
+  REQUIRE(app::choose_vehicle(settings, "x_maxx"));
+  CHECK(app::vehicle_label(settings) == "x_maxx");
+
+  REQUIRE(app::choose_vehicle(settings, "f150"));
+  CHECK_FALSE(app::choose_vehicle(settings, "f150_guided"));
+  CHECK(settings.vehicle == "f150");
+}
+
 TEST_CASE("The Ackermann knobs of the X-Maxx set the X-Maxx setup only")
 {
   auto settings = settings_with("x_maxx");

@@ -223,10 +223,12 @@ void SimulationServer::load_scenario(const Scenario& scenario)
   ++course_version_;
 }
 
-// Builds the simulation again for another vehicle type at the current pose, and keeps the active guidance.
-void SimulationServer::switch_vehicle(const std::string& vehicle)
+// Builds the simulation again for another vehicle or drive at the current pose, and keeps the active guidance.
+void SimulationServer::switch_vehicle(const std::string& choice)
 {
-  if (vehicle == settings_.vehicle) { return; }
+  if (choice == vehicle_label(settings_)) { return; }
+  auto settings = settings_;
+  if (not choose_vehicle(settings, choice)) { throw std::invalid_argument("unknown vehicle: " + choice); }
   drop_plans();
   const auto gear_before = gear();
   const bool stopped_before = emergency_stopped();
@@ -242,7 +244,7 @@ void SimulationServer::switch_vehicle(const std::string& vehicle)
     },
     simulation_);
 
-  settings_.vehicle = vehicle;
+  settings_ = std::move(settings);
   planner_.set_world(settings_);
   unlearned_.clear();
   simulation_ = make_simulation(settings_, pose);
@@ -550,10 +552,9 @@ void SimulationServer::register_routes()
   }));
 
   http_.Post("/api/vehicle", json_endpoint([this](const json& body, httplib::Response& response) {
-    const auto vehicle = body.at("kind").get<std::string>();
-    if (not settings_.vehicles.contains(vehicle)) { throw std::invalid_argument("unknown vehicle: " + vehicle); }
+    const auto choice = body.at("name").get<std::string>();
     const std::scoped_lock lock{ simulation_mutex_ };
-    switch_vehicle(vehicle);
+    switch_vehicle(choice);
     respond_json(response, knobs_response());
   }));
 

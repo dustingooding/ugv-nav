@@ -50,7 +50,7 @@ void print_usage()
                "  --web DIR          directory containing the web UI\n"
                "session:\n"
                "  --vehicle NAME     vehicle: the name of a file in vehicles/ (ackermann, skid_steer, x_maxx, ...)\n"
-               "  --drive KIND       Ackermann drive: direct or guided (behind an ArduRover autopilot)\n"
+               "  --drive KIND       drive: direct or guided (behind an ArduRover autopilot, x_maxx only)\n"
                "  --terrain NAME     terrain: the name of a file in terrains/\n"
                "  --terrain-unaware  the controller predicts on flat ground (plant still drives the terrain)\n"
                "  --surface NAME     surface: the name of a file in surfaces/\n"
@@ -217,13 +217,11 @@ void apply_command_line(const CommandLine& options, app::AppSettings& settings)
   if (options.datum) { settings.datum = *options.datum; }
   if (options.control_rate) { settings.simulation.control_period = 1.0 / *options.control_rate; }
   if (options.drive) {
-    if (*options.drive == app::AckermannDrive::guided and not app::is_ackermann(app::active_kind(settings))) {
-      throw std::invalid_argument("--drive guided needs an Ackermann vehicle");
+    auto* setup = std::get_if<app::AckermannSetup>(&settings.vehicles.at(settings.vehicle).setup);
+    if (*options.drive == app::AckermannDrive::guided and not (setup and setup->drive.has_autopilot)) {
+      throw std::invalid_argument("--drive guided needs a vehicle with an autopilot, for example x_maxx");
     }
-    // Every Ackermann vehicle, so that the visualizer keeps the drive when it changes the vehicle.
-    for (auto& [name, vehicle] : settings.vehicles) {
-      if (auto* setup = std::get_if<app::AckermannSetup>(&vehicle.setup)) { setup->drive.kind = *options.drive; }
-    }
+    if (setup) { setup->drive.kind = *options.drive; }
   }
   if (options.sensing_delay) { settings.simulation.sensing_delay = *options.sensing_delay; }
   if (options.actuation_delay) { settings.simulation.actuation_delay = *options.actuation_delay; }
