@@ -4,6 +4,9 @@
       "direnv allow .",
       "if [ -d \"$PASEO_SOURCE_CHECKOUT_PATH/plans\" ] && [ ! -e plans ]; then ln -s \"$PASEO_SOURCE_CHECKOUT_PATH/plans\" plans; fi",
       "direnv exec . cmake --preset=gcc-release"
+    ],
+    "teardown": [
+      "if [ \"$(git -C \"$PASEO_SOURCE_CHECKOUT_PATH\" branch --show-current)\" = main ]; then git -C \"$PASEO_SOURCE_CHECKOUT_PATH\" pull --ff-only origin main; else git -C \"$PASEO_SOURCE_CHECKOUT_PATH\" fetch origin main:main; fi || echo \"WARNING: main of $PASEO_SOURCE_CHECKOUT_PATH is not synced with origin\" >&2"
     ]
   },
   "scripts": {
