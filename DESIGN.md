@@ -1352,6 +1352,8 @@ The timing design has these parts:
 
 1. **Instrumentation** (`SolverDiagnostics`): it splits the assembly time from the solve time. It tracks the
    **maximum**, the mean, and the deadline misses against `MpcConfig::real_time_budget_ms`.
+   The CPU time of the state estimator in each control cycle has its own line in the headless report, and is part of
+   the compute WCET. It includes the prediction with each IMU reading and the replay after a late fix.
 2. **Bounded ADMM iterations** (`QpSettings` defaults): `max_iterations` is 100, `polish` is off, and the tolerance is
    1e-4. The ADMM iteration count sets the tail. Assembly (about 0.06 ms) and factorization are small. With a warm
    start the solve converges in about 30 to 60 iterations, so the cap seldom applies. When it applies, the
@@ -1531,6 +1533,14 @@ and before a push. Each combination has one of these expectations:
 - `marginal`: the planner judges the route traversable, but the drive needs about all of the grip margin. Examples are
   a long climb on mud, a side slope steeper than the grip, and a climb beyond the drive from a crawl. The sweep runs
   these but does not judge them. The impasse check must first learn to judge such routes (§16).
+
+The sweep also runs the direct rows of the quick sample on **realistic sensors**, where the state estimator closes the
+loop: with `rtk` and `rtk_degraded`, and with `rtk` on a vehicle that differs from what its controller, planner and
+estimator know. The overlays `vehicle_heavier.json` and `vehicle_lighter.json` state the differences in `actual_plant`:
+10% of mass, 15% of tire stiffness, 20% of actuator lag, 25 to 35% of rolling resistance, and the center of mass. The
+rows on flat, dry ground with `rtk` are in the quick sample. Of the 164 rows, 159 must pass and 5 are marginal: the
+F-150 on ice, where the noise of the sensors hides the slip of the tires, so the truck learns the grip only from slides
+of 2 to 25 m off the path, and the heavier Warthog on mud, which needs more force to roll than the grip margin allows.
 
 The **operator missions** (label `mission`, in the default test preset) run the files in `tests/missions/` headless
 with `--mission`: two routes in turn, a route that starts behind the vehicle, an append before arrival, Park while
@@ -1751,7 +1761,7 @@ This section records why the design is as it is, and which approaches it replace
   certain as the readings hides that the error of the heading is the bias of the compass, and that the error of the
   tilt is the bias of the accelerometer. From a wide start, the corrections find these relations.
 - **The state estimator closes the loop on sensors that are not perfect.** Over 45 quick rows and 3 noise seeds it
-  passes 134 of 135 on `rtk` (88 with the latest-value adapter), 133 on `rtk_degraded` (78) and 36 on `low_cost` (21).
+  passes 133 of 135 on `rtk` (88 with the latest-value adapter), 133 on `rtk_degraded` (78) and 35 on `low_cost` (21).
   The rows that fail on the RTK sets are the F-150 on ice. On `low_cost` the position of the receiver is off by more
   than the courses allow. Perfect sensors and guided mode do not use it.
 - **The wheels aid the speed only in a GNSS outage.** While fixes come, the difference between the wheel speed and the

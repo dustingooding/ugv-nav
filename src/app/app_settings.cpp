@@ -115,7 +115,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
 {
   if (is_ackermann(active_kind(settings))) {
     const auto& setup = active_ackermann_setup(settings);
-    AckermannPlant plant{ setup.plant, pose, active_terrain(settings), active_surface(settings) };
+    AckermannPlant plant{ simulated_plant(setup), pose, active_terrain(settings), active_surface(settings) };
     AckermannVehicle::Controller controller{ prediction_model(setup), setup.mpc };
     if (setup.drive.kind == AckermannDrive::guided) {
       GuidedAckermannSimulation simulation{ simulation_config(settings, setup),
@@ -146,7 +146,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
   }
   const auto& setup = active_skid_steer_setup(settings);
   SkidSteerSimulation simulation{ simulation_config(settings, setup),
-    SkidSteerPlant{ setup.plant, pose, active_terrain(settings), active_surface(settings) },
+    SkidSteerPlant{ simulated_plant(setup), pose, active_terrain(settings), active_surface(settings) },
     SkidSteerVehicle::Controller{ prediction_model(setup), setup.mpc },
     SkidSteerVehicle::GroundEstimator{ prediction_model(setup), ground_estimator_config<SkidSteerVehicle>(setup) },
     SideSpeedDrive{ setup.drive } };

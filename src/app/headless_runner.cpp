@@ -65,6 +65,9 @@ void report_learned_ground(const Supervisor& supervisor)
     // Over MAVLink: the companion's time to parse the telemetry and encode the setpoint, each control cycle.
     std::optional<double> max_link_ms;
     double sum_link_ms{ 0.0 };
+    // Of the state estimator, each control cycle.
+    std::optional<double> max_estimator_ms;
+    double sum_estimator_ms{ 0.0 };
     int deadline_misses{ 0 };
     int solver_failures{ 0 };
     int control_samples{ 0 };
@@ -111,6 +114,11 @@ void report_learned_ground(const Supervisor& supervisor)
         max_link_ms = std::max(max_link_ms.value_or(0.0), link_ms);
         sum_link_ms += link_ms;
         cycle_ms += link_ms;
+      }
+      if (const auto estimator_ms = simulation.estimator_cpu_ms()) {
+        max_estimator_ms = std::max(max_estimator_ms.value_or(0.0), *estimator_ms);
+        sum_estimator_ms += *estimator_ms;
+        cycle_ms += *estimator_ms;
       }
       max_compute_ms = std::max(max_compute_ms, cycle_ms);
       deadline_misses += cycle_ms > budget_ms ? 1 : 0;
@@ -530,6 +538,11 @@ void report_learned_ground(const Supervisor& supervisor)
     statistics.deadline_misses,
     statistics.control_samples,
     budget_ms);
+  if (statistics.max_estimator_ms) {
+    std::cout << std::format("state estimator CPU time (mean/max ms): {:.4f}/{:.4f}, in the compute WCET\n",
+      statistics.sum_estimator_ms / samples,
+      *statistics.max_estimator_ms);
+  }
   if (statistics.max_link_ms) {
     std::cout << std::format("MAVLink CPU time (mean/max ms): parse and encode {:.4f}/{:.4f}, in the compute WCET\n",
       statistics.sum_link_ms / samples,

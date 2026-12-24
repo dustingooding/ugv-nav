@@ -22,6 +22,7 @@
 #include "control/ground_estimator.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/imu_mount.hpp"
+#include "control/thread_cpu_time.hpp"
 #include "control/latest_value_adapter.hpp"
 #include "control/raw_imu.hpp"
 #include "control/reference.hpp"
@@ -438,6 +439,9 @@ public:
   // What the vehicle learned of the ground, with the readings of the last control cycle.
   [[nodiscard]] auto ground() const -> control::GroundEstimate { return runtime_.ground(); }
   // The estimate of the last control cycle that gave a command. Empty before the first one.
+  // CPU time of the state estimator in the last control cycle [ms]. Empty when no estimator runs.
+  [[nodiscard]] auto estimator_cpu_ms() const -> std::optional<double> { return estimator_cpu_ms_; }
+
   [[nodiscard]] auto last_estimate() const -> const std::optional<StateEstimate>& { return runtime_.last_estimate(); }
   // The state of the vehicle as the control side knows it: the measurement of the last control cycle. Before the first
   // cycle, it is the state at the start.
@@ -740,23 +744,30 @@ private:
   {
     const auto wheel_speed = read_wheel_speed(record);
     const auto drive = measure_drive(record);
+    const auto heading = read_compass();
+    const auto fixes = gnss_->arrivals(time());
+    const auto imu_readings = imu_unit_->arrivals(time());
+
+    const double start_ms = control::thread_cpu_ms();
     estimator_->receive_wheel_speed(wheel_speed);
     estimator_->set_sliding(runtime_.ground().sliding);
     estimator_->set_held(command_holds());
-    if (const auto heading = read_compass()) {
+    if (heading) {
       const bool motor_drives = drive and config_.full_drive > 0.0 and not estimator_->stands_still();
       estimator_->receive_compass(*heading, motor_drives ? drive->value / config_.full_drive : 0.0);
     }
-    for (const auto& fix : gnss_->arrivals(time())) {
+    for (const auto& fix : fixes) {
       if (not silent(VehicleSensor::gnss)) { estimator_->receive(fix.value, fix.arrives_at); }
     }
-    for (const auto& reading : imu_unit_->arrivals(time())) {
+    for (const auto& reading : imu_readings) {
       if (not silent(VehicleSensor::imu)) { estimator_->receive(reading.value, reading.arrives_at); }
     }
     const auto estimate = estimator_->estimate();
+    const auto imu = estimator_->imu();
+    estimator_cpu_ms_ = control::thread_cpu_ms() - start_ms;
     if (not estimate) { return {}; }
     return { .estimate = *estimate,
-      .imu = estimator_->imu(),
+      .imu = imu,
       .turn = read_turn(record),
       .wheel_speed = wheel_speed,
       .drive = drive };
@@ -974,6 +985,7 @@ private:
   void start_estimator()
   {
     estimator_.reset();
+    estimator_cpu_ms_.reset();
     runtime_.restart_estimate();
     if (not imu_unit_ or not gnss_ or not compass_) { return; }
     auto params =
@@ -1046,6 +1058,7 @@ private:
   std::optional<ScalarSensor> compass_;
   std::optional<ScalarSensor> steering_sensor_;
   std::optional<estimation::StateEstimator> estimator_;
+  std::optional<double> estimator_cpu_ms_;
   std::optional<WaypointMission> mission_;
   control::WaypointLog score_log_;
   typename Drive::Command drive_command_{};

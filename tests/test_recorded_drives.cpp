@@ -141,12 +141,17 @@ void check_slope_with_wrong_suspension(const recorded::DriveRequest& request, do
   }
 }
 
-// The quality of the estimator during a GNSS outage of 30 s, with the aid of the wheel speed or without it. In both
-// cases the wheel speed shows whether the vehicle stands still. The slide flag is that of the recorded controller.
-auto outage_quality(const Drive& drive, const std::string& sensor_set, bool wheels_aid) -> Quality
+struct Outage
 {
-  constexpr double outage_start{ 20.0 };
-  constexpr double outage_end{ 50.0 };
+  double start{ 20.0 };// [s]
+  double end{ 50.0 };// [s]
+};
+
+// The quality of the estimator during a GNSS outage, with the aid of the wheel speed or without it. In both
+// cases the wheel speed shows whether the vehicle stands still. The slide flag is that of the recorded controller.
+auto outage_quality(const Drive& drive, const std::string& sensor_set, bool wheels_aid, const Outage& outage = {})
+  -> Quality
+{
   constexpr std::uint32_t runs{ 8 };
   auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
   settings.sensor_set = sensor_set;
@@ -157,19 +162,19 @@ auto outage_quality(const Drive& drive, const std::string& sensor_set, bool whee
   std::vector<Quality> qualities;
   for (std::uint32_t run = 0; run < runs; ++run) {
     recorded::Sensors readings{ drive, sensors, 7 + 97 * run };
-    readings.add_fault({ .kind = sim::GnssFaultKind::outage, .start = outage_start, .end = outage_end });
+    readings.add_fault({ .kind = sim::GnssFaultKind::outage, .start = outage.start, .end = outage.end });
     estimation::StateEstimator estimator{ params };
     QualityMeter meter{ drive };
     for (const auto& moment : drive.moments) {
       const auto arrivals = readings.update(moment);
-      if (arrivals.now >= outage_end) { break; }
+      if (arrivals.now >= outage.end) { break; }
       if (arrivals.heading) { estimator.receive_compass(*arrivals.heading, moment.drive_fraction); }
       estimator.set_sliding(moment.sliding);
       estimator.receive_wheel_speed(arrivals.wheel_speed);
       for (const auto& fix : arrivals.fixes) { estimator.receive(fix.value, fix.arrives_at); }
       for (const auto& reading : arrivals.imu) { estimator.receive(reading.value, reading.arrives_at); }
       const auto estimate = estimator.estimate();
-      if (estimate and arrivals.now >= outage_start) { meter.add(*estimate, arrivals.now); }
+      if (estimate and arrivals.now >= outage.start) { meter.add(*estimate, arrivals.now); }
     }
     qualities.push_back(meter.quality());
   }
@@ -234,6 +239,41 @@ TEST_CASE("Recorded drive: in a GNSS outage the wheels hold the speed of the X-M
 TEST_CASE("Recorded drive: in a GNSS outage the wheels hold the speed of the Warthog", "[recorded_drive][outage]")
 {
   check_outage_with_grip({ .vehicle = "warthog", .scenario = "s_curve", .terrain = "flat", .surface = "dry" });
+}
+
+namespace {
+
+// The estimate stays true to its covariance in a long outage, also when the outage starts before the heading and the
+// biases are well known. The vehicle starts to drive after recorded::rest_time.
+void check_long_outages(const recorded::DriveRequest& request)
+{
+  const auto drive = recorded::record(request);
+  for (const std::string sensor_set : { "rtk", "rtk_degraded", "low_cost" }) {
+    for (const double start : { 3.0, 5.0, 10.0, 20.0 }) {
+      const auto quality = outage_quality(drive, sensor_set, true, { .start = start, .end = request.duration });
+      INFO(request.vehicle << " " << sensor_set << ", no fix from " << start << " s\n  " << describe(quality));
+      CHECK(quality.pose_ratio < 4.5);
+      CHECK(quality.speed_ratio < 2.0);
+      CHECK(quality.worst_ratio < 4.0);
+    }
+  }
+}
+
+}// namespace
+
+TEST_CASE("Recorded drive: the F-150 knows how wrong it is in a long GNSS outage", "[recorded_drive][long_outage]")
+{
+  check_long_outages({ .vehicle = "f150", .scenario = "circuit", .duration = 80.0 });
+}
+
+TEST_CASE("Recorded drive: the X-Maxx knows how wrong it is in a long GNSS outage", "[recorded_drive][long_outage]")
+{
+  check_long_outages({ .vehicle = "x_maxx", .scenario = "circuit", .duration = 80.0 });
+}
+
+TEST_CASE("Recorded drive: the Warthog knows how wrong it is in a long GNSS outage", "[recorded_drive][long_outage]")
+{
+  check_long_outages({ .vehicle = "warthog", .scenario = "circuit", .duration = 80.0 });
 }
 
 TEST_CASE("Recorded drive: in a GNSS outage the slipping wheels of a slalom on ice do not spoil the speed",

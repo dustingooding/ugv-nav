@@ -26,7 +26,7 @@ struct Errors
   double trend{};// [1/m]
 };
 
-// `start` and `farthest` of several runs are the largest of them.
+// `start`, `farthest` and `worst_ratio` of several runs are the largest of them.
 // The root mean square errors after aligned_time, and the mean normalized errors since the start.
 struct Quality
 {
@@ -36,6 +36,7 @@ struct Quality
   double speed_ratio{};// 1 for a true covariance
   double slope_ratio{};// 2 for a true covariance
   double farthest{};// [m] the largest error of the position after aligned_time
+  double worst_ratio{};// the largest error of the position over its standard deviation
 };
 
 class QualityMeter
@@ -54,6 +55,8 @@ public:
     ++count_;
     sum_.pose_ratio += pose_error.dot(estimate.pose_covariance.ldlt().solve(pose_error));
     sum_.speed_ratio += speed_error * speed_error / estimate.speed_variance;
+    sum_.worst_ratio =
+      std::max(sum_.worst_ratio, pose_error.head<2>().norm() / estimate.position_standard_deviation());
     if (estimate.slope) { add_slope(estimate, now); }
     if (now < aligned_time) { return; }
     ++aligned_count_;
@@ -93,7 +96,8 @@ public:
       .pose_ratio = sum_.pose_ratio / count_,
       .speed_ratio = sum_.speed_ratio / count_,
       .slope_ratio = sum_.slope_ratio / count_,
-      .farthest = sum_.farthest };
+      .farthest = sum_.farthest,
+      .worst_ratio = sum_.worst_ratio };
   }
 
 private:
@@ -125,6 +129,7 @@ inline auto mean_of(const std::vector<Quality>& runs) -> Quality
   for (const auto& run : runs) {
     mean.start = std::max(mean.start, run.start);
     mean.farthest = std::max(mean.farthest, run.farthest);
+    mean.worst_ratio = std::max(mean.worst_ratio, run.worst_ratio);
     mean.error.position += run.error.position / count;
     mean.error.yaw += run.error.yaw / count;
     mean.error.speed += run.error.speed / count;
@@ -141,7 +146,7 @@ inline auto mean_of(const std::vector<Quality>& runs) -> Quality
 inline auto describe(const Quality& quality) -> std::string
 {
   return std::format("position {:.3f} m, yaw {:.4f} rad, speed {:.3f} m/s, grade {:.4f}, cross slope {:.4f}, trend {:.4f}/m, "
-    "normalized {:.1f}, {:.2f} and {:.1f}",
+    "normalized {:.1f}, {:.2f} and {:.1f}, farthest {:.1f} m, at most {:.1f} deviations",
     quality.error.position,
     quality.error.yaw,
     quality.error.speed,
@@ -150,7 +155,9 @@ inline auto describe(const Quality& quality) -> std::string
     quality.error.trend,
     quality.pose_ratio,
     quality.speed_ratio,
-    quality.slope_ratio);
+    quality.slope_ratio,
+    quality.farthest,
+    quality.worst_ratio);
 }
 
 }// namespace recorded

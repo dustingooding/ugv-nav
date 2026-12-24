@@ -70,6 +70,9 @@ template<typename Model, typename PlantParams, typename DriveParams> struct Vehi
 {
   Model controller_model;
   PlantParams plant;
+  // The values in which the simulated vehicle differs from `plant` (a document of the same shape, see simulated_plant).
+  // Nothing but the simulation knows them. Empty: no difference.
+  config::Json actual_plant = config::Json::object();
   MpcConfig mpc;
   GroundEstimatorConfig ground_estimator;// see ground_estimator_config
   SpeedProfileParams speed_profile;
@@ -320,6 +323,14 @@ template<typename Simulation> auto setup_for(const AppSettings& settings) -> con
   return std::get<typename VehicleTypeOf<Simulation>::Setup>(active_vehicle(settings).setup);
 }
 
+// The vehicle that the simulation drives: the plant of the setup, with the values of `actual_plant` over it.
+template<typename Setup> auto simulated_plant(const Setup& setup)
+{
+  auto plant = setup.plant;
+  config::read_onto(setup.actual_plant, plant, "actual_plant");
+  return plant;
+}
+
 // Where the center of mass of the plant sits over its wheels or its sides.
 inline auto tipping_geometry(const AckermannPlantParams& plant) -> control::TippingGeometry
 {
@@ -446,7 +457,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   using VehicleType = VehicleTypeOf<Simulation>;
   const auto& setup = setup_for<Simulation>(settings);
   simulation.set_config(simulation_config(settings, setup));
-  vehicle_of(simulation).set_params(setup.plant);
+  vehicle_of(simulation).set_params(simulated_plant(setup));
   if constexpr (std::is_same_v<VehicleType, GuidedAckermannVehicle>) {
     simulation.plant().set_params(autopilot_params(setup));
     simulation.drive().set_params(guided_drive_params(setup));

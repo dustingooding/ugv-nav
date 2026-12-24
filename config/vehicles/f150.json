@@ -6,7 +6,9 @@
 // values for system identification.
 //
 // A vehicle file has these sections, each optional except "type":
-//   plant             the true vehicle that the simulation drives
+//   plant             the vehicle that the simulation drives, as the control side and the planner know it
+//   actual_plant      the values in which the simulated vehicle differs from the plant section (only the simulation
+//                     reads them)
 //   model             the controller's kinematic model
 //   mpc               the controller tuning and the controller's own copies of plant values
 //   ground_estimator  how the vehicle learns the grip, the road load and the turn response of the ground

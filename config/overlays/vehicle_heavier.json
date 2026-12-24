@@ -1,0 +1,34 @@
+// Vehicles that differ from what their controller, planner and estimator know, by the error of a rough identification:
+// 10% heavier with a higher center of mass, more rolling resistance, softer tires, slower actuators and less power.
+// vehicle_lighter.json has the opposite errors.
+//   vehicle_sim --headless --vehicle f150 --sensors rtk --config config/overlays/vehicle_heavier.json
+{
+  "vehicles": {
+    "f150": {
+      "actual_plant": {
+        "chassis": { "center_of_mass": { "xyz": [2.0, 0.0, 0.88] } },
+        "body": { "mass": 2575.0, "rolling_resistance": 0.02, "drag_area": 1.8, "max_drive_power": 228000.0 },
+        "tires": { "longitudinal_stiffness": 23.0, "cornering_stiffness": 23.0 },
+        "steering_time_constant": 0.18,
+        "acceleration_time_constant": 0.36
+      }
+    },
+    "x_maxx": {
+      "actual_plant": {
+        "chassis": { "center_of_mass": { "xyz": [0.225, 0.0, 0.21] } },
+        "body": { "mass": 12.8, "rolling_resistance": 0.04, "drag_area": 0.21, "max_drive_power": 2250.0 },
+        "tires": { "longitudinal_stiffness": 6.8, "cornering_stiffness": 6.8 },
+        "steering_time_constant": 0.1,
+        "acceleration_time_constant": 0.1
+      }
+    },
+    "warthog": {
+      "actual_plant": {
+        "chassis": { "center_of_mass": { "xyz": [-0.04, 0.0, 0.5] } },
+        "body": { "mass": 352.0, "rolling_resistance": 0.075, "drag_area": 1.1, "max_drive_power": 3600.0 },
+        "traction": { "longitudinal_stiffness": 8.5, "cornering_stiffness": 8.5 },
+        "side_time_constant": 0.18
+      }
+    }
+  }
+}

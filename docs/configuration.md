@@ -6,7 +6,7 @@ Only geodetic coordinates (`datum`, `wgs84` points) are in degrees.
 
 ```
 config/settings.json      the session (vehicle, terrain, surface, datum, ...) and the simulation (timing, noise, seed)
-config/vehicles/NAME.json one vehicle: plant, model, mpc, ground_estimator, speed_profile, guidance, drive (see f150.json)
+config/vehicles/NAME.json one vehicle: plant, actual_plant, model, mpc, ground_estimator, speed_profile, guidance, drive (see f150.json)
 config/terrains/NAME.json one height field          config/surfaces/NAME.json  one friction field
 config/scenarios/NAME.json one course, in the waypoint file format
 config/zone_sets/NAME.json one set of keep-in and keep-out zones
@@ -17,7 +17,10 @@ config/overlays/          example overlays (not loaded unless named with --confi
 The name of a file is the name of its preset: a new file `config/vehicles/heavy_truck.json` gives
 `--vehicle heavy_truck` and a new entry in the UI. A vehicle file states the true vehicle (`plant`). The controller's own
 copies of plant values (its model geometry, limits, nominal grip, tire stiffness and axle or side layout) follow the
-plant unless the file states them, so a plant/model mismatch is one stated value.
+plant unless the file states them, so a plant/model mismatch is one stated value. The planner and the state estimator
+follow the plant too. To drive a vehicle that differs from what all of them know, state the differences in
+`actual_plant`, a section of the same shape as `plant` that only the simulation reads. The overlays
+`vehicle_heavier.json` and `vehicle_lighter.json` do this for the errors of a rough identification.
 
 `type` in a vehicle file is the kind of steering: `ackermann` or `skid_steer`. It is not the name of a vehicle.
 

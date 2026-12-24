@@ -295,12 +295,29 @@ namespace {
     }
   }
 
+  // Refuses a bad value now, not when the simulation starts. The simulated sensors sit at the mounts of the plant section
+  // and lean on its suspension, so a difference there has no effect.
+  template<typename Setup> void read_actual_plant(const Json& document, Setup& setup, const std::string& path)
+  {
+    const auto found = document.find("actual_plant");
+    if (found == document.end()) { return; }
+    const auto section = member_path(path, "actual_plant");
+    require_object(*found, section);
+    if (const auto chassis = found->find("chassis"); chassis != found->end()) {
+      refuse_other_keys(*chassis, { "center_of_mass", "inertia" }, member_path(section, "chassis"));
+    }
+    auto plant = setup.plant;
+    config::read_onto(*found, plant, section);
+    setup.actual_plant = *found;
+  }
+
   template<typename VehicleType>
   auto resolve_setup(const Json& document, const std::string& path) -> typename VehicleType::Setup
   {
     using Setup = typename VehicleType::Setup;
     Setup setup{};
     read_member(document, "plant", setup.plant, path);
+    read_actual_plant(document, setup, path);
     setup.controller_model = derived_model(setup.plant);
     read_member(document, "model", setup.controller_model, path);
     setup.mpc = derived_mpc(setup.plant);
@@ -360,7 +377,7 @@ auto resolve_vehicle(const Json& document, const std::string& path) -> Vehicle
   require_object(document, path);
   refuse_other_keys(
     document,
-    { "type", "label", "description", "plant", "model", "mpc", "ground_estimator", "speed_profile", "guidance", "drive" },
+    { "type", "label", "description", "plant", "actual_plant", "model", "mpc", "ground_estimator", "speed_profile", "guidance", "drive" },
     path);
   if (not document.contains("type")) { throw ConfigError(member_path(path, "type") + ": missing (ackermann or skid_steer)"); }
   std::string type;
@@ -405,6 +422,7 @@ namespace {
   template<typename Setup> auto setup_to_document(const Setup& setup) -> Json
   {
     return Json{ { "plant", config::to_json(setup.plant) },
+      { "actual_plant", setup.actual_plant },
       { "model", config::to_json(setup.controller_model) },
       { "mpc", config::to_json(setup.mpc) },
       { "ground_estimator", config::to_json(setup.ground_estimator) },

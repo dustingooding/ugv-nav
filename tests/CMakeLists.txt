@@ -340,6 +340,52 @@ foreach(vehicle IN ITEMS f150 x_maxx warthog)
   endforeach()
 endforeach()
 
+# Realistic sensors (label "sweep"): the direct rows of the quick sample on the state estimator, with the errors of
+# each RTK sensor set, and on rtk with a vehicle that differs from what its controller knows
+# (config/overlays/vehicle_heavier.json and vehicle_lighter.json). The rows on flat, dry ground with rtk are in the quick
+# sample too. These rows run to their end without judging how it ends:
+# - The F-150 on ice: the noise of the sensors hides the slip of the tires, so the truck learns the grip only from
+#   slides, 2 to 25 m off the path. The noise seed decides whether it gets back in time.
+# - The heavier Warthog on mud: it needs 3.7 m/s² to roll, and the grip margin lets the controller use 3.6 m/s².
+set(marginal_sensor_rows "^(f150 s_curve flat ice .*|warthog s_curve flat mud rtk heavier)$")
+file(STRINGS sweep_expectations.txt sensor_lines REGEX "^[a-z]")
+foreach(line IN LISTS sensor_lines)
+  separate_arguments(fields UNIX_COMMAND "${line}")
+  list(GET fields 0 vehicle)
+  list(GET fields 1 scenario)
+  list(GET fields 2 terrain)
+  list(GET fields 3 surface)
+  list(GET fields 4 expectation)
+  if(NOT expectation STREQUAL "pass")
+    continue()
+  endif()
+  if(NOT ((terrain STREQUAL "flat" AND surface STREQUAL "dry")
+          OR (scenario STREQUAL "s_curve" AND (terrain STREQUAL "flat" OR surface STREQUAL "dry"))))
+    continue()
+  endif()
+  foreach(variant IN ITEMS rtk rtk_degraded "rtk heavier" "rtk lighter")
+    separate_arguments(variant_fields UNIX_COMMAND "${variant}")
+    list(GET variant_fields 0 sensors)
+    set(arguments --headless --vehicle ${vehicle} --scenario ${scenario} --terrain ${terrain} --surface ${surface}
+                  --sensors ${sensors})
+    if(variant MATCHES " (.+)$")
+      list(APPEND arguments --config ${PROJECT_SOURCE_DIR}/config/overlays/vehicle_${CMAKE_MATCH_1}.json)
+    endif()
+    set(row "${vehicle} ${scenario} ${terrain} ${surface} ${variant}")
+    set(name "sensors: ${row}")
+    add_test(NAME "${name}" COMMAND vehicle_sim ${arguments})
+    if(row MATCHES "${marginal_sensor_rows}")
+      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> (PASS|FAIL)" LABELS sweep)
+    else()
+      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION
+                                                "route: impassable" LABELS sweep)
+    endif()
+    if(variant STREQUAL "rtk" AND terrain STREQUAL "flat" AND surface STREQUAL "dry")
+      set_tests_properties("${name}" PROPERTIES LABELS "sweep;quick")
+    endif()
+  endforeach()
+endforeach()
+
 # Timing sweep: runs of the headless sweep at other control rates and with an actuation delay (label "timing", run by
 # the timing test preset). A combination expected to pass must complete its mission. Each run writes a summary row to
 # timing/, and the timing_table target collects the rows into timing_table.md.

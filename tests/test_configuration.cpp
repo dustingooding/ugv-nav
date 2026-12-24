@@ -343,6 +343,45 @@ TEST_CASE("The heavy-payload overlay gives the X-Maxx controller a mass that dif
   CHECK(x_maxx.mpc.axle_grip->mass == Approx(11.62));
 }
 
+TEST_CASE("The simulated vehicle differs from the plant only in the values of actual_plant")
+{
+  auto document = minimal_car();
+  document["actual_plant"] = Json::parse(R"({ "body": { "mass": 1100.0 } })");
+  const auto setup = car_setup(document);
+
+  CHECK(app::simulated_plant(setup).body.mass == Approx(1100.0));
+  CHECK(app::simulated_plant(setup).body.drag_area == setup.plant.body.drag_area);
+  CHECK(setup.plant.body.mass == Approx(1000.0));
+  CHECK(setup.mpc.axle_grip->mass == Approx(1000.0));
+  CHECK(app::prediction_model(setup).body.mass == Approx(1000.0));
+}
+
+TEST_CASE("The simulation drives the actual plant, also after a change of the settings")
+{
+  auto settings = app::load_settings({ .root = app::shipped_config_root(),
+    .overlays = {},
+    .assignments = { "vehicles.f150.actual_plant.body.mass=2600" } });
+  auto simulation = app::make_simulation(settings, {});
+  const auto mass = [&] {
+    return std::visit([](const auto& active) { return app::vehicle_of(active).params().body.mass; }, simulation);
+  };
+  CHECK(mass() == Approx(2600.0));
+
+  std::visit([&](auto& active) { app::apply_settings(active, settings); }, simulation);
+
+  CHECK(mass() == Approx(2600.0));
+}
+
+TEST_CASE("A bad value of actual_plant is refused with its path when the vehicle loads")
+{
+  auto document = minimal_car();
+  document["actual_plant"] = Json::parse(R"({ "body": { "mas": 1.0 } })");
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "car"), ContainsSubstring("car.actual_plant.body.mas"));
+
+  document["actual_plant"] = Json::parse(R"({ "chassis": { "imu": { "xyz": [0.0, 0.0, 1.0] } } })");
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "car"), ContainsSubstring("car.actual_plant.chassis.imu"));
+}
+
 TEST_CASE("A terrain or surface preset states the confidence of its map, 0.6 unless stated")
 {
   const auto terrain = app::resolve_terrain("hill", Json::parse(R"({ "confidence": 0.9, "hills": [] })"), "terrains.hill");

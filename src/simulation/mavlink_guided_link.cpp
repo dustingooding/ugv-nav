@@ -1,17 +1,10 @@
 #include "sim/mavlink_guided_link.hpp"
 
-#include <ctime>
+#include "control/thread_cpu_time.hpp"
 
 namespace sim {
 
-namespace {
-  auto thread_cpu_ms() -> double
-  {
-    timespec now{};
-    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
-    return static_cast<double>(now.tv_sec) * 1e3 + static_cast<double>(now.tv_nsec) * 1e-6;
-  }
-}// namespace
+using control::thread_cpu_ms;
 
 MavlinkGuidedLink::MavlinkGuidedLink(MavlinkLinkParams params)
   : params_{ params }, telemetry_{ params.rates, params.imu_mount },
