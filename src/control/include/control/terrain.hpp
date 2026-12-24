@@ -46,7 +46,8 @@ struct SurfaceGradient
 
 // A height field with regular spacing over the map frame, for example from a DEM. Row-major: sample (column, row) is at
 // (origin_x + column · spacing, origin_y + row · spacing), stored at heights[row · columns + column]. Queries use
-// bilinear interpolation in the covered area. Outside it, they clamp to the edge (flat, zero gradient).
+// bilinear interpolation in the covered area. Outside it, they clamp to the edge: past an edge, the ground
+// keeps the height of the edge, with zero gradient across it.
 struct HeightGrid
 {
   double origin_x{};

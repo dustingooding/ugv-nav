@@ -68,20 +68,23 @@ namespace {
       .gradient = { .east = -rate_left * unit_y + rate_along * unit_x, .north = rate_left * unit_x + rate_along * unit_y } };
   }
 
-  // The cell the clamped coordinate falls in: lower node index and the fractional offset in [0, 1].
+  // The cell the clamped coordinate falls in: its nodes and the fractional offset in [0, 1]. A coordinate on the last
+  // node is in the last cell.
   struct Cell
   {
     int lower{};
     int upper{};
     double fraction{};
+    bool covered{};// the coordinate is within the samples, so the height changes with it
   };
 
   auto locate(double coordinate, double origin, double spacing, int count) -> Cell
   {
-    const double position = std::clamp((coordinate - origin) / spacing, 0.0, static_cast<double>(count - 1));
-    const int lower = std::clamp(static_cast<int>(std::floor(position)), 0, count - 1);
+    const double unclamped = (coordinate - origin) / spacing;
+    const double position = std::clamp(unclamped, 0.0, static_cast<double>(count - 1));
+    const int lower = std::min(static_cast<int>(position), std::max(count - 2, 0));
     const int upper = std::min(lower + 1, count - 1);
-    return { .lower = lower, .upper = upper, .fraction = position - lower };
+    return { .lower = lower, .upper = upper, .fraction = position - lower, .covered = position == unclamped };
   }
 }// namespace
 
@@ -105,8 +108,8 @@ auto HeightGrid::gradient(double x, double y) const -> SurfaceGradient
   const double h00 = at(cx.lower, cy.lower), h10 = at(cx.upper, cy.lower);
   const double h01 = at(cx.lower, cy.upper), h11 = at(cx.upper, cy.upper);
   const double cross = h00 - h10 - h01 + h11;// bilinear cross term
-  return { .east = ((h10 - h00) + cy.fraction * cross) / spacing,
-    .north = ((h01 - h00) + cx.fraction * cross) / spacing };
+  return { .east = cx.covered ? ((h10 - h00) + cy.fraction * cross) / spacing : 0.0,
+    .north = cy.covered ? ((h01 - h00) + cx.fraction * cross) / spacing : 0.0 };
 }
 
 auto Terrain::height(double x, double y) const -> double

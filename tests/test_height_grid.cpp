@@ -72,6 +72,35 @@ TEST_CASE("HeightGrid: clamps to the edge outside the covered area", "[height_gr
   CHECK(ramp.gradient(100.0, 3.0).east == Approx(0.0).margin(1e-12));// flat beyond the coverage
 }
 
+TEST_CASE("HeightGrid: past each edge, the gradient across the edge is zero and the one along it stays",
+  "[height_grid]")
+{
+  // A plane that rises 0.1 to the east and 0.2 to the north, over x and y in [0, 20].
+  control::HeightGrid plane{ .origin_x = 0.0, .origin_y = 0.0, .spacing = 5.0, .columns = 5, .rows = 5, .heights = {} };
+  for (int r = 0; r < plane.rows; ++r) {
+    for (int c = 0; c < plane.columns; ++c) { plane.heights.push_back(0.1 * c * plane.spacing + 0.2 * r * plane.spacing); }
+  }
+
+  for (const double x : { -30.0, -0.1, 20.1, 50.0 }) {
+    CAPTURE(x);
+    CHECK(plane.gradient(x, 7.0).east == Approx(0.0).margin(1e-12));
+    CHECK(plane.gradient(x, 7.0).north == Approx(0.2));
+  }
+  for (const double y : { -30.0, -0.1, 20.1, 50.0 }) {
+    CAPTURE(y);
+    CHECK(plane.gradient(7.0, y).east == Approx(0.1));
+    CHECK(plane.gradient(7.0, y).north == Approx(0.0).margin(1e-12));
+  }
+}
+
+TEST_CASE("HeightGrid: the gradient on each edge is that of the cell next to it", "[height_grid]")
+{
+  CHECK(corners.gradient(0.0, 0.0).east == Approx(0.1));
+  CHECK(corners.gradient(0.0, 0.0).north == Approx(0.2));
+  CHECK(corners.gradient(10.0, 10.0).east == Approx(0.1));
+  CHECK(corners.gradient(10.0, 10.0).north == Approx(0.2));
+}
+
 TEST_CASE("Terrain: a height-grid sample adds to the analytic height and gradient", "[terrain][height_grid]")
 {
   // Grid contributes a north ramp dh/dy = 0.05; the analytic base adds an east grade of 0.1.
