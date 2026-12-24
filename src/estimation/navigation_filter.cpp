@@ -227,12 +227,30 @@ void NavigationFilter::predict(const control::RawImuReading& reading)
   covariance_(compass_bias_at, compass_bias_at) += walk_rate(params_.compass) * dt;
   covariance_(wheel_scale_at, wheel_scale_at) += square(params_.wheel_scale_walk) * dt;
   covariance_(wheel_slip_at, wheel_slip_at) += square(params_.wheel_slip_deviation) * (1.0 - slip_keep * slip_keep);
+  if (dt > params_.imu_gap.longest) { widen_for_gap(dt); }
+}
+
+void NavigationFilter::widen_for_gap(double duration)
+{
+  const auto& gap = params_.imu_gap;
+  const double yaw = std::min(gap.most_yaw, gap.yaw_rate * duration);
+  auto variances = covariance_.diagonal();
+  variances.segment<3>(position_at).array() += square(0.5 * gap.acceleration * duration * duration);
+  variances.segment<3>(velocity_at).array() += square(gap.acceleration * duration);
+  const double tilt_variance = square(gap.tilt_rate * duration);
+  variances.segment<3>(turn_at) += Eigen::Vector3d{ tilt_variance, tilt_variance, square(yaw) };
 }
 
 void NavigationFilter::correct(const control::GnssReading& fix)
 {
   expect_fix(fix.fix);
+  const bool with_position = uses_position(fix);
   last_fix_ = state_.time;
+  if (with_position) {
+    last_position_ = state_.time;
+    last_position_fix_ = fix.fix;
+  }
+  const Eigen::Vector2d position_before = state_.position.head<2>();
   const Eigen::Vector3d lever = params_.antenna - params_.imu_mount.translation();
   const double correlated = correlated_error(fix.fix).deviation;
   // The stated deviation includes the correlated error, which is a state. The rest is the noise of each fix.
@@ -246,6 +264,12 @@ void NavigationFilter::correct(const control::GnssReading& fix)
     auto antenna = motion_of_point(state_, angular_rate_, lever);
     antenna.position += state_.gnss_offset;
     antenna.position_jacobian.block<3, 3>(0, gnss_offset_at).setIdentity();
+    if (not with_position) {
+      apply<Size>(read.template tail<Size>() - antenna.velocity.template segment<Size>(first),
+        antenna.velocity_jacobian.template middleRows<Size>(first),
+        variance.template tail<Size>());
+      return;
+    }
     Eigen::Vector<double, 2 * Size> expected;
     expected << antenna.position.template segment<Size>(first), antenna.velocity.template segment<Size>(first);
     Eigen::Matrix<double, 2 * Size, error_size> jacobian;
@@ -264,6 +288,65 @@ void NavigationFilter::correct(const control::GnssReading& fix)
       Eigen::Vector2d{ position_variance(fix.vertical->position_deviation), square(fix.vertical->velocity_deviation) },
       2);
   }
+  const Eigen::Vector2d moved = state_.position.head<2>() - position_before;
+  if (moved.norm() >= params_.least_position_step) { position_steps_ += moved; }
+}
+
+// Whether the position of a fix may correct the state. Fixes that agree on another position for the settle time start
+// the position again.
+auto NavigationFilter::uses_position(const control::GnssReading& fix) -> bool
+{
+  auto antenna = motion_of_point(state_, angular_rate_, params_.antenna - params_.imu_mount.translation());
+  antenna.position += state_.gnss_offset;
+  antenna.position_jacobian.block<3, 3>(0, gnss_offset_at).setIdentity();
+  const Eigen::Matrix<double, 2, error_size> jacobian = antenna.position_jacobian.topRows<2>();
+  const Eigen::Matrix2d expected = jacobian * covariance_ * jacobian.transpose()
+                                   + square(fix.position_deviation) * Eigen::Matrix2d::Identity();
+  const Eigen::Vector2d offset = Eigen::Vector2d{ fix.x, fix.y } - antenna.position.head<2>();
+  const auto& gate = params_.position_gate;
+  if (offset.dot(expected.ldlt().solve(offset)) < square(gate.most_deviations)) {
+    other_position_.reset();
+    return true;
+  }
+  const bool agrees =
+    other_position_ and (offset - other_position_->offset).norm() <= gate.most_deviations * fix.position_deviation;
+  if (agrees) {
+    other_position_->offset = offset;
+  } else {
+    other_position_ = OtherPosition{ .offset = offset, .since = state_.time, .settle_time = settle_time_of(fix.fix) };
+  }
+  if (state_.time - other_position_->since < other_position_->settle_time) {
+    ++rejected_fixes_;
+    return false;
+  }
+  constexpr double much_less_certain{ 10.0 };
+  restart_position(much_less_certain * offset.norm());
+  other_position_.reset();
+  ++position_resets_;
+  return true;
+}
+
+auto NavigationFilter::settle_time_of(control::GnssFix fix) const -> double
+{
+  const bool fixes_were_out = not last_fix_ or state_.time - *last_fix_ > params_.wheel_aid_after;
+  const bool is_better =
+    last_position_fix_ and correlated_error(fix).deviation < correlated_error(*last_position_fix_).deviation;
+  const auto& gate = params_.position_gate;
+  return fixes_were_out or is_better ? gate.short_settle_time : gate.settle_time;
+}
+
+// Forgets the horizontal position, and what the correlated error of the fixes has in common with it. The next fix gives
+// both again, with no effect on the rest of the state.
+void NavigationFilter::restart_position(double deviation)
+{
+  const auto restart = [&](int part, double part_deviation) {
+    covariance_.middleRows<2>(part).setZero();
+    covariance_.middleCols<2>(part).setZero();
+    covariance_.diagonal().segment<2>(part).setConstant(square(part_deviation));
+  };
+  restart(position_at, deviation);
+  restart(gnss_offset_at, fix_ ? correlated_error(*fix_).deviation : 0.0);
+  state_.gnss_offset.head<2>().setZero();
 }
 
 // The correlated error starts again with each kind of fix: a float solution and a fixed solution do not share it.
@@ -415,13 +498,22 @@ auto NavigationFilter::estimate() const -> control::StateEstimate
   const bool aid_is_newer = last_wheel_aid_ and (not last_fix_ or *last_wheel_aid_ > *last_fix_);
   estimate.wheels_aid = aid_is_newer and state_.time - *last_wheel_aid_ <= longest_aid;
   // Before the first fix, the start gives the position.
-  const bool fixes_end = last_fix_ and state_.time - *last_fix_ > params_.wheel_aid_after;
-  const auto from_fixes = fixes_end ? control::EstimateStatus::dead_reckoning : control::EstimateStatus::aligned;
+  const auto aided_by = [&](const std::optional<double>& last) {
+    const bool ends = last and state_.time - *last > params_.wheel_aid_after;
+    return ends ? control::EstimateStatus::dead_reckoning : control::EstimateStatus::aligned;
+  };
   const double yaw_variance = estimate.pose_covariance(2, 2);
-  estimate.status = { .position = from_fixes,
+  const bool heading_known = yaw_variance <= square(params_.most_yaw_deviation);
+  const bool speed_known = estimate.speed_variance <= square(params_.most_speed_deviation);
+  estimate.status = { .position = aided_by(last_position_),
     .heading = yaw_variance <= square(params_.aligned_yaw_deviation) ? control::EstimateStatus::aligned
                                                                      : control::EstimateStatus::initializing,
-    .speed = estimate.wheels_aid ? control::EstimateStatus::aligned : from_fixes };
+    .speed = estimate.wheels_aid ? control::EstimateStatus::aligned : aided_by(last_fix_) };
+  if (not heading_known) { estimate.status.heading = control::EstimateStatus::invalid; }
+  if (not speed_known) { estimate.status.speed = control::EstimateStatus::invalid; }
+  estimate.rejected_fixes = rejected_fixes_;
+  estimate.position_resets = position_resets_;
+  estimate.position_steps = position_steps_;
   if (fix_) { estimate.position_source = position_source(*fix_); }
   return estimate;
 }

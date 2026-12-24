@@ -28,8 +28,9 @@ enum class GuidanceMode { heading_speed, waypoints };
 // - drive: the vehicle follows the command.
 enum class Gear { park, drive };
 
-// What engaged the emergency stop: the operator, or solves of the controller that failed for the solver failure time.
-enum class EmergencyStopCause { operator_command, solver_failures };
+// What engaged the emergency stop: the operator, solves of the controller that failed for the solver failure time, or
+// an estimate that lost the speed or the heading of the vehicle.
+enum class EmergencyStopCause { operator_command, solver_failures, state_lost };
 
 // Settings of the guidance. A vehicle profile sets them for the size and the speed of its vehicle.
 struct GuidanceParams
@@ -54,10 +55,15 @@ struct GuidanceParams
   // [s] Solves that fail without a usable solve between them for this time engage the emergency stop.
   double solver_failure_time{ 0.5 };
   // [m] The vehicle stops this far short of the place where its outline first covers lethal ground of the local costmap,
-  // or breaks a zone.
+  // or breaks a zone. It adds two standard deviations of its position.
   double lethal_margin{ 1.0 };
   // [m/s] The fastest that a heading command drives the vehicle out of a zone.
   double nudge_speed{ 1.0 };
+  // [m] The standard deviation of the position in dead reckoning. Past the first, the vehicle drives slower as it
+  // grows. Past the second, the position is lost: the vehicle stops. It goes on when a fix corrects the position, or
+  // when the deviation is below the first again.
+  double slowing_position_deviation{ 2.5 };
+  double most_position_deviation{ 5.0 };
 
   auto operator==(const GuidanceParams&) const -> bool = default;
 };
@@ -71,6 +77,9 @@ struct GuidanceObservation
   StateEstimate estimate;// the state of the vehicle, at the time that the sensors read it
   std::optional<ImuReading> imu{};
   GroundEstimate ground{};// what the vehicle learned of the ground, with the readings of this cycle
+  // [m] East and north, from the position of the estimate to the smooth position that the controller steers by (see
+  // PoseSmoother).
+  Eigen::Vector2d smooth_offset{ Eigen::Vector2d::Zero() };
 };
 
 // Impasse evidence from the drive, with what the guidance knows of the place. The planner judges the rest of the route
@@ -127,7 +136,9 @@ struct GuidanceStatus
 };
 
 // Turns the guidance command (a heading and a speed, or a route of waypoints) and the measurements of each control
-// cycle into the reference trajectory of the controller. It uses no plant, no simulated sensor and no simulation clock,
+// cycle into the reference trajectory of the controller. The reference starts at the smooth position. The progress, the
+// zones, the lethal ground and the places of the stops go by the position of the estimate: smoothing must not hide
+// where the vehicle is. It uses no plant, no simulated sensor and no simulation clock,
 // so a simulation and a vehicle runtime use it the same way.
 class GuidanceRunner
 {
@@ -165,6 +176,12 @@ public:
   [[nodiscard]] auto append_course(const std::vector<Waypoint>& waypoints) const -> Course;
   // Starts the route again from its beginning, with the same course. Keeps the command. Clears the waypoint log.
   void reset();
+  // The estimator starts again: the vehicle crawls until the heading is aligned.
+  void restart_estimate()
+  {
+    heading_aligned_ = false;
+    position_lost_ = false;
+  }
   void set_params(const GuidanceParams& params);
   // The profile of the route, and the braking limits of a stop in Park.
   void set_speed_profile(const SpeedProfileParams& profile);
@@ -232,12 +249,14 @@ private:
     std::optional<StopRequest> stop{};
     double position{};// [m] of the vehicle, as the place of the stop counts it
   };
-  [[nodiscard]] auto standing_stops(const VehicleState& measured) const -> std::vector<StopRequest>;
+  [[nodiscard]] auto standing_stops(const StateEstimate& estimate) const -> std::vector<StopRequest>;
   [[nodiscard]] auto park_stop_ahead(const GuidanceObservation& observation) -> std::optional<StopRequest>;
   [[nodiscard]] auto plan_drive(const GuidanceObservation& observation) -> DrivePlan;
   [[nodiscard]] auto plan_course(const GuidanceObservation& observation) -> DrivePlan;
   [[nodiscard]] auto plan_heading(const GuidanceObservation& observation, HeadingSpeedCommand command) -> DrivePlan;
   void report_motion();
+  void track_from(const GuidanceObservation& observation);
+  [[nodiscard]] auto tracked_place(const std::optional<double>& place) const -> std::optional<double>;
   [[nodiscard]] auto reference_for(const DrivePlan& plan, const GuidanceObservation& observation, int steps, double dt)
     const -> ReferenceTrajectory;
   void report_progress();
@@ -296,9 +315,18 @@ private:
   ZoneGuard zones_;
   // Whether the vehicle drives its command (a route or a heading) out of the zone that it was in when it took the
   // command. Empty until the first measurement on the command.
+  [[nodiscard]] auto position_lost(const StateEstimate& estimate) const -> bool;
+  [[nodiscard]] auto careful_speed(const StateEstimate& estimate, double speed) const -> double;
+
   std::optional<bool> leaving_zone_;
   std::optional<double> stop_at_;// [m] along the path: the stop short of the block, or where the vehicle waits
   std::optional<double> wait_at_;// [m] along the path
+  double stop_margin_{};// [m] lethal_margin and two standard deviations of the position
+  std::optional<double> block_at_;// [m] along the path (not wrapped)
+  bool heading_aligned_{ false };// the estimator aligned the heading since it started
+  bool position_lost_{ false };
+  VehicleState tracked_;// the measured state at the smooth position
+  double tracked_progress_{};// [m] of the smooth position along the path
   std::optional<double> last_grip_;// the learned grip in the last update
   std::optional<double> failing_since_;// [s] the measurement time of the first failed solve without a usable one since
 };

@@ -127,6 +127,39 @@ TEST_CASE("The truth provider has no GNSS receiver and no compass to silence", "
   CHECK(rtk.has_sensor(VehicleSensor::compass));
 }
 
+TEST_CASE("Another sensor set on a moving vehicle stops it for a moment and is no emergency", "[sensor_switches]")
+{
+  auto simulation = f150_with("rtk");
+  run_for(simulation, before_fault);
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.sensor_set = "rtk_degraded";
+  app::apply_settings(simulation, settings);
+  run_for(simulation, 20.0);
+
+  CHECK_FALSE(simulation.guidance().status().emergency_stopped);
+  CHECK(simulation.plant().state().speed > 3.0);
+}
+
+TEST_CASE("The estimate in the telemetry has its place, its covariance and what became of the fixes",
+  "[sensor_switches]")
+{
+  auto f150 = f150_with("rtk");
+  run_for(f150, before_fault);
+  REQUIRE(f150.add_gnss_fault({ .kind = sim::GnssFaultKind::jump, .jump = { 0.0, 3.0 }, .start = f150.time() }));
+  run_for(f150, 1.0);
+  const auto expected = *f150.last_estimate();
+  const app::AnySimulation simulation{ std::move(f150) };
+
+  const auto estimate = app::estimate_to_json(simulation);
+
+  CHECK(estimate.at("x") == expected.state.x);
+  CHECK(estimate.at("y") == expected.state.y);
+  CHECK(estimate.at("position_covariance").at(1) == expected.pose_covariance(0, 1));
+  CHECK(estimate.at("rejected_fixes").get<int>() > 5);
+  CHECK(estimate.at("position_resets") == 0);
+}
+
 TEST_CASE("A silent sensor stays silent after a reset", "[sensor_switches]")
 {
   auto simulation = f150_with("rtk");

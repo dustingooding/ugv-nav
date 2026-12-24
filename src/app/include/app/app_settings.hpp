@@ -182,6 +182,7 @@ struct AppSettings
   std::optional<std::string> map_surface;
   std::optional<std::string> zone_set;// name of a zone set. Empty: no zones.
   std::string sensor_set{ "perfect" };// name of a sensor set preset
+  std::string visualizer_sensor_set{ "perfect" };// the sensor set that the visualizer starts with
   // Optional sampled elevation (a DEM) added to the named terrain preset. Null when not set.
   std::shared_ptr<const HeightGrid> elevation_samples;
 };

@@ -26,6 +26,7 @@ concept LearnsGround =
   requires(Estimator estimator, const Estimator& learned, const ControlCycleInput& input, const ControlInput& command) {
     estimator.update(input, command);
     estimator.reset();
+    estimator.forget_last_cycle();
     { learned.estimate() } -> std::same_as<GroundEstimate>;
   };
 
@@ -34,6 +35,7 @@ struct NoGroundEstimator
 {
   void update(const ControlCycleInput&, const ControlInput&) {}
   void reset() {}
+  void forget_last_cycle() {}
   [[nodiscard]] auto estimate() const -> GroundEstimate { return {}; }
 };
 static_assert(LearnsGround<NoGroundEstimator>);
@@ -119,6 +121,9 @@ public:
   // `previous_command` is the command that the drive applied since the last cycle.
   void update(const ControlCycleInput& input, const ControlInput& previous_command);
   void reset();
+  // Call it when cycles are left out. The next update then compares nothing with the cycle before the gap: a speed that
+  // changed in the gap is no load. What the vehicle learned stays.
+  void forget_last_cycle();
   // An estimate starts again only when its own settings change.
   void set_config(const GroundEstimatorConfig& config);
   void set_model(const Model& model) { model_ = model; }

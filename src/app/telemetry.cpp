@@ -174,7 +174,12 @@ namespace {
   auto emergency_stop_cause_name(const std::optional<control::EmergencyStopCause>& cause) -> json
   {
     if (not cause) { return nullptr; }
-    return *cause == control::EmergencyStopCause::operator_command ? "operator" : "solver";
+    switch (*cause) {
+    case control::EmergencyStopCause::operator_command: return "operator";
+    case control::EmergencyStopCause::solver_failures: return "solver";
+    case control::EmergencyStopCause::state_lost: return "state";
+    }
+    return nullptr;
   }
 
   // The name of a kind of impasse in the messages.
@@ -210,6 +215,14 @@ namespace {
     return result;
   }
 
+  // Whether the vehicle stops or holds for `cause`.
+  auto stops_for(const control::MotionState& motion, control::StopCause cause) -> bool
+  {
+    const auto* stopping = std::get_if<control::Stopping>(&motion);
+    const auto* holding = std::get_if<control::Holding>(&motion);
+    return (stopping and stopping->stop.cause == cause) or (holding and holding->cause == cause);
+  }
+
   // The state of the guidance for the operator, and the waypoints passed on all routes (the last ones).
   template<typename Simulation> auto guidance_to_json(const Simulation& simulation) -> json
   {
@@ -237,6 +250,7 @@ namespace {
       { "held_short", status.held_short },
       { "zone_breach", breach_to_json(status.zone_breach) },
       { "urgent_stop", status.urgent_stop },
+      { "position_lost", stops_for(status.motion, control::StopCause::position_lost) },
       { "route", status.route },
       { "hold", simulation.reference().tracking == TrackingMode::hold },
       { "log", log } };

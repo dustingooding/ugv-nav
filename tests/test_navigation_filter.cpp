@@ -514,3 +514,116 @@ TEST_CASE("Navigation filter: without fixes wheels that spin do not move the spe
   CHECK(spinning.state.speed == Approx(without.state.speed).margin(1e-9));
   CHECK_FALSE(spinning.wheels_aid);
 }
+
+namespace {
+
+struct JumpingFixes
+{
+  double from{ 20.0 };// [s]
+  double to{ 1e9 };// [s]
+  Eigen::Vector2d offset{ 0.0, 1.0 };// [m]
+  bool alternates{ false };// each fix jumps to the other side of the one before
+  double outage_from{ 1e9 };// [s] no fix from here until the jump starts
+};
+
+auto run_with_jump(double duration, const JumpingFixes& jump) -> estimation::NavigationFilter
+{
+  const Mounts mounts;
+  const auto drive = winding();
+  const auto moments = moments_of(drive, duration);
+  estimation::NavigationFilter filter{ params(mounts), start_of(moments.front()) };
+  double side = 1.0;
+  for (std::size_t index = 1; index < moments.size(); ++index) {
+    const auto& moment = moments[index];
+    filter.predict(imu_reading(drive, moment, mounts));
+    if (index % readings_per_fix != 0) { continue; }
+    if (moment.time >= jump.outage_from and moment.time < jump.from) { continue; }
+    auto fix = fix_of(moment, drive, mounts);
+    if (moment.time >= jump.from and moment.time < jump.to) {
+      fix.x += side * jump.offset.x();
+      fix.y += side * jump.offset.y();
+      if (jump.alternates) { side = -side; }
+    }
+    filter.correct(fix);
+  }
+  return filter;
+}
+
+auto position_error(const estimation::NavigationFilter& filter, double time) -> Eigen::Vector2d
+{
+  const auto truth = moments_of(winding(), time).back();
+  const auto state = filter.estimate().state;
+  return { state.x - truth.position.x(), state.y - truth.position.y() };
+}
+
+}// namespace
+
+TEST_CASE("Navigation filter: a short jump of the fixes moves nothing, and each fix counts as rejected",
+  "[navigation_filter][gate]")
+{
+  const auto filter = run_with_jump(22.0, { .from = 20.0, .to = 22.0 });
+
+  const auto estimate = filter.estimate();
+  CHECK(position_error(filter, 22.0).norm() < 0.03);
+  CHECK(estimate.rejected_fixes >= 15);
+  CHECK(estimate.position_resets == 0);
+}
+
+TEST_CASE("Navigation filter: while the gate rejects the position of the fixes, their velocity still holds the speed",
+  "[navigation_filter][gate]")
+{
+  const auto estimate = run_with_jump(22.0, { .from = 20.0 }).estimate();
+
+  CHECK(estimate.status.position == control::EstimateStatus::dead_reckoning);
+  CHECK(estimate.status.speed == control::EstimateStatus::aligned);
+  CHECK(estimate.state.speed == Approx(winding().speed(22.0)).margin(0.02));
+}
+
+TEST_CASE("Navigation filter: fixes that agree on another position for some seconds correct it in one step",
+  "[navigation_filter][gate]")
+{
+  const auto before = run_with_jump(22.8, { .from = 20.0 });
+  const auto after = run_with_jump(23.5, { .from = 20.0 });
+
+  CHECK(position_error(before, 22.8).norm() < 0.05);
+  CHECK(position_error(after, 23.5).y() == Approx(1.0).margin(0.03));
+  CHECK(after.estimate().position_resets == 1);
+  CHECK(after.estimate().status.position == control::EstimateStatus::aligned);
+}
+
+TEST_CASE("Navigation filter: a correction of the position does not turn the vehicle or change its speed",
+  "[navigation_filter][gate]")
+{
+  const auto corrected = run_with_jump(23.5, { .from = 20.0 }).estimate();
+  const auto without = run_with_jump(23.5, { .from = 1e9 }).estimate();
+
+  CHECK(corrected.state.yaw == Approx(without.state.yaw).margin(0.005));
+  CHECK(corrected.state.speed == Approx(without.state.speed).margin(0.02));
+}
+
+TEST_CASE("Navigation filter: fixes that disagree with each other never correct the position",
+  "[navigation_filter][gate]")
+{
+  const auto filter = run_with_jump(30.0, { .from = 20.0, .alternates = true });
+
+  CHECK(position_error(filter, 30.0).norm() < 0.3);
+  CHECK(filter.estimate().position_resets == 0);
+}
+
+TEST_CASE("Navigation filter: after an outage a few fixes that agree are enough to correct the position",
+  "[navigation_filter][gate]")
+{
+  const auto filter = run_with_jump(20.5, { .from = 20.0, .offset = { 0.0, 5.0 }, .outage_from = 15.0 });
+
+  CHECK(position_error(filter, 20.5).y() == Approx(5.0).margin(0.05));
+}
+
+TEST_CASE("Navigation filter: it reports how far a correction moved the position", "[navigation_filter][gate]")
+{
+  const auto corrected = run_with_jump(23.5, { .from = 20.0 }).estimate();
+  const auto without = run_with_jump(23.5, { .from = 1e9 }).estimate();
+
+  CHECK(corrected.position_steps.x() == Approx(0.0).margin(0.05));
+  CHECK(corrected.position_steps.y() == Approx(1.0).margin(0.05));
+  CHECK(without.position_steps.isZero(0.0));
+}

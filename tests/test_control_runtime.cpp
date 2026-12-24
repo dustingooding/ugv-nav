@@ -57,6 +57,7 @@ struct CountingGroundEstimator
   std::vector<control::ControlInput> commands{};
   std::vector<control::Terrain> terrains{};
   int resets{ 0 };
+  int forgotten{ 0 };
   GroundModel ground{};
   std::optional<double> measured_grip{};// the grip after an update, in place of the count
   control::GroundReadings next_readings{};// what the next update measures
@@ -74,6 +75,7 @@ struct CountingGroundEstimator
     readings = {};
     ++resets;
   }
+  void forget_last_cycle() { ++forgotten; }
   [[nodiscard]] auto estimate() const -> control::GroundEstimate
   {
     const double count = 1.0 + static_cast<double>(inputs.size());
@@ -169,17 +171,103 @@ TEST_CASE("Control runtime: the controller gets the command of the cycle before"
   CHECK(runtime.controller().requests[1].previous_command.acceleration == 1.0);
 }
 
-TEST_CASE("Control runtime: an estimate with no position gives no command and says so", "[control_runtime]")
+TEST_CASE("Control runtime: before the first estimate, a cycle gives no command and says so", "[control_runtime]")
 {
   auto runtime = runtime_with();
-  REQUIRE(runtime.cycle(cycle_at(0.0)).has_value());
 
   const auto command = runtime.cycle({ .time = 0.05, .elapsed = 0.05, .estimate = {} });
 
   REQUIRE_FALSE(command.has_value());
   CHECK(command.error() == control::NoCommand::position_invalid);
-  CHECK(runtime.controller().requests.size() == 1);
-  CHECK(runtime.command().acceleration == 1.0);
+  CHECK(runtime.controller().requests.empty());
+}
+
+TEST_CASE("Control runtime: a lost speed or heading engages the emergency stop on the state carried on",
+  "[control_runtime][estimate_lost]")
+{
+  for (const auto lost : { &control::EstimateStatuses::speed, &control::EstimateStatuses::heading }) {
+    auto runtime = runtime_with();
+    REQUIRE(runtime.cycle(cycle_at(0.0, { .x = 10.0, .speed = 4.0 })).has_value());
+    auto input = cycle_at(0.05, { .x = 500.0, .speed = 90.0 });
+    input.estimate.status.*lost = control::EstimateStatus::invalid;
+
+    REQUIRE(runtime.cycle(input).has_value());
+
+    const auto& status = std::as_const(runtime).guidance().status();
+    CHECK(status.emergency_stopped);
+    CHECK(status.emergency_stop_cause == control::EmergencyStopCause::state_lost);
+    CHECK(runtime.controller().requests.back().estimate.state.x == Approx(10.2));
+    CHECK(runtime.controller().requests.back().estimate.state.speed == Approx(4.0));
+  }
+}
+
+TEST_CASE("Control runtime: after a lost speed, the estimate counts again only from the release of the emergency stop",
+  "[control_runtime][estimate_lost]")
+{
+  auto runtime = runtime_with();
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .x = 10.0, .speed = 4.0 })).has_value());
+  auto lost = cycle_at(0.05);
+  lost.estimate.status.speed = control::EstimateStatus::invalid;
+  REQUIRE(runtime.cycle(lost).has_value());
+  const auto updates = runtime.ground_estimator().inputs.size();
+
+  REQUIRE(runtime.cycle(cycle_at(0.1, { .x = 50.0, .speed = 0.0 })).has_value());
+  CHECK(runtime.controller().requests.back().estimate.state.x < 11.0);
+  CHECK(runtime.ground_estimator().inputs.size() == updates);
+  CHECK(runtime.ground_estimator().forgotten == 2);
+
+  runtime.guidance().release_emergency_stop();
+  REQUIRE(runtime.cycle(cycle_at(0.15, { .x = 50.0, .speed = 0.0 })).has_value());
+  CHECK(runtime.controller().requests.back().estimate.state.x == 50.0);
+  CHECK_FALSE(std::as_const(runtime).guidance().status().emergency_stopped);
+}
+
+TEST_CASE("Control runtime: an estimate whose time stands still engages the emergency stop after the timeout",
+  "[control_runtime][estimate_lost]")
+{
+  auto runtime = runtime_with();
+  const auto frozen = cycle_at(0.0, { .speed = 4.0 });
+  const auto stopped_at = [&](double time) {
+    auto input = frozen;
+    input.time = time;
+    REQUIRE(runtime.cycle(input).has_value());
+    return std::as_const(runtime).guidance().status().emergency_stopped;
+  };
+
+  CHECK_FALSE(stopped_at(0.0));
+  CHECK_FALSE(stopped_at(0.25));
+  CHECK(stopped_at(0.35));
+}
+
+TEST_CASE("Control runtime: an estimator that starts again on purpose is no loss", "[control_runtime][estimate_lost]")
+{
+  auto runtime = runtime_with();
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .speed = 4.0 })).has_value());
+  runtime.restart_estimate();
+
+  CHECK_FALSE(runtime.cycle({ .time = 0.05, .elapsed = 0.05, .estimate = {} }).has_value());
+  CHECK(runtime.cycle(cycle_at(3.0)).has_value());
+  CHECK_FALSE(std::as_const(runtime).guidance().status().emergency_stopped);
+}
+
+TEST_CASE("Control runtime: without a position, the vehicle stops in comfort and goes on when it is back",
+  "[control_runtime][estimate_lost]")
+{
+  auto runtime = runtime_with();
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .x = 10.0, .speed = 4.0 })).has_value());
+  auto input = cycle_at(0.05, { .x = 0.0, .speed = 3.9 });
+  input.estimate.status.position = control::EstimateStatus::invalid;
+
+  REQUIRE(runtime.cycle(input).has_value());
+
+  const auto& status = std::as_const(runtime).guidance().status();
+  REQUIRE(std::holds_alternative<control::Stopping>(status.motion));
+  CHECK(std::get<control::Stopping>(status.motion).stop.cause == control::StopCause::position_lost);
+  CHECK(runtime.controller().requests.back().estimate.state.x == Approx(10.2));
+  CHECK(runtime.controller().requests.back().estimate.state.speed == Approx(3.9));
+
+  REQUIRE(runtime.cycle(cycle_at(0.1, { .x = 10.4, .speed = 3.8 })).has_value());
+  CHECK(std::holds_alternative<control::Driving>(status.motion));
 }
 
 TEST_CASE("Control runtime: an estimate with no heading or no speed gives no command and says so", "[control_runtime]")
@@ -361,6 +449,27 @@ TEST_CASE("Control runtime: a new route, appended waypoints and a reset each sta
   CHECK(after_reset > after_append + 1);
 }
 
+TEST_CASE("Control runtime: a step of the position starts a new pass of ground readings",
+  "[control_runtime][ground_readings]")
+{
+  auto runtime = runtime_with();
+  runtime.set_ground_recorder(recorder_params);
+  const auto first = stretch_number_after_driving_from(runtime, 0.0);
+  const auto second = stretch_number_after_driving_from(runtime, 0.6);
+  auto corrected = cycle_at(0.0, { .x = 1.4, .speed = 2.0 });
+  corrected.estimate.position_steps = { 0.2, 0.0 };
+  runtime.ground_estimator().next_readings = slide_reading;
+  REQUIRE(runtime.cycle(corrected).has_value());
+  corrected.estimate.state.x = 2.0;
+  REQUIRE(runtime.cycle(corrected).has_value());
+
+  const auto readings = runtime.take_ground_readings();
+
+  CHECK(second == first + 1);
+  REQUIRE(readings.size() == 1);
+  CHECK(readings.front().sequence > second + 1);
+}
+
 TEST_CASE("Control runtime: appended waypoints keep the controller's plan and the learned ground", "[control_runtime]")
 {
   auto runtime = runtime_with();
@@ -437,4 +546,35 @@ TEST_CASE("Control runtime: it drives a vehicle along a route to its end", "[con
   CHECK(status.arrived);
   CHECK(status.waypoint_log.size() == 4);
   CHECK(largest_lateral_error < 0.5);
+}
+
+namespace {
+auto on_route_at(double x, double y, double time, const Eigen::Vector2d& steps) -> control::ControlCycleInput
+{
+  auto estimate = control::exact_estimate({ .x = x, .y = y, .yaw = 0.0, .speed = 4.0 }, time);
+  estimate.position_steps = steps;
+  control::ControlCycleInput input;
+  input.estimate = estimate;
+  input.elapsed = 0.1;
+  input.time = time;
+  return input;
+}
+}// namespace
+
+TEST_CASE("Control runtime: at a step of the position, the controller and its reference stay where the vehicle was",
+  "[control_runtime][jump]")
+{
+  control::ControlRuntime runtime{ control::GuidanceParams{}, RecordingController{} };
+  runtime.follow_waypoints(
+    { { 0, 0 }, { 100, 0 } }, control::PathClosure::open, control::SpeedProfileParams{ .cruise_speed = 4.0 });
+  (void)runtime.cycle(on_route_at(20.0, 0.0, 1.0, { 0, 0 }));
+
+  (void)runtime.cycle(on_route_at(21.4, 0.8, 1.1, { 1.0, 0.8 }));
+
+  const auto& request = std::as_const(runtime).controller().requests.back();
+  CHECK(request.estimate.state.x == Approx(20.4));
+  CHECK(request.estimate.state.y == Approx(0.0).margin(1e-9));
+  CHECK(request.reference.points.front().x == Approx(20.4).margin(0.01));
+  CHECK(std::as_const(runtime).guidance().status().progress == Approx(21.4).margin(0.01));
+  CHECK(runtime.last_estimate()->state.x == Approx(21.4));
 }

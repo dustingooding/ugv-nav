@@ -13,21 +13,6 @@ using nlohmann::json;
 using sim::VehicleSensor;
 
 namespace {
-  auto status_name(EstimateStatus status) -> const char*
-  {
-    switch (status) {
-    case EstimateStatus::initializing:
-      return "initializing";
-    case EstimateStatus::aligned:
-      return "aligned";
-    case EstimateStatus::dead_reckoning:
-      return "dead_reckoning";
-    case EstimateStatus::invalid:
-      return "invalid";
-    }
-    return "";
-  }
-
   auto source_name(PositionSource source) -> const char*
   {
     switch (source) {
@@ -47,6 +32,21 @@ namespace {
     return "";
   }
 }// namespace
+
+auto to_string(EstimateStatus status) -> const char*
+{
+  switch (status) {
+  case EstimateStatus::initializing:
+    return "initializing";
+  case EstimateStatus::aligned:
+    return "aligned";
+  case EstimateStatus::dead_reckoning:
+    return "dead_reckoning";
+  case EstimateStatus::invalid:
+    return "invalid";
+  }
+  return "";
+}
 
 auto to_string(VehicleSensor sensor) -> const char*
 {
@@ -117,12 +117,17 @@ auto estimate_to_json(const AnySimulation& simulation) -> json
       if (not estimate) { return nullptr; }
       const auto& covariance = estimate->pose_covariance;
       return { { "position_source", source_name(estimate->position_source) },
+        { "x", estimate->state.x },
+        { "y", estimate->state.y },
+        { "position_covariance", { covariance(0, 0), covariance(0, 1), covariance(1, 1) } },
+        { "rejected_fixes", estimate->rejected_fixes },
+        { "position_resets", estimate->position_resets },
         { "position_deviation", std::sqrt(covariance(0, 0) + covariance(1, 1)) },
         { "heading_deviation", std::sqrt(covariance(2, 2)) },
         { "speed_deviation", std::sqrt(estimate->speed_variance) },
-        { "position_status", status_name(estimate->status.position) },
-        { "heading_status", status_name(estimate->status.heading) },
-        { "speed_status", status_name(estimate->status.speed) },
+        { "position_status", to_string(estimate->status.position) },
+        { "heading_status", to_string(estimate->status.heading) },
+        { "speed_status", to_string(estimate->status.speed) },
         { "age", active.time() - estimate->valid_at },
         { "wheels_aid", estimate->wheels_aid } };
     },

@@ -9,6 +9,7 @@
 
 namespace app {
 
+auto to_string(control::EstimateStatus status) -> const char*;
 auto to_string(sim::VehicleSensor sensor) -> const char*;
 auto parse_vehicle_sensor(std::string_view text) -> std::optional<sim::VehicleSensor>;
 

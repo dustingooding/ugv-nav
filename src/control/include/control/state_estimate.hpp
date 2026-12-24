@@ -78,6 +78,13 @@ struct StateEstimate
   double speed_variance{};
   EstimateStatuses status{};
   PositionSource position_source{ PositionSource::none };
+  // Since the start of the estimator: the fixes whose position it did not use, and the times that it took another
+  // position from fixes that agree with each other. At a reset, the position steps.
+  int rejected_fixes{};
+  int position_resets{};
+  // [m] East and north: the sum of the steps of the position since the start of the estimator. A step is a correction
+  // of the position that is no movement of the vehicle.
+  Eigen::Vector2d position_steps{ Eigen::Vector2d::Zero() };
   // The wheel speed corrects the speed, so the two do not show a small slip of the wheels.
   bool wheels_aid{ false };
   std::optional<GroundSlope> slope{};

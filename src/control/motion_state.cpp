@@ -25,7 +25,8 @@ namespace {
     case StopCause::near_block: return input.at_rest;
     case StopCause::emergency:
     case StopCause::zone_breach:
-    case StopCause::park: break;
+    case StopCause::park:
+    case StopCause::position_lost: break;
     }
     return input.at_rest or std::holds_alternative<Holding>(now);
   }

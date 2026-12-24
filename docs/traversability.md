@@ -23,8 +23,8 @@ and route search goes around a zone. A route that starts in a zone may leave it,
 `settings.json` names the active set (default none).
 
 The guidance checks the zones too, at their edges with no margin. On a route and on a heading command, the vehicle stops
-`lethal_margin` (default 1 m) short of a zone and holds there (BLOCKED). A heading command never turns to go around a
-zone. When a zone is nearer than the planned braking, the vehicle brakes as hard as it can. When the vehicle is in a
+`lethal_margin` (default 1 m) and two standard deviations of its position short of a zone and holds there (BLOCKED). A
+heading command never turns to go around a zone. When a zone is nearer than the planned braking, the vehicle brakes as hard as it can. When the vehicle is in a
 keep-out zone or outside the keep-in zones (ZONE BREACH), it makes an urgent stop and holds. The breach is not latched.
 It ends when the zones change, or when the vehicle drives out on a route or a heading command that it took while it was in
 the zone. A heading command drives it out from a stop, at `guidance.nudge_speed` (default 1 m/s) at most, and only when it
@@ -49,7 +49,7 @@ vehicle_sim --headless --set zone_set=yard --mission tests/missions/zone_detour.
 
 The guidance also checks its course on a local map that moves with the vehicle (`costmap.local_size`, default a
 60 m square). When the vehicle outline would cover lethal ground ahead, the vehicle stops `lethal_margin` (default
-1 m) short of that place and holds there on the brakes. It goes on when the ground clears or a new route comes. The
+1 m) and two standard deviations of its position short of that place and holds there on the brakes. It goes on when the ground clears or a new route comes. The
 visualizer badge shows STOPPING · LETHAL and then BLOCKED · LETHAL. The headless report gives a `blocked:` line. The
 route cost does not set the speed.
 

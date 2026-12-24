@@ -973,6 +973,7 @@ private:
   void start_estimator()
   {
     estimator_.reset();
+    runtime_.restart_estimate();
     if (not imu_unit_ or not gnss_ or not compass_) { return; }
     auto params =
       estimation::state_estimator_params(config_.sensors, config_.imu_mount, config_.gnss_antenna, config_.suspension);

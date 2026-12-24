@@ -51,6 +51,7 @@ struct InputRecordingEstimator
 
   void update(const control::ControlCycleInput& input, const control::ControlInput&) { last = input; }
   void reset() { last.reset(); }
+  void forget_last_cycle() {}
   [[nodiscard]] auto estimate() const -> control::GroundEstimate { return {}; }
 };
 static_assert(control::LearnsGround<InputRecordingEstimator>);

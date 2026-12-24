@@ -36,6 +36,13 @@ template<MotionModel Model> void GroundEstimator<Model>::reset()
   last_slip_valid_at_.reset();
 }
 
+template<MotionModel Model> void GroundEstimator<Model>::forget_last_cycle()
+{
+  last_measured_.reset();
+  wheel_speed_history_.reset();
+  wheel_speed_.reset();
+}
+
 template<MotionModel Model> void GroundEstimator<Model>::set_config(const GroundEstimatorConfig& config)
 {
   const bool disturbance_changed = config.disturbance_time_constant != config_.disturbance_time_constant

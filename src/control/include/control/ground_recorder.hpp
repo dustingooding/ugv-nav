@@ -29,7 +29,7 @@ struct GroundRecorderParams
 // - Over each stretch of drive, it keeps the best reading of each kind: the grip measurement and the road load of the
 //   least tolerance, and the highest least grip. Each reading keeps the pose where the vehicle measured it.
 // - The stretches are numbered in order. A jump of the position or a reset skips a number, so the planner sees a new
-//   pass (see costmap::LearnedGround).
+//   pass (see costmap::LearnedGround). The runtime makes a reset at each step of the position of the estimate.
 class GroundRecorder
 {
 public:

@@ -1,7 +1,8 @@
 "use strict";
 
 // The sensor panel: the sensor set, a switch for each sensor, and what the control side knows of its state. A sensor
-// that is off gives no readings, as with its cable pulled, and the vehicle drives on with the rest.
+// that is off gives no readings, as with its cable pulled. The vehicle drives on with the rest, but it stops without
+// the IMU, and when its position gets too uncertain.
 function createSensorPanel({ api }) {
   const $ = (id) => document.getElementById(id);
   const LABELS = {
@@ -50,7 +51,7 @@ function createSensorPanel({ api }) {
   function badge(estimate, position) {
     if (!estimate) return ["starting", "warn"];
     if (estimate.age > STALE_AGE) return ["stale", "bad"];
-    if (position === "invalid") return ["invalid", "bad"];
+    if ([position, estimate.heading_status, estimate.speed_status].includes("invalid")) return ["invalid", "bad"];
     if (estimate.wheels_aid) return ["wheels carry speed", "warn"];
     if (position === "dead_reckoning") return ["dead reckoning", "warn"];
     if (estimate.heading_status !== "aligned") return ["aligning heading", "warn"];
@@ -85,6 +86,7 @@ function createSensorPanel({ api }) {
       ["heading ±1σ", `${(estimate.heading_deviation * 180 / Math.PI).toFixed(2)}°`],
       ["speed ±1σ", `${estimate.speed_deviation.toFixed(3)} m/s`],
       ["age", `${estimate.age.toFixed(2)} s`],
+      ["fixes rejected / resets", `${estimate.rejected_fixes} / ${estimate.position_resets}`],
     ] : [];
     $("estimate-rows").replaceChildren(...rows.map(([name, value]) => {
       const row = document.createElement("div");

@@ -76,6 +76,11 @@ void StateEstimator::receive(const control::RawImuReading& reading, double arriv
   if (recent_.full()) { recent_.pop_front(); }
   recent_.insert(recent_.size(), dated);
   while (recent_[1 < recent_.size() ? 1 : 0].stamp < dated.stamp - params_.standstill.window) { recent_.pop_front(); }
+  if (not may_stand_still()) {
+    still_since_.reset();
+  } else if (not still_since_) {
+    still_since_ = dated.stamp;
+  }
   stands_still_ = shows_standstill();
   if (filter_) {
     tell_motion();
@@ -128,15 +133,23 @@ void StateEstimator::set_sliding(bool sliding)
   sliding_ = sliding;
 }
 
+auto StateEstimator::fix_is_old() const -> bool
+{
+  return fix_ and recent_[recent_.size() - 1].stamp - fix_->stamp > params_.filter.wheel_aid_after;
+}
+
+auto StateEstimator::may_stand_still() const -> bool
+{
+  const bool wheels_turn = wheel_speed_ and std::abs(wheel_speed_->value) > 3.0 * params_.standstill.wheel_deviation;
+  return held_ and not wheels_turn and not shows_speed();
+}
+
 auto StateEstimator::shows_standstill() const -> bool
 {
   const auto& limits = params_.standstill;
   const auto count = recent_.size();
-  const auto wheels_turn = wheel_speed_ and std::abs(wheel_speed_->value) > 3.0 * limits.wheel_deviation;
-  const auto fix_moves = fix_
-                         and std::hypot(fix_->velocity_east, fix_->velocity_north)
-                               > limits.fix_deviations * fix_->velocity_deviation;
-  if (not held_ or wheels_turn or fix_moves) { return false; }
+  if (not still_since_) { return false; }
+  if (fix_is_old() and recent_[count - 1].stamp - *still_since_ < limits.settle_time) { return false; }
   if (count < 2 or recent_[count - 1].stamp - recent_[0].stamp < limits.window) { return false; }
   Eigen::Array3d force_sum = Eigen::Array3d::Zero();
   Eigen::Array3d rate_sum = Eigen::Array3d::Zero();
@@ -159,6 +172,20 @@ auto StateEstimator::shows_standstill() const -> bool
   };
   return within(force_squares, params_.filter.acceleration.white)
          and within(rate_squares, params_.filter.angular_rate.white);
+}
+
+// Whether the last fix shows that the vehicle moves. When that fix is old, the estimate shows it.
+auto StateEstimator::shows_speed() const -> bool
+{
+  const auto& limits = params_.standstill;
+  if (filter_ and fix_is_old()) {
+    const auto base = filter_->filter().base_link();
+    const double deviation = std::sqrt(base.covariance.diagonal().segment<2>(3).maxCoeff());
+    const double most = std::max(limits.most_estimated_speed, limits.fix_deviations * deviation);
+    return base.velocity.head<2>().norm() > most;
+  }
+  return fix_
+         and std::hypot(fix_->velocity_east, fix_->velocity_north) > limits.fix_deviations * fix_->velocity_deviation;
 }
 
 // The start needs `start_rest` of standstill, a fix and a compass reading.

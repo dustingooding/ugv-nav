@@ -3,13 +3,15 @@
 - **Operator controls** (top bar). Buttons are actions and say what they do; badges are states and say what is so.
   - *E-STOP* (red, `Esc`) and *Release E-STOP* (shown only while the stop is latched).
   - *Park* (`P`) and *Drive* (`G`). *Drive* is disabled while the emergency stop is latched.
-  - The *vehicle* state badge: *e-stopped*, *stopping*, *parked*, *driving*, *holding* or *arrived*, with the route
-    number.
+  - The *vehicle* state badge: *e-stopped*, *stopping*, *parked*, *driving*, *holding*, *position lost* or *arrived*,
+    with the route number.
 - **Vehicle selector** (top bar): changes the vehicle type in place. The current pose and guidance stay (heading
   command or waypoint course), and each type keeps its own tuning.
 - **World view**:
   - The vehicle: for the Ackermann, a body with steered front wheels. For the skid-steer, a body, two sides, and an
     arrow for each side proportional to its speed.
+  - The estimate of the position: a cross, and an ellipse of two standard deviations when it is large enough to see. It
+    is amber in dead reckoning. `perfect` shows none.
   - The trail of the vehicle, and the course shaded by planned speed.
   - A tolerance ring for each waypoint, marked ✓ or ✗ after the vehicle passes it. A suggested waypoint is a small
     hollow mark with no ring.
@@ -61,11 +63,13 @@
   - Buttons: *Pause*/*Step*, *Reset*, and *Disturb* (moves the vehicle 1.5 m sideways and 14° off heading).
   - Mouse: scroll to zoom, drag to pan. A pan turns off follow mode, and `F` turns it on again.
 - **Sensors**: select the sensor set, and switch each sensor off and on while the vehicle drives. A sensor that is off
-  gives no readings, as with its cable pulled, and the vehicle drives on with the others. The panel starts with
-  `perfect`, where the simulator gives the true position and heading, so GNSS and compass are grey: select `rtk` to
-  switch them. A change of the set starts the estimator again, which stops a moving vehicle for a moment. *Estimate*
-  shows what the position comes from, its standard deviations and its age. With GNSS off it reads *wheels carry speed*,
-  with the wheel speed off too *dead reckoning*, and with the IMU off *stale*: the vehicle then drives on with the last
-  estimate, so stop it with *E-STOP* or *Park*. In guided mode the autopilot has its own sensors, and all are grey.
+  gives no readings, as with its cable pulled, and the vehicle drives on with the others. The panel starts with `rtk`
+  (`visualizer_sensor_set`). With `perfect`, the simulator gives the true position and heading, so GNSS and compass are
+  grey. A change of the set starts the estimator again, which stops a moving vehicle for a moment. *Estimate* shows what
+  the position comes from, its standard deviations, its age, and how many fixes the estimator rejected. With GNSS off it
+  reads *wheels carry speed*, and with the wheel speed off too *dead reckoning*. The vehicle drives slower as the
+  position gets less certain, then it stops (*position lost*) until GNSS is back. With the IMU off the estimate reads
+  *stale* and the vehicle stops by the emergency stop (*e-stopped · state lost*). In guided mode the autopilot has its
+  own sensors, and all are grey.
 - **Tuning knobs**: you can change each parameter in [Tuning knobs](tuning.md) while the simulation runs. The panel shows the knobs for the
   active vehicle type. A • marks each changed knob, and *Restore defaults* resets them all.

@@ -15,6 +15,7 @@
 #include "app/operator_mission.hpp"
 #include "app/planner_map.hpp"
 #include "app/scenarios.hpp"
+#include "app/sensor_switches.hpp"
 #include "app/waypoint_input.hpp"
 
 namespace app {
@@ -69,6 +70,28 @@ void report_learned_ground(const Supervisor& supervisor)
     int control_samples{ 0 };
     double max_abs_grade{ 0.0 };
     double max_speed_error{ 0.0 };
+    // Of an estimate that comes from sensors:
+    std::optional<double> max_position_deviation;// [m]
+    double max_position_error{ 0.0 };// [m] from the true position
+    int dead_reckoning_samples{ 0 };
+    int rejected_fixes{ 0 };
+    int position_resets{ 0 };
+
+    template<typename Simulation> void record_estimate(const Simulation& simulation)
+    {
+      const auto& estimate = simulation.last_estimate();
+      if (not estimate or estimate->position_source == control::PositionSource::ground_truth
+          or estimate->position_source == control::PositionSource::external_filter) {
+        return;
+      }
+      const auto& state = vehicle_of(simulation).state();
+      max_position_deviation = std::max(max_position_deviation.value_or(0.0), estimate->position_standard_deviation());
+      max_position_error =
+        std::max(max_position_error, std::hypot(state.x - estimate->state.x, state.y - estimate->state.y));
+      dead_reckoning_samples += estimate->status.position == control::EstimateStatus::dead_reckoning ? 1 : 0;
+      rejected_fixes = estimate->rejected_fixes;
+      position_resets = estimate->position_resets;
+    }
 
     template<typename Simulation> void record(const Simulation& simulation, double budget_ms)
     {
@@ -97,6 +120,7 @@ void report_learned_ground(const Supervisor& supervisor)
       max_abs_grade =
         std::max(max_abs_grade, std::abs(vehicle_of(simulation).terrain().slope_along(state.x, state.y, state.yaw)));
       max_speed_error = std::max(max_speed_error, std::abs(simulation.errors().speed));
+      record_estimate(simulation);
     }
   };
 
@@ -105,7 +129,10 @@ void report_learned_ground(const Supervisor& supervisor)
     csv << "t,x,y,yaw,speed,turn,acceleration,cmd_turn,cmd_acceleration,target_"
            "yaw,target_speed,"
            "lateral_error,heading_error,speed_error,solve_ms,qp_iterations,"
-           "elevation,grade,net_acceleration,estimated_load,estimated_grip,wheel_speed,front_contact,rear_contact,speed_setpoint,turn_response\n";
+           "elevation,grade,net_acceleration,estimated_load,estimated_grip,wheel_speed,front_contact,rear_contact,"
+           "speed_setpoint,turn_response,"
+           "estimated_x,estimated_y,position_deviation,heading_deviation,speed_deviation,"
+           "position_status,heading_status,speed_status\n";
   }
 
   auto contact_mode_name(ContactMode mode) -> std::string_view
@@ -144,6 +171,21 @@ void report_learned_ground(const Supervisor& supervisor)
     }
   }
 
+  // The estimate that the control side drives by. Empty before the first one.
+  auto estimate_columns(const std::optional<control::StateEstimate>& estimate) -> std::string
+  {
+    if (not estimate) { return ",,,,,,,"; }
+    return std::format("{:.4f},{:.4f},{:.4f},{:.5f},{:.4f},{},{},{}",
+      estimate->state.x,
+      estimate->state.y,
+      estimate->position_standard_deviation(),
+      std::sqrt(estimate->pose_covariance(2, 2)),
+      std::sqrt(estimate->speed_variance),
+      to_string(estimate->status.position),
+      to_string(estimate->status.heading),
+      to_string(estimate->status.speed));
+  }
+
   template<typename Simulation> void write_csv_row(std::ostream& csv, const Simulation& simulation)
   {
     const auto& state = vehicle_of(simulation).state();
@@ -157,7 +199,7 @@ void report_learned_ground(const Supervisor& supervisor)
     csv << std::format(
       "{:.3f},{:.4f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:"
       ".4f},{:.4f},{:.5f},{:.4f},{:.3f},{},"
-      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{},{},{:.4f}\n",
+      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{},{},{:.4f},{}\n",
       simulation.time(),
       state.x,
       state.y,
@@ -182,7 +224,8 @@ void report_learned_ground(const Supervisor& supervisor)
       vehicle_of(simulation).wheel_speed(),
       axle_contact_columns(vehicle_of(simulation)),
       speed_setpoint_column(simulation),
-      ground.turn_response);
+      ground.turn_response,
+      estimate_columns(simulation.last_estimate()));
   }
 
   // The planner's verdict on a route, as a phrase.
@@ -285,14 +328,29 @@ void report_learned_ground(const Supervisor& supervisor)
       simulation.mission() ? "along the path" : "ahead on the heading");
   }
 
+  auto describe_cause(control::EmergencyStopCause cause) -> std::string_view
+  {
+    switch (cause) {
+    case control::EmergencyStopCause::operator_command: return "operator";
+    case control::EmergencyStopCause::solver_failures: return "solves failed for the solver failure time";
+    case control::EmergencyStopCause::state_lost: return "the estimate lost the speed or the heading";
+    }
+    return "";
+  }
+
   // A latched emergency stop at the end of the run, with its cause.
   template<typename Simulation> void report_emergency_stop(const Simulation& simulation)
   {
     const auto& status = simulation.guidance().status();
     if (not status.emergency_stopped) { return; }
-    const bool solver = status.emergency_stop_cause == control::EmergencyStopCause::solver_failures;
-    std::cout << "emergency stop: latched, " << (solver ? "solves failed for the solver failure time" : "operator")
-              << "\n";
+    std::cout << "emergency stop: latched, " << describe_cause(*status.emergency_stop_cause) << "\n";
+  }
+
+  template<typename Simulation> void report_lost_position(const Simulation& simulation)
+  {
+    const auto* hold = std::get_if<control::Holding>(&simulation.guidance().status().motion);
+    if (not hold or hold->cause != control::StopCause::position_lost) { return; }
+    std::cout << "position lost: held until it is back\n";
   }
 
   // A suggested waypoint is not scored: its result shows only how close the vehicle came.
@@ -447,6 +505,16 @@ void report_learned_ground(const Supervisor& supervisor)
   std::cout << std::format("max speed error {:.3f} m/s, steepest grade {:.1f}%\n",
     statistics.max_speed_error,
     100.0 * statistics.max_abs_grade);
+  if (statistics.max_position_deviation) {
+    std::cout << std::format(
+      "position estimate: error at most {:.3f} m, deviation at most {:.3f} m, dead reckoning {:.0f}% of the run, "
+      "fixes rejected {}, position resets {}\n",
+      statistics.max_position_error,
+      *statistics.max_position_deviation,
+      100.0 * statistics.dead_reckoning_samples / samples,
+      statistics.rejected_fixes,
+      statistics.position_resets);
+  }
   std::cout << std::format("QP solve time: mean {:.3f} ms, max {:.3f} ms, failures {}\n",
     statistics.sum_solve_ms / samples,
     statistics.max_solve_ms,
@@ -534,6 +602,7 @@ void report_learned_ground(const Supervisor& supervisor)
     const bool success =
       simulation.mission() ? report_mission(simulation, supervisor) : report_heading(simulation, settings.headless);
     report_emergency_stop(simulation);
+    report_lost_position(simulation);
     report_blocked(simulation);
     report_zone_breach(simulation);
     report_statistics(statistics, budget_ms);
@@ -638,6 +707,7 @@ void report_learned_ground(const Supervisor& supervisor)
     runner.judge_reports(simulation);
     report_impasse_evidence(runner.supervisor().verdicts());
     report_emergency_stop(simulation);
+    report_lost_position(simulation);
     report_blocked(simulation);
     report_zone_breach(simulation);
     if (runner.supervisor().replans() > 0) {

@@ -255,6 +255,8 @@ template<typename Visitor> void describe(Visitor& visitor, control::GuidancePara
   visitor.field("solver_failure_time", guidance.solver_failure_time);
   visitor.field("lethal_margin", guidance.lethal_margin);
   visitor.field("nudge_speed", guidance.nudge_speed);
+  visitor.field("slowing_position_deviation", guidance.slowing_position_deviation);
+  visitor.field("most_position_deviation", guidance.most_position_deviation);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::SideSpeedDriveParams& drive)

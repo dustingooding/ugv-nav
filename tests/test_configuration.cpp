@@ -444,6 +444,7 @@ TEST_CASE("The shipped settings use the perfect sensor set, which the truth prov
 {
   const auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
   CHECK(settings.sensor_set == "perfect");
+  CHECK(settings.visualizer_sensor_set == "rtk");
   CHECK(app::active_sensor_set(settings).ground_truth);
 }
 

@@ -1,0 +1,155 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <variant>
+#include <vector>
+
+#include "control/guidance_runner.hpp"
+
+using Catch::Approx;
+using control::EstimateStatus;
+using control::StopCause;
+
+namespace {
+constexpr int steps = 60;
+constexpr double dt = 0.1;
+constexpr double cruise = 8.0;// [m/s]
+
+auto profile() -> control::SpeedProfileParams
+{
+  return { .cruise_speed = cruise, .max_deceleration = 2.0, .turning_radius = 3.0, .min_turning_radius = 2.5 };
+}
+
+auto runner_east(std::vector<costmap::Zone> zones = {}) -> control::GuidanceRunner
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .lethal_margin = 1.0 } };
+  runner.set_speed_profile(profile());
+  runner.set_zones(std::move(zones), { { { -1.0, -1.0 }, { 1.0, -1.0 }, { 1.0, 1.0 }, { -1.0, 1.0 } } });
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 200.0, 0.0 } }, control::PathClosure::open, profile());
+  return runner;
+}
+
+const costmap::Zone pond{ "pond",
+  costmap::ZoneKind::keep_out,
+  { { 50.0, -5.0 }, { 60.0, -5.0 }, { 60.0, 5.0 }, { 50.0, 5.0 } } };
+
+auto at(double x, double speed, double deviation, EstimateStatus position = EstimateStatus::aligned)
+  -> control::GuidanceObservation
+{
+  auto estimate = control::exact_estimate({ .x = x, .y = 0.0, .yaw = 0.0, .speed = speed }, 0.0);
+  estimate.pose_covariance.diagonal().head<2>().setConstant(deviation * deviation);
+  estimate.status.position = position;
+  return { .estimate = estimate };
+}
+
+auto stopping_for(const control::GuidanceRunner& runner) -> std::optional<control::StopRequest>
+{
+  const auto* stopping = std::get_if<control::Stopping>(&runner.status().motion);
+  return stopping ? std::optional{ stopping->stop } : std::nullopt;
+}
+}// namespace
+
+TEST_CASE("Guidance adds two standard deviations of the position to its margin at a zone", "[guidance][estimate]")
+{
+  auto exact = runner_east({ pond });
+  auto uncertain = runner_east({ pond });
+  (void)exact.update(at(20.0, cruise, 0.0), steps, dt);
+  (void)uncertain.update(at(20.0, cruise, 1.0), steps, dt);
+
+  REQUIRE(stopping_for(exact).has_value());
+  REQUIRE(stopping_for(uncertain).has_value());
+  CHECK(*stopping_for(exact)->place - *stopping_for(uncertain)->place == Approx(2.0));
+  CHECK_FALSE(uncertain.status().urgent_stop);
+}
+
+TEST_CASE("An uncertain position beside a zone is no breach", "[guidance][estimate]")
+{
+  auto runner = runner_east({ pond });
+  (void)runner.update(at(47.0, 0.0, 3.0), steps, dt);
+  CHECK_FALSE(runner.status().zone_breach.has_value());
+}
+
+TEST_CASE("In dead reckoning the vehicle drives on, and slower as the position gets less certain",
+  "[guidance][estimate]")
+{
+  const auto speed_with = [](double deviation, EstimateStatus status) {
+    auto runner = runner_east();
+    const auto reference = runner.update(at(50.0, cruise, deviation, status), steps, dt);
+    CHECK(std::holds_alternative<control::Driving>(runner.status().motion));
+    return reference.points.back().speed;
+  };
+  CHECK(speed_with(2.4, EstimateStatus::dead_reckoning) == Approx(cruise));
+  CHECK(speed_with(3.75, EstimateStatus::dead_reckoning) == Approx(cruise * 2.0 / 3.0).margin(0.05));
+  CHECK(speed_with(4.99, EstimateStatus::dead_reckoning) == Approx(cruise / 3.0).margin(0.1));
+  CHECK(speed_with(4.99, EstimateStatus::aligned) == Approx(cruise));
+}
+
+TEST_CASE("A lost position stops the vehicle in comfort along its path", "[guidance][estimate]")
+{
+  for (const auto& observation : { at(50.0, cruise, 5.1, EstimateStatus::dead_reckoning),
+         at(50.0, cruise, 0.0, EstimateStatus::invalid) }) {
+    auto runner = runner_east();
+    (void)runner.update(observation, steps, dt);
+    const auto stop = stopping_for(runner);
+    REQUIRE(stop.has_value());
+    CHECK(stop->cause == StopCause::position_lost);
+    CHECK(stop->kind == control::StopKind::comfortable);
+    CHECK(stop->way == control::StopWay::course);
+  }
+}
+
+TEST_CASE("The hold of a lost position ends when the position is back", "[guidance][estimate]")
+{
+  auto runner = runner_east();
+  (void)runner.update(at(50.0, 0.0, 5.1, EstimateStatus::dead_reckoning), steps, dt);
+  const auto* hold = std::get_if<control::Holding>(&runner.status().motion);
+  REQUIRE(hold != nullptr);
+  CHECK(hold->cause == StopCause::position_lost);
+
+  const auto reference = runner.update(at(50.0, 0.0, 0.02), steps, dt);
+
+  CHECK(std::holds_alternative<control::Driving>(runner.status().motion));
+  CHECK(reference.points.back().speed > 1.0);
+}
+
+TEST_CASE("A lost position is not back when its deviation falls a little without a fix", "[guidance][estimate]")
+{
+  auto runner = runner_east();
+  (void)runner.update(at(50.0, 0.0, 5.1, EstimateStatus::dead_reckoning), steps, dt);
+  (void)runner.update(at(50.0, 0.0, 4.9, EstimateStatus::dead_reckoning), steps, dt);
+  CHECK(std::holds_alternative<control::Holding>(runner.status().motion));
+
+  (void)runner.update(at(50.0, 0.0, 4.9), steps, dt);
+  CHECK(std::holds_alternative<control::Driving>(runner.status().motion));
+}
+
+TEST_CASE("A vehicle that lost its position still stops short of a zone", "[guidance][estimate]")
+{
+  auto runner = runner_east({ pond });
+  (void)runner.update(at(46.0, cruise, 5.1, EstimateStatus::dead_reckoning), steps, dt);
+  REQUIRE(stopping_for(runner).has_value());
+  CHECK(stopping_for(runner)->cause == StopCause::near_block);
+  CHECK(runner.status().urgent_stop);
+}
+
+TEST_CASE("The vehicle crawls until its heading is aligned, once from the start", "[guidance][estimate]")
+{
+  auto runner = runner_east();
+  auto observation = at(0.0, 0.0, 0.0);
+  observation.estimate.status.heading = EstimateStatus::initializing;
+  CHECK(runner.update(observation, steps, dt).points.back().speed <= 1.0 + 1e-9);
+
+  (void)runner.update(at(5.0, 1.0, 0.0), steps, dt);
+  observation.estimate.state = { .x = 10.0, .speed = cruise };
+  CHECK(runner.update(observation, steps, dt).points.back().speed == Approx(cruise));
+}
+
+TEST_CASE("A heading command crawls too until the heading is aligned", "[guidance][estimate]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  runner.set_speed_profile(profile());
+  runner.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+  auto observation = at(0.0, 0.0, 0.0);
+  observation.estimate.status.heading = EstimateStatus::initializing;
+  CHECK(runner.update(observation, steps, dt).points.back().speed <= 1.0 + 1e-9);
+}

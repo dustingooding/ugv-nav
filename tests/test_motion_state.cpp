@@ -25,6 +25,7 @@ constexpr std::array ranked{
   StopRequest{ .cause = StopCause::zone_breach, .kind = StopKind::urgent },
   StopRequest{ .cause = StopCause::near_block, .kind = StopKind::urgent },
   StopRequest{ .cause = StopCause::park },
+  StopRequest{ .cause = StopCause::position_lost },
   StopRequest{ .cause = StopCause::planned_stop, .place = 40.0 },
   StopRequest{ .cause = StopCause::arrival },
   StopRequest{ .cause = StopCause::no_command },

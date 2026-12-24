@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <expected>
 #include <optional>
 #include <utility>
@@ -12,13 +14,15 @@
 #include "control/ground_recorder.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/local_ground.hpp"
+#include "control/pose_smoother.hpp"
 #include "control/state_estimate.hpp"
 #include "control/tracking_controller.hpp"
 #include "control/vehicle_state.hpp"
 
 namespace control {
 
-// Why a control cycle gave no command: the estimate states that this quantity must not be used.
+// Why a control cycle gave no command: there was no usable estimate yet, because the estimate states that this quantity
+// must not be used.
 enum class NoCommand { position_invalid, heading_invalid, speed_invalid };
 
 // The control side of a vehicle: the guidance, the ground estimator, the controller and the drive interface. Each
@@ -36,31 +40,32 @@ public:
       drive_{ std::move(drive) }
   {}
 
-  // A cycle that gives no command changes nothing: the caller decides what the drive does without one.
+  // Before the first usable estimate, a cycle gives no command and changes nothing: the caller decides what the drive
+  // does without one. After it, each cycle gives a command. When the estimate loses a quantity, or its time stands
+  // still for estimate_timeout, the vehicle stops on the state that it carries on from its last one:
+  // - without the position, by a comfortable stop that ends when the position is back,
+  // - without the speed, the heading or a newer estimate, by the emergency stop. Until its release, the runtime does not
+  //   use the estimate, also when it is back: a wrong speed could drive the vehicle.
   auto cycle(const ControlCycleInput& input) -> std::expected<Command, NoCommand>
   {
-    if (const auto reason = unusable(input.estimate)) { return std::unexpected{ *reason }; }
+    const auto unusable_part = unusable(input.estimate);
+    if (unusable_part and not driven_by_) { return std::unexpected{ *unusable_part }; }
     last_estimate_ = input.estimate;
+    const bool state_lost = stands_still_in_time(input)
+                            or input.estimate.status.heading == EstimateStatus::invalid
+                            or input.estimate.status.speed == EstimateStatus::invalid;
+    if (state_lost) { guidance_.emergency_stop(EmergencyStopCause::state_lost); }
+    const bool was_blind = std::exchange(blind_, state_lost or (blind_ and guidance_.status().emergency_stopped));
+    if (was_blind and not blind_) { smoother_.reset(); }
+    if (blind_) {
+      ground_.forget_last_cycle();
+      return drive_by(carried_estimate(input.elapsed), std::nullopt, input);
+    }
     predict_on_local_ground(input.estimate);
     ground_.update(input, command_);
-    const auto ground = ground_.estimate();
-    record_ground(input.estimate, ground.readings);
-    reference_ = guidance_.update({ .estimate = input.estimate, .imu = input.imu, .ground = ground },
-      controller_.horizon_steps(),
-      controller_.step_dt());
-    last_output_ = controller_.compute(ControlRequest{ .estimate = input.estimate,
-      .reference = reference_,
-      .previous_command = command_,
-      .elapsed = input.elapsed,
-      .time = input.time,
-      .imu = input.imu,
-      .ground = ground });
-    command_ = last_output_.command;
-    guidance_.report_solve(input.estimate.valid_at, is_usable(last_output_.diagnostics.status));
-    return drive_.command({ .output = last_output_,
-      .measured = input.estimate.state,
-      .plan_step = controller_.step_dt(),
-      .period = input.elapsed });
+    if (unusable_part) { return drive_by(with_carried_position(input), input.imu, input); }
+    record_ground(input.estimate, ground_.estimate().readings);
+    return drive_by(input.estimate, input.imu, input);
   }
 
   // Starts the route again from its beginning, and forgets the last cycle and what the vehicle learned.
@@ -75,6 +80,19 @@ public:
     reference_ = {};
     last_output_ = {};
     last_estimate_.reset();
+    restart_estimate();
+  }
+
+  // Call it when the estimator starts again on purpose, for example with other sensors. As at the start, the next
+  // cycles give no command until an estimate is usable, and the lack of one is no loss.
+  void restart_estimate()
+  {
+    guidance_.restart_estimate();
+    driven_by_.reset();
+    newest_.reset();
+    blind_ = false;
+    ground_.forget_last_cycle();
+    smoother_.reset();
   }
 
   // Replaces the route (see GuidanceRunner::follow_waypoints). The controller starts its plan again, and
@@ -127,12 +145,87 @@ public:
   [[nodiscard]] auto command() const -> const ControlInput& { return command_; }
   [[nodiscard]] auto reference() const -> const ReferenceTrajectory& { return reference_; }
   [[nodiscard]] auto last_output() const -> const ControllerOutput& { return last_output_; }
+  // The estimate that the cycle got, also when it lost a quantity or its time stands still.
   [[nodiscard]] auto last_estimate() const -> const std::optional<StateEstimate>& { return last_estimate_; }
 
   // What the vehicle learned of the ground, with the readings of the last cycle.
   [[nodiscard]] auto ground() const -> GroundEstimate { return ground_.estimate(); }
 
 private:
+  static constexpr double estimate_timeout = 0.3;// [s]
+
+  // The guidance, the controller and the drive for `estimate`, with the ground that the vehicle learned.
+  auto drive_by(const StateEstimate& estimate, const std::optional<ImuReading>& imu, const ControlCycleInput& input)
+    -> Command
+  {
+    driven_by_ = estimate;
+    const auto ground = ground_.estimate();
+    smoother_.set_largest_offset(guidance_.params().recovery_distance);
+    const auto offset = smoother_.update(estimate);
+    auto smooth = estimate;
+    smooth.state.x += offset.x();
+    smooth.state.y += offset.y();
+    reference_ = guidance_.update({ .estimate = estimate, .imu = imu, .ground = ground, .smooth_offset = offset },
+      controller_.horizon_steps(),
+      controller_.step_dt());
+    last_output_ = controller_.compute(ControlRequest{ .estimate = smooth,
+      .reference = reference_,
+      .previous_command = command_,
+      .elapsed = input.elapsed,
+      .time = input.time,
+      .imu = imu,
+      .ground = ground });
+    command_ = last_output_.command;
+    guidance_.report_solve(estimate.valid_at, is_usable(last_output_.diagnostics.status));
+    return drive_.command({ .output = last_output_,
+      .measured = estimate.state,
+      .plan_step = controller_.step_dt(),
+      .period = input.elapsed });
+  }
+
+  // Whether the time of the estimate did not move for estimate_timeout, for example because the IMU is silent.
+  auto stands_still_in_time(const ControlCycleInput& input) -> bool
+  {
+    if (not newest_ or input.estimate.valid_at != newest_->valid_at) {
+      newest_ = { .valid_at = input.estimate.valid_at, .seen_at = input.time };
+    }
+    return input.time - newest_->seen_at >= estimate_timeout;
+  }
+
+  // The estimate of the last command, moved on by `elapsed` [s] with that command. Its speed falls at least as fast as
+  // the stop plans: on an upward slope the command of a slow stop pushes the vehicle, and nothing shows its speed.
+  [[nodiscard]] auto carried_estimate(double elapsed) const -> StateEstimate
+  {
+    auto estimate = *driven_by_;
+    auto& state = estimate.state;
+    state.x += state.speed * std::cos(state.yaw) * elapsed;
+    state.y += state.speed * std::sin(state.yaw) * elapsed;
+    const double acceleration = std::min({ 0.0, command_.acceleration, planned_acceleration() });
+    state.speed = std::max(0.0, state.speed + acceleration * elapsed);
+    estimate.valid_at += elapsed;
+    return estimate;
+  }
+
+  // [m/s²] At the start of the last reference.
+  [[nodiscard]] auto planned_acceleration() const -> double
+  {
+    const auto& points = reference_.points;
+    if (points.size() < 2) { return 0.0; }
+    return (points[1].speed - points[0].speed) / controller_.step_dt();
+  }
+
+  // The estimate of the cycle, with the position carried on from the last command.
+  [[nodiscard]] auto with_carried_position(const ControlCycleInput& input) const -> StateEstimate
+  {
+    const auto carried = carried_estimate(input.elapsed);
+    auto estimate = input.estimate;
+    estimate.state.x = carried.state.x;
+    estimate.state.y = carried.state.y;
+    estimate.pose_covariance = carried.pose_covariance;
+    estimate.position_steps = carried.position_steps;
+    return estimate;
+  }
+
   [[nodiscard]] static auto unusable(const StateEstimate& estimate) -> std::optional<NoCommand>
   {
     if (estimate.status.position == EstimateStatus::invalid) { return NoCommand::position_invalid; }
@@ -151,6 +244,9 @@ private:
   void record_ground(const StateEstimate& estimate, const GroundReadings& readings)
   {
     if (not ground_recorder_) { return; }
+    // The readings from before and after a step of the position are at places that do not fit together.
+    if (recorded_steps_ != estimate.position_steps) { ground_recorder_->reset(); }
+    recorded_steps_ = estimate.position_steps;
     ground_recorder_->observe({ .x = estimate.state.x, .y = estimate.state.y, .yaw = estimate.state.yaw },
       estimate.position_standard_deviation(),
       readings.grip,
@@ -167,11 +263,21 @@ private:
   std::optional<GroundRecorder> ground_recorder_;
   Controller controller_;
   Drive drive_;
+  Eigen::Vector2d recorded_steps_{ Eigen::Vector2d::Zero() };// [m] StateEstimate::position_steps at the last reading
   LocalGroundOptions local_ground_{};
+  PoseSmoother smoother_;
   ControlInput command_{};
   ReferenceTrajectory reference_;
   ControllerOutput last_output_;
   std::optional<StateEstimate> last_estimate_;
+  std::optional<StateEstimate> driven_by_;// what the last command came from: the estimate, or a state carried on
+  struct NewestEstimate
+  {
+    double valid_at{};// [s]
+    double seen_at{};// [s] the time of the first cycle that had it
+  };
+  std::optional<NewestEstimate> newest_;
+  bool blind_{ false };// from the loss of the state until the release of the emergency stop
 };
 
 }// namespace control

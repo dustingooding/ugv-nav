@@ -21,6 +21,29 @@ struct CorrelatedError
   double time{ 60.0 };// [s] its correlation time
 };
 
+// Which positions of the fixes the filter uses. A position too far from the estimate, for the covariance of the two, is
+// an outlier (multipath, a wrong fix), or the estimate is wrong. The fixes that follow tell the two apart: when they
+// agree with each other for the settle time, the estimate is wrong.
+struct PositionGateParams
+{
+  double most_deviations{ 5.0 };// a position this many standard deviations away, or more, is too far
+  double settle_time{ 3.0 };// [s]
+  // [s] After a time with no fix, or when the fix is of a better kind than the last one used, the estimate is the less
+  // certain of the two.
+  double short_settle_time{ 0.3 };
+};
+
+// How a vehicle can move while the IMU is silent. One reading does not show what happened in a gap, so the filter adds
+// this movement to its covariance.
+struct ImuGapParams
+{
+  double longest{ 0.1 };// [s] between two readings, or it is a gap
+  double acceleration{ 3.0 };// [m/s²]
+  double tilt_rate{ 0.05 };// [rad/s]
+  double yaw_rate{ 0.5 };// [rad/s]
+  double most_yaw{ 1.0 };// [rad]
+};
+
 struct NavigationFilterParams
 {
   Eigen::Isometry3d imu_mount{ Eigen::Isometry3d::Identity() };// the pose of the IMU in base_link
@@ -38,7 +61,13 @@ struct NavigationFilterParams
   double wheel_slip_deviation{ 0.015 };
   double wheel_slip_time{ 5.0 };// [s] its correlation time
   double wheel_aid_after{ 1.0 };// [s] without a fix, the wheel speed corrects the motion too
+  PositionGateParams position_gate{};
+  ImuGapParams imu_gap{};
+  double least_position_step{ 0.1 };// [m] a fix that moves the position at least this far makes it step
   double aligned_yaw_deviation{ 0.1 };// [rad] with a larger deviation, the heading is not aligned yet
+  // With a larger deviation, the estimate states the heading or the speed as invalid.
+  double most_yaw_deviation{ 0.5 };// [rad]
+  double most_speed_deviation{ 1.0 };// [m/s]
 };
 
 // Where the vehicle is and how it moves at one time. The map frame is east, north, up.
@@ -88,6 +117,10 @@ struct NavigationStart
 // difference between the wheel speed and the estimate. Without fixes it corrects the motion too, and the estimate says
 // that the wheels aid it. A wheel speed that is too far from the estimate shows wheels that spin or lock, and changes
 // nothing.
+//
+// A fix whose position is too far from the estimate corrects only the velocity (see PositionGateParams). When such
+// fixes agree with each other for the settle time, the position starts again at the fix, in one step. The heading and
+// the velocity stay as they are.
 class NavigationFilter
 {
 public:
@@ -131,6 +164,10 @@ private:
     Corrects corrects = Corrects::motion);
   [[nodiscard]] auto stands_still() const -> bool;
   void expect_fix(control::GnssFix fix);
+  [[nodiscard]] auto uses_position(const control::GnssReading& fix) -> bool;
+  [[nodiscard]] auto settle_time_of(control::GnssFix fix) const -> double;
+  void restart_position(double deviation);
+  void widen_for_gap(double duration);
   [[nodiscard]] auto correlated_error(control::GnssFix fix) const -> const CorrelatedError&;
 
   NavigationFilterParams params_;
@@ -140,6 +177,19 @@ private:
   std::optional<control::GnssFix> fix_;// the kind of the last fix
   std::optional<double> last_standstill_;// [s]
   std::optional<double> last_fix_;// [s]
+  std::optional<double> last_position_;// [s] of the last fix whose position corrected the state
+  std::optional<control::GnssFix> last_position_fix_;// its kind
+  // Fixes, one after the other, that are too far from the estimate and agree with each other.
+  struct OtherPosition
+  {
+    Eigen::Vector2d offset;// [m] of the last of them from the estimate
+    double since{};// [s] the time of the first
+    double settle_time{};// [s]
+  };
+  std::optional<OtherPosition> other_position_;
+  int rejected_fixes_{};
+  int position_resets_{};
+  Eigen::Vector2d position_steps_{ Eigen::Vector2d::Zero() };// [m]
   std::optional<double> last_wheel_aid_;// [s]
 };
 

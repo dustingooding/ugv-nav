@@ -46,6 +46,7 @@ struct Sources
   std::optional<double> wheel_speed{};// [m/s] a reading that the wheels give all the time
   bool wheels_roll{ false };// the wheels read the speed of the drive
   double last_fix{ 1e9 };// [s]
+  double least_wheel_speed{ 0.0 };// [m/s] with wheels_roll: the wheels give no reading below it
   double slides_until{ -1.0 };// [s]
   double held_until{ 1e9 };// [s] the command holds the vehicle until then
 };
@@ -67,7 +68,9 @@ void drive_estimator(estimation::StateEstimator& estimator,
       estimator.receive_wheel_speed(control::Reading{ .value = *sources.wheel_speed, .measured_at = now });
     }
     if (sources.wheels_roll) {
-      estimator.receive_wheel_speed(control::Reading{ .value = drive.speed(now), .measured_at = now });
+      const control::Reading reading{ .value = drive.speed(now), .measured_at = now };
+      const bool reads = reading.value >= sources.least_wheel_speed;
+      estimator.receive_wheel_speed(reads ? std::optional{ reading } : std::nullopt);
     }
     if (const bool slides = now <= sources.slides_until; slides != sliding) {
       estimator.set_sliding(slides);
@@ -159,6 +162,56 @@ TEST_CASE("State estimator: a slow crawl on a command to drive is no standstill"
   CHECK_FALSE(estimator.stands_still());
   REQUIRE(estimator.estimate());
   CHECK(estimator.estimate()->state.speed == Approx(0.1).margin(0.03));
+}
+
+TEST_CASE("State estimator: a vehicle that stops after its last fix stands still, and its position stays as certain",
+  "[state_estimator]")
+{
+  // It drives at 2 m/s when the fixes end at 5 s, and stops at 10 s.
+  auto drive = at_rest();
+  drive.speed = [](double time) { return std::clamp(std::min(time - leave_time, 10.0 - time), 0.0, 2.0); };
+  const Sources sources{ .wheels_roll = true, .last_fix = 5.0 };
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, drive, 12.0, sources);
+  const bool stands = estimator.stands_still();
+  const double soon = estimator.estimate()->position_standard_deviation();
+  estimator.reset();
+  drive_estimator(estimator, drive, 60.0, sources);
+
+  CHECK(stands);
+  CHECK(estimator.estimate()->position_standard_deviation() < soon + 0.05);
+}
+
+TEST_CASE("State estimator: without fixes, a held vehicle that still rolls slowly does not stand still yet",
+  "[state_estimator]")
+{
+  // It brakes steadily, so the IMU reads a constant force. The wheels read nothing below 0.3 m/s, at 7.4 s.
+  auto drive = at_rest();
+  drive.speed = [](double time) { return std::clamp(std::min(time - leave_time, 0.5 * (8.0 - time)), 0.0, 2.0); };
+  const Sources sources{ .wheels_roll = true, .last_fix = 5.0, .least_wheel_speed = 0.3 };
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, drive, 7.9, sources);
+  const bool stands_early = estimator.stands_still();
+  estimator.reset();
+  drive_estimator(estimator, drive, 10.0, sources);
+
+  CHECK_FALSE(stands_early);
+  CHECK(estimator.stands_still());
+}
+
+TEST_CASE("State estimator: without fixes, a constant speed that the estimate shows is no standstill",
+  "[state_estimator]")
+{
+  // The command holds the vehicle and no wheel speed comes: it slides on at 2 m/s.
+  auto drive = at_rest();
+  drive.speed = [](double time) { return std::clamp(time - leave_time, 0.0, 2.0); };
+  estimation::StateEstimator estimator{ estimator_params() };
+
+  drive_estimator(estimator, drive, 9.0, { .last_fix = 6.0 });
+
+  CHECK_FALSE(estimator.stands_still());
 }
 
 TEST_CASE("State estimator: it does not start on a vehicle with a command to drive", "[state_estimator]")

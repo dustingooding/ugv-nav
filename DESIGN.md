@@ -128,7 +128,11 @@ The libraries, each with its headers in `include/<namespace>/`:
   error of the GNSS position, the bias of the compass, and the scale and the slip of the wheels. While fixes come, the
   wheel speed corrects only the last two. After 1 s without a fix it corrects the motion too, unless it is more than
   three standard deviations from the estimate. The heading is `initializing` while its standard deviation is above 0.1
-  rad. `start_at_rest` gives the start of the filter from the mean acceleration, a fix and a compass reading. The
+  rad, and `invalid` above 0.5 rad. The speed is `invalid` above 1 m/s. A fix whose position is five standard deviations
+  or more from the estimate corrects only the velocity. When such fixes agree with each other for 3 s, the estimate is
+  what is wrong, and the position starts again at the fix. Over a gap in the IMU readings of more than 0.1 s, the filter
+  adds to its covariance how the vehicle can move in that time. After a time with no fix, or for a better kind of fix, 0.3 s
+  is enough. `start_at_rest` gives the start of the filter from the mean acceleration, a fix and a compass reading. The
   `ReplayingFilter` uses each reading at its own time: it keeps the filter after each reading of the last 0.5 s, puts a
   late reading in at its time, and does the later readings again. A reading older than that is dropped and counted. The
   `StateEstimator` joins these parts. It takes the readings of the sensors as they arrive, starts the filter after one
@@ -302,14 +306,24 @@ plant. The QP code stays the same.
   - The input (`ControlCycleInput`) has the time, the time since the last command, the `StateEstimate` and the readings
     of the sensors. The turn, the wheel speed, the drive and the IMU readings each carry their standard deviation and
     the time at which the sensor read them.
+  - A step of the position is a correction, not a movement (`StateEstimate::position_steps`). `PoseSmoother` keeps the
+    position that the vehicle steers by free of it: it gives the offset from the estimate back to where the vehicle was,
+    and the offset runs out along a quintic within 0.5 m/s² (3.4 s for 1 m). The controller and the start of its
+    reference use the smooth position. The progress, the zones, the lethal ground, the stops, the waypoint record, the
+    ground recorder and the planner use the estimate. An offset larger than the recovery distance ends at once.
   - Each cycle does these steps in order: it gives the models of the ground estimator and the controller the local ground
     (§9), updates the ground estimator, records its readings for the planner's map (§8), updates the guidance, runs the
     controller, tells the guidance whether the command was usable, and runs the drive interface. The guidance and the
     controller plan with the same ground estimate, that of this cycle. `ControlRuntime::ground` reports it.
-  - The result is the command of the drive, or the reason that there is none (`NoCommand`): the position, the heading or
-    the speed of the estimate has the status invalid. An estimate that a producer did not fill yet has these statuses.
-    A cycle with no command changes nothing. The caller decides what the drive does then. The simulation keeps the last
-    command.
+  - Before the first usable estimate, a cycle gives no command but the reason (`NoCommand`), and changes nothing. The
+    caller decides what the drive does then. The simulation keeps the last command.
+  - After it, each cycle gives a command. When the speed or the heading is invalid, or the time of the estimate stands
+    still for 0.3 s, as it does without the IMU, the runtime engages the emergency stop (`state_lost`). The vehicle
+    stops on a state that the runtime carries on from the last command, and then holds with the full brakes. The carried
+    speed falls at least as fast as the stop plans, because on an upward slope the command also pushes. The vehicle uses
+    the estimate again only after the release of the emergency stop. The ground estimator then forgets its last cycle
+    (`forget_last_cycle`): the speed that changed in the gap would read as a load of 10 m/s². When only
+    the position is invalid, the runtime carries on the position and the guidance stops in comfort (§8).
 - **`StateEstimate`** is the state of the vehicle as the control side knows it: the pose and the speed with their
   covariance, a status for the position, the heading and the speed, the source of the position, and the ground slope
   (the gradient in the map frame, with its covariance) and its trend, when the producer gives them. A navigation filter,
@@ -340,7 +354,7 @@ plant. The QP code stays the same.
   on with the other sensors. A change of the sensor set starts the estimator again instead. `has_sensor` says which
   sensors the vehicle has with its set and its drive: `perfect` has no GNSS receiver and no compass, and in guided mode
   the autopilot has its own sensors, so none can be silent. With the IMU silent the estimate stays at its last value
-  and its age grows. The vehicle drives on with it, because no age of the estimate stops the vehicle.
+  and its age grows, and the vehicle stops by the emergency stop.
 - **`LatestValueAdapter`** (`latest_value_adapter.hpp`) is the plainest producer of the estimate, with no filter. It
   keeps the newest GNSS fix by its stamp. It takes the fix to base_link with the heading, and gives the speed as the
   velocity along the heading, less the turn over the lever arm of the antenna. The covariance has the position, the
@@ -871,19 +885,31 @@ lower turn weights because its turn input is a yaw rate.
     (`GuidanceStatus::motion`). Each cycle, the guidance collects a `StopRequest` for each reason to stop: its cause,
     how hard it brakes (`StopKind`), whether it follows the course or a heading, and the place where the vehicle must be
     at rest. `resolve_stops` gives the one stop that satisfies them. The hardest braking wins. Of equal kinds, the first
-    cause in this rank wins: emergency stop, zone breach, near block, Park, planned stop, arrival, no command. A
+    cause in this rank wins: emergency stop, zone breach, near block, Park, position lost, planned stop, arrival, no
+    command. A
     comfortable stop keeps the nearest place of the comfortable requests on its way. `next_motion` is a pure function
     of the state before, that stop and the measurements:
     - No stop: the vehicle drives.
-    - Emergency stop, zone breach and Park: the vehicle holds once it is slower than `stopped_speed`, and the hold goes
-      on when it slides.
+    - Emergency stop, zone breach, Park and position lost: the vehicle holds once it is slower than `stopped_speed`, and
+      the hold goes on when it slides.
     - Planned stop (short of a block, or where the vehicle waits for a new route): the vehicle follows its command to
       the place. It holds only while it is at rest there.
     - Arrival and no command: the vehicle holds at once.
 
     A hold keeps the heading at which it started, also when its cause changes. A change of the gear starts it again. The
-    guidance looks ahead for blocks only in Drive, and in Park while the vehicle still moves. The command is one of
-    three: none, a heading command or a route. The gear and the latch of the emergency stop are separate from both.
+    guidance looks ahead for blocks only in Drive, and in Park or with a lost position while the vehicle still moves.
+    The command is one of three: none, a heading command or a route. The gear and the latch of the emergency stop are
+    separate from both.
+  - **An estimate that is less certain** changes how the vehicle drives:
+    - A stop short of a zone or of lethal ground keeps the stop margin: `lethal_margin` and two standard deviations of
+      the position. The test for a zone breach uses the best estimate alone.
+    - In dead reckoning, the vehicle drives on, slower from a standard deviation of `slowing_position_deviation` (2.5 m)
+      to a third of the speed at `most_position_deviation` (5 m). Past it, the position is lost: the vehicle stops in
+      comfort along its path and holds. The hold is not latched. It ends when a fix corrects the position again, or
+      when the deviation is below 2.5 m.
+    - A position that fixes correct is never lost, however large its standard deviation is.
+    - Until the estimator aligns the heading for the first time, the vehicle drives at 1 m/s at most. The movement shows
+      the heading.
   - **Gear** (`Gear`, `set_gear`): Drive follows the command. Park stops the vehicle and holds it:
     - It stops along the path with the stopping reference (`Course::stopping_reference`). In heading mode it stops on the
       heading of the command. When the vehicle is beside its path (past `cross_track_deadband`) or faces away from it, it
@@ -1500,7 +1526,8 @@ These open items lower the mean or improve determinism:
     `local_costmap_version` (`MapWindowVersion`), which changes when the map moves, when its cells change, and when it
     comes or goes. The UI asks for it on a change, at most every 500 ms, while the *local map* layer shows.
   - The frame carries `sensor_set`, `sensors` (for each sensor, `available` and `on`) and `estimate` (the statuses, the
-    source of the position, `wheels_aid`, the age and the standard deviations; null before the estimator starts).
+    source of the position, `wheels_aid`, the age, the standard deviations, the position with its covariance, and the
+    count of rejected fixes and of resets; null before the estimator starts).
     `sensor_switches.*` makes them and applies `/api/sensors`. An unknown sensor, or one that the vehicle does not have
     now, gives 400.
   - `teleport.*` moves the vehicle to another place on the earth: it sets the datum, the elevation and an empty zone
@@ -1532,7 +1559,9 @@ These open items lower the mean or improve determinism:
     actuators, with the command as ghost marks. The pedals show the drive or brake that the actuators apply
     (`applied_drive` in the frame), not the tire force on the ground.
   - Strip charts with a shared hover, a coordinate-entry panel, and live knobs.
-  - The sensor panel (`sensors.js`): the sensor set, a switch for each sensor, and the state of the estimate.
+  - The sensor panel (`sensors.js`): the sensor set, a switch for each sensor, and the state of the estimate. The world
+    view shows the estimate as a cross with the ellipse of two standard deviations. The visualizer starts with the set
+    `visualizer_sensor_set` (`rtk`), and a headless run with `sensor_set` (`perfect`).
   - The operator controls. Actions are raised buttons with verb labels; states are flat upper-case badges with
     adjective labels, so the two do not look alike. Actions: E-STOP (red, key Esc from anywhere), Release E-STOP (a
     separate button, shown only while latched, so a second click on E-STOP never releases it), Park (key P), Drive
@@ -1729,11 +1758,15 @@ This section records why the design is as it is, and which approaches it replace
   compensation the tracking depends only on their sum. Delay compensation must know which part is which: it predicts
   the measured state forward over the age of the measurement and the actuation delay, with the commands that are
   already in flight.
-- **Each observation carries the time of its estimate, and nothing checks its age.** `StateEstimate::valid_at` in
+- **Each observation carries the time of its estimate.** `StateEstimate::valid_at` in
   `ControlRequest` and `GuidanceObservation` gives the time that the estimate is for. The guidance times the
   waypoints, the arrival dwell and the impasse evidence from it: with the time of the cycle and a sensing delay of
-  0.2 s, it timed a waypoint at 3.5 s against a true 3.26 s. A stale check needs a policy for an old observation
-  (hold, stop, or predict forward), and that policy depends on the vehicle, so it waits for the vehicle.
+  0.2 s, it timed a waypoint at 3.5 s against a true 3.26 s. The runtime does not compare that time with its clock, because
+  a constant delay is no fault. It checks that the time moves on (§4).
+- **A lost position is a comfortable stop, and a lost speed or heading an emergency stop.** Without fixes the wheels and
+  the gyro still carry the vehicle well: in 45 s without GNSS on `rtk` the error stayed below 1 m. Without the speed or
+  the heading, nothing shows where the vehicle goes in the next second. The first stop ends when fixes come back. The
+  second is latched, because an operator must see why the estimate failed.
 - **The vehicle learns the ground beside the controller, not in it.** The guidance, the controller and the planner's map
   all use what the vehicle learned. One `GroundEstimator` thus gives one `GroundEstimate` to all of them, and another
   controller can use it. The limits and the axle layout have one place in the configuration, the `mpc` section,
@@ -1793,6 +1826,10 @@ This section records why the design is as it is, and which approaches it replace
   showed a grip of 0.4 m/s² on dry ground, and the vehicle stopped.
 - **The vehicle stands still only while its command holds it.** From the sensors alone, a crawl of 0.1 m/s on mud read
   as standstill. The filter then stated 0.02 ± 0.007 m/s, and the wheels seemed to spin.
+  - Without fixes, the vehicle stands still only after a second in which the command holds it, the wheels do not turn and
+    the estimate shows no speed. A vehicle that brakes steadily from 0.15 m/s reads as at rest too. The zero speed then
+    moved the position by 2 m. When the last fix counted without a limit of its age, a vehicle at rest never stood
+    still, and its stated deviation grew to 8 m in 20 s.
 - **The specific force goes through the filter of the angular acceleration.** The sway of the body then leaves the IMU
   reading in phase. Without this, the sway of the X-Maxx read as a slide on flat dry ground.
 - **The ground estimate updates before the guidance.** The guidance then brakes and slows within the grip of the same
@@ -1879,7 +1916,7 @@ This section records why the design is as it is, and which approaches it replace
     ground the largest lateral error is 0.03 to 0.28 m behind the autopilot, against 0.01 to 0.10 m
     direct.
 - **Delay compensation:** the controller does not predict over the age of its measurement and the actuation delay. The
-  timestamps and the commands in flight make the prediction possible. A stale check goes with it.
+  timestamps and the commands in flight make the prediction possible.
 - **Receding-horizon replanner:** the control loop already replans from the pose each cycle where it must: the
   rejoining path (§8) starts at the vehicle, and the speeds ahead are replanned within the learned grip. The value
   left in a separate planner is the split of the speed plan from control, which makes the control step shorter and its

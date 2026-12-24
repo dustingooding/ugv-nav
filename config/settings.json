@@ -24,6 +24,8 @@
   // Name of a file in sensor_sets/: the sensors of the vehicle and their errors. perfect: the truth provider gives the
   // estimate.
   "sensor_set": "perfect",
+  // The sensor set that the visualizer starts with. --sensors replaces both.
+  "visualizer_sensor_set": "rtk",
   // A headless heading and speed command (--heading) passes when its final errors are within these values.
   "headless": { "heading_tolerance": 0.03490658503988659, "speed_tolerance": 0.2 },// [rad] (2°), [m/s]
 

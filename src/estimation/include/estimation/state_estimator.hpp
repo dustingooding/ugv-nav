@@ -20,11 +20,17 @@ namespace estimation {
 // When the vehicle stands still: its command holds it, and over `window` the IMU readings vary by no more than their
 // noise, the wheels do not turn, and the last fix shows no speed. The sensors alone do not show a crawl: at a constant
 // 0.1 m/s the IMU reads as at rest, the speed is within the noise of a fix, and a motor controller cannot read it.
+//
+// Without fixes, the estimate must show no speed, and all this must be true for `settle_time`. Steady braking reads as
+// at rest too, but it ends in that time from a speed that the wheels do not show.
 struct StandstillParams
 {
   double window{ 0.5 };// [s]
   double noise_ratio{ 2.0 };// the most that the IMU readings vary, over their white noise
-  double fix_deviations{ 4.0 };// the most speed of a fix, in standard deviations
+  double fix_deviations{ 4.0 };// the most speed of a fix or of the estimate, in standard deviations
+  // [m/s] Without fixes, a larger estimated speed than this and fix_deviations shows that the vehicle moves.
+  double most_estimated_speed{ 0.5 };
+  double settle_time{ 1.0 };// [s] without fixes
   double wheel_deviation{};// [m/s] of the wheel speed
   double velocity_deviation{ 0.01 };// [m/s] that a standstill reading states
   double turn_rate_deviation{ 0.0005 };// [rad/s] that a standstill reading states
@@ -122,6 +128,10 @@ public:
 
 private:
   [[nodiscard]] auto shows_standstill() const -> bool;
+  [[nodiscard]] auto shows_speed() const -> bool;
+  [[nodiscard]] auto fix_is_old() const -> bool;
+  // Whether the command, the wheels and the speed all allow a standstill.
+  [[nodiscard]] auto may_stand_still() const -> bool;
   void try_start();
   void tell_motion();
   [[nodiscard]] auto motion_of_base_link(const control::RawImuReading& reading, double dt) -> control::ImuReading;
@@ -144,6 +154,7 @@ private:
   std::optional<double> last_compass_used_;
   std::optional<double> last_wheel_speed_used_;
   bool stands_still_{ false };
+  std::optional<double> still_since_;// [s] since when the vehicle may stand still
   bool held_{ true };
   bool sliding_{ false };
   std::optional<double> last_slide_;// [s]

@@ -15,6 +15,7 @@ enum class StopCause {
   zone_breach,// the vehicle is in a zone that its command does not drive it out of
   near_block,// a zone or lethal ground is nearer than the planned braking
   park,// the gear is Park
+  position_lost,// the vehicle does not know well enough where it is
   planned_stop,// the plan stops short of a block, or where the vehicle waits for a new route
   arrival,// the vehicle arrived at the end of its open route
   no_command// there is no command to follow
@@ -78,8 +79,8 @@ struct MotionInput
 // - Without a stop, the vehicle drives.
 // - At the end of its route and without a command, it holds.
 // - A planned stop holds the vehicle only while it is at rest at the place.
-// - Any other stop holds the vehicle once it is at rest. The hold of an emergency stop, a zone breach and Park goes on
-//   when the vehicle slides.
+// - Any other stop holds the vehicle once it is at rest. The hold of an emergency stop, a zone breach, Park and a lost
+//   position goes on when the vehicle slides.
 // A hold that goes on keeps its heading, also when its cause changes.
 auto next_motion(const MotionState& now, const std::optional<StopRequest>& stop, const MotionInput& input)
   -> MotionState;

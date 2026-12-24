@@ -1,6 +1,7 @@
 // Sensor noise of a low-cost GNSS and IMU, for every vehicle.
 //   vehicle_sim --headless --config config/overlays/noisy_sensors.json
 {
+  "visualizer_sensor_set": "perfect",// the noise below is on the truth provider
   "simulation": {
     "noise": {
       "position": 0.02,// [m]

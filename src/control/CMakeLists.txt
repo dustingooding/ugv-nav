@@ -35,6 +35,7 @@ add_library(
   waypoint_mission.cpp
   zone_guard.cpp
   motion_state.cpp
+  pose_smoother.cpp
   guidance_runner.cpp
   ground_costmap.cpp
   tipping.cpp

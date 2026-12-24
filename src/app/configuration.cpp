@@ -433,6 +433,7 @@ auto settings_from_document(const Json& document) -> AppSettings
       "zone_set",
       "zone_sets",
       "sensor_set",
+      "visualizer_sensor_set",
       "sensor_sets" },
     "");
   AppSettings settings;
@@ -447,6 +448,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   read_member(document, "map_surface", settings.map_surface, "");
   read_member(document, "zone_set", settings.zone_set, "");
   read_member(document, "sensor_set", settings.sensor_set, "");
+  read_member(document, "visualizer_sensor_set", settings.visualizer_sensor_set, "");
   read_member(document, "headless", settings.headless, "");
   read_member(document, "costmap", settings.costmap, "");
   read_member(document, "simulation", settings.simulation, "");
@@ -473,6 +475,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   if (settings.map_surface) { require_preset(settings.surfaces, *settings.map_surface, "map_surface"); }
   if (settings.zone_set) { require_preset(settings.zone_sets, *settings.zone_set, "zone_set"); }
   require_preset(settings.sensor_sets, settings.sensor_set, "sensor_set");
+  require_preset(settings.sensor_sets, settings.visualizer_sensor_set, "visualizer_sensor_set");
   return settings;
 }
 
@@ -494,6 +497,7 @@ auto settings_to_document(const AppSettings& settings) -> Json
     { "map_surface", config::to_json(settings.map_surface) },
     { "zone_set", config::to_json(settings.zone_set) },
     { "sensor_set", settings.sensor_set },
+    { "visualizer_sensor_set", settings.visualizer_sensor_set },
     { "headless", config::to_json(settings.headless) },
     { "costmap", config::to_json(settings.costmap) },
     { "simulation", config::to_json(settings.simulation) } };

@@ -247,12 +247,16 @@ function blockName(guidance) {
 function vehicleState(frame) {
   const guidance = frame.guidance;
   if (guidance.emergency_stopped) {
-    return [guidance.emergency_stop_cause === "solver" ? "e-stopped · solver" : "e-stopped", "bad"];
+    const causes = { solver: "e-stopped · solver", state: "e-stopped · state lost" };
+    return [causes[guidance.emergency_stop_cause] || "e-stopped", "bad"];
   }
   if (guidance.gear === "park") return guidance.parked ? ["parked", ""] : ["stopping", "warn"];
   if (guidance.zone_breach) {
     const zone = guidance.zone_breach === "keep_out" ? "in a keep-out zone" : "outside the keep-in zones";
     return ["zone breach", "bad", `The vehicle is ${zone}`];
+  }
+  if (guidance.position_lost) {
+    return ["position lost", "bad", "The position is too uncertain. The vehicle goes on when it is back"];
   }
   if (guidance.arrived) return [`arrived · route ${guidance.route}`, "good"];
   if (guidance.held_short) return [`blocked · ${blockName(guidance)}`, "bad"];
@@ -380,6 +384,7 @@ function drawWorld() {
   drawHorizon(ctx, frame);
   if (frame.mode === "heading_speed") drawHeadingCommand(ctx, frame);
   drawVehicle(ctx, frame.vehicle);
+  drawEstimate(ctx, frame.estimate);
   drawScaleBar(ctx, height);
 }
 
@@ -1115,6 +1120,32 @@ function drawHeadingCommand(ctx, frame) {
 function drawVehicle(ctx, vehicle) {
   if (vehicle.kind === "skid_steer") drawSkidSteer(ctx, vehicle);
   else drawAckermann(ctx, vehicle);
+}
+
+// Where the control side thinks the vehicle is: a cross at the estimate, and the ellipse of two standard deviations.
+function drawEstimate(ctx, estimate) {
+  if (!estimate || estimate.position_source === "ground_truth") return;
+  const [xx, xy, yy] = estimate.position_covariance;
+  const mean = (xx + yy) / 2;
+  const spread = Math.hypot((xx - yy) / 2, xy);
+  const angle = 0.5 * Math.atan2(2 * xy, xx - yy);
+  const major = 2 * Math.sqrt(mean + spread);
+  const minor = 2 * Math.sqrt(Math.max(0, mean - spread));
+  const [cx, cy] = worldToScreen(estimate.x, estimate.y);
+  const [ex, ey] = worldToScreen(estimate.x + 1, estimate.y);
+  const pixelsPerMeter = Math.hypot(ex - cx, ey - cy);
+  const lost = estimate.position_status !== "aligned";
+  ctx.strokeStyle = lost ? COLORS.warning : COLORS.series2;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx - 5, cy); ctx.lineTo(cx + 5, cy);
+  ctx.moveTo(cx, cy - 5); ctx.lineTo(cx, cy + 5);
+  ctx.stroke();
+  if (major * pixelsPerMeter < 3) return;
+  // The y axis of the screen points down.
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, major * pixelsPerMeter, minor * pixelsPerMeter, -angle, 0, 2 * Math.PI);
+  ctx.stroke();
 }
 
 function drawPolygon(ctx, corners, toScreen) {
