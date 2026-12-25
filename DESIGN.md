@@ -244,7 +244,7 @@ plant. The QP code stays the same.
   Gauss-Markov error, scale factor, resolution), and, for the IMU and the receiver, its clock. The simulation uses it
   to simulate the sensors (`sensor_errors.hpp`), and a navigation filter can use it to model them. The mounts are in
   the chassis (`imu`, `gnss_antenna`). The presets are in `config/sensor_sets/` (`sensor_set`, `--sensors`). `perfect`
-  states `ground_truth`: the truth provider gives the estimate.
+  states `ground_truth`: the truth provider gives the estimate. It also states `senses_ground`, for the local map.
 - **The state estimator** (`estimation::StateEstimator`, §4a) gives the estimate and the IMU reading in direct drive
   with a sensor set that has an IMU, a GNSS receiver and a compass, as each preset but `perfect` has. The harness passes
   it the readings as they arrive, the slide flag of the last cycle, and whether the applied command holds the vehicle.
@@ -1204,7 +1204,8 @@ lower turn weights because its turn input is a yaw rate.
       snapshot the ground is unknown: it has the unknown cost and is not lethal. A new snapshot samples only the cells
       that differ from the last one.
     - Sensed ground (`costmap.sensing`: `enabled`, `range`, `confidence`) replaces the prior for each property that it
-      gives (`GroundSourceKind::sensed`). It does not fuse with it: a dry map and sensed ice, both of confidence 0.6,
+      gives (`GroundSourceKind::sensed`). With no value for `enabled`, the sensor set states whether the vehicle senses
+      the ground (`senses_ground`): `perfect` does, the realistic sets do not. It does not fuse with it: a dry map and sensed ice, both of confidence 0.6,
       would give their mean at confidence 0.84. A cell that the vehicle saw stays known while it is on the window. The
       confidence is that of the preset when it is empty.
     - Learned ground, of this drive and of earlier ones, fuses with the sensed ground, or with the prior where nothing

@@ -14,6 +14,7 @@ struct SensorSetPreset
   std::string name;
   std::string description;
   control::SensorSet sensors;
+  bool senses_ground{ false };// a sensor sees the terrain and the surface around the vehicle (see SensingSettings)
 };
 
 // The preset of that name, or null.

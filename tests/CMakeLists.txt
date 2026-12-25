@@ -198,7 +198,7 @@ set_tests_properties("mission: f150 gate_turn_impasse" PROPERTIES PASS_REGULAR_E
 # senses it with certainty on its local map, finds the block ahead and replans around it; with approval required, it
 # holds short while the new route waits.
 set(certain_cliffs --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1)
-set(sensed_cliffs --terrain cliffs --set costmap.sensing.confidence=1)
+set(sensed_cliffs --terrain cliffs --set costmap.sensing.enabled=true --set costmap.sensing.confidence=1)
 add_test(NAME "mission: f150 lethal_cliff searched"
   COMMAND vehicle_sim --headless --vehicle f150 ${certain_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)

@@ -24,7 +24,7 @@ namespace {
   auto sensing_of(const AppSettings& settings) -> std::optional<control::GroundSensing>
   {
     const auto& sensing = settings.costmap.sensing;
-    if (not sensing.enabled) { return std::nullopt; }
+    if (not senses_ground(settings)) { return std::nullopt; }
     control::GroundSensing ground{ .sensor = {}, .range = sensing.range };
     ground.sensor.set_source("terrain",
       control::terrain_source(active_terrain(settings), sensing.confidence.value_or(terrain_confidence(settings))));

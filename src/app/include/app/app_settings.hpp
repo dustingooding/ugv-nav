@@ -129,7 +129,9 @@ struct LearnedGroundSettings
 // How the vehicle senses the terrain and the surface around it, for the guidance's local map.
 struct SensingSettings
 {
-  bool enabled{ true };// false: the local map holds only what the planner sends and what the vehicle learns
+  // false: the local map holds only what the planner sends and what the vehicle learns. Empty: as the active sensor set
+  // states.
+  std::optional<bool> enabled{};
   double range{ 45.0 };// [m]
   // The confidence of what it senses. Empty: the confidence of the presets, as on the planner's map.
   std::optional<double> confidence{};
@@ -190,6 +192,9 @@ auto mapped_surface_name(const AppSettings& settings) -> const std::string&;
 auto active_zones(const AppSettings& settings) -> std::vector<costmap::Zone>;
 // The sensors of the active sensor set. The truth provider when the settings name no loaded sensor set.
 auto active_sensor_set(const AppSettings& settings) -> control::SensorSet;
+// Whether the vehicle senses the ground around it: as the sensing settings say, or else as the active sensor set states.
+// The truth provider senses it.
+auto senses_ground(const AppSettings& settings) -> bool;
 
 // The active vehicle. Throws std::out_of_range when the settings name no loaded vehicle.
 template<typename Settings> auto active_vehicle(Settings& settings) -> auto&

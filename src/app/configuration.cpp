@@ -564,6 +564,7 @@ auto settings_to_document(const AppSettings& settings) -> Json
   for (const auto& preset : settings.sensor_sets) {
     sensor_sets[preset.name] = config::to_json(preset.sensors);
     sensor_sets[preset.name]["description"] = preset.description;
+    sensor_sets[preset.name]["senses_ground"] = preset.senses_ground;
   }
   return document;
 }
@@ -602,8 +603,10 @@ auto resolve_sensor_set(const std::string& name, const Json& document, const std
   require_object(document, path);
   SensorSetPreset preset{ .name = name, .description = {}, .sensors = {} };
   read_member(document, "description", preset.description, path);
+  read_member(document, "senses_ground", preset.senses_ground, path);
   Json sensors = document;
   sensors.erase("description");
+  sensors.erase("senses_ground");
   config::read_onto(sensors, preset.sensors, path);
   return preset;
 }

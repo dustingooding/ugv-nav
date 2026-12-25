@@ -299,3 +299,14 @@ TEST_CASE("The ground for the local map has the learned ground of earlier drives
   CHECK_FALSE(costmap::earlier_drives_source(ground)(15.0, 0.0).grip.has_value());
   CHECK(costmap::earlier_drives_source(ground)(-5.0, 0.0).grip->value == Catch::Approx(0.2));
 }
+
+TEST_CASE("The local map of a vehicle with realistic sensors knows no ground before the planner sends it",
+  "[planner_map][local_map]")
+{
+  auto settings = on_ground("flat", "ice_patches");
+  const auto confidence = [&] { return app::local_map_of(settings, {})->costmap()->at(5.0, 5.0)->confidence; };
+  CHECK(confidence() > 0.5);
+
+  settings.sensor_set = "rtk";
+  CHECK(confidence() == 0.0);
+}

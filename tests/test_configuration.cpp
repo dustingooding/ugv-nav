@@ -6,6 +6,7 @@
 #include <fstream>
 
 #include "app/configuration.hpp"
+#include "shipped_vehicles.hpp"
 
 using Catch::Approx;
 using Catch::Matchers::ContainsSubstring;
@@ -542,4 +543,36 @@ TEST_CASE("A chassis states the mount of the GNSS antenna")
   const auto antenna = car_setup(car).plant.chassis.gnss_antenna.translation();
   CHECK(antenna.x() == 1.5);
   CHECK(antenna.z() == 1.9);
+}
+
+TEST_CASE("Configuration: only the perfect sensor set senses the ground ahead, unless the settings say so",
+  "[configuration][sensor_sets]")
+{
+  auto settings = shipped::settings();
+  CHECK(app::senses_ground(settings));
+
+  for (const auto* name : { "rtk", "rtk_degraded", "low_cost" }) {
+    INFO(name);
+    settings.sensor_set = name;
+    CHECK_FALSE(app::senses_ground(settings));
+  }
+
+  settings.costmap.sensing.enabled = true;
+  CHECK(app::senses_ground(settings));
+  settings.sensor_set = "perfect";
+  settings.costmap.sensing.enabled = false;
+  CHECK_FALSE(app::senses_ground(settings));
+}
+
+TEST_CASE("Configuration: a sensor set can state that it senses the ground, and the written document keeps it",
+  "[configuration][sensor_sets]")
+{
+  auto document = app::settings_to_document(shipped::settings());
+  document["sensor_sets"]["rtk"]["senses_ground"] = true;
+  document["sensor_set"] = "rtk";
+
+  const auto settings = app::settings_from_document(document);
+
+  CHECK(app::senses_ground(settings));
+  CHECK(app::settings_to_document(settings)["sensor_sets"]["rtk"]["senses_ground"] == true);
 }

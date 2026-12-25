@@ -61,6 +61,12 @@ auto active_sensor_set(const AppSettings& settings) -> control::SensorSet
   return preset == nullptr ? control::SensorSet{} : preset->sensors;
 }
 
+auto senses_ground(const AppSettings& settings) -> bool
+{
+  const auto* preset = find_sensor_set(settings.sensor_sets, settings.sensor_set);
+  return settings.costmap.sensing.enabled.value_or(preset == nullptr or preset->senses_ground);
+}
+
 auto to_string(AckermannDrive drive) -> const char* { return drive == AckermannDrive::direct ? "direct" : "guided"; }
 
 auto parse_ackermann_drive(std::string_view text) -> std::optional<AckermannDrive>

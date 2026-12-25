@@ -2,5 +2,8 @@
 // is the regression check, not a vehicle.
 {
   "description": "Perfect: the truth provider gives the estimate",
-  "ground_truth": true
+  "ground_truth": true,
+  // The vehicle sees the terrain and the surface around it, for the local map (see costmap.sensing in settings.json). A
+  // set that does not state it has no such sensor.
+  "senses_ground": true
 }

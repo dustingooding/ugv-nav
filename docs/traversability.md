@@ -56,13 +56,16 @@ square). Its ground comes from three sources:
   drive, so that no reading counts twice. No earlier drive is saved yet, so that part is empty.
 - **Sensing:** the terrain and the surface within `costmap.sensing.range` (default 45 m, which reaches the corners of the
   local map). What the vehicle saw replaces the planner's map there, and stays known while it is on the local map.
-  `costmap.sensing.confidence` sets how well the vehicle senses. `costmap.sensing.enabled=false` turns sensing off.
+  `costmap.sensing.confidence` sets how well the vehicle senses. A sensor set states whether it sees the ground
+  (`senses_ground`): `perfect` does, and the realistic sets do not, because none of them has a sensor for it.
+  `costmap.sensing.enabled` overrides it with `true` or `false`. With sensing off, the range and the confidence have no
+  effect.
 - **Learned ground:** the readings of this drive (see below).
 
-Ground that no source knows is not lethal. When the vehicle outline would cover lethal ground ahead, the vehicle stops `lethal_margin` (default 1 m) and two standard deviations of its position short
-of that place and holds there on the brakes. It goes on when the ground clears or a new route comes. The visualizer
-badge shows STOPPING · LETHAL and then BLOCKED · LETHAL. The headless report gives a `blocked:` line. The route cost
-does not set the speed.
+Ground that no source knows is not lethal. When the vehicle outline would cover lethal ground ahead, the vehicle stops
+`lethal_margin` (default 1 m) and two standard deviations of its position short of that place and holds there on the
+brakes. It goes on when the ground clears or a new route comes. The visualizer badge shows STOPPING · LETHAL and then
+BLOCKED · LETHAL. The headless report gives a `blocked:` line. The route cost does not set the speed.
 
 ## Route search
 
@@ -112,6 +115,7 @@ vehicle_sim --headless --vehicle f150 --terrain cliffs --mission tests/missions/
 vehicle_sim --headless --vehicle f150 --terrain cliffs --set terrains.cliffs.confidence=1 \
   --set surfaces.dry.confidence=1 --mission tests/missions/lethal_cliff.json
 # Only the vehicle senses the cliff: it finds the block ahead and replans.
-vehicle_sim --headless --vehicle f150 --terrain cliffs --set costmap.sensing.confidence=1 \
+vehicle_sim --headless --vehicle f150 --terrain cliffs --set costmap.sensing.enabled=true \
+  --set costmap.sensing.confidence=1 \
   --mission tests/missions/lethal_cliff.json
 ```

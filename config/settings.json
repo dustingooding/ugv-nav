@@ -41,12 +41,13 @@
     // [m] The side of the guidance's local map: a square around the vehicle that moves with it. The guidance checks
     // its course for lethal ground as far ahead as the vehicle outline stays on this map.
     "local_size": 60,
-    // How the vehicle senses the terrain and the surface around it, for the local map. What it saw replaces what the
+    // How the vehicle senses the terrain and the surface around it, for the local map. `enabled` null: as the sensor set
+    // states (`senses_ground`): `perfect` senses the ground, the realistic sets do not. What it saw replaces what the
     // planner's map says there. Without sensing, the local map holds only the ground that the planner sends and what the
     // vehicle learned. `range` [m] of 45 reaches the corners of a local map of 60 m. `confidence` null: the confidence of
     // the preset files. Lethal ground that the guidance meets on the local map goes onto the planner's map as sensed
     // ground, for the route search after the block.
-    "sensing": { "enabled": true, "range": 45, "confidence": null },
+    "sensing": { "enabled": null, "range": 45, "confidence": null },
     // [m] The planner keeps the vehicle outline this far from the edge of each zone. The guidance uses the edge itself.
     "zone_margin": 1.0,
     // The cost of a cell that no source knows (0 free to 252 most expensive). Each source moves a cell's cost from it
