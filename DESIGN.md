@@ -1371,7 +1371,8 @@ earth. A headless run starts at its route, so its map comes from the route (`map
   each setpoint goes through the actuation delay as a frame that the autopilot parses when it arrives.
 - The `GuidanceRunner` (§8) of the runtime gives the reference at each control cycle, from the measured state. The guidance modes are
   `heading_speed` and `waypoints`, in the gear Park or Drive (`set_gear`). `follow_waypoints` replaces the route and
-  resets the controller. `append_waypoints` adds to it and keeps the controller's plan.
+  resets the controller. `append_waypoints` adds to it and keeps the controller's plan. Both keep the learned ground.
+  `reset()` forgets it.
 - After each solve, the runtime tells the guidance whether the command was usable (`report_solve`, §8).
 - The waypoint score (`mission()`) is a second `WaypointMission` on the same course. It follows the true state of the
   plant every physics step, and it gives the closest approach to each waypoint and pass or fail. The guidance does not
@@ -1873,8 +1874,11 @@ This section records why the design is as it is, and which approaches it replace
   reading in phase. Without this, the sway of the X-Maxx read as a slide on flat dry ground.
 - **The ground estimate updates before the guidance.** The guidance then brakes and slows within the grip of the same
   measurement as the controller. With the estimate of the cycle before, a vehicle at 6 m/s that first measured ice
-  (1 m/s²) got a stop reference of 5.2 m/s² for one cycle. The change moves 139 of 176 comparison runs, most a little. On
-  perfect sensors no run changes its outcome. On `rtk` the outcomes change only within the spread of the noise seed.
+  (1 m/s²) got a stop reference of 5.2 m/s² for one cycle. The change moves 139 of 176 comparison runs, most a little.
+  On perfect sensors no run changes its outcome. On `rtk` the outcomes change only within the spread of the noise seed.
+- **A new route keeps the learned ground.** The vehicle is still on the same ground. When a new route forgot it, a
+  vehicle that had learned ice (1.1 m/s²) planned its next route, also a way around, with the initial grip of
+  1.5 m/s².
 - **The autopilot plant follows the loops of ArduRover, not an ideal first-order response.** An ideal response hides
   what guided mode costs: the rate and acceleration limits, a steering loop that has no speed scaling, an I term that
   carries the grade load and winds up in wheel spin, and a speed setpoint that is the only way to brake. The default

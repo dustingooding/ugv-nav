@@ -721,6 +721,20 @@ TEST_CASE("Ackermann closed loop: learns the grip of unexpected ice from its whe
   CHECK(simulation.ground().grip.value() < 1.3 * ice_grip);
 }
 
+TEST_CASE("Ackermann closed loop: a new route on ice keeps the grip that the vehicle learned", "[closed_loop][grip]")
+{
+  auto simulation = make_ackermann_simulation();
+  set_surface(simulation, control::SurfaceField{ .grip = 0.12, .drag = 1.0, .patches = {} });
+  simulation.follow_waypoints({ { 0, 0 }, { 60, 0 } }, control::PathClosure::open);
+  run_for(simulation, 5.0);
+  const double learned = simulation.ground().grip.value();
+  REQUIRE(learned < 1.3 * shipped::f150().plant.body.traction_coefficient * 0.12 * control::standard_gravity);
+
+  simulation.follow_waypoints({ { 0, 0 }, { 80, 0 } }, control::PathClosure::open);
+
+  CHECK(simulation.ground().grip.value() == learned);
+}
+
 TEST_CASE("Ackermann closed loop: on ice, after it learns the grip, it swings its heading left and back right with its "
           "front axle gripping",
   "[closed_loop][grip][axle_grip]")

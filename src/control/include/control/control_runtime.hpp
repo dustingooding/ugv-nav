@@ -96,8 +96,8 @@ public:
     smoother_.reset();
   }
 
-  // Replaces the route (see GuidanceRunner::follow_waypoints). The controller starts its plan again, and
-  // the vehicle forgets the ground that it learned.
+  // Replaces the route (see GuidanceRunner::follow_waypoints). The controller starts its plan again. The
+  // vehicle keeps the ground that it learned: it stands or drives on the same ground.
   void follow_waypoints(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile)
   {
     guidance_.follow_waypoints(waypoints, closure, profile);
@@ -285,10 +285,9 @@ private:
       readings.resistance);
   }
 
-  // The controller starts its plan again, and the vehicle forgets the ground that it learned.
+  // The controller starts its plan again. The vehicle keeps the ground that it learned.
   void start_route()
   {
-    ground_.reset();
     start_ground_pass();
     controller_.reset();
   }

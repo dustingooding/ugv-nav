@@ -528,14 +528,15 @@ TEST_CASE("Control runtime: solves that keep failing engage the emergency stop",
   CHECK(status.emergency_stop_cause == control::EmergencyStopCause::solver_failures);
 }
 
-TEST_CASE("Control runtime: a new route starts the controller's plan again", "[control_runtime]")
+TEST_CASE("Control runtime: a new route starts the controller's plan again and keeps the learned ground",
+  "[control_runtime]")
 {
   auto runtime = runtime_with();
 
   runtime.follow_waypoints({ { 0.0, 0.0 }, { 50.0, 0.0 } }, control::PathClosure::open, {});
 
   CHECK(runtime.controller().resets == 1);
-  CHECK(runtime.ground_estimator().resets == 1);
+  CHECK(runtime.ground_estimator().resets == 0);
   CHECK(std::as_const(runtime).guidance().status().mode == control::GuidanceMode::waypoints);
 }
 
