@@ -462,6 +462,31 @@ TEST_CASE("Control runtime: it records the readings of the ground at the pose of
   CHECK(runtime.take_ground_readings().empty());
 }
 
+TEST_CASE("Control runtime: a ground reading is on the local map in the cycle that ends its stretch, and stays there",
+  "[control_runtime][ground_readings][local_map]")
+{
+  auto runtime = runtime_with();
+  runtime.set_ground_recorder(recorder_params);
+  runtime.set_local_map(control::LocalMap{ { { "terrain", control::terrain_source({}, 1.0) },
+                                             { "surface", control::surface_source({}, 0.7) } },
+    { .ground = control::GroundCapability{ .terrain = {}, .body = {}, .limits = {} } },
+    {},
+    {},
+    {} });
+  const auto cost = [&] { return runtime.guidance().local_costmap()->at(0.2, 0.1)->value; };
+  const double before = cost();
+
+  measure_ground_at(runtime, 0.2, slide_reading);
+  measure_ground_at(runtime, 0.8, {});
+
+  const double learned = cost();
+  CHECK(learned > before + 10.0);
+  CHECK(runtime.take_ground_readings().size() == 1);
+  runtime.follow_waypoints({ { 0.0, 0.0 }, { 50.0, 0.0 } }, control::PathClosure::open, {});
+  runtime.reset();
+  CHECK(cost() == Approx(learned));
+}
+
 TEST_CASE("Control runtime: a new route, appended waypoints and a reset each start a new pass of ground readings",
   "[control_runtime][ground_readings]")
 {

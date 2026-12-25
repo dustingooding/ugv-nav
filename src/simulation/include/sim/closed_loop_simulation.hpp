@@ -283,10 +283,8 @@ public:
   void set_gear(control::Gear gear) { runtime_.guidance().set_gear(gear); }
   // See GuidanceRunner::wait_at.
   void wait_at(std::optional<double> distance) { runtime_.guidance().wait_at(distance); }
-  void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap)
-  {
-    runtime_.guidance().set_local_costmap(std::move(costmap));
-  }
+  // See ControlRuntime::set_local_map.
+  void set_local_map(std::optional<control::LocalMap> map) { runtime_.set_local_map(std::move(map)); }
   // See ControlRuntime::set_ground_recorder.
   void set_ground_recorder(const std::optional<control::GroundRecorderParams>& params)
   {

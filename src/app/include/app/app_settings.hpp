@@ -21,6 +21,7 @@
 #include "control/guided_drive.hpp"
 #include "control/ground_recorder.hpp"
 #include "control/local_ground.hpp"
+#include "control/local_map.hpp"
 #include "control/surface.hpp"
 #include "costmap/learned_ground.hpp"
 #include "control/terrain_aware_model.hpp"
@@ -390,16 +391,17 @@ inline auto guided_drive_params(const AckermannSetup& setup) -> control::GuidedD
 // prediction, no ground is known.
 auto planner_world(const AppSettings& settings) -> planning::PlannerWorld;
 
-// The guidance's local traversability map: a square of local_size around `center`, on the same ground and cell size as
-// the planner's map, with the active vehicle's ground cost layer and footprint. The ground has the local_confidence,
-// when it is set. Empty when the planner has no ground map.
-auto local_costmap_of(const AppSettings& settings, costmap::Point center) -> std::shared_ptr<costmap::Costmap>;
+// The local traversability map of the control side: a square of local_size around `place`, with the cell size, the cost
+// parameters and the learning parameters of the planner's map, for the active vehicle. It senses the true ground, with
+// the local_confidence when it is set, and it has learned nothing. Empty when the planner has no ground map.
+auto local_map_of(const AppSettings& settings, costmap::Point place) -> std::optional<control::LocalMap>;
 
-// Gives the guidance of the simulation its local traversability map, around the vehicle.
-template<typename Simulation> void install_local_costmap(Simulation& simulation, const AppSettings& settings)
+// Gives the control side of the simulation a new local traversability map, around the vehicle. What the vehicle learned
+// goes with the map before.
+template<typename Simulation> void install_local_map(Simulation& simulation, const AppSettings& settings)
 {
   const auto& pose = vehicle_of(simulation).state();
-  simulation.set_local_costmap(local_costmap_of(settings, { .x = pose.x, .y = pose.y }));
+  simulation.set_local_map(local_map_of(settings, { .x = pose.x, .y = pose.y }));
 }
 
 // Gives the guidance of the simulation the active zones and the outline of the vehicle.
@@ -453,7 +455,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   simulation.ground_estimator().set_model(prediction_model(setup));
   simulation.ground_estimator().set_config(ground_estimator_config<VehicleType>(setup));
   install_local_ground(simulation, settings);
-  install_local_costmap(simulation, settings);
+  install_local_map(simulation, settings);
   install_zones(simulation, settings);
   install_ground_recorder(simulation, settings);
 }
@@ -463,7 +465,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
 template<typename Simulation> void apply_elevation(Simulation& simulation, const AppSettings& settings)
 {
   simulation.plant().extend_terrain(active_terrain(settings));
-  install_local_costmap(simulation, settings);
+  install_local_map(simulation, settings);
 }
 
 // Builds a simulation of the active vehicle type of the settings, at rest at `pose`.

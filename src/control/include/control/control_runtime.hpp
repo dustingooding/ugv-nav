@@ -14,6 +14,7 @@
 #include "control/ground_recorder.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/local_ground.hpp"
+#include "control/local_map.hpp"
 #include "control/pose_smoother.hpp"
 #include "control/state_estimate.hpp"
 #include "control/tracking_controller.hpp"
@@ -127,20 +128,24 @@ public:
   // See GuidanceRunner::wait_at.
   void wait_at(std::optional<double> distance) { guidance_.wait_at(distance); }
 
-  // Records what each cycle measured of the ground, for the planner's map (see GroundRecorder). Empty: no recording.
+  // Records what each cycle measured of the ground, for the local map and the planner's map (see GroundRecorder).
+  // Empty: no recording.
   void set_ground_recorder(const std::optional<GroundRecorderParams>& params)
   {
-    if (not params) {
-      ground_recorder_.reset();
-    } else if (not ground_recorder_ or ground_recorder_->params() != *params) {
-      ground_recorder_.emplace(*params);
-    }
+    if (ground_recorder_ and params and ground_recorder_->params() == *params) { return; }
+    untaken_readings_.clear();
+    ground_recorder_ = params.transform([](const auto& recorder) { return GroundRecorder{ recorder }; });
   }
 
   // The ground readings of the stretches that the vehicle finished since the last call.
-  auto take_ground_readings() -> std::vector<costmap::GroundReading>
+  auto take_ground_readings() -> std::vector<costmap::GroundReading> { return std::exchange(untaken_readings_, {}); }
+
+  // The map around the vehicle on which the guidance checks the course (see GuidanceRunner::set_local_costmap). Each
+  // ground reading goes onto it in the cycle that makes it. It stays through routes and resets. Empty: no map.
+  void set_local_map(std::optional<LocalMap> map)
   {
-    return ground_recorder_ ? ground_recorder_->take() : std::vector<costmap::GroundReading>{};
+    local_map_ = std::move(map);
+    guidance_.set_local_costmap(local_map_ ? local_map_->costmap() : nullptr);
   }
 
   // How the controller and the ground estimator predict the ground (see local_ground).
@@ -283,6 +288,9 @@ private:
       estimate.position_standard_deviation(),
       readings.grip,
       readings.resistance);
+    const auto finished = ground_recorder_->take();
+    if (local_map_) { local_map_->add_readings(finished); }
+    untaken_readings_.insert(untaken_readings_.end(), finished.begin(), finished.end());
   }
 
   // The controller starts its plan again. The vehicle keeps the ground that it learned.
@@ -300,6 +308,8 @@ private:
   GuidanceRunner guidance_;
   Ground ground_;
   std::optional<GroundRecorder> ground_recorder_;
+  std::vector<costmap::GroundReading> untaken_readings_;
+  std::optional<LocalMap> local_map_;
   Controller controller_;
   Drive drive_;
   Eigen::Vector2d recorded_steps_{ Eigen::Vector2d::Zero() };// [m] StateEstimate::position_steps at the last reading

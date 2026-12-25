@@ -21,19 +21,6 @@ namespace {
       { .x = area.min_x, .y = area.min_y }, { .x = area.max_x, .y = area.max_y }, area.resolution);
   }
 
-  // The cells of `home` and the cells around it, out to 1000 km. A cell takes memory only when something is known of it.
-  auto lattice_around(const costmap::GridGeometry& home) -> costmap::GridGeometry
-  {
-    constexpr double range = 1.0e6;// [m]
-    const int reach = static_cast<int>(std::ceil(range / home.resolution));
-    auto lattice = home;
-    lattice.origin_x -= reach * home.resolution;
-    lattice.origin_y -= reach * home.resolution;
-    lattice.columns += 2 * reach;
-    lattice.rows += 2 * reach;
-    return lattice;
-  }
-
   // The ground cost layer of the vehicle on `ground`. Empty when its speed profile knows no ground.
   auto ground_layer_of(const PlannerWorld& world, const std::shared_ptr<costmap::GroundMap>& ground)
     -> costmap::CostLayer
@@ -126,11 +113,11 @@ PlannerMap::PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
     costmap_{ std::move(costmap) }, search_costmap_{ std::move(search_costmap) },
     zones_{ std::move(zones) }, zone_margin_{ settings.zone_margin }, area_{ std::move(area) },
     home_{ home_of(settings) }, growth_{ settings.growth }, search_{ settings.search },
-    lattice_{ lattice_around(home_) },
+    lattice_{ home_.widened(costmap::lattice_range) },
     sensed_lethal_{ std::make_shared<std::unordered_set<std::size_t>>() },
     learned_{ std::make_shared<costmap::LearnedGround>(lattice_, costmap_->footprint(), learned) }
 {
-  ground_->set_source("learned", costmap::learned_source(learned_));
+  ground_->set_source("learned", costmap::learned_source(learned_), costmap::GroundSourceKind::learned);
   const auto sensed_layer = [lattice = lattice_, sensed = sensed_lethal_](costmap::Point center) {
     const auto cell = lattice.cell_at(center.x, center.y);
     const bool lethal = cell and sensed->contains(lattice.index(*cell));
@@ -226,7 +213,9 @@ void PlannerMap::add_sensed(const std::vector<costmap::Point>& lethal_cells)
 auto PlannerMap::ground_snapshot() const -> std::shared_ptr<const costmap::GroundMap>
 {
   auto snapshot = std::make_shared<costmap::GroundMap>(*ground_);
-  snapshot->set_source("learned", costmap::learned_source(std::make_shared<const costmap::LearnedGround>(*learned_)));
+  snapshot->set_source("learned",
+    costmap::learned_source(std::make_shared<const costmap::LearnedGround>(*learned_)),
+    costmap::GroundSourceKind::learned);
   return snapshot;
 }
 

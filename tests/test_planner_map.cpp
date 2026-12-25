@@ -76,7 +76,7 @@ TEST_CASE("The local map senses the ground with the local confidence: at 1, the 
   auto settings = on_ground("cliffs", "dry");
   settings.costmap.local_confidence = 1.0;
 
-  const auto local = app::local_costmap_of(settings, { .x = 45.0, .y = -20.0 });
+  const auto local = app::local_map_of(settings, { .x = 45.0, .y = -20.0 })->costmap();
   const auto planner = planning::PlannerMap::build(app::planner_world(settings));
 
   CHECK(local->path_cost(std::vector<costmap::Pose>{ { 45.0, -25.0, -1.5708 } }).first_lethal.has_value());
@@ -87,7 +87,7 @@ TEST_CASE("Lethal ground sensed on the local map makes the planner's map lethal 
 {
   auto settings = on_ground("cliffs", "dry");
   settings.costmap.local_confidence = 1.0;
-  const auto local = app::local_costmap_of(settings, { .x = 45.0, .y = -20.0 });
+  const auto local = app::local_map_of(settings, { .x = 45.0, .y = -20.0 })->costmap();
   auto planner = planning::PlannerMap::build(app::planner_world(settings));
 
   planner->add_sensed(planning::lethal_cells(*local));

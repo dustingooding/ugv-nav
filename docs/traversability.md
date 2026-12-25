@@ -47,11 +47,12 @@ vehicle_sim --headless --set zone_set=yard --mission tests/missions/zone_detour.
 
 ## Local map
 
-The guidance also checks its course on a local map that moves with the vehicle (`costmap.local_size`, default a
-60 m square). When the vehicle outline would cover lethal ground ahead, the vehicle stops `lethal_margin` (default
-1 m) and two standard deviations of its position short of that place and holds there on the brakes. It goes on when the ground clears or a new route comes. The
-visualizer badge shows STOPPING · LETHAL and then BLOCKED · LETHAL. The headless report gives a `blocked:` line. The
-route cost does not set the speed.
+The guidance also checks its course on a local map that moves with the vehicle (`costmap.local_size`, default a 60 m
+square). It holds the ground that the vehicle senses and what it learned itself. When the vehicle outline would cover
+lethal ground ahead, the vehicle stops `lethal_margin` (default 1 m) and two standard deviations of its position short
+of that place and holds there on the brakes. It goes on when the ground clears or a new route comes. The visualizer
+badge shows STOPPING · LETHAL and then BLOCKED · LETHAL. The headless report gives a `blocked:` line. The route cost
+does not set the speed.
 
 ## Route search
 
@@ -71,15 +72,16 @@ approval, so the way around fits also when it comes late. `costmap.search` sets 
 
 ## Learned ground
 
-What the vehicle measures of the ground goes onto the planner's map. A slide or the slip of the
-tires gives the grip there, grip that the tires delivered without a slide gives a least grip, and the rolling
-resistance beyond the vehicle's model gives the drag. Each reading has a standard deviation from the declared
-tolerances of its sensors (`acceleration_tolerance`, `grade_tolerance` and the speed and slip tolerances in the vehicle's
-`ground_estimator` section, and the position standard deviation of the state estimate, at least
-`costmap.learned.position_tolerance`). The confidence on the map comes from it, so the planner trusts a precise reading
-more than a rough one. The planner then judges routes and searches on the learned ground. A slide reads
-the grip of a sliding tire, which is less than its peak, so the map can be more cautious than the ground. The learned
-ground stays for the session, also when the zones change, and goes when the vehicle, terrain or surface changes.
+What the vehicle measures of the ground goes onto the planner's map. A slide or the slip of the tires gives the grip
+there, grip that the tires delivered without a slide gives a least grip, and the rolling resistance beyond the
+vehicle's model gives the drag. Each reading has a standard deviation from the declared tolerances of its sensors
+(`acceleration_tolerance`, `grade_tolerance` and the speed and slip tolerances in the vehicle's `ground_estimator`
+section, and the position standard deviation of the state estimate, at least `costmap.learned.position_tolerance`).
+The confidence on the map comes from it, so the planner trusts a precise reading more than a rough one. Learned ground
+makes the cells more expensive, and search avoids them, but it makes nothing impassable: a slide reads the grip of a
+sliding tire, which is less than its peak. The same readings go onto the local map of the guidance at once. The
+learned ground stays for the session, also when the zones change, and goes when the vehicle, terrain or surface
+changes.
 `map_surface` gives the planner a wrong map, to see the vehicle learn the difference:
 
 ```sh

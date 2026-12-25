@@ -121,11 +121,25 @@ auto LearnedGround::least_grip(double confidence) const -> std::optional<LeastGr
   for (const auto& index : grip_ | std::views::keys) {
     const auto grip = estimate_of(grip_, index, GroundProperty::grip);
     if (not grip or grip->confidence < confidence or (least and least->grip.value <= grip->value)) { continue; }
-    const auto columns = static_cast<std::size_t>(geometry_.columns);
-    const Cell cell{ .column = static_cast<int>(index % columns), .row = static_cast<int>(index / columns) };
-    least = LeastGrip{ .center = geometry_.center(cell), .grip = *grip };
+    least = LeastGrip{ .center = center_of(index), .grip = *grip };
   }
   return least;
+}
+
+void LearnedGround::forget_beyond(Point place, double distance)
+{
+  const auto far = [&](const auto& item) {
+    const auto center = center_of(item.first);
+    return std::hypot(center.x - place.x, center.y - place.y) > distance;
+  };
+  std::erase_if(grip_, far);
+  std::erase_if(drag_, far);
+}
+
+auto LearnedGround::center_of(std::size_t index) const -> Point
+{
+  const auto columns = static_cast<std::size_t>(geometry_.columns);
+  return geometry_.center({ .column = static_cast<int>(index % columns), .row = static_cast<int>(index / columns) });
 }
 
 auto LearnedGround::spread_of(GroundProperty property) const -> double

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <numbers>
 #include <ranges>
 #include <vector>
@@ -358,6 +359,22 @@ TEST_CASE("A route is impassable where a climb needs more grip than the ground g
   REQUIRE(impasse.has_value());
   CHECK(impasse->kind == control::ImpasseKind::climb);
   CHECK(impasse->grade == Approx(0.2));
+}
+
+TEST_CASE("A route is traversable on a climb whose ice only the vehicle learned", "[speed_profile][impasse][learned]")
+{
+  const auto grip_of = [](double grip, double confidence) {
+    return [=](double, double) {
+      return costmap::GroundSample{ .grip = costmap::Estimate{ .value = grip, .confidence = confidence } };
+    };
+  };
+  auto map = std::make_shared<costmap::GroundMap>();
+  map->set_source("surface", grip_of(1.0, 0.6));
+  map->set_source("learned", grip_of(0.05, 0.95), costmap::GroundSourceKind::learned);
+  auto profile = ground_on({ .grade_east = 0.2 }, 0.9);
+  profile.ground->ground_map = map;
+
+  CHECK_FALSE(control::find_impasse(east_path(), profile).has_value());
 }
 
 TEST_CASE("A route is impassable where a descent is too steep for the brakes to hold", "[speed_profile][impasse]")

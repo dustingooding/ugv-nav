@@ -51,6 +51,9 @@ struct GridGeometry
   // The smallest grid of whole cells from `lower_left` that covers the area up to `upper_right`.
   static auto covering(Point lower_left, Point upper_right, double resolution) -> GridGeometry;
 
+  // The cells of this grid and the cells around it, out to `range` [m] on each side.
+  [[nodiscard]] auto widened(double range) const -> GridGeometry;
+
   [[nodiscard]] auto cell_at(double x, double y) const -> std::optional<Cell>;
   [[nodiscard]] auto contains(Cell cell) const -> bool;
   [[nodiscard]] auto center(Cell cell) const -> Point;

@@ -72,3 +72,39 @@ TEST_CASE("GroundMap: a removed source no longer counts", "[costmap][ground_map]
   map.remove_source("surface");
   CHECK(map.at(0.0, 0.0).grip.confidence == 0.0);
 }
+
+namespace {
+auto uniform_surface(double grip, double drag, double confidence) -> costmap::GroundSource
+{
+  return [=](double, double) {
+    return GroundSample{ .grip = Estimate{ .value = grip, .confidence = confidence },
+      .drag = Estimate{ .value = drag, .confidence = confidence } };
+  };
+}
+}// namespace
+
+TEST_CASE("GroundMap: worse learned ground does not count for what can be passed", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("surface", uniform_surface(0.8, 1.5, 0.6));
+  map.set_source("learned", uniform_surface(0.1, 6.0, 0.95), costmap::GroundSourceKind::learned);
+
+  const auto ground = map.for_passability(0.0, 0.0);
+
+  CHECK(ground.grip.value == Approx(0.8));
+  CHECK(ground.drag.value == Approx(1.5));
+  CHECK(ground.grip.confidence == Approx(0.6));
+  CHECK(map.at(0.0, 0.0).grip.value < 0.2);
+}
+
+TEST_CASE("GroundMap: better learned ground counts for what can be passed", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("surface", uniform_surface(0.1, 6.0, 0.6));
+  map.set_source("learned", uniform_surface(0.9, 1.0, 0.95), costmap::GroundSourceKind::learned);
+
+  const auto ground = map.for_passability(0.0, 0.0);
+
+  CHECK(ground.grip.value == Approx(map.at(0.0, 0.0).grip.value));
+  CHECK(ground.drag.value == Approx(map.at(0.0, 0.0).drag.value));
+}

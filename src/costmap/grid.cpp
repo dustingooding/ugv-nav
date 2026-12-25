@@ -25,6 +25,17 @@ auto GridGeometry::covering(Point lower_left, Point upper_right, double resoluti
     .rows = cells_over(upper_right.y - lower_left.y) };
 }
 
+auto GridGeometry::widened(double range) const -> GridGeometry
+{
+  const int reach = static_cast<int>(std::ceil(range / resolution));
+  auto wide = *this;
+  wide.origin_x -= reach * resolution;
+  wide.origin_y -= reach * resolution;
+  wide.columns += 2 * reach;
+  wide.rows += 2 * reach;
+  return wide;
+}
+
 auto GridGeometry::cell_at(double x, double y) const -> std::optional<Cell>
 {
   const Cell cell{ .column = unclipped_index(x - origin_x, resolution), .row = unclipped_index(y - origin_y, resolution) };

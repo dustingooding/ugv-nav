@@ -81,11 +81,10 @@ namespace {
       ground.drag.confidence });
   }
 
-  auto cost_value(const GroundAssessment& assessment) -> double
+  auto passable_cost(double graded) -> double
   {
-    if (assessment.lethal) { return costmap::lethal; }
-    if (assessment.graded <= 0.0) { return costmap::free_space; }
-    return std::max(1.0, assessment.graded * costmap::max_graded);
+    if (graded <= 0.0) { return costmap::free_space; }
+    return std::max(1.0, graded * costmap::max_graded);
   }
 }// namespace
 
@@ -137,7 +136,14 @@ auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map, SpeedProfi
 {
   return [map = std::move(map), vehicle = std::move(vehicle), params](costmap::Point center) {
     const auto ground = map->at(center.x, center.y);
-    return costmap::Estimate{ .value = cost_value(assess_ground(vehicle, ground, params)),
+    const auto assessment = assess_ground(vehicle, ground, params);
+    if (assessment.lethal) {
+      const auto passable = map->for_passability(center.x, center.y);
+      if (assess_ground(vehicle, passable, params).lethal) {
+        return costmap::Estimate{ .value = costmap::lethal, .confidence = least_confidence(passable) };
+      }
+    }
+    return costmap::Estimate{ .value = passable_cost(assessment.graded),
       .confidence = least_confidence(ground) };
   };
 }
@@ -146,6 +152,7 @@ auto heading_check(SpeedProfileParams vehicle, double margin) -> std::function<b
 {
   if (not vehicle.ground) { return [](const costmap::Pose&) { return true; }; }
   const double share = 1.0 - margin;
+  vehicle = on_passable_ground(std::move(vehicle));
   auto& ground = *vehicle.ground;
   ground.drive_grip_margin *= share;
   ground.grip_margin *= share;

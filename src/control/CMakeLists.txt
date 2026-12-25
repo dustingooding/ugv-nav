@@ -38,6 +38,7 @@ add_library(
   pose_smoother.cpp
   guidance_runner.cpp
   ground_costmap.cpp
+  local_map.cpp
   tipping.cpp
   ground_recorder.cpp)
 add_library(control::control ALIAS vehicle_control)

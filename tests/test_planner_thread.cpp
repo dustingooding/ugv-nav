@@ -518,7 +518,8 @@ auto slick_band(double from_x, double to_x, double grip) -> std::vector<costmap:
 }
 }// namespace
 
-TEST_CASE("The planner judges a route on the grip that the vehicle learned", "[planner_thread][learned]")
+TEST_CASE("Ice that the vehicle learned makes a route expensive for the planner, not impassable",
+  "[planner_thread][learned]")
 {
   const auto settings = f150_on("incline");
   auto simulation = simulation_at(settings, {});
@@ -526,14 +527,15 @@ TEST_CASE("The planner judges a route on the grip that the vehicle learned", "[p
   planning::RoutePlanner planner;
   planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   const auto request = routes.request(simulation, open_route({ { 0, 0 }, { 60, 0 } }));
-  REQUIRE(planner.plan(request).preview->traversable());
+  const auto before = planner.plan(request).preview;
+  REQUIRE(before->traversable());
 
   CHECK(planner.add_readings(slick_band(10.0, 60.0, 0.02)));
 
   const auto preview = planner.plan(request).preview;
   REQUIRE(preview.has_value());
-  REQUIRE_FALSE(preview->traversable());
-  CHECK(preview->impasse->distance < 60.0);
+  CHECK(preview->traversable());
+  CHECK(preview->cost->mean > before->cost->mean + 50.0);
 }
 
 TEST_CASE("The planner keeps the ground that the vehicle learned when the zones change", "[planner_thread][learned]")

@@ -1193,7 +1193,11 @@ lower turn weights because its turn input is a yaw rate.
     clears, the guidance goes on. The MPC has no map. Only the stop point reaches it, through the reference. The cost
     below lethal does not change the speed: cost measures traversability, not a wanted speed.
     `costmap.local_confidence` sets the confidence of the ground on the local map (empty: the preset confidence): how
-    well the vehicle senses the ground near it.
+    well the vehicle senses the ground near it. The control runtime owns the map (`LocalMap`), with its own
+    `LearnedGround` as a source beside the sensed ground. Each ground reading goes onto it in the cycle that ends its
+    stretch. The cells are those of a lattice that is fixed in `map`, so what the vehicle learned shows again when the
+    window comes back. It stays through routes, zone changes and resets, goes with a new map (new settings, a new
+    elevation), and is forgotten more than 500 m from the vehicle.
   - **Route search** (`costmap/search.hpp`, `search_path`, `search_path_to_pose`): a hybrid A* on the costmap. The
     vehicle drives forward in straight steps and arcs at its tightest turning radius (`min_turning_radius`), or
     pivots in place when that radius is 0. Each move is at least a cell diagonal long and turns by whole heading bins
@@ -1243,15 +1247,18 @@ lower turn weights because its turn input is a yaw rate.
       gives the drag, with g × the same deviation of the grade, the speed tolerance through the filter and
       `resistance_model_tolerance`. The caution of the estimator and its recovery with time are not measurements, so
       they never make a reading.
-    The control runtime keeps the best reading of each kind for each stretch (0.5 m) of the drive, as multipliers of the
-    vehicle's grip and rolling resistance, with the pose of the cycle that measured it. The control side sends the
+    The control runtime keeps the best reading of each kind for each stretch (0.5 m) of the drive, as multipliers of
+    the vehicle's grip and rolling resistance, with the pose of the cycle that measured it. The control side sends the
     readings to the planner as a message stream, at most once a second. `LearnedGround` spreads each reading over the
     cells under the outline, with the chance that each cell is under it for the position tolerance. In one pass over a
     cell (consecutive stretch numbers), only the best reading counts. Passes fuse by the inverse of their variance.
     The confidence is spread² / (spread² + σ²), so the odds weighting of `fuse` is inverse-variance fusion. A least
     grip applies only where the map's grip is below it. The readings rebuild the touched cells of both costmaps and
-    change the map version. The learned ground stays through zone changes (the planner keeps the readings) and goes
-    with a new world.
+    change the map version. Learned ground raises the cost of a cell, but makes nothing impassable
+    (`GroundMap::for_passability`): a slide reads less than the peak of the tires, and one low reading on a slope
+    would close a way that is open. A cell is lethal, a route has an impasse and a searched heading does not hold only
+    when the ground without the learned sources says so. Learned ground that is better than the map can open them. The
+    learned ground stays through zone changes (the planner keeps the readings) and goes with a new world.
   - **Waiting place** (`GuidanceRunner::waiting_place`, `wait_at`): a search takes from a fraction of a second to
     seconds, and an approval takes as long as the operator takes. A way around that starts where the vehicle was at the
     request is then behind the vehicle, and the way back to it can cut through a zone. So the supervisor asks for a way

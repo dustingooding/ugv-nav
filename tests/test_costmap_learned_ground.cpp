@@ -210,3 +210,17 @@ TEST_CASE("LearnedGround: as a source it fuses with the map's other sources", "[
   CHECK(grip.value < 0.45);
   CHECK(map.at(8.0, 8.0).grip.value == Approx(1.0));
 }
+
+TEST_CASE("LearnedGround: it forgets the cells beyond a distance, and keeps the others", "[costmap][learned_ground]")
+{
+  auto ground = learned();
+  auto far = grip_reading(0.2, 0.02, 1);
+  far.pose.x = 7.0;
+  ground.add(far, no_map);
+  ground.add(grip_reading(0.3, 0.02, 10), no_map);
+
+  ground.forget_beyond({ .x = 0.0, .y = 0.0 }, 4.0);
+
+  CHECK_FALSE(ground.sample(7.0, 0.0).grip.has_value());
+  CHECK(ground.sample(0.0, 0.0).grip.has_value());
+}

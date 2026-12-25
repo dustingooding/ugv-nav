@@ -1,5 +1,5 @@
 #include <algorithm>
-#include <memory>
+#include <map>
 #include <optional>
 #include <string>
 
@@ -22,16 +22,14 @@ namespace {
 
   // The ground that the vehicle senses near it: the active terrain and surface, with the confidence of their presets or
   // the local confidence of the settings.
-  auto sensed_ground_of(const AppSettings& settings) -> std::shared_ptr<costmap::GroundMap>
+  auto sensed_ground_of(const AppSettings& settings) -> std::map<std::string, costmap::GroundSource>
   {
     const auto& confidence = settings.costmap.local_confidence;
-    auto ground = std::make_shared<costmap::GroundMap>();
-    ground->set_source("terrain",
-      control::terrain_source(active_terrain(settings), confidence.value_or(terrain_confidence(settings))));
-    ground->set_source("surface",
-      control::surface_source(
-        active_surface(settings), confidence.value_or(confidence_of(settings.surfaces, settings.surface))));
-    return ground;
+    return { { "terrain",
+               control::terrain_source(active_terrain(settings), confidence.value_or(terrain_confidence(settings))) },
+      { "surface",
+        control::surface_source(
+          active_surface(settings), confidence.value_or(confidence_of(settings.surfaces, settings.surface))) } };
   }
 
   auto active_speed_profile(const AppSettings& settings) -> SpeedProfileParams
@@ -62,18 +60,19 @@ auto planner_world(const AppSettings& settings) -> planning::PlannerWorld
   return world;
 }
 
-auto local_costmap_of(const AppSettings& settings, costmap::Point center) -> std::shared_ptr<costmap::Costmap>
+auto local_map_of(const AppSettings& settings, costmap::Point place) -> std::optional<control::LocalMap>
 {
-  if (not settings.terrain_aware_prediction) { return nullptr; }
+  if (not settings.terrain_aware_prediction) { return std::nullopt; }
   const auto& map = settings.costmap.planner;
-  const double half = 0.5 * settings.costmap.local_size;
-  const auto geometry = costmap::GridGeometry::covering(
-    { .x = center.x - half, .y = center.y - half }, { .x = center.x + half, .y = center.y + half }, map.resolution);
-  auto costmap = std::make_shared<costmap::Costmap>(geometry, map.params, active_footprint(settings));
-  costmap->set_layer(
-    "ground", control::ground_cost_layer(sensed_ground_of(settings), active_speed_profile(settings), map.ground));
-  costmap->rebuild();
-  return costmap;
+  return control::LocalMap{ sensed_ground_of(settings),
+    active_speed_profile(settings),
+    active_footprint(settings),
+    { .size = settings.costmap.local_size,
+      .resolution = map.resolution,
+      .costmap = map.params,
+      .ground = map.ground,
+      .learned = settings.costmap.learned.map },
+    place };
 }
 
 }// namespace app

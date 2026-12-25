@@ -135,7 +135,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
           .yaw_acceleration_time_constant = settings.simulation.yaw_acceleration_time_constant,
           .autopilot_clock = autopilot_clock } } };
       install_local_ground(simulation, settings);
-      install_local_costmap(simulation, settings);
+      install_local_map(simulation, settings);
       install_zones(simulation, settings);
       install_ground_recorder(simulation, settings);
       return simulation;
@@ -145,7 +145,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
       std::move(controller),
       AckermannVehicle::GroundEstimator{ prediction_model(setup), ground_estimator_config<AckermannVehicle>(setup) } };
     install_local_ground(simulation, settings);
-    install_local_costmap(simulation, settings);
+    install_local_map(simulation, settings);
     install_zones(simulation, settings);
     install_ground_recorder(simulation, settings);
     return simulation;
@@ -157,7 +157,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
     SkidSteerVehicle::GroundEstimator{ prediction_model(setup), ground_estimator_config<SkidSteerVehicle>(setup) },
     SideSpeedDrive{ setup.drive } };
   install_local_ground(simulation, settings);
-  install_local_costmap(simulation, settings);
+  install_local_map(simulation, settings);
   install_zones(simulation, settings);
   install_ground_recorder(simulation, settings);
   return simulation;

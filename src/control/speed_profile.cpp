@@ -474,8 +474,17 @@ namespace {
   }
 }// namespace
 
-auto find_impasse(const Path& path, const SpeedProfileParams& params, double start_distance) -> std::optional<Impasse>
+auto on_passable_ground(SpeedProfileParams params) -> SpeedProfileParams
 {
+  if (params.ground and params.ground->ground_map) {
+    params.ground->ground_map = costmap::passability_map(params.ground->ground_map);
+  }
+  return params;
+}
+
+auto find_impasse(const Path& path, const SpeedProfileParams& profile, double start_distance) -> std::optional<Impasse>
+{
+  const auto params = on_passable_ground(profile);
   const auto points = path.points();
   // A closed path repeats its first sample as its last. Drive the unique samples cyclically.
   const auto unique = path.is_closed() ? points.size() - 1 : points.size();

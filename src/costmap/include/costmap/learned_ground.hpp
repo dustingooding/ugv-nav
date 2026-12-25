@@ -58,6 +58,10 @@ struct Area
 // The smallest area that holds both.
 auto join(const Area& first, const Area& second) -> Area;
 
+// [m] How far a lattice of cells reaches around a map, so that it holds all that a vehicle learns or senses on a route
+// (see GridGeometry::widened). A cell takes memory only when something is known of it.
+inline constexpr double lattice_range{ 1.0e6 };
+
 // What the vehicle learned of the ground, on a grid: a source for the ground map.
 // - A reading goes to the cells under the outline at its pose. With a position tolerance, the confidence in a cell is
 //   multiplied by the chance that the cell is under the outline.
@@ -73,6 +77,8 @@ public:
   // Adds a reading. `map` gives the ground that a least value is compared with. Returns the area of the cells that
   // changed, or nothing when no cell changed.
   auto add(const GroundReading& reading, const GroundMap& map) -> std::optional<Area>;
+  // Forgets the cells farther than `distance` [m] from `place`.
+  void forget_beyond(Point place, double distance);
   // What the vehicle learned at (x, y): only the properties that it measured there.
   [[nodiscard]] auto sample(double x, double y) const -> GroundSample;
 
@@ -99,6 +105,7 @@ private:
   };
 
   void add_to_cell(PropertyCell& cell, std::uint64_t sequence, double value, double information);
+  [[nodiscard]] auto center_of(std::size_t index) const -> Point;
   [[nodiscard]] auto spread_of(GroundProperty property) const -> double;
   [[nodiscard]] auto estimate_of(const std::unordered_map<std::size_t, PropertyCell>& cells,
     std::size_t index,

@@ -60,7 +60,9 @@ auto assess_ground(const SpeedProfileParams& vehicle, const costmap::GroundEstim
   -> GroundAssessment;
 
 // The cost layer of the ground for one vehicle. It reads `map` each time it is sampled. Its confidence at a cell is the
-// least confidence of the cell's ground properties.
+// least confidence of the cell's ground properties. A cell is lethal only when the ground that the vehicle did not learn
+// makes it lethal (see costmap::GroundMap::for_passability), and then with the confidence of that ground. A cell that is
+// lethal from what the vehicle learned has the highest graded cost.
 auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map, SpeedProfileParams vehicle, GroundCostParams params)
   -> costmap::CostLayer;
 

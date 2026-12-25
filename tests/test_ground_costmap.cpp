@@ -190,3 +190,53 @@ TEST_CASE("Ground costmap: the margin of the heading check rejects a climb near 
   CHECK(control::heading_check(vehicle, 0.0)(climbing));
   CHECK_FALSE(control::heading_check(vehicle, 0.3)(climbing));
 }
+
+namespace {
+// A slope rising 20% to the east, whose grip the map states as `stated` with confidence 0.7 and the vehicle learned as
+// 0.05 with confidence 0.95.
+auto slope_with_learned_ice(double stated) -> std::shared_ptr<costmap::GroundMap>
+{
+  auto map = std::make_shared<costmap::GroundMap>();
+  map->set_source("terrain", control::terrain_source(control::Terrain{ .grade_east = 0.2 }, 1.0));
+  map->set_source("surface", control::surface_source(control::SurfaceField{ .grip = stated }, 0.7));
+  map->set_source(
+    "learned",
+    [](double, double) {
+      return costmap::GroundSample{ .grip = Estimate{ .value = 0.05, .confidence = 0.95 },
+        .drag = Estimate{ .value = 1.0, .confidence = 0.95 } };
+    },
+    costmap::GroundSourceKind::learned);
+  return map;
+}
+}// namespace
+
+TEST_CASE("Ground costmap: ice that the vehicle learned on a slope has the highest cost, and is not lethal",
+  "[ground_costmap][learned]")
+{
+  const auto layer = control::ground_cost_layer(slope_with_learned_ice(1.0), default_vehicle(), GroundCostParams{});
+
+  const auto cost = layer({ .x = 0.0, .y = 0.0 });
+
+  CHECK(cost.value == Approx(costmap::max_graded));
+  CHECK(cost.confidence > 0.9);
+}
+
+TEST_CASE("Ground costmap: a reading that agrees with the map does not make a lethal cell more certain",
+  "[ground_costmap][learned]")
+{
+  const auto layer = control::ground_cost_layer(slope_with_learned_ice(0.05), default_vehicle(), GroundCostParams{});
+
+  const auto cost = layer({ .x = 0.0, .y = 0.0 });
+
+  CHECK(cost.value == Approx(costmap::lethal));
+  CHECK(cost.confidence == Approx(0.7));
+}
+
+TEST_CASE("Ground costmap: a heading holds on ice that only the vehicle learned", "[ground_costmap][learned]")
+{
+  auto vehicle = default_vehicle();
+  vehicle.ground->terrain.grade_east = 0.2;
+  vehicle.ground->ground_map = slope_with_learned_ice(1.0);
+
+  CHECK(control::heading_check(vehicle, 0.0)({ .x = 0.0, .y = 0.0, .yaw = 0.0 }));
+}

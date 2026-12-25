@@ -123,6 +123,10 @@ struct Impasse
   double miss{};// [m] how far from the waypoint the vehicle passes, for a turn
 };
 
+// `params` with its ground map as the map for a judgment of passability (see costmap::GroundMap::for_passability): what
+// the vehicle learned does not make ground impassable.
+auto on_passable_ground(SpeedProfileParams params) -> SpeedProfileParams;
+
 // Returns the first place on `path` where a vehicle stops before the end. The vehicle starts from rest at
 // `start_distance` and drives the speed profile on known ground, with the distance along the slope. It stops at:
 // - a slope where the vehicle tips over (with a tipping geometry), whatever its momentum: a cliff,
@@ -132,7 +136,7 @@ struct Impasse
 // - a waypoint that the vehicle passes farther than params.turn_tolerance from, because the path turns tighter than
 //   params.min_turning_radius. The vehicle drives the path within that radius (Path::within_turning_radius), and the
 //   impasse is at that waypoint. This check needs no ground map.
-// The check drives a closed path for two laps from its start.
+// The check drives a closed path for two laps from its start. It judges on passable ground (see on_passable_ground).
 auto find_impasse(const Path& path, const SpeedProfileParams& params, double start_distance = 0.0)
   -> std::optional<Impasse>;
 
