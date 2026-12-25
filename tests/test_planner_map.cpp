@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 #include "planning/planner_map.hpp"
@@ -74,7 +75,7 @@ TEST_CASE("The local map senses the ground with the local confidence: at 1, the 
   "[planner_map]")
 {
   auto settings = on_ground("cliffs", "dry");
-  settings.costmap.local_confidence = 1.0;
+  settings.costmap.sensing.confidence = 1.0;
 
   const auto local = app::local_map_of(settings, { .x = 45.0, .y = -20.0 })->costmap();
   const auto planner = planning::PlannerMap::build(app::planner_world(settings));
@@ -86,7 +87,7 @@ TEST_CASE("The local map senses the ground with the local confidence: at 1, the 
 TEST_CASE("Lethal ground sensed on the local map makes the planner's map lethal there", "[planner_map]")
 {
   auto settings = on_ground("cliffs", "dry");
-  settings.costmap.local_confidence = 1.0;
+  settings.costmap.sensing.confidence = 1.0;
   const auto local = app::local_map_of(settings, { .x = 45.0, .y = -20.0 })->costmap();
   auto planner = planning::PlannerMap::build(app::planner_world(settings));
 
@@ -264,4 +265,37 @@ TEST_CASE("Planner map: ground that the vehicle sensed 25 km from the datum is l
 
   REQUIRE(wider.has_value());
   CHECK(wider->costmap().nav2_value(25'000.25, 0.25) == costmap::lethal);
+}
+
+TEST_CASE("Without sensing, the local map on the planner's snapshot equals the one that senses the same ground",
+  "[planner_map][local_map]")
+{
+  auto settings = on_ground("rolling_hills", "ice_patches");
+  const costmap::Point place{ .x = 30.0, .y = 10.0 };
+  const auto sensing = app::local_map_of(settings, place);
+  settings.costmap.sensing.enabled = false;
+  auto on_snapshot = app::local_map_of(settings, place);
+
+  on_snapshot->take(std::make_shared<const costmap::GroundSnapshot>(
+    planning::PlannerMap::build(app::planner_world(settings))->ground_around(place, 200.0)));
+
+  CHECK(on_snapshot->costmap()->nav2_values() == sensing->costmap()->nav2_values());
+}
+
+TEST_CASE("The ground for the local map has the learned ground of earlier drives, and no reading of this drive",
+  "[planner_map][local_map]")
+{
+  auto world = app::planner_world(on_ground("flat", "dry"));
+  world.earlier_drives = [](double x, double) {
+    return x > 0.0 ? costmap::GroundSample{} : costmap::GroundSample{ .grip = costmap::Estimate{ 0.2, 0.8 } };
+  };
+  auto map = planning::PlannerMap::build(world);
+  REQUIRE(map->add_readings(slides_along(0.1)));
+
+  const auto ground = std::make_shared<const costmap::GroundSnapshot>(map->ground_around({ .x = 10.0, .y = 0.0 }, 60.0));
+
+  CHECK(map->ground().at(15.0, 0.0).grip.value < 0.5);
+  CHECK(costmap::prior_source(ground)(15.0, 0.0).grip->value == map->ground().without_learned(15.0, 0.0).grip.value);
+  CHECK_FALSE(costmap::earlier_drives_source(ground)(15.0, 0.0).grip.has_value());
+  CHECK(costmap::earlier_drives_source(ground)(-5.0, 0.0).grip->value == Catch::Approx(0.2));
 }

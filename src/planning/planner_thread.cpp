@@ -31,6 +31,7 @@ void PlannerThread::change_world(PlannerWorld world, Keeps keeps)
   {
     const std::scoped_lock lock{ mutex_ };
     if (world_) { keeps = std::min(keeps, world_->keeps); }
+    ground_.reset();
     world_ = NewWorld{ .world = std::move(world), .keeps = keeps };
     if (keeps < Keeps::area_and_ground) { readings_.clear(); }
     if (keeps == Keeps::nothing) { vehicle_.reset(); }
@@ -109,6 +110,12 @@ auto PlannerThread::take_verdict() -> std::optional<RouteVerdict>
   return std::exchange(verdict_, std::nullopt);
 }
 
+auto PlannerThread::take_ground() -> std::shared_ptr<const costmap::GroundSnapshot>
+{
+  const std::scoped_lock lock{ mutex_ };
+  return std::exchange(ground_, nullptr);
+}
+
 void PlannerThread::work(const std::stop_token& stop)
 {
   while (true) {
@@ -144,6 +151,7 @@ void PlannerThread::work(const std::stop_token& stop)
       answer(std::move(*verdict_request));
     } else if (vehicle) {
       widen(planner_.widened_for(*vehicle));
+      send_ground(*vehicle);
     } else {
       answer(std::move(*request), stop);
     }
@@ -175,6 +183,14 @@ void PlannerThread::widen(std::optional<PlannerMap> wider)
   const std::unique_lock lock{ map_mutex_ };
   planner_.widen(std::move(*wider));
   ++map_version_;
+}
+
+void PlannerThread::send_ground(costmap::Point vehicle)
+{
+  auto ground = planner_.ground_due(vehicle);
+  if (not ground) { return; }
+  const std::scoped_lock lock{ mutex_ };
+  if (not world_) { ground_ = std::move(ground); }
 }
 
 void PlannerThread::learn(const std::vector<costmap::GroundReading>& readings)

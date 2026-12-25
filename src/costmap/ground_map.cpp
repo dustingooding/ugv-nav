@@ -8,18 +8,43 @@
 namespace costmap {
 
 namespace {
-  // The fused estimate of one property, or `neutral` when no source knows it.
-  auto fused_or(const std::vector<Estimate>& estimates, Estimate neutral) -> Estimate
+  struct KindedSample
   {
+    GroundSample sample;
+    GroundSourceKind kind;
+  };
+
+  // The estimate of one property, or `neutral` when no source knows it.
+  auto fused_property(const std::vector<KindedSample>& samples,
+    std::optional<Estimate> GroundSample::* property,
+    Estimate neutral) -> Estimate
+  {
+    const bool sensed = std::ranges::any_of(samples, [&](const auto& item) {
+      return item.kind == GroundSourceKind::sensed and (item.sample.*property).value_or(Estimate{}).confidence > 0.0;
+    });
+    std::vector<Estimate> estimates;
+    for (const auto& item : samples) {
+      const auto& estimate = item.sample.*property;
+      const bool replaced = sensed and item.kind == GroundSourceKind::stated;
+      if (estimate and not replaced) { estimates.push_back(*estimate); }
+    }
     const auto fused = fuse(estimates);
     return fused.confidence > 0.0 ? fused : neutral;
   }
 
-  void collect(std::vector<Estimate>& estimates, const std::optional<Estimate>& estimate)
+  auto known(const Estimate& estimate) -> std::optional<Estimate>
   {
-    if (estimate) { estimates.push_back(*estimate); }
+    return estimate.confidence > 0.0 ? std::optional{ estimate } : std::nullopt;
   }
 }// namespace
+
+auto known_of(const GroundEstimate& ground) -> GroundSample
+{
+  return { .grade_east = known(ground.grade_east),
+    .grade_north = known(ground.grade_north),
+    .grip = known(ground.grip),
+    .drag = known(ground.drag) };
+}
 
 void GroundMap::set_source(const std::string& name, GroundSource source, GroundSourceKind kind)
 {
@@ -41,23 +66,17 @@ auto GroundMap::for_passability(double x, double y) const -> GroundEstimate
 
 auto GroundMap::fused(double x, double y, bool with_learned) const -> GroundEstimate
 {
-  std::vector<Estimate> grade_east;
-  std::vector<Estimate> grade_north;
-  std::vector<Estimate> grip;
-  std::vector<Estimate> drag;
+  std::vector<KindedSample> samples;
+  samples.reserve(sources_.size());
   for (const auto& source : sources_ | std::views::values) {
     if (source.kind == GroundSourceKind::learned and not with_learned) { continue; }
-    const auto sample = source.sample(x, y);
-    collect(grade_east, sample.grade_east);
-    collect(grade_north, sample.grade_north);
-    collect(grip, sample.grip);
-    collect(drag, sample.drag);
+    samples.push_back({ .sample = source.sample(x, y), .kind = source.kind });
   }
   const GroundEstimate neutral;
-  return { .grade_east = fused_or(grade_east, neutral.grade_east),
-    .grade_north = fused_or(grade_north, neutral.grade_north),
-    .grip = fused_or(grip, neutral.grip),
-    .drag = fused_or(drag, neutral.drag) };
+  return { .grade_east = fused_property(samples, &GroundSample::grade_east, neutral.grade_east),
+    .grade_north = fused_property(samples, &GroundSample::grade_north, neutral.grade_north),
+    .grip = fused_property(samples, &GroundSample::grip, neutral.grip),
+    .drag = fused_property(samples, &GroundSample::drag, neutral.drag) };
 }
 
 auto passability_map(std::shared_ptr<const GroundMap> map) -> std::shared_ptr<const GroundMap>

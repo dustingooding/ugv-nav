@@ -51,6 +51,11 @@ struct GridGeometry
   // The smallest grid of whole cells from `lower_left` that covers the area up to `upper_right`.
   static auto covering(Point lower_left, Point upper_right, double resolution) -> GridGeometry;
 
+  // A square grid of side `size` [m] around `place`, of cells that have a corner at the origin of `map`.
+  static auto around(Point place, double size, double resolution) -> GridGeometry;
+
+  // This grid, moved by whole cells so that its middle is as near to `center` as the cells allow.
+  [[nodiscard]] auto recentered(Point center) const -> GridGeometry;
   // The cells of this grid and the cells around it, out to `range` [m] on each side.
   [[nodiscard]] auto widened(double range) const -> GridGeometry;
 
@@ -65,5 +70,9 @@ struct GridGeometry
 
   auto operator==(const GridGeometry&) const -> bool = default;
 };
+
+// [m] How far a lattice of cells reaches around a map, so that it holds all that a vehicle learns or senses on a route
+// (see GridGeometry::widened). A cell takes memory only when something is known of it.
+inline constexpr double lattice_range{ 1.0e6 };
 
 }// namespace costmap

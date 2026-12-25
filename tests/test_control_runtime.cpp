@@ -467,8 +467,10 @@ TEST_CASE("Control runtime: a ground reading is on the local map in the cycle th
 {
   auto runtime = runtime_with();
   runtime.set_ground_recorder(recorder_params);
-  runtime.set_local_map(control::LocalMap{ { { "terrain", control::terrain_source({}, 1.0) },
-                                             { "surface", control::surface_source({}, 0.7) } },
+  control::GroundSensing sensing;
+  sensing.sensor.set_source("terrain", control::terrain_source({}, 1.0));
+  sensing.sensor.set_source("surface", control::surface_source({}, 0.7));
+  runtime.set_local_map(control::LocalMap{ sensing,
     { .ground = control::GroundCapability{ .terrain = {}, .body = {}, .limits = {} } },
     {},
     {},

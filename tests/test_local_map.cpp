@@ -2,7 +2,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdint>
-#include <string>
+#include <memory>
+#include <optional>
 #include <vector>
 
 #include "control/local_map.hpp"
@@ -25,8 +26,10 @@ auto test_footprint() -> costmap::Footprint
 // surface.
 auto map_at(costmap::Point place, double grade = 0.0, double confidence = 0.7) -> LocalMap
 {
-  return { { { "terrain", control::terrain_source({ .grade_east = grade }, 1.0) },
-             { "surface", control::surface_source({}, confidence) } },
+  control::GroundSensing sensing;
+  sensing.sensor.set_source("terrain", control::terrain_source({ .grade_east = grade }, 1.0));
+  sensing.sensor.set_source("surface", control::surface_source({}, confidence));
+  return { sensing,
     { .ground = control::GroundCapability{ .terrain = {}, .body = {}, .limits = {} } },
     test_footprint(),
     { .size = 20.0 },
@@ -91,4 +94,99 @@ TEST_CASE("Local map: it forgets the ground that is far behind the vehicle", "[l
 
   CHECK(map.ground().at(0.0, 0.0).grip.value == Approx(1.0));
   CHECK(map.ground().at(LocalMap::memory + 10.0, 0.0).grip.value < 0.5);
+}
+
+namespace {
+constexpr double ice = 0.1;
+
+// A map without sensing, or with sensors that see ice out to `range` [m].
+auto map_with_ice_in_range(std::optional<double> range) -> LocalMap
+{
+  std::optional<control::GroundSensing> sensing;
+  if (range) {
+    sensing = control::GroundSensing{ .sensor = {}, .range = *range };
+    sensing->sensor.set_source("surface", control::surface_source({ .grip = ice }, 0.6));
+  }
+  return { sensing,
+    { .ground = control::GroundCapability{ .terrain = {}, .body = {}, .limits = {} } },
+    test_footprint(),
+    { .size = 20.0 },
+    {} };
+}
+
+// Level ground of grip `grip` around the origin, as the planner's map states it, and `earlier` from earlier drives.
+auto snapshot_with(double grip, const costmap::GroundSource& earlier = {}) -> std::shared_ptr<const costmap::GroundSnapshot>
+{
+  costmap::GroundMap map;
+  map.set_source("terrain", control::terrain_source({}, 0.6));
+  map.set_source("surface", control::surface_source({ .grip = grip }, 0.6));
+  return std::make_shared<const costmap::GroundSnapshot>(
+    costmap::snapshot_of(map, earlier, costmap::GridGeometry::around({}, 40.0, 0.5)));
+}
+
+auto grip_at(const LocalMap& map, double x, double y) -> costmap::Estimate { return map.ground().at(x, y).grip; }
+}// namespace
+
+TEST_CASE("Local map: without a snapshot and without sensing, the ground is unknown and not lethal", "[local_map]")
+{
+  const auto map = map_with_ice_in_range(std::nullopt);
+
+  CHECK(grip_at(map, 1.0, 0.0).confidence == 0.0);
+  CHECK(cost_at(map, 1.0, 0.0) == Approx(costmap::CostmapParams{}.unknown_cost));
+}
+
+TEST_CASE("Local map: without sensing, it holds the ground of the planner's snapshot", "[local_map]")
+{
+  auto map = map_with_ice_in_range(std::nullopt);
+
+  map.take(snapshot_with(1.0));
+  const double dry = cost_at(map, 1.0, 0.0);
+  map.take(snapshot_with(0.3));
+
+  CHECK(grip_at(map, 1.0, 0.0).value == Approx(0.3));
+  CHECK(cost_at(map, 1.0, 0.0) > dry + 10.0);
+}
+
+TEST_CASE("Local map: sensed ground replaces the snapshot within the range, also after the vehicle left", "[local_map]")
+{
+  auto map = map_with_ice_in_range(5.0);
+  map.take(snapshot_with(1.0));
+  const double dry = cost_at(map, 8.0, 0.0);
+  CHECK(grip_at(map, 4.0, 0.0).value == Approx(ice));
+  CHECK(grip_at(map, 8.0, 0.0).value == Approx(1.0));
+
+  map.move_to({ .x = 6.0, .y = 0.0 });
+
+  CHECK(grip_at(map, 8.0, 0.0).value == Approx(ice));
+  CHECK(cost_at(map, 8.0, 0.0) > dry + 10.0);
+  CHECK(grip_at(map, -2.0, 0.0).value == Approx(ice));
+}
+
+TEST_CASE("Local map: a new snapshot keeps what the vehicle learned on this drive", "[local_map]")
+{
+  auto map = map_with_ice_in_range(std::nullopt);
+  map.take(snapshot_with(1.0));
+  map.add_readings(slide_at(0.0, 0.0));
+  const auto learned = grip_at(map, 0.0, 0.0);
+
+  map.take(snapshot_with(1.0));
+
+  CHECK(grip_at(map, 0.0, 0.0) == learned);
+  CHECK(learned.value < 0.5);
+}
+
+TEST_CASE("Local map: ground that the vehicle learned on an earlier drive raises the cost and is not lethal",
+  "[local_map]")
+{
+  const auto slid_before = [](double, double) {
+    return costmap::GroundSample{ .grip = costmap::Estimate{ .value = 0.001, .confidence = 0.99 } };
+  };
+  auto map = map_with_ice_in_range(std::nullopt);
+  map.take(snapshot_with(1.0));
+  const double before = cost_at(map, 1.0, 0.0);
+
+  map.take(snapshot_with(1.0, slid_before));
+
+  CHECK(cost_at(map, 1.0, 0.0) > before + 20.0);
+  CHECK(cost_at(map, 1.0, 0.0) <= costmap::max_graded);
 }

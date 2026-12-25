@@ -28,12 +28,14 @@ void RoutePlanner::set_map(std::optional<PlannerMap> map)
   map_ = std::move(map);
   sensed_.clear();
   readings_.clear();
+  sent_around_.reset();
 }
 
 void RoutePlanner::change_zones(std::optional<PlannerMap> map)
 {
   if (map and map_ and map->area().geometry != map_->area().geometry) { map = map->over(map_->area()); }
   map_ = std::move(map);
+  sent_around_.reset();
   if (map_ and not sensed_.empty()) { map_->add_sensed(sensed_); }
   if (map_ and not readings_.empty()) { map_->add_readings(readings_); }
 }
@@ -61,6 +63,17 @@ auto RoutePlanner::add_readings(const std::vector<costmap::GroundReading>& readi
 {
   readings_.insert(readings_.end(), readings.begin(), readings.end());
   return map_ and map_->add_readings(readings);
+}
+
+auto RoutePlanner::ground_due(costmap::Point vehicle) -> std::shared_ptr<const costmap::GroundSnapshot>
+{
+  if (not map_) { return nullptr; }
+  if (sent_around_ and std::hypot(vehicle.x - sent_around_->x, vehicle.y - sent_around_->y) <= snapshot_spacing) {
+    return nullptr;
+  }
+  sent_around_ = vehicle;
+  const double size = map_->local_size() + 2.0 * (snapshot_spacing + snapshot_spare);
+  return std::make_shared<const costmap::GroundSnapshot>(map_->ground_around(vehicle, size));
 }
 
 auto RoutePlanner::plan(PlanRequest request, const std::function<bool()>& cancelled) const -> PlanResult

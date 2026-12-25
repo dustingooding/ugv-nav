@@ -90,6 +90,8 @@ public:
   void rebuild(int workers = 1);
   // Samples the layers again in the cells that the area touches, and inflates again around them.
   void rebuild(Point lower_left, Point upper_right);
+  // Samples the layers again in the cells at `points`, and inflates again.
+  void rebuild(std::span<const Point> points);
 
   // Moves the grid by whole cells so that its middle is as near to `center` as the cells allow (a rolling window). The
   // cells that stay keep their cost. The layers are sampled only in the new cells. False when the grid does not move.

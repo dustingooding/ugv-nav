@@ -285,6 +285,11 @@ public:
   void wait_at(std::optional<double> distance) { runtime_.guidance().wait_at(distance); }
   // See ControlRuntime::set_local_map.
   void set_local_map(std::optional<control::LocalMap> map) { runtime_.set_local_map(std::move(map)); }
+  // See ControlRuntime::set_ground_snapshot.
+  void set_ground_snapshot(std::shared_ptr<const costmap::GroundSnapshot> snapshot)
+  {
+    runtime_.set_ground_snapshot(std::move(snapshot));
+  }
   // See ControlRuntime::set_ground_recorder.
   void set_ground_recorder(const std::optional<control::GroundRecorderParams>& params)
   {

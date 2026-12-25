@@ -20,16 +20,18 @@ namespace {
     return confidence_of(settings.terrains, settings.terrain);
   }
 
-  // The ground that the vehicle senses near it: the active terrain and surface, with the confidence of their presets or
-  // the local confidence of the settings.
-  auto sensed_ground_of(const AppSettings& settings) -> std::map<std::string, costmap::GroundSource>
+  // The sensors of the vehicle: they measure the active terrain and surface. Empty when sensing is off.
+  auto sensing_of(const AppSettings& settings) -> std::optional<control::GroundSensing>
   {
-    const auto& confidence = settings.costmap.local_confidence;
-    return { { "terrain",
-               control::terrain_source(active_terrain(settings), confidence.value_or(terrain_confidence(settings))) },
-      { "surface",
-        control::surface_source(
-          active_surface(settings), confidence.value_or(confidence_of(settings.surfaces, settings.surface))) } };
+    const auto& sensing = settings.costmap.sensing;
+    if (not sensing.enabled) { return std::nullopt; }
+    control::GroundSensing ground{ .sensor = {}, .range = sensing.range };
+    ground.sensor.set_source("terrain",
+      control::terrain_source(active_terrain(settings), sensing.confidence.value_or(terrain_confidence(settings))));
+    ground.sensor.set_source("surface",
+      control::surface_source(active_surface(settings),
+        sensing.confidence.value_or(confidence_of(settings.surfaces, settings.surface))));
+    return ground;
   }
 
   auto active_speed_profile(const AppSettings& settings) -> SpeedProfileParams
@@ -51,6 +53,7 @@ auto planner_world(const AppSettings& settings) -> planning::PlannerWorld
     .footprint = active_footprint(settings),
     .zones = active_zones(settings),
     .map = settings.costmap.planner,
+    .local_size = settings.costmap.local_size,
     .learned = settings.costmap.learned.map };
   if (settings.terrain_aware_prediction) {
     world.ground["terrain"] = control::terrain_source(active_terrain(settings), terrain_confidence(settings));
@@ -64,7 +67,7 @@ auto local_map_of(const AppSettings& settings, costmap::Point place) -> std::opt
 {
   if (not settings.terrain_aware_prediction) { return std::nullopt; }
   const auto& map = settings.costmap.planner;
-  return control::LocalMap{ sensed_ground_of(settings),
+  return control::LocalMap{ sensing_of(settings),
     active_speed_profile(settings),
     active_footprint(settings),
     { .size = settings.costmap.local_size,

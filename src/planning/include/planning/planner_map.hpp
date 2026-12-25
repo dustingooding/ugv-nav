@@ -10,6 +10,7 @@
 #include "control/speed_profile.hpp"
 #include "costmap/costmap.hpp"
 #include "costmap/ground_map.hpp"
+#include "costmap/ground_snapshot.hpp"
 #include "costmap/learned_ground.hpp"
 #include "costmap/zones.hpp"
 #include "planning/map_area.hpp"
@@ -73,6 +74,11 @@ public:
   // A copy of the ground that does not change when this map learns more: for a route verdict that another thread may
   // read later (see control::GroundCapability::ground_map).
   [[nodiscard]] auto ground_snapshot() const -> std::shared_ptr<const costmap::GroundMap>;
+  // What this map knows of the ground in a square of side `size` [m] around `place`, without the readings of this drive:
+  // for the local map of the vehicle.
+  [[nodiscard]] auto ground_around(costmap::Point place, double size) const -> costmap::GroundSnapshot;
+  // [m] The side of the vehicle's local map.
+  [[nodiscard]] auto local_size() const -> double { return local_size_; }
   [[nodiscard]] auto learned() const -> const costmap::LearnedGround& { return *learned_; }
   [[nodiscard]] auto search() const -> const RouteSearchSettings& { return search_; }
 
@@ -81,9 +87,7 @@ private:
     costmap::CostLayer ground_layer,
     std::shared_ptr<costmap::Costmap> costmap,
     std::shared_ptr<costmap::Costmap> search_costmap,
-    std::vector<costmap::Zone> zones,
-    const PlannerMapSettings& settings,
-    const costmap::LearnedGroundParams& learned,
+    const PlannerWorld& world,
     MapArea area);
 
   std::shared_ptr<costmap::GroundMap> ground_;
@@ -101,6 +105,8 @@ private:
   costmap::GridGeometry lattice_;
   std::shared_ptr<std::unordered_set<std::size_t>> sensed_lethal_;// the indices of the cells
   std::shared_ptr<costmap::LearnedGround> learned_;// a source of ground_
+  costmap::GroundSource earlier_drives_;// a source of ground_, or empty
+  double local_size_;// [m]
 };
 
 }// namespace planning

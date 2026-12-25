@@ -1181,9 +1181,9 @@ lower turn weights because its turn input is a yaw rate.
     learned resistance counts in the verdict, because it is a measurement. The verdict on an impasse report (§11) uses
     the learned grip.
   - **Lethal ground in execution** (`GuidanceRunner::set_local_costmap`): the guidance on the vehicle has its own
-    local costmap. `local_costmap_of` builds it on the planner's ground and cell size, as a square of
-    `costmap.local_size` (default 60 m) around the vehicle. Each update, `Costmap::recenter` moves the map by whole
-    cells to the vehicle. It copies the cells that stay, samples the layers only in the new cells and inflates again.
+    local costmap. `local_map_of` builds it with the planner's cell size, as a square of `costmap.local_size`
+    (default 60 m) around the vehicle. Each control cycle, `Costmap::recenter` moves the map by whole cells to the
+    vehicle. It copies the cells that stay, samples the layers only in the new cells and inflates again.
     The guidance then gets the path cost of the course from its progress, with poses half a cell apart, as far as the
     outline stays on the map. Where the outline first covers lethal ground, `GuidanceStatus::blocked` gives an
     impasse of kind `lethal_ground`. The speed plan then brings the vehicle to rest `lethal_margin` (default 1 m)
@@ -1192,9 +1192,23 @@ lower turn weights because its turn input is a yaw rate.
     `held_short`. Its impasse report carries this block, and the planner's verdict counts it (§11). When the ground
     clears, the guidance goes on. The MPC has no map. Only the stop point reaches it, through the reference. The cost
     below lethal does not change the speed: cost measures traversability, not a wanted speed.
-    `costmap.local_confidence` sets the confidence of the ground on the local map (empty: the preset confidence): how
-    well the vehicle senses the ground near it. The control runtime owns the map (`LocalMap`), with its own
-    `LearnedGround` as a source beside the sensed ground. Each ground reading goes onto it in the cycle that ends its
+    The control runtime owns the map (`LocalMap`).
+  - **Ground of the local map** (`LocalMap`, `GroundSnapshot`, `SensedGround`): the map knows only what a vehicle can
+    know. The simulated ground reaches it only through the sensors.
+    - The prior is a snapshot that the planner sends (`RoutePlanner::ground_due`): the stated ground, and apart from it
+      what the vehicle learned on earlier drives (`PlannerWorld::earlier_drives`, empty until drives are saved). It has
+      no reading of this drive. The local map holds those itself, so no reading counts twice, also when a message is
+      late or lost. The planner sends it when it first knows where the vehicle is, when the vehicle is more than 50 m
+      from the middle of the last one, and when its map is built again. The square reaches 70 m past the local map on
+      each side, so 20 m are left when the next one is due. A new world drops a snapshot that nobody took. Without a
+      snapshot the ground is unknown: it has the unknown cost and is not lethal. A new snapshot samples only the cells
+      that differ from the last one.
+    - Sensed ground (`costmap.sensing`: `enabled`, `range`, `confidence`) replaces the prior for each property that it
+      gives (`GroundSourceKind::sensed`). It does not fuse with it: a dry map and sensed ice, both of confidence 0.6,
+      would give their mean at confidence 0.84. A cell that the vehicle saw stays known while it is on the window. The
+      confidence is that of the preset when it is empty.
+    - Learned ground, of this drive and of earlier ones, fuses with the sensed ground, or with the prior where nothing
+      is sensed. Each ground reading goes onto it in the cycle that ends its
     stretch. The cells are those of a lattice that is fixed in `map`, so what the vehicle learned shows again when the
     window comes back. It stays through routes, zone changes and resets, goes with a new map (new settings, a new
     elevation), and is forgotten more than 500 m from the vehicle.

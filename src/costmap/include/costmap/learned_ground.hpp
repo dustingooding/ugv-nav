@@ -58,10 +58,6 @@ struct Area
 // The smallest area that holds both.
 auto join(const Area& first, const Area& second) -> Area;
 
-// [m] How far a lattice of cells reaches around a map, so that it holds all that a vehicle learns or senses on a route
-// (see GridGeometry::widened). A cell takes memory only when something is known of it.
-inline constexpr double lattice_range{ 1.0e6 };
-
 // What the vehicle learned of the ground, on a grid: a source for the ground map.
 // - A reading goes to the cells under the outline at its pose. With a position tolerance, the confidence in a cell is
 //   multiplied by the chance that the cell is under the outline.

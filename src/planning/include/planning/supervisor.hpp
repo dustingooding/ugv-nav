@@ -30,10 +30,20 @@ public:
     }
   }
 
+  // Gives the vehicle the planner's ground around it, when it needs it (see RoutePlanner::ground_due).
+  template<typename Simulation> void send_ground(Simulation& simulation)
+  {
+    const auto vehicle = simulation.measured_state();
+    if (auto ground = planner_.ground_due({ .x = vehicle.x, .y = vehicle.y })) {
+      simulation.set_ground_snapshot(std::move(ground));
+    }
+  }
+
   // Sends the rest of the route again after a block or a hold at an impasse, and gives the vehicle an accepted way
   // around at the place where it starts. Call it after each step. True when it sent a route.
   template<typename Simulation> auto replan(Simulation& simulation) -> bool
   {
+    send_ground(simulation);
     judge_reports(simulation);
     (void)routes_.advance(simulation);
     learn(simulation);

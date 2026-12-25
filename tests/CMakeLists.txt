@@ -107,7 +107,9 @@ add_executable(costmap_tests test_costmap_grid.cpp test_costmap_estimate.cpp tes
   test_costmap_cover.cpp
   test_costmap_search.cpp
   test_costmap_zones.cpp
-  test_costmap_learned_ground.cpp)
+  test_costmap_learned_ground.cpp
+  test_costmap_sensed_ground.cpp
+  test_costmap_ground_snapshot.cpp)
 target_link_libraries(costmap_tests PRIVATE costmap::costmap Catch2::Catch2WithMain)
 catch_discover_tests(costmap_tests)
 # Configuration documents for the controller: their tests link only the control and configuration libraries.
@@ -196,7 +198,7 @@ set_tests_properties("mission: f150 gate_turn_impasse" PROPERTIES PASS_REGULAR_E
 # senses it with certainty on its local map, finds the block ahead and replans around it; with approval required, it
 # holds short while the new route waits.
 set(certain_cliffs --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1)
-set(sensed_cliffs --terrain cliffs --set costmap.local_confidence=1)
+set(sensed_cliffs --terrain cliffs --set costmap.sensing.confidence=1)
 add_test(NAME "mission: f150 lethal_cliff searched"
   COMMAND vehicle_sim --headless --vehicle f150 ${certain_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
@@ -238,6 +240,15 @@ foreach(vehicle f150 x_maxx warthog)
             --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/learned_ice.json --duration 150)
   set_tests_properties("mission: ${vehicle} learned_ice" PROPERTIES PASS_REGULAR_EXPRESSION
     "ground readings on the planner's map: [0-9]+, least grip learned 0\\.(0[0-9]|1[0-2]) .*-> PASS" LABELS mission)
+endforeach()
+# The same without sensing: the local map holds the dry ground of the planner's map, and the ice where the vehicle drove.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "mission: ${vehicle} learned_ice without sensing"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain incline --surface ice_patches --set map_surface=dry
+            --set costmap.sensing.enabled=false
+            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/learned_ice.json --duration 150)
+  set_tests_properties("mission: ${vehicle} learned_ice without sensing" PROPERTIES
+    PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 endforeach()
 # A keep-out zone that comes across the course of a vehicle that drives, and one that comes over the vehicle, which waits
 # until it is gone or takes the planner's way out.

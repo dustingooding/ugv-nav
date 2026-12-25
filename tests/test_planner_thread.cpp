@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <memory>
 #include <optional>
 #include <thread>
 #include <vector>
@@ -703,4 +704,60 @@ TEST_CASE("The planner's map covers the curve of a long course and not only the 
   REQUIRE(result->preview.has_value());
   REQUIRE(result->preview->cost.has_value());
   CHECK(result->preview->cost->highest < 64.0);
+}
+
+namespace {
+auto ground_of(planning::PlannerThread& planner, std::chrono::milliseconds limit)
+  -> std::shared_ptr<const costmap::GroundSnapshot>
+{
+  const auto end = std::chrono::steady_clock::now() + limit;
+  while (std::chrono::steady_clock::now() < end) {
+    if (auto ground = planner.take_ground()) { return ground; }
+    std::this_thread::sleep_for(1ms);
+  }
+  return nullptr;
+}
+}// namespace
+
+TEST_CASE("The planner's thread sends the ground around the vehicle at the start, after 50 m and after a new world",
+  "[planner_thread][local_map]")
+{
+  const auto settings = f150_on("flat");
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
+
+  planner.follow({});
+  const auto first = ground_of(planner, 60s);
+  REQUIRE(first);
+  CHECK(first->area.cell_at(99.0, 99.0).has_value());
+
+  planner.follow({ .x = 40.0, .y = 0.0 });
+  CHECK_FALSE(ground_of(planner, 300ms));
+
+  planner.follow({ .x = 60.0, .y = 0.0 });
+  const auto second = ground_of(planner, 60s);
+  REQUIRE(second);
+  CHECK(second->area.cell_at(155.0, 0.0).has_value());
+
+  planner.set_world(app::planner_world(settings));
+  planner.follow({ .x = 60.0, .y = 0.0 });
+  CHECK(ground_of(planner, 60s));
+}
+
+TEST_CASE("Without sensing, the local map of a vehicle that drives a mission has the ground of the planner's map",
+  "[planner_thread][local_map]")
+{
+  auto settings = f150_on("incline");
+  settings.surface = "ice_patches";
+  settings.map_surface = "dry";
+  settings.costmap.sensing.enabled = false;
+  auto simulation = simulation_at(settings, {});
+  planning::Supervisor supervisor{ true };
+  supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
+  REQUIRE(simulation.guidance().local_costmap()->at(5.0, 5.0)->confidence == 0.0);
+
+  simulation.step();
+  (void)supervisor.replan(simulation);
+
+  CHECK(simulation.guidance().local_costmap()->at(5.0, 5.0)->confidence == Approx(0.6));
 }

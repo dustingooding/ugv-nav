@@ -25,6 +25,25 @@ auto GridGeometry::covering(Point lower_left, Point upper_right, double resoluti
     .rows = cells_over(upper_right.y - lower_left.y) };
 }
 
+auto GridGeometry::around(Point place, double size, double resolution) -> GridGeometry
+{
+  const auto corner = [&](double middle) { return std::floor((middle - 0.5 * size) / resolution) * resolution; };
+  const Point lower_left{ .x = corner(place.x), .y = corner(place.y) };
+  return covering(lower_left, { .x = lower_left.x + size, .y = lower_left.y + size }, resolution);
+}
+
+auto GridGeometry::recentered(Point center) const -> GridGeometry
+{
+  const auto shift = [&](double to, double origin, int cells) {
+    const double middle = origin + 0.5 * resolution * cells;
+    return static_cast<double>(std::lround((to - middle) / resolution)) * resolution;
+  };
+  auto moved = *this;
+  moved.origin_x += shift(center.x, origin_x, columns);
+  moved.origin_y += shift(center.y, origin_y, rows);
+  return moved;
+}
+
 auto GridGeometry::widened(double range) const -> GridGeometry
 {
   const int reach = static_cast<int>(std::ceil(range / resolution));

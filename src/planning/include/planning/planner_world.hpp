@@ -54,6 +54,10 @@ struct PlannerWorld
   costmap::Footprint footprint;
   std::vector<costmap::Zone> zones;
   PlannerMapSettings map{};
+  // What the vehicle learned of the ground on its earlier drives. It is learned ground on the planner's map too. Empty:
+  // nothing.
+  costmap::GroundSource earlier_drives{};
+  double local_size{ 60.0 };// [m] the side of the vehicle's local map, which the planner gives its ground
   costmap::LearnedGroundParams learned{};// how the readings of the vehicle go onto the map
 };
 

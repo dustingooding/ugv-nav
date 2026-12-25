@@ -368,7 +368,7 @@ TEST_CASE("When the guidance finds sensed lethal ground on its course, the super
   auto settings = shipped::settings();
   settings.vehicle = "f150";
   settings.terrain = "cliffs";
-  settings.costmap.local_confidence = 1.0;
+  settings.costmap.sensing.confidence = 1.0;
   auto simulation =
     std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
   planning::Supervisor supervisor{ true };
@@ -481,7 +481,7 @@ TEST_CASE("A replan on a closed course starts at the vehicle, and the vehicle dr
   auto settings = shipped::settings();
   settings.vehicle = "f150";
   settings.terrain = "cliffs";
-  settings.costmap.local_confidence = 1.0;
+  settings.costmap.sensing.confidence = 1.0;
   const control::VehicleState start{ .x = -44.0, .y = -24.0, .yaw = 0.0 };
   auto simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, start));
   planning::Supervisor supervisor{ true };

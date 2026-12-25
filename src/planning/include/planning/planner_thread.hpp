@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
@@ -45,7 +46,8 @@ public:
   // Puts what the vehicle measured of the ground onto the map, between the work on requests. A message stream: the
   // control side sends the readings as the vehicle makes them. A new world drops the readings not yet put on the map.
   void add_readings(std::vector<costmap::GroundReading> readings);
-  // Says where the vehicle is, so that the map covers the ground around it. The map covers a request by itself.
+  // Says where the vehicle is, so that the map covers the ground around it, and so that the vehicle gets the ground for
+  // its local map (see take_ground). The map covers a request by itself.
   void follow(costmap::Point vehicle);
   // Ends the work on the requests, with no answer.
   void cancel();
@@ -53,6 +55,9 @@ public:
   auto take() -> std::optional<PlanResult>;
   // The answer to the last verdict request, once.
   auto take_verdict() -> std::optional<RouteVerdict>;
+  // The last ground snapshot for the local map of the vehicle, once (see RoutePlanner::ground_due). Null when there is no
+  // new one. A new world drops the snapshots of the world before.
+  auto take_ground() -> std::shared_ptr<const costmap::GroundSnapshot>;
 
   // Changes when the map changes.
   [[nodiscard]] auto map_version() const -> int { return map_version_; }
@@ -82,6 +87,7 @@ private:
   void answer(VerdictRequest request);
   void learn(const std::vector<costmap::GroundReading>& readings);
   void widen(std::optional<PlannerMap> wider);
+  void send_ground(costmap::Point vehicle);
 
   // The planner's thread changes the map, under map_mutex_. It reads the map without the lock.
   mutable std::shared_mutex map_mutex_;
@@ -96,6 +102,7 @@ private:
   std::optional<VerdictRequest> verdict_request_;
   std::optional<RouteVerdict> verdict_;
   bool verdict_superseded_{ false };// the verdict request in work is no longer wanted
+  std::shared_ptr<const costmap::GroundSnapshot> ground_;// not yet taken
   std::vector<costmap::GroundReading> readings_;
   std::optional<costmap::Point> vehicle_;// where the vehicle is, not yet checked against the map
   bool superseded_{ false };// the request in work is no longer wanted

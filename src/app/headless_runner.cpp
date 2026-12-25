@@ -562,6 +562,7 @@ void report_learned_ground(const Supervisor& supervisor)
       const double speed = options.speed.value_or(setup_for<Simulation>(settings).speed_profile.cruise_speed);
       simulation.command_heading_speed({ .heading = *options.heading_deg / radians_to_degrees, .speed = speed });
       std::cout << std::format("heading/speed command: {:.1f} deg at {:.1f} m/s\n", *options.heading_deg, speed);
+      supervisor.set_map(PlannerMap::build(planner_world(settings)));
     } else {
       std::optional<Scenario> scenario;
       if (options.waypoints_path) {
@@ -606,6 +607,7 @@ void report_learned_ground(const Supervisor& supervisor)
         if (csv.is_open()) { write_csv_row(csv, simulation); }
         // No planner takes the ground readings of a run without a mission.
         (void)simulation.take_ground_readings();
+        supervisor.send_ground(simulation);
       }
       supervisor.judge_reports(simulation);
       if (simulation.mission() and simulation.mission()->completed() and vehicle_of(simulation).state().speed < 0.05) {

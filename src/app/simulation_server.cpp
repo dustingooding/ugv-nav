@@ -330,6 +330,9 @@ void SimulationServer::report_to_planner()
 void SimulationServer::exchange_with_planner()
 {
   report_to_planner();
+  if (auto ground = planner_.take_ground()) {
+    std::visit([&](auto& simulation) { simulation.set_ground_snapshot(std::move(ground)); }, simulation_);
+  }
   if (auto verdict = planner_.take_verdict()) { supervisor_.take_verdict(std::move(*verdict)); }
   if (auto request =
         std::visit([&](const auto& simulation) { return supervisor_.verdict_request(simulation); }, simulation_)) {

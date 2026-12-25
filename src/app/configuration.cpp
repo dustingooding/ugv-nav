@@ -125,6 +125,13 @@ template<typename Visitor> void describe(Visitor& visitor, planning::MapAreaPara
   visitor.field("largest_box", growth.largest_box);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, app::SensingSettings& sensing)
+{
+  visitor.field("enabled", sensing.enabled);
+  visitor.field("range", sensing.range);
+  visitor.field("confidence", sensing.confidence);
+}
+
 // The cost layers flatten into the costmap section: its area and cells, the costmap's own parameters, and "ground".
 template<typename Visitor> void describe(Visitor& visitor, app::CostmapSettings& settings)
 {
@@ -135,7 +142,7 @@ template<typename Visitor> void describe(Visitor& visitor, app::CostmapSettings&
   visitor.field("resolution", settings.planner.resolution);
   visitor.field("growth", settings.planner.growth);
   visitor.field("local_size", settings.local_size);
-  visitor.field("local_confidence", settings.local_confidence);
+  visitor.field("sensing", settings.sensing);
   visitor.field("zone_margin", settings.planner.zone_margin);
   describe(visitor, settings.planner.params);
   visitor.field("ground", settings.planner.ground);

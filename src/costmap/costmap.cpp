@@ -84,18 +84,21 @@ void Costmap::rebuild(Point lower_left, Point upper_right)
   inflate(grown(window, static_cast<int>(std::ceil(inflation_radius() / geometry_.resolution)), geometry_));
 }
 
+void Costmap::rebuild(std::span<const Point> points)
+{
+  if (points.empty()) { return; }
+  for (const auto& point : points) {
+    const auto cell = geometry_.cell_at(point.x, point.y);
+    if (cell and base_.holds(*cell)) { sample_layers({ .first = *cell, .last = *cell }, {}); }
+  }
+  inflate(geometry_.all_cells());
+}
+
 auto Costmap::recenter(Point center) -> bool
 {
-  const double resolution = geometry_.resolution;
-  const double middle_x = geometry_.origin_x + 0.5 * resolution * geometry_.columns;
-  const double middle_y = geometry_.origin_y + 0.5 * resolution * geometry_.rows;
-  const auto shift_columns = static_cast<int>(std::lround((center.x - middle_x) / resolution));
-  const auto shift_rows = static_cast<int>(std::lround((center.y - middle_y) / resolution));
-  if (shift_columns == 0 and shift_rows == 0) { return false; }
+  const auto moved = geometry_.recentered(center);
+  if (moved == geometry_) { return false; }
 
-  auto moved = geometry_;
-  moved.origin_x += shift_columns * resolution;
-  moved.origin_y += shift_rows * resolution;
   cover(moved);
   return true;
 }

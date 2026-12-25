@@ -126,14 +126,21 @@ struct LearnedGroundSettings
   auto operator==(const LearnedGroundSettings&) const -> bool = default;
 };
 
+// How the vehicle senses the terrain and the surface around it, for the guidance's local map.
+struct SensingSettings
+{
+  bool enabled{ true };// false: the local map holds only what the planner sends and what the vehicle learns
+  double range{ 45.0 };// [m]
+  // The confidence of what it senses. Empty: the confidence of the presets, as on the planner's map.
+  std::optional<double> confidence{};
+};
+
 // The traversability maps of the planner and of the guidance.
 struct CostmapSettings
 {
   planning::PlannerMapSettings planner{};
   double local_size{ 60.0 };// [m] the side of the guidance's local map, a square that moves with the vehicle
-  // The confidence of the terrain and the surface on the guidance's local map: how well the vehicle senses the ground
-  // near it. Empty: the confidence of the presets, as on the planner's map.
-  std::optional<double> local_confidence{};
+  SensingSettings sensing{};
   LearnedGroundSettings learned{};
 };
 
@@ -392,8 +399,9 @@ inline auto guided_drive_params(const AckermannSetup& setup) -> control::GuidedD
 auto planner_world(const AppSettings& settings) -> planning::PlannerWorld;
 
 // The local traversability map of the control side: a square of local_size around `place`, with the cell size, the cost
-// parameters and the learning parameters of the planner's map, for the active vehicle. It senses the true ground, with
-// the local_confidence when it is set, and it has learned nothing. Empty when the planner has no ground map.
+// parameters and the learning parameters of the planner's map, for the active vehicle. It senses the ground of the session
+// as the sensing settings say. It has no snapshot of the planner and has learned nothing. Empty when the planner has no
+// ground map.
 auto local_map_of(const AppSettings& settings, costmap::Point place) -> std::optional<control::LocalMap>;
 
 // Gives the control side of the simulation a new local traversability map, around the vehicle. What the vehicle learned

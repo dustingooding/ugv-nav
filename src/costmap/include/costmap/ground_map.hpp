@@ -20,6 +20,8 @@ struct GroundSample
   std::optional<Estimate> grade_north{};
   std::optional<Estimate> grip{};
   std::optional<Estimate> drag{};
+
+  auto operator==(const GroundSample&) const -> bool = default;
 };
 
 // The fused ground properties at a point. A property that no source knows has confidence zero and its neutral value:
@@ -30,17 +32,25 @@ struct GroundEstimate
   Estimate grade_north{};
   Estimate grip{ .value = 1.0, .confidence = 0.0 };
   Estimate drag{ .value = 1.0, .confidence = 0.0 };
+
+  auto operator==(const GroundEstimate&) const -> bool = default;
 };
+
+// The properties of `ground` that are known: those of a confidence above zero.
+auto known_of(const GroundEstimate& ground) -> GroundSample;
 
 // A source samples its field at a point in `map`: for example the terrain, the surface, or what the vehicle learned.
 using GroundSource = std::function<GroundSample(double x, double y)>;
 
-// How a source knows the ground. What the vehicle learned from its tires can make the ground expensive, but not
-// impassable (see GroundMap::for_passability): a sliding tire gives less than the grip of the ground.
-enum class GroundSourceKind { stated, learned };
+// How a source knows the ground.
+// - stated: a map states it, from before the drive.
+// - sensed: a sensor on the vehicle measured it. For each property that it gives, it replaces the stated ground.
+// - learned: the vehicle learned it from its tires. It can make the ground expensive, but not impassable (see
+//   GroundMap::for_passability): a sliding tire gives less than the grip of the ground.
+enum class GroundSourceKind { stated, sensed, learned };
 
 // The ground data of the traversability map: named sources, each property fused over the sources that give it (see
-// fuse). The sources are fields, sampled on demand.
+// fuse), without the stated ones where a sensed one gives it. The sources are fields, sampled on demand.
 class GroundMap
 {
 public:
@@ -50,9 +60,11 @@ public:
 
   // Each property fused over all sources.
   [[nodiscard]] auto at(double x, double y) const -> GroundEstimate;
+  // Each property fused over the stated and the sensed sources.
+  [[nodiscard]] auto without_learned(double x, double y) const -> GroundEstimate { return fused(x, y, false); }
   // The ground on which to judge whether the vehicle can pass: each property as at() gives it where the learned sources
-  // make it better, and as the stated sources give it where they make it worse. The confidence is that of the stated
-  // sources, because a judgment that the vehicle cannot pass stands on them alone.
+  // make it better, and as without_learned() gives it where they make it worse. The confidence is that of
+  // without_learned(), because a judgment that the vehicle cannot pass stands on it alone.
   [[nodiscard]] auto for_passability(double x, double y) const -> GroundEstimate;
 
 private:

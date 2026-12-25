@@ -1,16 +1,17 @@
 #pragma once
 
-#include <map>
 #include <memory>
+#include <optional>
 #include <span>
-#include <string>
 
 #include "control/ground_costmap.hpp"
 #include "control/speed_profile.hpp"
 #include "costmap/costmap.hpp"
 #include "costmap/footprint.hpp"
 #include "costmap/ground_map.hpp"
+#include "costmap/ground_snapshot.hpp"
 #include "costmap/learned_ground.hpp"
+#include "costmap/sensed_ground.hpp"
 
 namespace control {
 
@@ -23,9 +24,19 @@ struct LocalMapParams
   costmap::LearnedGroundParams learned{};
 };
 
-// The map of the ground around the vehicle, on the control side: a window of cells that moves with the vehicle, on the
-// ground of `sources` and on what the vehicle learned of the ground itself. It shares nothing with the planner's map,
-// which gets the same readings as messages.
+// How the vehicle senses the ground around it.
+struct GroundSensing
+{
+  costmap::GroundMap sensor;// what the sensors measure of the ground at a point within their range
+  double range{ 45.0 };// [m]
+};
+
+// The map of the ground around the vehicle, on the control side: a window of cells that moves with the vehicle. It shares
+// nothing with the planner's map, which gets the same readings as messages. Its ground comes from:
+// - the last snapshot of the planner: the prior, and what the vehicle learned on earlier drives,
+// - what the vehicle senses, in the place of the prior, for the cells that it saw (see costmap::SensedGround),
+// - what the vehicle learned of the ground on this drive.
+// Where none of them knows the ground, a cell has the unknown cost, and it is not lethal.
 // - The cells are those of a lattice that is fixed in `map`, so learned ground stays in its place when the window moves,
 //   and shows again when the vehicle comes back.
 // - Learned ground makes a cell expensive, not lethal (see ground_cost_layer).
@@ -35,16 +46,21 @@ class LocalMap
 public:
   static constexpr double memory{ 500.0 };// [m]
 
-  LocalMap(const std::map<std::string, costmap::GroundSource>& sources,
+  // Without `sensing`, the vehicle senses nothing ahead of it.
+  LocalMap(std::optional<GroundSensing> sensing,
     const SpeedProfileParams& vehicle,
     const costmap::Footprint& footprint,
     const LocalMapParams& params,
     costmap::Point place);
 
+  // Moves the window to the vehicle at `place` and senses the ground from there.
+  void move_to(costmap::Point place);
+  // Takes a snapshot of the planner in the place of the one before.
+  void take(std::shared_ptr<const costmap::GroundSnapshot> snapshot);
   // Puts readings onto the map, in the order in which the vehicle made them.
   void add_readings(std::span<const costmap::GroundReading> readings);
 
-  // The window. The guidance moves it to the vehicle.
+  // The window.
   [[nodiscard]] auto costmap() const -> const std::shared_ptr<costmap::Costmap>& { return costmap_; }
   [[nodiscard]] auto ground() const -> const costmap::GroundMap& { return *ground_; }
 
@@ -52,6 +68,8 @@ private:
   std::shared_ptr<costmap::GroundMap> ground_;
   std::shared_ptr<costmap::Costmap> costmap_;
   std::shared_ptr<costmap::LearnedGround> learned_;// a source of ground_
+  std::shared_ptr<costmap::SensedGround> sensed_;// a source of ground_, or null
+  std::shared_ptr<const costmap::GroundSnapshot> snapshot_;// the last one of the planner, or null
   costmap::Point trimmed_at_;// where the vehicle was when the map last forgot what is far
 };
 

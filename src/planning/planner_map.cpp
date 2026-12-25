@@ -105,17 +105,16 @@ PlannerMap::PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
   costmap::CostLayer ground_layer,
   std::shared_ptr<costmap::Costmap> costmap,
   std::shared_ptr<costmap::Costmap> search_costmap,
-  std::vector<costmap::Zone> zones,
-  const PlannerMapSettings& settings,
-  const costmap::LearnedGroundParams& learned,
+  const PlannerWorld& world,
   MapArea area)
   : ground_{ std::move(ground) }, ground_layer_{ std::move(ground_layer) },
     costmap_{ std::move(costmap) }, search_costmap_{ std::move(search_costmap) },
-    zones_{ std::move(zones) }, zone_margin_{ settings.zone_margin }, area_{ std::move(area) },
-    home_{ home_of(settings) }, growth_{ settings.growth }, search_{ settings.search },
+    zones_{ world.zones }, zone_margin_{ world.map.zone_margin }, area_{ std::move(area) },
+    home_{ home_of(world.map) }, growth_{ world.map.growth }, search_{ world.map.search },
     lattice_{ home_.widened(costmap::lattice_range) },
     sensed_lethal_{ std::make_shared<std::unordered_set<std::size_t>>() },
-    learned_{ std::make_shared<costmap::LearnedGround>(lattice_, costmap_->footprint(), learned) }
+    learned_{ std::make_shared<costmap::LearnedGround>(lattice_, costmap_->footprint(), world.learned) },
+    earlier_drives_{ world.earlier_drives }, local_size_{ world.local_size }
 {
   ground_->set_source("learned", costmap::learned_source(learned_), costmap::GroundSourceKind::learned);
   const auto sensed_layer = [lattice = lattice_, sensed = sensed_lethal_](costmap::Point center) {
@@ -134,6 +133,9 @@ auto PlannerMap::build(const PlannerWorld& world, const std::optional<MapArea>& 
   auto over = area.value_or(MapArea{ .geometry = home_of(world.map), .holds = {} });
   auto ground = std::make_shared<costmap::GroundMap>();
   for (const auto& [name, source] : world.ground) { ground->set_source(name, source); }
+  if (world.earlier_drives) {
+    ground->set_source("earlier drives", world.earlier_drives, costmap::GroundSourceKind::learned);
+  }
   auto ground_layer = ground_layer_of(world, ground);
   // Each costmap samples its layers once, when it has all of them, and only in the area that it holds.
   const costmap::GridGeometry no_cells{ .origin_x = over.geometry.origin_x,
@@ -156,9 +158,7 @@ auto PlannerMap::build(const PlannerWorld& world, const std::optional<MapArea>& 
     std::move(ground_layer),
     std::move(costmap),
     std::move(search_costmap),
-    zones,
-    world.map,
-    world.learned,
+    world,
     std::move(over) };
 }
 
@@ -217,6 +217,12 @@ auto PlannerMap::ground_snapshot() const -> std::shared_ptr<const costmap::Groun
     costmap::learned_source(std::make_shared<const costmap::LearnedGround>(*learned_)),
     costmap::GroundSourceKind::learned);
   return snapshot;
+}
+
+auto PlannerMap::ground_around(costmap::Point place, double size) const -> costmap::GroundSnapshot
+{
+  const auto area = costmap::GridGeometry::around(place, size, costmap_->geometry().resolution);
+  return costmap::snapshot_of(*ground_, earlier_drives_, area);
 }
 
 auto PlannerMap::add_readings(const std::vector<costmap::GroundReading>& readings) -> bool

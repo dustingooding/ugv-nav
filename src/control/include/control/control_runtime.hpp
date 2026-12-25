@@ -148,6 +148,12 @@ public:
     guidance_.set_local_costmap(local_map_ ? local_map_->costmap() : nullptr);
   }
 
+  // What the planner knows of the ground around the vehicle, for the local map (see LocalMap::take).
+  void set_ground_snapshot(std::shared_ptr<const costmap::GroundSnapshot> snapshot)
+  {
+    if (local_map_) { local_map_->take(std::move(snapshot)); }
+  }
+
   // How the controller and the ground estimator predict the ground (see local_ground).
   void set_local_ground(const LocalGroundOptions& options) { local_ground_ = options; }
 
@@ -196,6 +202,7 @@ private:
     -> Command
   {
     driven_by_ = estimate;
+    if (local_map_) { local_map_->move_to({ .x = estimate.state.x, .y = estimate.state.y }); }
     const auto ground = ground_.estimate();
     smoother_.set_largest_offset(guidance_.params().recovery_distance);
     const auto offset = smoother_.update(estimate);

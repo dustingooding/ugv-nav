@@ -48,8 +48,18 @@ vehicle_sim --headless --set zone_set=yard --mission tests/missions/zone_detour.
 ## Local map
 
 The guidance also checks its course on a local map that moves with the vehicle (`costmap.local_size`, default a 60 m
-square). It holds the ground that the vehicle senses and what it learned itself. When the vehicle outline would cover
-lethal ground ahead, the vehicle stops `lethal_margin` (default 1 m) and two standard deviations of its position short
+square). Its ground comes from three sources:
+
+- **The planner's map:** the planner sends a snapshot of the ground around the vehicle at the start, each time the
+  vehicle is 50 m from the middle of the last one, and when its map changes. The snapshot covers 70 m past the local map
+  on each side. It holds what the map states and what the vehicle learned on earlier drives, but no reading of this
+  drive, so that no reading counts twice. No earlier drive is saved yet, so that part is empty.
+- **Sensing:** the terrain and the surface within `costmap.sensing.range` (default 45 m, which reaches the corners of the
+  local map). What the vehicle saw replaces the planner's map there, and stays known while it is on the local map.
+  `costmap.sensing.confidence` sets how well the vehicle senses. `costmap.sensing.enabled=false` turns sensing off.
+- **Learned ground:** the readings of this drive (see below).
+
+Ground that no source knows is not lethal. When the vehicle outline would cover lethal ground ahead, the vehicle stops `lethal_margin` (default 1 m) and two standard deviations of its position short
 of that place and holds there on the brakes. It goes on when the ground clears or a new route comes. The visualizer
 badge shows STOPPING · LETHAL and then BLOCKED · LETHAL. The headless report gives a `blocked:` line. The route cost
 does not set the speed.
@@ -68,7 +78,6 @@ searched around it, through the approval gate. When the vehicle holds for 5 s be
 searches the rest of the route. It sends that route if there is a way around. The way around starts at a place on the
 course where the vehicle can stop. The vehicle drives on to that place and waits there for the planner and for the
 approval, so the way around fits also when it comes late. `costmap.search` sets the cost penalty and the spacing of the searched waypoints.
-`costmap.local_confidence` sets how well the vehicle senses the ground near it.
 
 ## Learned ground
 
@@ -90,6 +99,8 @@ vehicle_sim --headless --vehicle f150 --terrain incline --surface ice_patches --
   --mission tests/missions/learned_ice.json
 ```
 
+With `--set costmap.sensing.enabled=false`, the local map starts dry too, and shows ice only where the vehicle drove.
+
 ## Cliff missions
 
 The missions `tests/missions/lethal_cliff*.json` drive an F-150 on a lane beside the cliff:
@@ -101,6 +112,6 @@ vehicle_sim --headless --vehicle f150 --terrain cliffs --mission tests/missions/
 vehicle_sim --headless --vehicle f150 --terrain cliffs --set terrains.cliffs.confidence=1 \
   --set surfaces.dry.confidence=1 --mission tests/missions/lethal_cliff.json
 # Only the vehicle senses the cliff: it finds the block ahead and replans.
-vehicle_sim --headless --vehicle f150 --terrain cliffs --set costmap.local_confidence=1 \
+vehicle_sim --headless --vehicle f150 --terrain cliffs --set costmap.sensing.confidence=1 \
   --mission tests/missions/lethal_cliff.json
 ```

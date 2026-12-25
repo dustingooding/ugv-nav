@@ -108,3 +108,35 @@ TEST_CASE("GroundMap: better learned ground counts for what can be passed", "[co
   CHECK(ground.grip.value == Approx(map.at(0.0, 0.0).grip.value));
   CHECK(ground.drag.value == Approx(map.at(0.0, 0.0).drag.value));
 }
+
+TEST_CASE("GroundMap: sensed ground replaces what the map states, for each property that it gives", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("prior", uniform_surface(1.0, 1.5, 0.6));
+  map.set_source("sensed", uniform_grip(0.1, 0.6), costmap::GroundSourceKind::sensed);
+
+  const auto ground = map.at(0.0, 0.0);
+
+  CHECK(ground.grip.value == Approx(0.1));
+  CHECK(ground.grip.confidence == Approx(0.6));
+  CHECK(ground.drag.value == Approx(1.5));
+}
+
+TEST_CASE("GroundMap: ground sensed without confidence does not replace what the map states", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("prior", uniform_grip(0.8, 0.6));
+  map.set_source("sensed", uniform_grip(0.1, 0.0), costmap::GroundSourceKind::sensed);
+
+  CHECK(map.at(0.0, 0.0).grip.value == Approx(0.8));
+}
+
+TEST_CASE("GroundMap: learned ground fuses with sensed ground", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("sensed", uniform_grip(0.8, 0.5), costmap::GroundSourceKind::sensed);
+  map.set_source("learned", uniform_grip(0.2, 0.5), costmap::GroundSourceKind::learned);
+
+  CHECK(map.at(0.0, 0.0).grip.value == Approx(0.5));
+  CHECK(map.without_learned(0.0, 0.0).grip.value == Approx(0.8));
+}

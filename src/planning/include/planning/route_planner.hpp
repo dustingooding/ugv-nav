@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -95,6 +96,9 @@ public:
   void add_sensed(const std::vector<costmap::Point>& lethal_cells);
   // Puts what the vehicle measured of the ground onto the map. False when the map did not change.
   auto add_readings(const std::vector<costmap::GroundReading>& readings) -> bool;
+  // The ground around `vehicle` for its local map, when the vehicle needs it: it has none from this map, or it is more
+  // than snapshot_spacing from the middle of the last one. Null when it needs none. A message to the control side.
+  [[nodiscard]] auto ground_due(costmap::Point vehicle) -> std::shared_ptr<const costmap::GroundSnapshot>;
   // Answers `request` on the map as it is. When `cancelled` becomes true, the answer comes at once and is of no use.
   [[nodiscard]] auto plan(PlanRequest request, const std::function<bool()>& cancelled = {}) const -> PlanResult;
   // Judges the rest of a route from the progress in the report, within the grip and with the resistance in its
@@ -103,6 +107,10 @@ public:
   [[nodiscard]] auto judge(VerdictRequest request) const -> RouteVerdict;
 
 private:
+  static constexpr double snapshot_spacing = 50.0;// [m]
+  // [m] How far a snapshot reaches past the local map of a vehicle at the snapshot spacing, on each side.
+  static constexpr double snapshot_spare = 20.0;
+
   [[nodiscard]] auto on_map_ground(control::SpeedProfileParams profile) const -> control::SpeedProfileParams;
   [[nodiscard]] auto first_impasse_ahead(const VerdictRequest& request) const -> std::optional<control::Impasse>;
   [[nodiscard]] auto preview(const PlanRequest& request, const std::function<bool()>& cancelled) const -> RoutePreview;
@@ -113,6 +121,7 @@ private:
   std::optional<PlannerMap> map_;
   std::vector<costmap::Point> sensed_;// the lethal cells on the map that the vehicle sensed
   std::vector<costmap::GroundReading> readings_;// what the vehicle measured of the ground
+  std::optional<costmap::Point> sent_around_;// the middle of the last ground snapshot of this map
 };
 
 }// namespace planning
