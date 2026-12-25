@@ -36,7 +36,7 @@ auto state_estimator_params(const control::SensorSet& sensors,
   const Eigen::Isometry3d& imu_mount,
   const Eigen::Isometry3d& antenna,
   const control::SuspensionResponse& suspension,
-  double side_slip) -> StateEstimatorParams
+  const control::GrippingSlip& slip) -> StateEstimatorParams
 {
   const auto& gnss = sensors.gnss;
   return { .filter = { .imu_mount = imu_mount,
@@ -47,12 +47,13 @@ auto state_estimator_params(const control::SensorSet& sensors,
              .rtk_float = correlated_error(gnss.rtk_float.position),
              .code_only = correlated_error(gnss.code_only.position),
              .compass = sensors.compass.heading,
-             .wheel_scale_deviation = sensors.wheel_speed.speed.scale },
+             .wheel_scale_deviation = sensors.wheel_speed.speed.scale,
+             .wheel_slip_deviation = slip.wheel },
     .replay = {},
     .imu_clock = { .least_latency = sensors.imu.timing.latency },
     .gnss_clock = { .least_latency = gnss.timing.latency },
     .standstill = { .wheel_deviation = control::steady_deviation(sensors.wheel_speed.speed) },
-    .rolling = { .slip_per_force = side_slip },
+    .rolling = { .slip_per_force = slip.side },
     .compass = { .white = sensors.compass.heading.white, .drive_coupling = sensors.compass.drive_coupling },
     .wheels = { .noise = control::steady_deviation(sensors.wheel_speed.speed) },
     .slope = { .suspension = suspension, .angular_rate_noise = sensors.imu.angular_rate.white } };

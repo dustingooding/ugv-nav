@@ -110,7 +110,8 @@ void GroundEstimator<Model>::observe_load(const VehicleState& measured,
 }
 
 // The wheel speed at the time of the estimate, so that the slip compares two speeds of one time. The estimate can be
-// older than the wheel speed by the sensing delay of its source.
+// older than the wheel speed by the sensing delay of its source. An estimator that learns the scale error of the wheel
+// speed corrects it.
 template<MotionModel Model> void GroundEstimator<Model>::align_wheel_speed(const ControlCycleInput& input)
 {
   if (not input.wheel_speed) {
@@ -120,6 +121,7 @@ template<MotionModel Model> void GroundEstimator<Model>::align_wheel_speed(const
   wheel_speed_history_.add(*input.wheel_speed);
   wheels_aid_ = input.estimate.wheels_aid;
   wheel_speed_ = wheel_speed_history_.at(input.estimate.valid_at);
+  wheel_scale_ = input.estimate.wheel_scale;
 }
 
 // The road load: the grade of the estimate, the speed noise through the estimator's filter, and the model's own load.
@@ -160,7 +162,7 @@ void GroundEstimator<Model>::observe_grip(const VehicleState& measured,
   if (not input.imu or input.elapsed <= 0.0) { return; }
   if (at_rest(measured)) {
     // The ground holds the vehicle. The estimator sees no force and no slide, so its caution rises with time.
-    grip_.update({}, input.elapsed);
+    grip_.update({ .demanded = {}, .delivered = {}, .at_rest = true }, input.elapsed);
     return;
   }
   const auto& imu = *input.imu;
@@ -200,7 +202,9 @@ void GroundEstimator<Model>::observe_grip(const VehicleState& measured,
   }
   grip_.update({ .demanded = demanded,
                  .delivered = delivered,
-                 .saturated = wheels_slipping(measured) or understeering(measured, input),
+                 .saturated =
+                   wheels_slipping(measured) or tires_past_peak(measured, imu, command.acceleration) or understeering(measured, input),
+                 .at_rest = stands(measured),
                  .slip = slip_reading(measured, imu, drive_applied.value).transform([&](double wheel_speed) {
                    const double reference_speed = slip_reference_speed(measured.speed, wheel_speed);
                    return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
@@ -322,6 +326,40 @@ auto GroundEstimator<Model>::wheels_slipping(const VehicleState& measured) const
   const double threshold = std::max(config_.wheel_slip_threshold, stated_noise);
   const double ratio_threshold = std::max(config_.wheel_slip_ratio_threshold, wheel_scale_bound());
   return slip > threshold + ratio_threshold * std::abs(measured.speed);
+}
+
+template<MotionModel Model> auto GroundEstimator<Model>::stands(const VehicleState& measured) const -> bool
+{
+  constexpr double slowest_drive{ 0.1 };// [m/s]
+  return std::abs(measured.speed) < slowest_drive
+         and (not wheel_speed_ or std::abs(wheel_speed_->value) < slowest_drive);
+}
+
+// Tires that slip more than at the peak of their curve for the force that they pass (see
+// GroundEstimatorConfig::peak_slip_margin). While the wheels give the speed of the estimate, they show no slip. Wheels
+// spin or lock only under a drive, so with a light drive a difference of the two speeds is an error of one of them.
+template<MotionModel Model>
+auto GroundEstimator<Model>::tires_past_peak(const VehicleState& measured,
+  const ImuReading& imu,
+  double drive) const -> bool
+{
+  const double stiffness = config_.grip.tire_stiffness;
+  if (config_.peak_slip_margin <= 0.0 or stiffness <= 0.0 or not wheel_speed_ or wheels_aid_) { return false; }
+  const double wheel_speed = wheel_speed_->value / (1.0 + (wheel_scale_ ? wheel_scale_->error : 0.0));
+  const double scale_deviation =
+    wheel_scale_ ? std::min(wheel_speed_->scale_deviation, wheel_scale_->deviation) : wheel_speed_->scale_deviation;
+  if (std::max(std::abs(measured.speed), std::abs(wheel_speed)) < config_.peak_slip_min_speed) { return false; }
+  if (std::abs(drive) < config_.grip.slip_min_drive) { return false; }
+  constexpr double peak_over_linear_slip{ 3.0 };// of the brush curve
+  const double reference_speed = slip_reference_speed(measured.speed, wheel_speed);
+  const double ratio = std::abs(wheel_speed - measured.speed) / reference_speed;
+  const double force = std::hypot(imu.longitudinal_acceleration - imu.longitudinal_gravity,
+    imu.lateral_acceleration - imu.lateral_gravity);
+  const double peak_ratio = peak_over_linear_slip * force / (imu.normal_gravity * stiffness);
+  const double stated_error =
+    config_.slip_ratio_tolerance
+    + config_.speed_noise_deviations * (scale_deviation + speed_difference_deviation() / reference_speed);
+  return ratio > config_.peak_slip_margin * peak_ratio + std::max(stated_error, config_.peak_slip_least_margin);
 }
 
 // The largest scale error that the wheel speed can have, from the deviation that its reading states.

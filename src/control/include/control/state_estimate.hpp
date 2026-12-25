@@ -70,6 +70,13 @@ struct Reading
 // adapter for the solution of another filter, or the simulation's truth fills it. A producer gives each field that its
 // source gives, and states the rest as missing: an empty optional, or the status invalid. A producer never states a
 // smaller covariance than its source has.
+// The scale error of the wheel speed: the wheels read `error` times the speed too much.
+struct WheelScale
+{
+  double error{};
+  double deviation{};
+};
+
 struct StateEstimate
 {
   double valid_at{};// [s] the time that the estimate is for
@@ -87,6 +94,7 @@ struct StateEstimate
   Eigen::Vector2d position_steps{ Eigen::Vector2d::Zero() };
   // The wheel speed corrects the speed, so the two do not show a small slip of the wheels.
   bool wheels_aid{ false };
+  std::optional<WheelScale> wheel_scale{};// when the estimator learns it from the fixes
   std::optional<GroundSlope> slope{};
   std::optional<SlopeTrend> slope_trend{};
 

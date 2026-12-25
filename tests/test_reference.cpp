@@ -166,6 +166,24 @@ TEST_CASE("A course reference brakes for the end of the path within the grip the
   CHECK(cautious.points.front().speed <= Approx(std::sqrt(2.0 * margin * learned_grip * 20.0)).epsilon(0.02));
 }
 
+TEST_CASE("With time to swing the drive to the brakes, the replan on a learned grip plans speed up to the end of the path",
+  "[reference]")
+{
+  // The rest at the end of the path is where the braking for the end stops. The plan does not come to rest before it,
+  // so a vehicle that stands short of the end moves on to it.
+  auto profile = ground_profile();
+  profile.drive_swing_rate = 2.5;
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, control::PathClosure::open, profile };
+
+  for (const double left : { 2.0, 1.0, 0.6, 0.45, 0.15 }) {
+    CAPTURE(left);
+    const auto planned = course.reference_from(50.0 - left, 10, 0.1);
+    const auto replanned = course.reference_from(50.0 - left, 10, 0.1, { .learned_grip = 9.0 });
+    CHECK(replanned.points.front().speed > 0.0);
+    CHECK(replanned.points.front().speed == Approx(planned.points.front().speed).epsilon(0.1));
+  }
+}
+
 TEST_CASE("A course reference looks far enough ahead to brake on a descent within the grip the vehicle has learned",
   "[reference]")
 {

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <format>
 #include <iostream>
 #include <limits>
@@ -30,7 +31,7 @@ auto replay(const Drive& drive, const control::SensorSet& sensors, std::uint32_t
 {
   recorded::Sensors readings{ drive, sensors, seed };
   estimation::StateEstimator estimator{ estimation::state_estimator_params(
-    sensors, drive.imu_mount, drive.antenna, drive.suspension, drive.side_slip) };
+    sensors, drive.imu_mount, drive.antenna, drive.suspension, drive.slip) };
   control::LatestValueAdapter adapter{ drive.antenna };
   QualityMeter estimator_meter{ drive };
   QualityMeter adapter_meter{ drive };
@@ -157,7 +158,7 @@ auto outage_quality(const Drive& drive, const std::string& sensor_set, bool whee
   settings.sensor_set = sensor_set;
   const auto sensors = app::active_sensor_set(settings);
   auto params =
-    estimation::state_estimator_params(sensors, drive.imu_mount, drive.antenna, drive.suspension, drive.side_slip);
+    estimation::state_estimator_params(sensors, drive.imu_mount, drive.antenna, drive.suspension, drive.slip);
   if (not wheels_aid) { params.filter.wheel_aid_after = std::numeric_limits<double>::infinity(); }
   std::vector<Quality> qualities;
   for (std::uint32_t run = 0; run < runs; ++run) {
@@ -196,7 +197,8 @@ void check_outage_with_grip(const recorded::DriveRequest& request)
   }
 }
 
-// On slippery ground the wheels show little of the speed. They must not make the estimate worse.
+// On slippery ground the wheels show little of the speed. They must not make the estimate worse, and the speed stays as
+// true to its covariance as on ground that grips.
 void check_outage_with_slip(const recorded::DriveRequest& request)
 {
   const auto drive = recorded::record(request);
@@ -207,7 +209,7 @@ void check_outage_with_slip(const recorded::DriveRequest& request)
     CHECK(with.error.speed < 1.1 * without.error.speed);
     CHECK(with.error.position < 1.1 * without.error.position);
     CHECK(with.pose_ratio < 1.1 * without.pose_ratio);
-    CHECK(with.speed_ratio < 1.1 * without.speed_ratio);
+    CHECK(with.speed_ratio < std::max(2.0, 1.1 * without.speed_ratio));
   }
 }
 

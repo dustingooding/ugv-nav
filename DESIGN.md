@@ -709,10 +709,29 @@ lower of two ceilings:
   more than `shortfall_threshold` (0.15 m/s²) and more than `noise_deviations` (3) standard deviations of its noise.
   The ground estimator gives that noise from what the readings state: the lateral acceleration of the IMU, the speed
   times the gyro deviation, and the yaw rate times the speed deviation. Wheels spin or lock only past
-  `wheel_slip_threshold` and past `speed_noise_deviations` (3) standard deviations of the speed difference.
+  `wheel_slip_threshold` and past `speed_noise_deviations` (3) standard deviations of the speed difference. With
+  `peak_slip_margin` (1.3 on the F-150), wheels also slide when they slip 1.3 times more than at the peak of the tire
+  curve for the force that the IMU shows, past the stated errors. On ice this peak is at a slip ratio of 0.015, where
+  the fixed threshold needs 0.4 m/s at 4 m/s. For this check, the state estimator learns the scale error of the wheel
+  speed from the fixes (`StateEstimate::wheel_scale`). The check needs a drive of `slip_min_drive`, because wheels spin
+  or lock only under a drive, and a speed of `peak_slip_min_speed` (1 m/s), because at a crawl a small error of the
+  speed estimate is a large slip.
 - **Caution** for ground that the vehicle did not feel yet: it starts low and increases with time. It increases faster
   while the vehicle uses most of it without a slide. A driver does the same: pull away gently, then push harder while
   the ground holds.
+- **Headroom** (`headroom`, 1.2, on the F-150): with time, both ceilings rise to at most 1.2 times the proven grip,
+  which is the most acceleration that the ground delivered, or what a later slide that a sensor confirms delivered.
+  Before the first slide they rise at least to `ceiling_before_slide` (2.1 m/s²), so that the truck can hold a descent
+  of 19%. A vehicle that stands for `longest_rest` (5 s) proves nothing, so both rise past the headroom, and a plan
+  that holds the vehicle on a low estimate can try the ground again. A vehicle that is more than 0.5 m/s faster than
+  its plan needs its brakes: the estimate then rises to the headroom at `regain_rate`.
+- **After a slide** (the F-150 and the Warthog): a slide that a sensor confirms sets the estimate to `slide_fraction`
+  (0.5, Warthog 0.7) of what the tires delivered: spinning tires pass about 75% of the peak, and at a drive of that
+  size the wheels never stop spinning. It leaves at least 0.3 m/s², because a vehicle that believes in less can neither
+  steer nor brake. When the tires grip again, the estimate returns to the proven grip at `regain_rate` (1 m/s² per s).
+- **An urgent stop** looks for the limit: until the tires slide, the estimate is at least `urgent_headroom` (5) times
+  the proven grip. Without this, a stop of the F-150 on dry ground from 6.8 m/s took 16 m in place of 8 m, because the
+  grip that the drive had proven was low. With 3 times, Park at 7.9 m/s ended 4 cm inside a keep-out zone 10.5 m ahead.
 - **At rest:** below `slip_min_speed` (0.1 m/s for sides), by both the ground speed and the wheel speed, the
   estimator gets no force and no slide. Static friction holds the sides whatever force they apply below the grip, so
   the forces show nothing of it. A speed drive that holds a small turn at a crawl pushes the two sides against each
@@ -733,7 +752,8 @@ lower of two ceilings:
   only a slide reads it:
   - A certain bend sets both ceilings to the grip that it reads. A slide shows only the lower sliding grip, and the
     slip reading restores the peak.
-  - A reading that can be only proportional proves only a lower bound.
+  - A reading that can be only proportional proves only a lower bound. This bound raises both ceilings, so a vehicle
+    that leaves an ice patch can use the good ground behind it at once.
   - The slip ratio uses the faster of the ground speed and the wheel speed, and at least `slip_reference_floor`, as
     the tire model of the plant does: 1 m/s for wheels, 0 for sides, which slip as a fraction of their own speed.
 
@@ -935,7 +955,8 @@ lower turn weights because its turn input is a yaw rate.
     braking. The swing occurs at `drive_swing_rate`, the rate that the jerk weight allows. Each speed is thus no
     faster than the plan at the point that the vehicle reaches by the end of the swing. Up a climb into a crest, the
     swing is long. On an open path, the rest at the last sample is where the braking for the end stops, not where it
-    starts. The look-ahead thus ends at the sample before it, and the plan moves up to the end.
+    starts. The look-ahead thus ends at the sample before it, and the plan moves up to the end. The replan within the
+    learned grip uses the same samples of the path, with one at its end.
   - **Brake margin:** braking keeps a part of the brakes in reserve. The plan uses `brake_margin` (0.8) of the brake
     limit. The controller uses the rest to catch up with the plan when it arrives too fast. Where only the full brakes
     can hold a descent, the plan holds speed. Where even the full brakes cannot hold it, the plan speeds up by the
@@ -1563,9 +1584,8 @@ The sweep also runs the direct rows of the quick sample on **realistic sensors**
 loop: with `rtk` and `rtk_degraded`, and with `rtk` on a vehicle that differs from what its controller, planner and
 estimator know. The overlays `vehicle_heavier.json` and `vehicle_lighter.json` state the differences in `actual_plant`:
 10% of mass, 15% of tire stiffness, 20% of actuator lag, 25 to 35% of rolling resistance, and the center of mass. The
-rows on flat, dry ground with `rtk` are in the quick sample. Of the 164 rows, 159 must pass and 5 are marginal: the
-F-150 on ice, where the noise of the sensors hides the slip of the tires, so the truck learns the grip only from slides
-of 2 to 25 m off the path, and the heavier Warthog on mud, which needs more force to roll than the grip margin allows.
+rows on flat, dry ground with `rtk` are in the quick sample. Of the 164 rows, 163 must pass. The heavier
+Warthog on mud is marginal: it needs more force to roll than the grip margin allows.
 
 The **operator missions** (label `mission`, in the default test preset) run the files in `tests/missions/` headless
 with `--mission`: two routes in turn, a route that starts behind the vehicle, an append before arrival, Park while
@@ -1769,7 +1789,8 @@ This section records why the design is as it is, and which approaches it replace
   noise of a maneuver of 2 s covers it, and states a somewhat large heading error.
 - **The wheels state more side slip with more side force.** The IMU reads that force, from a bend and from a side slope.
   The skid-steer creeps down a side slope, and with a deviation from the bend alone its heading was 0.01 rad off. It
-  also slips twice as much as the trucks for the same force (`side_slip`), because its tires scrub in a turn.
+  also slips twice as much as the trucks for the same force (`side_slip`), because its tires scrub in a turn. Along the
+  vehicle its sides slip by 2.4% in a slalom on ice, and the tires of the trucks by less than 1% (`wheel_slip`).
 - **The IMU, the GNSS antenna and the compass read one true motion of the body** (`sim::BodyMotion`): the pose of the
   body on the ground, tilted on its suspension. The IMU then feels the curve of the ground, and the antenna leans with
   the vehicle, as on a real vehicle. A filter in three dimensions needs readings that agree. The compass reads where the
@@ -1785,10 +1806,22 @@ This section records why the design is as it is, and which approaches it replace
 - **The start of the filter is much less certain than its readings, which the filter then uses again.** A start as
   certain as the readings hides that the error of the heading is the bias of the compass, and that the error of the
   tilt is the bias of the accelerometer. From a wide start, the corrections find these relations.
+- **The learned grip rises only as far as the ground has shown.** It rose with time alone. On perfect sensors the slip
+  of the wheels then stopped it, but the noise of real sensors hides this slip. The grip of the F-150 on ice (1.3 m/s²)
+  rose to 2.2 m/s² in 40 s, and the truck slid 2 to 25 m off the path in 11 of 14 runs. With the headroom, the earlier
+  detection of wheels that spin and the deeper cut of their drive, 102 of 105 runs with other noise pass, and the
+  largest error is 5.5 m. The ceiling before the first slide is a compromise: at 2.0 m/s² the truck is too slow down
+  the 20% slope of the crater, and at 2.2 m/s² 6 of 45 runs on ice fail. The cost is a slower lap on dry ground (72.5 s
+  in place of 71.6 s). The Warthog does not use the headroom: it scrubs its tires in turns with a force that the IMU
+  does not show, so its proven grip is too low, and it stalled on mud. The X-Maxx does not use it either: it holds the
+  path on ice within 0.5 m without it, and in guided mode the autopilot ramps the drive so slowly that the truck proves
+  little grip, so 17 of the 180 guided rows failed with these settings. The Warthog does use the cut and the quick
+  return after a slide: without them it slid into a keep-out zone beside its way around on ice in 5 of 84 runs, and
+  with them in none of 60.
 - **The state estimator closes the loop on sensors that are not perfect.** Over 45 quick rows and 3 noise seeds it
   passes 133 of 135 on `rtk` (88 with the latest-value adapter), 133 on `rtk_degraded` (78) and 35 on `low_cost` (21).
-  The rows that fail on the RTK sets are the F-150 on ice. On `low_cost` the position of the receiver is off by more
-  than the courses allow. Perfect sensors and guided mode do not use it.
+  The rows that failed on the RTK sets were the F-150 on ice, before the headroom. On `low_cost` the position of the
+  receiver is off by more than the courses allow. Perfect sensors and guided mode do not use it.
 - **The wheels aid the speed only in a GNSS outage.** While fixes come, the difference between the wheel speed and the
   estimate is the slip, which shows the grip, so the wheels must not move the estimate. In an outage of 30 s on dry
   ground, they lower the speed error from 0.08-0.25 to 0.02-0.05 m/s. The slip of tires that grip is a state, because as

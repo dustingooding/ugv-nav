@@ -58,6 +58,7 @@ struct CountingGroundEstimator
   std::vector<control::Terrain> terrains{};
   int resets{ 0 };
   int forgotten{ 0 };
+  control::BrakingNeed braking{ control::BrakingNeed::planned };
   GroundModel ground{};
   std::optional<double> measured_grip{};// the grip after an update, in place of the count
   control::GroundReadings next_readings{};// what the next update measures
@@ -76,6 +77,7 @@ struct CountingGroundEstimator
     ++resets;
   }
   void forget_last_cycle() { ++forgotten; }
+  void set_braking_need(control::BrakingNeed need) { braking = need; }
   [[nodiscard]] auto estimate() const -> control::GroundEstimate
   {
     const double count = 1.0 + static_cast<double>(inputs.size());
@@ -180,6 +182,37 @@ TEST_CASE("Control runtime: before the first estimate, a cycle gives no command 
   REQUIRE_FALSE(command.has_value());
   CHECK(command.error() == control::NoCommand::position_invalid);
   CHECK(runtime.controller().requests.empty());
+}
+
+TEST_CASE("Control runtime: the ground estimator knows of an urgent stop, but not of a comfortable one",
+  "[control_runtime]")
+{
+  auto runtime = runtime_with();
+  (void)runtime.cycle(cycle_at(0.0, { .speed = 5.0 }));
+  CHECK(runtime.ground_estimator().braking != control::BrakingNeed::urgent);
+
+  runtime.guidance().set_gear(control::Gear::park);
+  (void)runtime.cycle(cycle_at(0.05, { .speed = 5.0 }));
+  (void)runtime.cycle(cycle_at(0.10, { .speed = 5.0 }));
+  CHECK(runtime.ground_estimator().braking != control::BrakingNeed::urgent);
+
+  runtime.guidance().emergency_stop();
+  (void)runtime.cycle(cycle_at(0.15, { .speed = 5.0 }));
+  (void)runtime.cycle(cycle_at(0.20, { .speed = 5.0 }));
+  CHECK(runtime.ground_estimator().braking == control::BrakingNeed::urgent);
+}
+
+TEST_CASE("Control runtime: the ground estimator knows when the vehicle outruns its plan", "[control_runtime]")
+{
+  auto runtime = runtime_with();
+  runtime.guidance().set_gear(control::Gear::park);
+  (void)runtime.cycle(cycle_at(0.0, { .speed = 0.0 }));
+  (void)runtime.cycle(cycle_at(0.05, { .speed = 0.0 }));
+  CHECK(runtime.ground_estimator().braking == control::BrakingNeed::planned);
+
+  (void)runtime.cycle(cycle_at(0.10, { .speed = 1.0 }));
+
+  CHECK(runtime.ground_estimator().braking == control::BrakingNeed::more);
 }
 
 TEST_CASE("Control runtime: a lost speed or heading engages the emergency stop on the state carried on",

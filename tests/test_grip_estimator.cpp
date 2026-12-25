@@ -343,6 +343,20 @@ TEST_CASE("After a slide shows only the sliding grip, tires gripping again read 
   CHECK(estimator.estimate() == Approx(ice).epsilon(0.01));
 }
 
+TEST_CASE("After a slide on ice, a light slip on good ground raises the grip estimate at once", "[grip]")
+{
+  control::GripEstimator estimator{ slip_sensed };
+  auto slide = driving(1.1, 0.2);
+  slide.saturated = true;
+  estimator.update(slide, dt);
+  REQUIRE(estimator.estimate() <= Approx(1.1));
+
+  // The tires pass the same drive again, and slip as little as tires on dry ground do.
+  estimator.update(driving(1.1, brush_slip(1.1, nominal)), dt);
+
+  CHECK(estimator.estimate() > 1.5);
+}
+
 TEST_CASE("Once the slip has read the grip, cornering on most of it raises it no further than what is delivered",
   "[grip]")
 {
@@ -488,7 +502,8 @@ TEST_CASE("A slide whose delivered drive the command limits reads the middle of 
   REQUIRE(reading.has_value());
   CHECK(reading->value == Approx(1.0));
   CHECK(reading->tolerance == Approx(std::hypot(0.1, 1.6 / std::sqrt(12.0), params.sliding_tolerance * 1.0)));
-  CHECK(estimator.estimate() == Approx(0.2));
+  // The delivered 0.2 is below the least grip of any ground that a vehicle drives on.
+  CHECK(estimator.estimate() == Approx(0.3));
 }
 
 TEST_CASE("The grip estimate ignores a shortfall that the noise of the shortfall can explain", "[grip]")
@@ -553,4 +568,194 @@ TEST_CASE("Noisy slip samples on the bend of the tire curve read the grip the gr
   }
 
   CHECK(estimator.estimate() == Approx(ice).epsilon(0.1));
+}
+
+namespace {
+// A vehicle that starts carefully, and believes at most 20% more grip than the ground has shown.
+const control::GripEstimatorParams proving{ .nominal = nominal,
+  .recovery_rate = 0.3,
+  .initial = 1.5,
+  .probe_rate = 1.0,
+  .caution_rate = 0.5,
+  .headroom = 1.2,
+  .urgent_headroom = 3.0,
+  .regain_rate = 1.0,
+  .slide_fraction = 0.5 };
+
+// The wheels spin while the ground delivers this acceleration.
+auto spinning(double delivered) -> control::GripObservation
+{
+  auto observation = gripping(delivered, 0.0);
+  observation.saturated = true;
+  return observation;
+}
+
+void repeat(control::GripEstimator& estimator, const control::GripObservation& observation, double duration)
+{
+  for (double time = 0.0; time < duration; time += dt) { estimator.update(observation, dt); }
+}
+}// namespace
+
+TEST_CASE("The grip estimate does not rise with time past the headroom over the grip that the ground has shown",
+  "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+
+  repeat(estimator, gripping(1.4, 0.0), 60.0);
+
+  CHECK(estimator.estimate() == Approx(1.2 * 1.4).epsilon(0.01));
+}
+
+TEST_CASE("Before the first slide the headroom leaves the grip estimate at its start", "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+
+  repeat(estimator, gripping(0.2, 0.0), 10.0);
+
+  CHECK(estimator.estimate() == Approx(1.5));
+}
+
+TEST_CASE("The grip estimate follows the grip that a vehicle on good ground uses", "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+
+  // The plan uses 90% of the estimate.
+  for (int cycle = 0; cycle < 400; ++cycle) { estimator.update(gripping(0.9 * estimator.estimate(), 0.0), dt); }
+
+  CHECK(estimator.estimate() == Approx(nominal));
+}
+
+TEST_CASE("One noisy reading of the acceleration does not raise the headroom", "[grip][headroom]")
+{
+  control::GripEstimator noisy{ proving };
+  repeat(noisy, gripping(1.0, 0.0), 5.0);
+  noisy.update(spinning(0.8), dt);
+
+  auto spike = gripping(0.8, 0.0);
+  spike.delivered.longitudinal = 1.6;
+  noisy.update(spike, 0.001);
+  repeat(noisy, gripping(0.5, 0.0), 0.05);
+
+  CHECK(noisy.estimate() < 1.65);
+  repeat(noisy, spinning(0.8), dt);
+  repeat(noisy, gripping(0.5, 0.0), 30.0);
+  CHECK(noisy.estimate() == Approx(1.2 * 0.8).epsilon(0.02));
+}
+
+TEST_CASE("A vehicle that a low grip estimate holds at rest tries the ground again after some seconds",
+  "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+
+  const control::GripObservation standing{ .demanded = {}, .delivered = {}, .at_rest = true };
+
+  repeat(estimator, standing, 4.0);
+  CHECK(estimator.estimate() == Approx(1.5));
+
+  repeat(estimator, standing, 10.0);
+
+  CHECK(estimator.estimate() > 4.0);
+}
+
+TEST_CASE("Wheels that spin lower the grip estimate below what the slide delivers, and it returns soon after",
+  "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+  repeat(estimator, gripping(1.3, 0.0), 5.0);
+
+  estimator.update(spinning(1.0), dt);
+  CHECK(estimator.estimate() == Approx(0.5));
+
+  repeat(estimator, gripping(0.4, 0.0), 0.7);
+  CHECK(estimator.estimate() == Approx(1.0).margin(0.1));
+}
+
+TEST_CASE("Before the first slide the grip estimate rises to its ceiling for that time, and after a slide not", "[grip][headroom]")
+{
+  auto params = proving;
+  params.ceiling_before_slide = 2.1;
+  control::GripEstimator estimator{ params };
+  repeat(estimator, gripping(0.2, 0.0), 10.0);
+  CHECK(estimator.estimate() == Approx(2.1));
+
+  estimator.update(spinning(1.0), dt);
+  repeat(estimator, gripping(0.2, 0.0), 30.0);
+
+  CHECK(estimator.estimate() <= 1.2 * 1.0 + 1e-9);
+}
+
+TEST_CASE("A shortfall that no sensor confirms does not lower the proven grip", "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+  repeat(estimator, gripping(1.4, 0.0), 5.0);
+
+  estimator.update(sliding(0.6, 0.0), dt);
+  repeat(estimator, gripping(1.0, 0.0), 30.0);
+
+  CHECK(estimator.estimate() == Approx(1.2 * 1.4).epsilon(0.01));
+}
+
+TEST_CASE("A slide under a light force leaves enough grip to steer and brake", "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+
+  estimator.update(spinning(0.02), dt);
+
+  CHECK(estimator.estimate() == Approx(0.3));
+}
+
+TEST_CASE("The grip estimate of a vehicle that outruns its plan rises quickly to the headroom", "[grip][headroom]")
+{
+  auto params = proving;
+  params.recovery_rate = 0.05;
+  control::GripEstimator planned{ params };
+  repeat(planned, gripping(1.0, 0.0), 5.0);
+  planned.update(spinning(1.0), dt);
+  repeat(planned, gripping(1.0, 0.0), 0.5);
+  auto outrunning = planned;
+  outrunning.set_braking_need(control::BrakingNeed::more);
+
+  repeat(planned, gripping(1.0, 0.0), 0.3);
+  repeat(outrunning, gripping(1.0, 0.0), 0.3);
+
+  CHECK(planned.estimate() < 1.05);
+  CHECK(outrunning.estimate() == Approx(1.2).epsilon(0.02));
+}
+
+TEST_CASE("In an urgent stop the grip estimate runs ahead of the braking until the wheels lock", "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+  repeat(estimator, gripping(1.3, 0.0), 5.0);
+
+  estimator.set_braking_need(control::BrakingNeed::urgent);
+  CHECK(estimator.estimate() == Approx(3.0 * 1.3).epsilon(0.05));
+
+  estimator.update(spinning(-1.0), dt);
+  repeat(estimator, gripping(-0.9, 0.0), 3.0);
+  CHECK(estimator.estimate() <= 1.2 * 1.0 + 1e-9);
+}
+
+TEST_CASE("The next urgent stop looks for the limit of the grip again", "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+  repeat(estimator, gripping(1.3, 0.0), 5.0);
+  estimator.set_braking_need(control::BrakingNeed::urgent);
+  estimator.update(spinning(-1.0), dt);
+  estimator.set_braking_need(control::BrakingNeed::planned);
+  REQUIRE(estimator.estimate() < 1.0);
+
+  estimator.set_braking_need(control::BrakingNeed::urgent);
+
+  CHECK(estimator.estimate() == Approx(3.0 * 1.0));
+}
+
+TEST_CASE("After a reset the grip estimate has proven nothing", "[grip][headroom]")
+{
+  control::GripEstimator estimator{ proving };
+  repeat(estimator, gripping(4.0, 0.0), 10.0);
+
+  estimator.reset();
+  repeat(estimator, gripping(0.2, 0.0), 10.0);
+
+  CHECK(estimator.estimate() == Approx(1.5));
 }

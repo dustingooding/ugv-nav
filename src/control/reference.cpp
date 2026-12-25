@@ -278,20 +278,22 @@ auto Course::planned_speed_from(double start_distance, const VehicleCondition& c
   -> std::function<double(double)>
 {
   const bool replan = condition.learned_grip and profile_.ground;
+  // The replan uses the samples of the path, from the last one at or before the start.
+  const double replanned_from = std::max(0.0, std::floor(start_distance / path_.spacing()) * path_.spacing());
   auto replanned =
-    replan ? speeds_within_grip(start_distance, *condition.learned_grip) : std::vector<double>{};
+    replan ? speeds_within_grip(replanned_from, *condition.learned_grip) : std::vector<double>{};
   auto envelope = condition.stop_at
                     ? stop_envelope(start_distance, *condition.stop_at, within_learned_grip(profile_, condition))
                     : std::vector<double>{};
   return [this,
-           start_distance,
+           replanned_from,
            scale = condition.speed_scale,
            stop_at = condition.stop_at,
            replanned = std::move(replanned),
            envelope = std::move(envelope)](double distance) {
     double speed = scale * speed_at(distance);
     if (not replanned.empty()) {
-      const double ahead = std::max(0.0, distance - start_distance) / path_.spacing();
+      const double ahead = std::max(0.0, distance - replanned_from) / path_.spacing();
       const auto index = std::min(static_cast<std::size_t>(ahead), replanned.size() - 2);
       const double t = std::clamp(ahead - static_cast<double>(index), 0.0, 1.0);
       speed = std::min(speed, replanned[index] + t * (replanned[index + 1] - replanned[index]));
@@ -424,17 +426,22 @@ auto Course::stopping_distance(const SpeedProfileParams& params, double start_di
   return std::min(distance, path_.length());
 }
 
-auto Course::speeds_within_grip(double start_distance, double grip) const -> std::vector<double>
+auto Course::speeds_within_grip(double first_sample, double grip) const -> std::vector<double>
 {
   auto params = profile_;
   params.ground->grip_ceiling = grip;
   const double spacing = path_.spacing();
-  const auto samples = static_cast<std::size_t>(std::ceil(stopping_distance(params, start_distance) / spacing)) + 2;
+  auto samples = static_cast<std::size_t>(std::ceil(stopping_distance(params, first_sample) / spacing)) + 2;
+  if (not path_.is_closed()) {
+    // One sample at the end of the path: allow_for_drive_swing takes only the last sample as the rest at the end.
+    const auto to_end = static_cast<std::size_t>(std::lround((path_.length() - first_sample) / spacing)) + 1;
+    samples = std::clamp<std::size_t>(to_end, 2, samples);
+  }
 
   std::vector<PathPoint> points;
   std::vector<double> speeds;
   for (std::size_t i = 0; i < samples; ++i) {
-    double distance = start_distance + static_cast<double>(i) * spacing;
+    double distance = first_sample + static_cast<double>(i) * spacing;
     if (not path_.is_closed()) { distance = std::min(distance, path_.length()); }
     points.push_back(path_.sample(distance));
     speeds.push_back(std::min(speed_at(distance), curvature_limited_speed(points.back(), params)));

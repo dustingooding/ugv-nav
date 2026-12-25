@@ -77,7 +77,8 @@ template<typename Visitor> void describe(Visitor& visitor, control::Chassis& cha
   visitor.field("gnss_antenna", chassis.gnss_antenna);
   visitor.field("outline", chassis.outline);
   visitor.field("suspension", chassis.suspension);
-  visitor.field("side_slip", chassis.side_slip);
+  visitor.field("side_slip", chassis.slip.side);
+  visitor.field("wheel_slip", chassis.slip.wheel);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::Axles& axles)
@@ -174,6 +175,12 @@ template<typename Visitor> void describe(Visitor& visitor, control::GripEstimato
   visitor.field("slip_change_deviation", grip.slip_change_deviation);
   visitor.field("slip_min_drive", grip.slip_min_drive);
   visitor.field("sliding_tolerance", grip.sliding_tolerance);
+  visitor.field("headroom", grip.headroom);
+  visitor.field("ceiling_before_slide", grip.ceiling_before_slide);
+  visitor.field("longest_rest", grip.longest_rest);
+  visitor.field("urgent_headroom", grip.urgent_headroom);
+  visitor.field("regain_rate", grip.regain_rate);
+  visitor.field("slide_fraction", grip.slide_fraction);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::TurnResponseParams& response)
@@ -212,6 +219,9 @@ template<typename Visitor> void describe(Visitor& visitor, control::GroundEstima
   visitor.field("grade_tolerance", estimator.grade_tolerance);
   visitor.field("resistance_model_tolerance", estimator.resistance_model_tolerance);
   visitor.field("slip_reference_floor", estimator.slip_reference_floor);
+  visitor.field("peak_slip_margin", estimator.peak_slip_margin);
+  visitor.field("peak_slip_least_margin", estimator.peak_slip_least_margin);
+  visitor.field("peak_slip_min_speed", estimator.peak_slip_min_speed);
   visitor.field("slip_min_speed", estimator.slip_min_speed);
   visitor.field("slip_max_yaw_rate", estimator.slip_max_yaw_rate);
   visitor.field("steering_model_tolerance", estimator.steering_model_tolerance);

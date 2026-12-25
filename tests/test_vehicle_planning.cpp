@@ -32,6 +32,7 @@ struct IdleController
 struct UnknownGround
 {
   void update(const control::ControlCycleInput&, const control::ControlInput&) {}
+  void set_braking_need(control::BrakingNeed) {}
   void reset() {}
   void forget_last_cycle() {}
   [[nodiscard]] auto estimate() const -> control::GroundEstimate { return {}; }

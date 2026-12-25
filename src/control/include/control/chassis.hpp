@@ -35,6 +35,16 @@ struct SuspensionResponse
   auto operator==(const SuspensionResponse&) const -> bool = default;
 };
 
+// How much tires that grip still slip, as the state estimator assumes. A skid-steer scrubs its tires in a turn and slips
+// more.
+struct GrippingSlip
+{
+  double side{ 0.1 };// [m/s per m/s²] the speed to the side for each unit of side force per mass
+  double wheel{ 0.015 };// the standard deviation of the slip along the vehicle, a fraction of the speed
+
+  auto operator==(const GrippingSlip&) const -> bool = default;
+};
+
 // Mass properties and sensor mounts of a vehicle, as poses in `base_link`. `base_link` lies on the ground below the
 // middle of the rear axle: x forward, y left, z up. The mass is in `VehicleBody`.
 struct Chassis
@@ -50,9 +60,7 @@ struct Chassis
   // The body's outline on the ground: a polygon in the x-y plane of base_link, in order around it [m].
   std::vector<Eigen::Vector2d> outline{ { -1.0, -0.95 }, { 3.7, -0.95 }, { 3.7, 0.95 }, { -1.0, 0.95 } };
   SuspensionResponse suspension{};
-  // [m/s per m/s²] How fast the tires slip sideways for each unit of side force per mass, as the state estimator
-  // assumes. A skid-steer scrubs its tires in a turn and slips more.
-  double side_slip{ 0.1 };
+  GrippingSlip slip{};
 };
 
 // [kg·m²] Moment of inertia about the z axis of `base_link` through the center of mass.

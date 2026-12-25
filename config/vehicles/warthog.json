@@ -52,7 +52,9 @@
       // A guess for a skid-steer body on stiff, passively rocking axles: small pitch and roll, a body frequency of 4 Hz.
       "suspension": { "pitch_gradient": 0.003, "roll_gradient": 0.004, "frequency": 4.0, "damping": 0.5 },
       // From recorded drives on hills and on ice: with 0.2 the errors of the estimate are as large as it states.
-      "side_slip": 0.2
+      "side_slip": 0.2,
+      // On ice, its sides slip by 2.4% (rms) in a slalom while they grip.
+      "wheel_slip": 0.025
     },
     // Track width 1.10 m (the width less one 24 in Argo tire), patch length 0.9 m (the length less one tire diameter).
     "sides": { "left": { "xyz": [0.0, 0.55, 0.0] }, "right": { "xyz": [0.0, -0.55, 0.0] }, "contact_length": 0.9 }
@@ -68,7 +70,15 @@
 
   // Derived from the plant when not stated: grip.nominal, grip.tire_stiffness and side_grip.
   "ground_estimator": {
-    "grip": { "initial": 1.5, "probe_rate": 1.0, "caution_rate": 0.5, "slip_min_drive": 0.2 },
+    "grip": {
+      "initial": 1.5,
+      "probe_rate": 1.0,
+      "caution_rate": 0.5,
+      "slip_min_drive": 0.2,
+      // After a slide, let the wheels grip again, then return quickly to the grip that the ground has shown.
+      "slide_fraction": 0.7,
+      "regain_rate": 1.0
+    },
     // [rad/s] A skid-steer turns with opposite wheel forces that scrub the ground. Past this yaw rate the mean slip of
     // its sides does not show its net drive.
     "slip_max_yaw_rate": 0.1,

@@ -57,6 +57,7 @@ public:
     if (state_lost) { guidance_.emergency_stop(EmergencyStopCause::state_lost); }
     const bool was_blind = std::exchange(blind_, state_lost or (blind_ and guidance_.status().emergency_stopped));
     if (was_blind and not blind_) { smoother_.reset(); }
+    ground_.set_braking_need(braking_need(input.estimate.state.speed));
     if (blind_) {
       ground_.forget_last_cycle();
       return drive_by(carried_estimate(input.elapsed), std::nullopt, input);
@@ -173,6 +174,16 @@ public:
   [[nodiscard]] auto ground() const -> GroundEstimate { return ground_.estimate(); }
 
 private:
+  [[nodiscard]] auto braking_need(double speed) const -> BrakingNeed
+  {
+    constexpr double most_over_plan{ 0.5 };// [m/s]
+    const auto* stopping = std::get_if<Stopping>(&guidance_.status().motion);
+    if (blind_ or (stopping != nullptr and stopping->stop.kind == StopKind::urgent)) { return BrakingNeed::urgent; }
+    const bool outruns_plan =
+      not reference_.points.empty() and speed > reference_.points.front().speed + most_over_plan;
+    return outruns_plan ? BrakingNeed::more : BrakingNeed::planned;
+  }
+
   static constexpr double estimate_timeout = 0.3;// [s]
 
   // The guidance, the controller and the drive for `estimate`, with the ground that the vehicle learned.

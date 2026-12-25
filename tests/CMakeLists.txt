@@ -348,11 +348,9 @@ endforeach()
 # Realistic sensors (label "sweep"): the direct rows of the quick sample on the state estimator, with the errors of
 # each RTK sensor set, and on rtk with a vehicle that differs from what its controller knows
 # (config/overlays/vehicle_heavier.json and vehicle_lighter.json). The rows on flat, dry ground with rtk are in the quick
-# sample too. These rows run to their end without judging how it ends:
-# - The F-150 on ice: the noise of the sensors hides the slip of the tires, so the truck learns the grip only from
-#   slides, 2 to 25 m off the path. The noise seed decides whether it gets back in time.
-# - The heavier Warthog on mud: it needs 3.7 m/s² to roll, and the grip margin lets the controller use 3.6 m/s².
-set(marginal_sensor_rows "^(f150 s_curve flat ice .*|warthog s_curve flat mud rtk heavier)$")
+# sample too. One row runs to its end without judging how it ends:
+# the heavier Warthog on mud needs 3.7 m/s² to roll, and the grip margin lets the controller use 3.6 m/s².
+set(marginal_sensor_rows "^warthog s_curve flat mud rtk heavier$")
 file(STRINGS sweep_expectations.txt sensor_lines REGEX "^[a-z]")
 foreach(line IN LISTS sensor_lines)
   separate_arguments(fields UNIX_COMMAND "${line}")

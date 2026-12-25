@@ -497,6 +497,64 @@ TEST_CASE("Ground estimator reads the slip of driven wheels against their own sp
 }
 
 namespace {
+// On ice an F-150 at 5 m/s passes 1.0 m/s² along. Its wheels turn `lead` faster than the ground.
+auto slides_on_ice(double lead,
+  const control::Reading& wheels,
+  std::optional<control::WheelScale> scale = {},
+  double speed = 5.0,
+  double drive = 1.0) -> bool
+{
+  control::GroundEstimatorConfig config{ .grip = { .nominal = 8.8, .tire_stiffness = 27.0, .slip_min_drive = 0.2 } };
+  config.peak_slip_margin = 1.3;
+  AckermannEstimator estimator{ control::AckermannModel{}, config };
+  auto input = input_for({ .speed = speed });
+  input.estimate.wheel_scale = scale;
+  input.imu = control::ImuReading{ .longitudinal_acceleration = drive };
+  input.wheel_speed = wheels;
+  input.wheel_speed->value = speed + lead;
+  estimator.update(input, { .acceleration = drive });
+  return estimator.estimate().sliding;
+}
+}// namespace
+
+TEST_CASE("Ground estimator takes wheels past the peak of their tires for a slide, below the slip threshold",
+  "[ground_estimator][grip]")
+{
+  // The peak for 1.0 m/s² is at a slip ratio of 3 · 1.0 / (9.81 · 27) = 0.011, which is 0.06 m/s.
+  CHECK(slides_on_ice(0.30, {}));
+  CHECK_FALSE(slides_on_ice(0.05, {}));
+}
+
+TEST_CASE("Ground estimator does not take the stated errors of the two speeds for tires past their peak",
+  "[ground_estimator][grip]")
+{
+  CHECK_FALSE(slides_on_ice(0.30, { .standard_deviation = 0.1 }));
+  CHECK_FALSE(slides_on_ice(0.30, { .scale_deviation = 0.02 }));
+}
+
+TEST_CASE("Ground estimator does not take an error of the state estimate at a crawl for tires past their peak",
+  "[ground_estimator][grip]")
+{
+  CHECK_FALSE(slides_on_ice(0.18, {}, {}, 0.14));
+}
+
+TEST_CASE("Ground estimator does not take a speed difference under a light drive for tires past their peak",
+  "[ground_estimator][grip]")
+{
+  CHECK_FALSE(slides_on_ice(0.30, {}, {}, 5.0, 0.05));
+}
+
+TEST_CASE("Ground estimator corrects the wheel speed with the scale error that the state estimator learned",
+  "[ground_estimator][grip]")
+{
+  const control::Reading wheels{ .scale_deviation = 0.02 };
+  // The wheels read 2% too much and spin.
+  CHECK(slides_on_ice(0.40, wheels, control::WheelScale{ .error = 0.02, .deviation = 0.003 }));
+  // The scale error explains the whole difference.
+  CHECK_FALSE(slides_on_ice(0.40, wheels, control::WheelScale{ .error = 0.08, .deviation = 0.003 }));
+}
+
+namespace {
 // Holds 3 m/s on dry ground for 5 s, with a light drive. The tires hardly slip, but the wheel speed reads 2% high.
 auto after_wheel_scale_error(double scale_deviation) -> control::GroundEstimate
 {

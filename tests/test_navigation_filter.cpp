@@ -499,6 +499,11 @@ TEST_CASE("Navigation filter: fixes show the scale of the wheel speed", "[naviga
   const auto filter = run_with_wheels(winding(), 120.0, { .scale = 0.03 });
 
   CHECK(filter.state().wheel_scale == Approx(0.03).margin(0.003));
+  const auto learned = filter.estimate().wheel_scale;
+  REQUIRE(learned.has_value());
+  CHECK(learned->error == filter.state().wheel_scale);
+  CHECK(std::abs(learned->error - 0.03) < 3.0 * learned->deviation);
+  CHECK(learned->deviation < 0.01);
 }
 
 TEST_CASE("Navigation filter: while fixes come the wheel speed does not move the estimate",

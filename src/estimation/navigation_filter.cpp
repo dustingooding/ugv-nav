@@ -507,6 +507,8 @@ auto NavigationFilter::estimate() const -> control::StateEstimate
     .speed = along.speed };
   estimate.pose_covariance = pose_jacobian * covariance_ * pose_jacobian.transpose();
   estimate.speed_variance = (along.jacobian * covariance_ * along.jacobian.transpose()).value();
+  estimate.wheel_scale = control::WheelScale{ .error = state_.wheel_scale,
+    .deviation = std::sqrt(covariance_(wheel_scale_at, wheel_scale_at)) };
   constexpr double longest_aid{ 1.0 };// [s] after the last wheel speed that corrected the motion
   const bool aid_is_newer = last_wheel_aid_ and (not last_fix_ or *last_wheel_aid_ > *last_fix_);
   estimate.wheels_aid = aid_is_newer and state_.time - *last_wheel_aid_ <= longest_aid;

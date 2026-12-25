@@ -43,6 +43,8 @@ struct GripObservation
   // True when a sensor shows that the tires are at their grip limit: the wheels spin or lock, or the vehicle turns much
   // less than the steering asks. This value overrides the accelerations.
   bool saturated{};
+  // The vehicle stands, so it proves no grip (see GripEstimatorParams::longest_rest).
+  bool at_rest{};
   // How far the driven wheels or sides slipped to pass the drive, when sensed.
   std::optional<TireSlip> slip{};
   // [m/s²] The standard deviation of the delivered acceleration: from the accelerometer and from the attitude that
@@ -65,6 +67,14 @@ struct GripReading
   bool least{};
 
   auto operator==(const GripReading&) const -> bool = default;
+};
+
+// How much the vehicle needs its brakes.
+enum class BrakingNeed
+{
+  planned,// the plan holds
+  more,// the vehicle outruns its plan
+  urgent// an urgent stop
 };
 
 struct GripEstimatorParams
@@ -97,6 +107,25 @@ struct GripEstimatorParams
   // A slide puts the tires past their peak, where they give less than their grip. This is the standard deviation that
   // this adds to the reading of a slide, as a fraction of the delivered acceleration.
   double sliding_tolerance{ 0.15 };
+  // The proven grip is the most acceleration that the ground delivered, or what a later slide that a sensor confirms
+  // delivered. With time, the estimate of a vehicle that moves rises to at most `headroom` times this grip, and before
+  // the first slide to at least `ceiling_before_slide`. Thus it does not rise far past the grip of slick ground that the
+  // vehicle never tried. The plan uses only a part of the estimate (MpcConfig::grip_margin), so the estimate can rise
+  // only when headroom times that part is above 1.
+  double headroom{ std::numeric_limits<double>::infinity() };
+  double ceiling_before_slide{ 0.0 };// [m/s²]
+  // [s] After this time at rest, the estimate rises past the headroom: a plan that holds the vehicle on a low estimate
+  // can then try the ground again.
+  double longest_rest{ 5.0 };
+  // Until the tires slide in an urgent stop, the estimate is at least this many times the proven grip, so the vehicle
+  // brakes harder until it finds the limit. Zero: an urgent stop is as any other braking.
+  double urgent_headroom{ 0.0 };
+  // [m/s² per s] The least rate at which the estimate rises to the proven grip while the tires do not slide. With a
+  // headroom, a vehicle that outruns its plan rises at this rate to the headroom, so that it can brake harder.
+  double regain_rate{ 0.0 };
+  // Tires past their peak grip again only when the force of the wheels falls well below what the slide delivers. A
+  // slide that a sensor confirms sets the estimate to this fraction of the delivered acceleration.
+  double slide_fraction{ 1.0 };
 
   auto operator==(const GripEstimatorParams&) const -> bool = default;
 };
@@ -114,10 +143,19 @@ public:
   {}
 
   void update(const GripObservation& observation, double elapsed);
+  // The need for the brakes, from now on (see GripEstimatorParams::urgent_headroom and regain_rate). An urgent need
+  // counts at once, also for a vehicle that has no reading to update the estimate with.
+  void set_braking_need(BrakingNeed need);
   void reset()
   {
     evidence_ = params_.nominal;
     caution_ = starting_caution();
+    proven_ = 0.0;
+    felt_ = 0.0;
+    slid_ = false;
+    rest_time_ = 0.0;
+    braking_ = BrakingNeed::planned;
+    limit_found_ = false;
     sliding_ = false;
     slip_measured_ = false;
     reading_.reset();
@@ -137,6 +175,10 @@ private:
   [[nodiscard]] auto read_grip(const GripObservation& observation, double delivered, bool sliding) const
     -> std::optional<GripReading>;
   [[nodiscard]] auto starting_caution() const -> double { return std::min(params_.initial, params_.nominal); }
+  void prove(const GripObservation& observation, double delivered, bool sliding, double elapsed);
+  void look_for_limit();
+  // `value` after a rise with time at `rate`, within the headroom over the proven grip. It never lowers the value.
+  [[nodiscard]] auto risen(double value, double rate, double elapsed) const -> double;
   // The slip after the filter, with the noise bound of the filtered ratio in its tolerance.
   [[nodiscard]] auto filtered(const TireSlip& slip, double elapsed) -> TireSlip;
 
@@ -150,6 +192,12 @@ private:
   GripEstimatorParams params_;
   double evidence_;// the grip that slides showed. It rises slowly to nominal.
   double caution_;// the ceiling for ground that the vehicle did not feel yet
+  double proven_{};// [m/s²] see GripEstimatorParams::headroom
+  double felt_{};// [m/s²] the delivered acceleration after a filter, so that one noisy reading proves nothing
+  bool slid_{};// since the start
+  double rest_time_{};// [s] since the vehicle came to rest
+  BrakingNeed braking_{ BrakingNeed::planned };
+  bool limit_found_{};// the tires slid in this urgent stop
   bool sliding_{};
   bool slip_measured_{};// true after the slip reads the grip. Then caution stops its rise with time.
   std::optional<GripReading> reading_;

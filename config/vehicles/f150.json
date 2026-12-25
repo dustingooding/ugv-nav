@@ -95,7 +95,21 @@
   "ground_estimator": {
     // The grip that the vehicle assumes on ground that it did not feel yet, and the rates at which it increases it
     // while the ground holds.
-    "grip": { "initial": 1.5, "probe_rate": 1.0, "caution_rate": 0.5, "slip_min_drive": 0.2 },
+    "grip": {
+      "initial": 1.5,
+      "probe_rate": 1.0,
+      "caution_rate": 0.5,
+      "slip_min_drive": 0.2,
+      // Believe at most 20% more grip than the ground has shown, but look for the limit in an urgent stop.
+      "headroom": 1.2,
+      // [m/s²] Before the first slide the estimate rises at least so far: enough to hold a descent of 19%.
+      "ceiling_before_slide": 2.1,
+      "urgent_headroom": 5.0,
+      // After a slide, let the tires grip again, then return quickly to the grip that the ground has shown.
+      "slide_fraction": 0.5,
+      "regain_rate": 1.0
+    },
+    "peak_slip_margin": 1.3,// above 1 for tires that are softer than tire_stiffness
     "slip_ratio_tolerance": 0.0005,// from the tire rolling radius
     // [m/s] Tolerance of ground and wheel speed. The simulated sensors are exact unless the noise is set.
     "speed_sensing_tolerance": 0.0

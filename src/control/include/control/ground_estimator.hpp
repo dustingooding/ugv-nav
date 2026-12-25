@@ -25,6 +25,7 @@ template<typename Estimator>
 concept LearnsGround =
   requires(Estimator estimator, const Estimator& learned, const ControlCycleInput& input, const ControlInput& command) {
     estimator.update(input, command);
+    estimator.set_braking_need(BrakingNeed::urgent);
     estimator.reset();
     estimator.forget_last_cycle();
     { learned.estimate() } -> std::same_as<GroundEstimate>;
@@ -34,6 +35,7 @@ concept LearnsGround =
 struct NoGroundEstimator
 {
   void update(const ControlCycleInput&, const ControlInput&) {}
+  void set_braking_need(BrakingNeed) {}
   void reset() {}
   void forget_last_cycle() {}
   [[nodiscard]] auto estimate() const -> GroundEstimate { return {}; }
@@ -104,6 +106,15 @@ struct GroundEstimatorConfig
   // the speed. The margin allows for tire creep under drive and for noise in both speeds.
   double wheel_slip_threshold{ 0.2 };// [m/s]
   double wheel_slip_ratio_threshold{ 0.05 };
+  // A tire is at its peak when it slips three times as much as a linear tire of the same force (see
+  // GripEstimatorParams::tire_stiffness). The wheels also slip when their slip ratio is more than this margin times that
+  // slip, past the errors of the two speeds: speed_noise_deviations times their stated deviations, and at least
+  // peak_slip_least_margin. On ice the peak of the F-150 is at a slip ratio of 0.015, far below the threshold above.
+  // Zero disables it. At a crawl, a small error of the state estimate is a large slip ratio, so the faster of the two
+  // speeds must be at least peak_slip_min_speed.
+  double peak_slip_margin{ 0.0 };
+  double peak_slip_least_margin{ 0.02 };
+  double peak_slip_min_speed{ 1.0 };// [m/s]
   // The estimator compares the gyro with the steering (within steering_model_tolerance and grip.noise_deviations
   // standard deviations of the steering reading and the gyro) to find understeer. It does this only when the speed and
   // the commanded yaw rate are at least these values.
@@ -120,6 +131,8 @@ public:
 
   // `previous_command` is the command that the drive applied since the last cycle.
   void update(const ControlCycleInput& input, const ControlInput& previous_command);
+  // How much the vehicle needs its brakes, from now on (see GripEstimator::set_braking_need).
+  void set_braking_need(BrakingNeed need) { grip_.set_braking_need(need); }
   void reset();
   // Call it when cycles are left out. The next update then compares nothing with the cycle before the gap: a speed that
   // changed in the gap is no load. What the vehicle learned stays.
@@ -146,12 +159,14 @@ private:
     const PlanarAcceleration& demanded,
     double demanded_yaw_rate,
     const PlanarAcceleration& delivered) const -> std::pair<PlanarAcceleration, PlanarAcceleration>;
+  [[nodiscard]] auto stands(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto at_rest(const VehicleState& measured) const -> bool;
   [[nodiscard]] auto slip_reading(const VehicleState& measured, const ImuReading& imu, double drive) const
     -> std::optional<double>;
   [[nodiscard]] auto steered_axle_corners_harder(const ImuReading& imu, double drive) const -> bool;
   [[nodiscard]] auto slip_reference_speed(double ground_speed, double wheel_speed) const -> double;
   [[nodiscard]] auto wheels_slipping(const VehicleState& measured) const -> bool;
+  [[nodiscard]] auto tires_past_peak(const VehicleState& measured, const ImuReading& imu, double drive) const -> bool;
   [[nodiscard]] auto speed_difference_deviation() const -> double;
   [[nodiscard]] auto wheel_scale_bound() const -> double;
   [[nodiscard]] auto demanded_yaw_rate(const VehicleState& measured, const ControlCycleInput& input) const -> double;
@@ -171,6 +186,7 @@ private:
   std::optional<VehicleState> last_measured_;
   ReadingHistory wheel_speed_history_{ 1.0 };// [s] of wheel speed, longer than the age of an estimate
   std::optional<Reading> wheel_speed_;// at the time of the latest estimate
+  std::optional<WheelScale> wheel_scale_;// the learned scale error of the wheel speed
   bool wheels_aid_{ false };// the estimate has its speed from the wheels
   std::optional<double> last_slip_valid_at_;// [s] the time of the estimate of the last grip reading
 };

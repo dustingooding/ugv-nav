@@ -9,6 +9,9 @@
 namespace control {
 
 namespace {
+  // [m/s²] No ground that a vehicle drives on has less. A vehicle that believes in less can neither steer nor brake.
+  constexpr double least_grip{ 0.3 };
+
   auto magnitude(const PlanarAcceleration& acceleration) -> double
   {
     return std::hypot(acceleration.longitudinal, acceleration.lateral);
@@ -137,6 +140,50 @@ auto GripEstimator::filtered(const TireSlip& slip, double elapsed) -> TireSlip
   return result;
 }
 
+void GripEstimator::prove(const GripObservation& observation, double delivered, bool sliding, double elapsed)
+{
+  constexpr double time_constant{ 0.2 };// [s]
+  rest_time_ = observation.at_rest ? rest_time_ + elapsed : 0.0;
+  felt_ += filter_gain(elapsed, time_constant) * (delivered - felt_);
+  if (observation.saturated) {
+    // The command limits the delivered acceleration, also when the tires pass more.
+    const double passed =
+      observation.delivered_unlimited ? std::max(delivered, magnitude(*observation.delivered_unlimited)) : delivered;
+    felt_ = std::min(felt_, passed);
+    proven_ = std::min(proven_, passed);
+    slid_ = true;
+  } else if (not sliding) {
+    proven_ = std::max(proven_, felt_);
+  }
+  limit_found_ = braking_ == BrakingNeed::urgent and (limit_found_ or sliding);
+}
+
+void GripEstimator::look_for_limit()
+{
+  if (braking_ != BrakingNeed::urgent or limit_found_) { return; }
+  evidence_ = std::min(params_.nominal, std::max(evidence_, params_.urgent_headroom * proven_));
+  caution_ = std::min(params_.nominal, std::max(caution_, params_.urgent_headroom * proven_));
+}
+
+void GripEstimator::set_braking_need(BrakingNeed need)
+{
+  braking_ = need;
+  if (braking_ != BrakingNeed::urgent) { limit_found_ = false; }
+  look_for_limit();
+}
+
+auto GripEstimator::risen(double value, double rate, double elapsed) const -> double
+{
+  const bool limited = rest_time_ <= params_.longest_rest and std::isfinite(params_.headroom);
+  const double unproven = slid_ ? least_grip : std::max(params_.initial, params_.ceiling_before_slide);
+  const double ceiling =
+    limited ? std::max(params_.headroom * proven_, unproven) : std::numeric_limits<double>::infinity();
+  if (value >= ceiling) { return value; }
+  const bool needs_more = limited and braking_ == BrakingNeed::more;
+  const double least_rate = not sliding_ and (value < proven_ or needs_more) ? params_.regain_rate : 0.0;
+  return std::min(ceiling, value + std::max(rate, least_rate) * elapsed);
+}
+
 void GripEstimator::update(const GripObservation& unfiltered, double elapsed)
 {
   reading_.reset();
@@ -153,28 +200,32 @@ void GripEstimator::update(const GripObservation& unfiltered, double elapsed)
   const bool sliding = observation.saturated or shortfall(observation) > noise;
   sliding_ = sliding;
   reading_ = read_grip(observation, delivered, sliding);
+  prove(observation, delivered, sliding, elapsed);
+  look_for_limit();
   const double estimated = estimate();
   if (sliding and delivered < estimated) {
     // A slide that a sensor confirms puts the tires at their grip, so the delivered acceleration is the grip. A
     // shortfall alone is noisier, so a filter applies it.
     const double gain = observation.saturated ? 1.0 : filter_gain(elapsed, params_.drop_time_constant);
-    evidence_ = estimated + gain * (delivered - estimated);
+    const double left = observation.saturated ? std::max(params_.slide_fraction * delivered, std::min(least_grip, estimated)) : delivered;
+    evidence_ = estimated + gain * (left - estimated);
   } else {
-    evidence_ += params_.recovery_rate * elapsed;
+    evidence_ = risen(evidence_, params_.recovery_rate, elapsed);
     if (not sliding) { evidence_ = std::max(evidence_, delivered); }
   }
   if (not sliding) {
     const bool probing = delivered >= params_.probe_fraction * estimated;
     // After the slip reads the grip, caution changes only with the delivered acceleration or a new slip reading.
     const double creep_rate = slip_measured_ ? 0.0 : (probing ? params_.probe_rate : params_.caution_rate);
-    caution_ = std::max(caution_ + creep_rate * elapsed, delivered);
+    caution_ = std::max(risen(caution_, creep_rate, elapsed), delivered);
     // A tire that is certainly on the bend of its curve shows its grip. Caution and evidence both take that grip.
     // Evidence takes it because a slide can leave evidence at the lower grip of a sliding tire. A tire that can still
-    // be on the linear part of its curve shows only a lower limit on the grip.
+    // be on the linear part of its curve shows only a lower limit on the grip. This limit raises both ceilings, so a
+    // vehicle that leaves slick ground can use the good ground at once.
     if (const auto interval = slip_evidence(observation, params_)) {
       const bool bending = std::isfinite(interval->upper);
       caution_ = bending ? std::max(interval->likely, delivered) : std::max(caution_, interval->lower);
-      if (bending) { evidence_ = std::max(evidence_, interval->likely); }
+      evidence_ = std::max(evidence_, bending ? interval->likely : interval->lower);
       slip_measured_ = slip_measured_ or bending;
     }
   }
