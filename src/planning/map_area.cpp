@@ -1,11 +1,11 @@
-#include "app/map_area.hpp"
+#include "planning/map_area.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <utility>
 
-namespace app {
+namespace planning {
 
 namespace {
   using costmap::GridGeometry;
@@ -141,4 +141,4 @@ auto wider_area(const MapArea& now,
   } };
 }
 
-}// namespace app
+}// namespace planning

@@ -4,12 +4,11 @@
 #include <optional>
 #include <vector>
 
-#include "app/app_settings.hpp"
-#include "app/planner_map.hpp"
+#include "planning/planner_map.hpp"
 #include "control/path.hpp"
 #include "control/reference.hpp"
 
-namespace app {
+namespace planning {
 
 // A leg of the operator's route that route search changed: `leg` is the index of its first waypoint among the
 // operator's waypoints, `from` and `to` are its waypoints, and the searched leg is `added_length` longer than the leg
@@ -62,4 +61,4 @@ auto way_out_of_zones(const costmap::Pose& start,
   const PlannerMap& map,
   const std::function<bool()>& cancelled = {}) -> std::optional<std::vector<control::Waypoint>>;
 
-}// namespace app
+}// namespace planning

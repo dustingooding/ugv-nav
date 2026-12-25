@@ -194,6 +194,7 @@ public:
   void set_params(const GuidanceParams& params);
   // The profile of the route, and the braking limits of a stop in Park.
   void set_speed_profile(const SpeedProfileParams& profile);
+  [[nodiscard]] auto speed_profile() const -> const SpeedProfileParams& { return profile_; }
   // The local costmap (a rolling window) that guidance checks the course against while it drives. Each update moves
   // it to the vehicle. Empty: no check. The controller never reads it.
   void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { local_costmap_ = std::move(costmap); }

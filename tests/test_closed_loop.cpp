@@ -8,7 +8,7 @@
 #include <numbers>
 #include <vector>
 
-#include "app/supervisor.hpp"
+#include "planning/supervisor.hpp"
 #include "control/angles.hpp"
 #include "control/ground_costmap.hpp"
 #include "control/guided_drive.hpp"
@@ -751,7 +751,7 @@ TEST_CASE("Skid-steer closed loop: the planner judges the route ahead of a stall
 
   const auto& reports = simulation.impasse_reports();
   REQUIRE_FALSE(reports.empty());
-  app::Supervisor supervisor{ true };
+  planning::Supervisor supervisor{ true };
   supervisor.judge_reports(simulation);
   REQUIRE(supervisor.verdicts().size() == reports.size());
   const auto& verdict = supervisor.verdicts().front();

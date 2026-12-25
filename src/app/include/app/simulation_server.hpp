@@ -15,9 +15,9 @@
 #include "app/scenarios.hpp"
 #include "app/telemetry.hpp"
 #include "app/teleport.hpp"
-#include "app/planner_thread.hpp"
-#include "app/route_supervisor.hpp"
 #include "app/waypoint_input.hpp"
+#include "planning/planner_thread.hpp"
+#include "planning/route_supervisor.hpp"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>
@@ -28,6 +28,9 @@ using control::MapFrame;
 using control::PathClosure;
 using control::VehicleState;
 using control::Waypoint;
+using planning::PlannerThread;
+using planning::RouteMode;
+using planning::RouteSupervisor;
 
 // Serves the browser UI (static files, a Server-Sent-Events telemetry stream, and JSON endpoints for knobs and commands)
 // and runs a simulated vehicle. The threads are those of a vehicle:

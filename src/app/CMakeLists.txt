@@ -11,18 +11,13 @@ add_library(
   sensor_switches.cpp
   scenarios.cpp
   configuration.cpp
-  route_gate.cpp
-  map_area.cpp
-  planner_map.cpp
-  route_shaping.cpp
-  route_planner.cpp
-  planner_thread.cpp
+  planner_world.cpp
   teleport.cpp
   telemetry.cpp
   operator_mission.cpp)
 add_library(app::support ALIAS app_support)
 target_include_directories(app_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(app_support PUBLIC control::control config::config sim::simulation nlohmann_json::nlohmann_json)
+target_link_libraries(app_support PUBLIC control::control planning::planning config::config sim::simulation nlohmann_json::nlohmann_json)
 target_compile_definitions(app_support PRIVATE CONTROLLER_CONFIG_ROOT="${PROJECT_SOURCE_DIR}/config")
 target_compile_options(app_support PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
 

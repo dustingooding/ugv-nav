@@ -21,6 +21,10 @@
 
 namespace app {
 
+using planning::PlannerMap;
+using planning::RouteRequest;
+using planning::Taken;
+
 using control::GuidanceMode;
 using control::HeadingSpeedCommand;
 using control::is_closed;
@@ -76,7 +80,7 @@ SimulationServer::SimulationServer(AppSettings settings, std::filesystem::path w
   : settings_{ std::move(settings) }, web_root_{ std::move(web_root) }, simulation_{ make_simulation(settings_, {}) },
     map_frame_{ settings_.datum }
 {
-  planner_.set_world(settings_);
+  planner_.set_world(planner_world(settings_));
   unlearned_.clear();
   if (const auto initial = find_scenario(settings_.scenarios, "circuit")) { load_scenario(*initial); }
   set_gear(control::Gear::park);
@@ -171,7 +175,7 @@ void SimulationServer::apply_settings()
 {
   ++terrain_version_;
   std::visit([&](auto& simulation) { app::apply_settings(simulation, settings_); }, simulation_);
-  planner_.set_world(settings_);
+  planner_.set_world(planner_world(settings_));
   unlearned_.clear();
   ++course_version_;
 }
@@ -181,7 +185,7 @@ void SimulationServer::extend_elevation()
 {
   ++terrain_version_;
   std::visit([&](auto& simulation) { apply_elevation(simulation, settings_); }, simulation_);
-  planner_.change_elevation(settings_);
+  planner_.change_elevation(planner_world(settings_));
 }
 
 // Gives the zones to the guidance at once, and to the planner, which plans the pending route again.
@@ -190,7 +194,7 @@ void SimulationServer::change_zones(std::vector<costmap::Zone> zones)
   declare_zones(settings_, std::move(zones));
   ++zones_version_;
   std::visit([&](auto& simulation) { install_zones(simulation, settings_); }, simulation_);
-  planner_.change_zones(settings_);
+  planner_.change_zones(planner_world(settings_));
   auto request = std::visit([&](const auto& simulation) { return supervisor_.zones_changed(simulation); }, simulation_);
   if (request) { planner_.submit(std::move(*request)); }
   ++pending_version_;
@@ -245,7 +249,7 @@ void SimulationServer::switch_vehicle(const std::string& choice)
     simulation_);
 
   settings_ = std::move(settings);
-  planner_.set_world(settings_);
+  planner_.set_world(planner_world(settings_));
   unlearned_.clear();
   simulation_ = make_simulation(settings_, pose);
   std::visit(
@@ -274,7 +278,7 @@ void SimulationServer::go_to(const TeleportRequest& request)
   teleport(simulation_, settings_, request);
   map_frame_ = MapFrame{ settings_.datum };
   start_pose_ = {};
-  planner_.move_to(settings_);
+  planner_.move_to(planner_world(settings_));
   unlearned_.clear();
   ++terrain_version_;
   ++zones_version_;

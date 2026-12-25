@@ -28,7 +28,6 @@ add_executable(
   test_autopilot_plant.cpp
   test_x_maxx_defaults.cpp
   test_vehicle_outlines.cpp
-  test_map_area.cpp
   test_planner_map.cpp
   test_route_shaping.cpp
   test_mavlink_codec.cpp
@@ -64,7 +63,6 @@ add_executable(
   test_waypoint_mission.cpp
   test_waypoint_input.cpp
   test_zone_input.cpp
-  test_route_gate.cpp
   test_preview_json.cpp
   test_supervisor.cpp
   test_planner_thread.cpp
@@ -84,6 +82,10 @@ add_executable(guidance_tests test_control_runtime.cpp test_ground_estimator.cpp
   test_ground_recorder.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
+# Route planning runs on the vehicle: its tests link only the planning library, with no simulation.
+add_executable(planning_tests test_map_area.cpp test_route_gate.cpp test_vehicle_planning.cpp)
+target_link_libraries(planning_tests PRIVATE planning::planning Catch2::Catch2WithMain)
+catch_discover_tests(planning_tests)
 # The state estimator runs on the vehicle: its tests link only the estimation library, with no simulation.
 add_executable(estimation_tests test_clock_mapping.cpp test_navigation_filter.cpp test_ring_buffer.cpp
   test_replaying_filter.cpp test_slope_estimator.cpp test_start_at_rest.cpp test_state_estimator.cpp)
@@ -119,6 +121,9 @@ add_test(NAME "build: the estimation library has no simulation symbols"
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
 add_test(NAME "build: the control library has no simulation symbols"
   COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_control>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
+add_test(NAME "build: the planning library has no simulation symbols"
+  COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_planning>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
 
 # Headless command line: the timing flags set the control rate and the two delays, and the report states the timing

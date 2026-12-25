@@ -9,10 +9,10 @@
 #include <thread>
 #include <utility>
 
-#include "app/app_settings.hpp"
-#include "app/route_planner.hpp"
+#include "planning/planner_world.hpp"
+#include "planning/route_planner.hpp"
 
-namespace app {
+namespace planning {
 
 // A planner in its own thread, as on a vehicle, where the control cycle does not wait for the planner. The control side
 // submits a request, drives on, and takes the answer when it is there. The two sides share no object: they exchange
@@ -20,8 +20,8 @@ namespace app {
 // too.
 // - The planner works on one request at a time. A new request ends the work on the one before.
 // - A verdict request does not end the work on the request for a route. Its answer comes after that work.
-// - A change of the world (the settings that the map comes from) builds the map again and starts the request again, also when its answer
-//   waits to be taken.
+// - A change of the world (see PlannerWorld) builds the map again and starts the request again, also when its answer waits
+//   to be taken.
 class PlannerThread
 {
 public:
@@ -31,15 +31,15 @@ public:
   PlannerThread(const PlannerThread&) = delete;
   auto operator=(const PlannerThread&) -> PlannerThread& = delete;
 
-  // Builds the planner's map from `settings`. It keeps the area of the map before, because the route and the vehicle are
+  // Builds the planner's map from `world`. It keeps the area of the map before, because the route and the vehicle are
   // still there, but not the ground that the vehicle sensed and learned.
-  void set_world(AppSettings settings);
-  // Builds the map from `settings` over their first area: the vehicle is at another place on the earth.
-  void move_to(AppSettings settings);
-  // Builds the map again for a change of the zones in `settings`, or for the elevation of more ground. It keeps the
+  void set_world(PlannerWorld world);
+  // Builds the map from `world` over its first area: the vehicle is at another place on the earth.
+  void move_to(PlannerWorld world);
+  // Builds the map again for a change of the zones in `world`, or for the elevation of more ground. It keeps the
   // area of the map and the ground that the vehicle sensed.
-  void change_zones(AppSettings settings);
-  void change_elevation(AppSettings settings);
+  void change_zones(PlannerWorld world);
+  void change_elevation(PlannerWorld world);
   void submit(PlanRequest request);
   void submit(VerdictRequest request);
   // Puts what the vehicle measured of the ground onto the map, between the work on requests. A message stream: the
@@ -71,13 +71,13 @@ private:
     area,// the ground changed
     area_and_ground// what the vehicle knows of the ground stays true
   };
-  struct World
+  struct NewWorld
   {
-    AppSettings settings;
+    PlannerWorld world;
     Keeps keeps{ Keeps::nothing };
   };
-  void change_world(AppSettings settings, Keeps keeps);
-  void build_map(const World& world);
+  void change_world(PlannerWorld world, Keeps keeps);
+  void build_map(const NewWorld& next);
   void answer(PlanRequest request, const std::stop_token& stop);
   void answer(VerdictRequest request);
   void learn(const std::vector<costmap::GroundReading>& readings);
@@ -90,7 +90,7 @@ private:
 
   std::mutex mutex_;// guards the members below
   std::condition_variable_any wake_;
-  std::optional<World> world_;
+  std::optional<NewWorld> world_;
   std::optional<PlanRequest> request_;
   std::optional<PlanResult> result_;
   std::optional<VerdictRequest> verdict_request_;
@@ -104,4 +104,4 @@ private:
   std::jthread thread_;// last: it uses the members above
 };
 
-}// namespace app
+}// namespace planning

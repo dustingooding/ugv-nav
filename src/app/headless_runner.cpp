@@ -13,10 +13,10 @@
 #include <variant>
 
 #include "app/operator_mission.hpp"
-#include "app/planner_map.hpp"
 #include "app/scenarios.hpp"
 #include "app/sensor_switches.hpp"
 #include "app/waypoint_input.hpp"
+#include "planning/planner_map.hpp"
 
 namespace app {
 
@@ -29,6 +29,7 @@ using control::ImpasseKind;
 using control::is_closed;
 using control::MapFrame;
 using control::WaypointRecord;
+using planning::RouteVerdict;
 using sim::ContactMode;
 
 namespace {
@@ -578,10 +579,10 @@ void report_learned_ground(const Supervisor& supervisor)
       simulation.follow_waypoints(scenario->waypoints, scenario->closure);
       std::cout << std::format("scenario: {} ({})\n", scenario->name, scenario->description);
       const auto& course = simulation.mission()->course();
-      auto map = PlannerMap::build(settings);
+      auto map = PlannerMap::build(planner_world(settings));
       if (map) {
         const auto start = scenario->waypoints.front();
-        const auto legs = legs_of(course.path(), { .x = start.x, .y = start.y });
+        const auto legs = planning::legs_of(course.path(), { .x = start.x, .y = start.y });
         if (auto wider = map->widened_for(legs)) { map = std::move(wider); }
       }
       report_route(course, map);

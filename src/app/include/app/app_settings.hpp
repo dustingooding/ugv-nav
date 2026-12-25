@@ -10,7 +10,6 @@
 #include <variant>
 #include <vector>
 
-#include "app/map_area.hpp"
 #include "app/scenarios.hpp"
 #include "app/simulation_fields.hpp"
 #include "app/sensor_sets.hpp"
@@ -25,6 +24,7 @@
 #include "control/surface.hpp"
 #include "costmap/learned_ground.hpp"
 #include "control/terrain_aware_model.hpp"
+#include "planning/planner_world.hpp"
 #include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
 
@@ -114,19 +114,6 @@ struct HeadlessCriteria
   double speed_tolerance{ 0.2 };// [m/s]
 };
 
-// Route search on the planner's map (see shape_route).
-struct RouteSearchSettings
-{
-  double cost_penalty{ 2.0 };// a step over ground of the highest graded cost counts (1 + cost_penalty) times its length
-  double waypoint_spacing{ 1.0 };// [m] between the waypoints that search puts on a leg
-  // The share of its grip, drive and brakes that the vehicle keeps free on each searched pose (see
-  // control::heading_check), 0 to 1. When no path has this margin, search tries again with none.
-  double margin{ 0.4 };
-
-  auto operator==(const RouteSearchSettings&) const -> bool = default;
-};
-
-// The planner's traversability map: the area of `map` that it covers, its cells and its costs.
 // What the vehicle learns of the ground goes onto the planner's map: the readings of the controller (see
 // control::GroundRecorder) fuse on a grid (see costmap::LearnedGround).
 struct LearnedGroundSettings
@@ -138,23 +125,14 @@ struct LearnedGroundSettings
   auto operator==(const LearnedGroundSettings&) const -> bool = default;
 };
 
+// The traversability maps of the planner and of the guidance.
 struct CostmapSettings
 {
-  double min_x{ -50.0 };// [m]
-  double min_y{ -50.0 };
-  double max_x{ 160.0 };
-  double max_y{ 100.0 };
-  double resolution{ 0.5 };// [m] the side of a cell
-  MapAreaParams growth{};// how the planner's map grows past this area, to cover a route and the vehicle
+  planning::PlannerMapSettings planner{};
   double local_size{ 60.0 };// [m] the side of the guidance's local map, a square that moves with the vehicle
   // The confidence of the terrain and the surface on the guidance's local map: how well the vehicle senses the ground
   // near it. Empty: the confidence of the presets, as on the planner's map.
   std::optional<double> local_confidence{};
-  // [m] The planner keeps the vehicle outline this far from the edge of each zone. The guidance uses the edge itself.
-  double zone_margin{ 1.0 };
-  costmap::CostmapParams params{};
-  control::GroundCostParams ground{};
-  RouteSearchSettings search{};
   LearnedGroundSettings learned{};
 };
 
@@ -406,6 +384,11 @@ inline auto guided_drive_params(const AckermannSetup& setup) -> control::GuidedD
   return { .speed_lead = 1.0 / (autopilot.speed.p * setup.plant.longitudinal.max_acceleration),
     .yaw_rate_lead = setup.plant.steering_time_constant };
 }
+
+// What the planner builds its map from, for the active vehicle on the ground of the session: the active terrain and the
+// mapped surface (see mapped_surface), with the confidence of their presets, and the active zones. Without terrain-aware
+// prediction, no ground is known.
+auto planner_world(const AppSettings& settings) -> planning::PlannerWorld;
 
 // The guidance's local traversability map: a square of local_size around `center`, on the same ground and cell size as
 // the planner's map, with the active vehicle's ground cost layer and footprint. The ground has the local_confidence,

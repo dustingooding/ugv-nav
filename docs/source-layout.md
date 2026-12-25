@@ -75,6 +75,16 @@ src/estimation/           library estimation::estimation (namespace estimation):
   state_estimator         the estimate and the IMU reading from the readings as they arrive: clocks, standstill, start,
                           filter
   ring_buffer             queue of fixed size, with no allocation after construction
+src/planning/             library planning::planning (namespace planning): route planning, with no simulation
+  control_side            ControlSide concept: what the route supervisor needs of a vehicle
+  route_supervisor        RouteSupervisor: the control side of route planning
+  route_gate              RouteGate: holds a route until the operator approves it; the route preview
+  route_planner           RoutePlanner: judges and searches routes on the planner map
+  route_shaping           searches a way around the impasses of a route
+  planner_world           PlannerWorld: the ground, the zones, the vehicle and the settings that the map comes from
+  planner_map, map_area   PlannerMap: the traversability map of one vehicle, and its area
+  planner_thread          PlannerThread: a RoutePlanner in its own thread
+  supervisor              Supervisor: route supervisor and planner in one thread, for headless runs
 src/simulation/           library sim::simulation (namespace sim): the simulated vehicles and the closed-loop harness
   tire                    brush-model tire force: slip curve, sliding force, wheel spin and lockup
   surface_contact         frame of the ground under the vehicle: normal, forward and left directions
@@ -104,13 +114,7 @@ src/app/                  library app::support and the vehicle_sim executable (n
   knobs                   the live tuning knobs of each vehicle
   scenarios, terrains, surfaces, sensor_sets, zone_sets   the preset types and their lookup
   waypoint_input, zone_input, elevation_input             input from JSON, in map or wgs84
-  route_supervisor        RouteSupervisor: the control side of route planning
-  route_gate              RouteGate: holds a route until the operator approves it; the route preview
-  route_planner           RoutePlanner: judges and searches routes on the planner map
-  route_shaping           searches a way around the impasses of a route
-  planner_map, map_area   PlannerMap: the traversability map of the active vehicle, and its area
-  planner_thread          PlannerThread: a RoutePlanner in its own thread, for the visualizer
-  supervisor              Supervisor: route supervisor and planner in one thread, for headless runs
+  planner_world           the PlannerWorld and the local costmap of the active vehicle, from the settings
   operator_mission        scripted missions
   teleport, sensor_switches   actions of the UI on a running simulation
   telemetry               JSON for the UI
@@ -125,7 +129,8 @@ tests/                    Catch2 unit tests and closed-loop acceptance tests for
 Each library keeps its headers in `include/<namespace>/`, apart from its sources: for example
 `src/simulation/include/sim/ackermann_plant.hpp`, included as `"sim/ackermann_plant.hpp"`. Guidance and control run on
 the vehicle, so the control library does not see the simulation headers. The `guidance_tests` executable links only
-the control library. Tests check that the control, estimation and configuration libraries define no simulation symbol.
+the control library, and `planning_tests` links only the planning library. Tests check that the control, estimation,
+configuration and planning libraries define no simulation symbol.
 
 Concepts compose all the parts:
 

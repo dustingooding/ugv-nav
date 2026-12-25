@@ -1,4 +1,4 @@
-#include "app/route_planner.hpp"
+#include "planning/route_planner.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -8,9 +8,9 @@
 #include <string>
 #include <utility>
 
-#include "app/route_shaping.hpp"
+#include "planning/route_shaping.hpp"
 
-namespace app {
+namespace planning {
 
 namespace {
   // The course for the vehicle takes seconds to build for a long route. The planner builds it, because the control side
@@ -187,4 +187,4 @@ auto RoutePlanner::preview(const PlanRequest& request, const std::function<bool(
   return result;
 }
 
-}// namespace app
+}// namespace planning

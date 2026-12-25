@@ -320,11 +320,9 @@ public:
     runtime_.follow_waypoints(waypoints, closure, config_.speed_profile);
     start_score();
   }
-  // The same with a course that is ready (see GuidanceRunner::follow_course). A course for another speed profile gets
-  // the speeds of the profile of now.
+  // The same with a course that is ready (see GuidanceRunner::follow_course).
   void follow_course(control::Course course)
   {
-    if (course.profile() != config_.speed_profile) { course.set_speed_profile(config_.speed_profile); }
     runtime_.follow_course(std::move(course));
     start_score();
   }
@@ -425,6 +423,7 @@ public:
     return std::llround(config_.control_period / physics_dt_);
   }
   [[nodiscard]] auto config() const -> const SimulationConfig& { return config_; }
+  [[nodiscard]] auto speed_profile() const -> const SpeedProfileParams& { return config_.speed_profile; }
   [[nodiscard]] auto controller() -> Controller& { return runtime_.controller(); }
   [[nodiscard]] auto controller() const -> const Controller& { return runtime_.controller(); }
   [[nodiscard]] auto ground_estimator() -> Ground& { return runtime_.ground_estimator(); }

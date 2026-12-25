@@ -1,10 +1,10 @@
-#include "app/route_gate.hpp"
+#include "planning/route_gate.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
-namespace app {
+namespace planning {
 
 auto preview_route(RouteRequest request,
   control::Course course,
@@ -80,4 +80,4 @@ auto RouteGate::reject() -> std::optional<RouteRequest>
   return approve().transform([](RoutePreview preview) { return std::move(preview.request); });
 }
 
-}// namespace app
+}// namespace planning

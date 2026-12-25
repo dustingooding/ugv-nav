@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <vector>
 
-#include "app/planner_map.hpp"
+#include "planning/planner_map.hpp"
 #include "shipped_vehicles.hpp"
 
 namespace {
@@ -33,7 +33,7 @@ auto south_across_the_cliff() -> control::Path { return straight(45.0, 0.0, 45.0
 
 TEST_CASE("Planner map: a route on flat dry ground is passable at a low cost", "[planner_map]")
 {
-  const auto map = app::PlannerMap::build(on_ground("flat", "dry"));
+  const auto map = planning::PlannerMap::build(app::planner_world(on_ground("flat", "dry")));
   REQUIRE(map.has_value());
   const auto verdict = map->judge(straight(0.0, 0.0, 50.0, 0.0));
   CHECK_FALSE(verdict.impasse.has_value());
@@ -48,7 +48,7 @@ TEST_CASE("Planner map: a route across a cliff known with certainty is impassabl
   auto settings = on_ground("cliffs", "dry");
   set_terrain_confidence(settings, 1.0);
   for (auto& surface : settings.surfaces) { surface.confidence = 1.0; }
-  const auto verdict = app::PlannerMap::build(settings)->judge(south_across_the_cliff());
+  const auto verdict = planning::PlannerMap::build(app::planner_world(settings))->judge(south_across_the_cliff());
   REQUIRE(verdict.impasse.has_value());
   CHECK(verdict.impasse->kind == control::ImpasseKind::lethal_ground);
   // The F-150's nose, 4.7 m ahead of base_link, reaches the wall at y = -24.25 m first.
@@ -58,7 +58,7 @@ TEST_CASE("Planner map: a route across a cliff known with certainty is impassabl
 
 TEST_CASE("Planner map: a cliff known with moderate confidence is very expensive, not lethal", "[planner_map]")
 {
-  const auto verdict = app::PlannerMap::build(on_ground("cliffs", "dry"))->judge(south_across_the_cliff());
+  const auto verdict = planning::PlannerMap::build(app::planner_world(on_ground("cliffs", "dry")))->judge(south_across_the_cliff());
   CHECK_FALSE(verdict.impasse.has_value());
   CHECK(verdict.cost.highest > 150.0);
 }
@@ -67,7 +67,7 @@ TEST_CASE("Planner map: a planner without a ground map has no traversability map
 {
   auto settings = on_ground("flat", "dry");
   settings.terrain_aware_prediction = false;
-  CHECK_FALSE(app::PlannerMap::build(settings).has_value());
+  CHECK_FALSE(planning::PlannerMap::build(app::planner_world(settings)).has_value());
 }
 
 TEST_CASE("The local map senses the ground with the local confidence: at 1, the cliff wall is lethal there",
@@ -77,7 +77,7 @@ TEST_CASE("The local map senses the ground with the local confidence: at 1, the 
   settings.costmap.local_confidence = 1.0;
 
   const auto local = app::local_costmap_of(settings, { .x = 45.0, .y = -20.0 });
-  const auto planner = app::PlannerMap::build(settings);
+  const auto planner = planning::PlannerMap::build(app::planner_world(settings));
 
   CHECK(local->path_cost(std::vector<costmap::Pose>{ { 45.0, -25.0, -1.5708 } }).first_lethal.has_value());
   CHECK_FALSE(planner->judge(south_across_the_cliff()).impasse.has_value());
@@ -88,9 +88,9 @@ TEST_CASE("Lethal ground sensed on the local map makes the planner's map lethal 
   auto settings = on_ground("cliffs", "dry");
   settings.costmap.local_confidence = 1.0;
   const auto local = app::local_costmap_of(settings, { .x = 45.0, .y = -20.0 });
-  auto planner = app::PlannerMap::build(settings);
+  auto planner = planning::PlannerMap::build(app::planner_world(settings));
 
-  planner->add_sensed(app::lethal_cells(*local));
+  planner->add_sensed(planning::lethal_cells(*local));
 
   const auto verdict = planner->judge(south_across_the_cliff());
   REQUIRE(verdict.impasse.has_value());
@@ -118,7 +118,7 @@ auto slides_along(double grip) -> std::vector<costmap::GroundReading>
 
 TEST_CASE("Ground readings put what the vehicle learned onto the planner's map", "[planner_map][learned]")
 {
-  auto planner = app::PlannerMap::build(on_ground("flat", "dry"));
+  auto planner = planning::PlannerMap::build(app::planner_world(on_ground("flat", "dry")));
   const auto before = planner->judge(straight(0.0, 0.0, 30.0, 0.0)).cost;
 
   CHECK(planner->add_readings(slides_along(0.1)));
@@ -132,7 +132,7 @@ TEST_CASE("Ground readings put what the vehicle learned onto the planner's map",
 
 TEST_CASE("Ground readings off the planner's map change nothing", "[planner_map][learned]")
 {
-  auto planner = app::PlannerMap::build(on_ground("flat", "dry"));
+  auto planner = planning::PlannerMap::build(app::planner_world(on_ground("flat", "dry")));
   auto readings = slides_along(0.1);
   for (auto& reading : readings) { reading.pose.x += 1000.0; }
   CHECK_FALSE(planner->add_readings(readings));
@@ -161,8 +161,8 @@ TEST_CASE("Planner map: a route through a keep-out zone is impassable where the 
   "[planner_map][zones]")
 {
   auto settings = with_zones(on_ground("flat", "dry"), { pond() });
-  settings.costmap.zone_margin = 1.0;
-  const auto verdict = app::PlannerMap::build(settings)->judge(straight(0.0, 0.0, 50.0, 0.0));
+  settings.costmap.planner.zone_margin = 1.0;
+  const auto verdict = planning::PlannerMap::build(app::planner_world(settings))->judge(straight(0.0, 0.0, 50.0, 0.0));
   REQUIRE(verdict.impasse.has_value());
   CHECK(verdict.impasse->kind == control::ImpasseKind::keep_out);
   // The F-150's nose is 4.66 m ahead of base_link: 20 - 1 - 4.66 m.
@@ -173,7 +173,7 @@ TEST_CASE("Planner map: a route that leaves the keep-in zone is impassable", "[p
 {
   const auto settings = with_zones(
     on_ground("flat", "dry"), { { "yard", costmap::ZoneKind::keep_in, rectangle(-10.0, -20.0, 40.0, 20.0) } });
-  const auto verdict = app::PlannerMap::build(settings)->judge(straight(0.0, 0.0, 50.0, 0.0));
+  const auto verdict = planning::PlannerMap::build(app::planner_world(settings))->judge(straight(0.0, 0.0, 50.0, 0.0));
   REQUIRE(verdict.impasse.has_value());
   CHECK(verdict.impasse->kind == control::ImpasseKind::keep_in);
 }
@@ -182,14 +182,14 @@ TEST_CASE("Planner map: a zone counts beyond the area of the costmap", "[planner
 {
   const auto settings = with_zones(
     on_ground("flat", "dry"), { { "far", costmap::ZoneKind::keep_out, rectangle(200.0, -5.0, 210.0, 5.0) } });
-  const auto verdict = app::PlannerMap::build(settings)->judge(straight(150.0, 0.0, 250.0, 0.0));
+  const auto verdict = planning::PlannerMap::build(app::planner_world(settings))->judge(straight(150.0, 0.0, 250.0, 0.0));
   REQUIRE(verdict.impasse.has_value());
   CHECK(verdict.impasse->kind == control::ImpasseKind::keep_out);
 }
 
 TEST_CASE("Planner map: a route that starts in a keep-out zone may leave it", "[planner_map][zones]")
 {
-  const auto map = app::PlannerMap::build(with_zones(on_ground("flat", "dry"), { pond() }));
+  const auto map = planning::PlannerMap::build(app::planner_world(with_zones(on_ground("flat", "dry"), { pond() })));
   CHECK_FALSE(map->judge(straight(25.0, 0.0, 60.0, 0.0)).impasse.has_value());
 }
 
@@ -198,7 +198,7 @@ TEST_CASE("Planner map: a planner without a ground map still keeps its routes ou
 {
   auto settings = with_zones(on_ground("flat", "dry"), { pond() });
   settings.terrain_aware_prediction = false;
-  const auto map = app::PlannerMap::build(settings);
+  const auto map = planning::PlannerMap::build(app::planner_world(settings));
   REQUIRE(map.has_value());
   CHECK(map->judge(straight(0.0, 0.0, 50.0, 0.0)).impasse->kind == control::ImpasseKind::keep_out);
   CHECK_FALSE(map->judge(straight(0.0, 20.0, 50.0, 20.0)).impasse.has_value());
@@ -206,7 +206,7 @@ TEST_CASE("Planner map: a planner without a ground map still keeps its routes ou
 
 TEST_CASE("Planner map: a widened map judges a route past the first area on the ground there", "[planner_map][area]")
 {
-  const auto map = app::PlannerMap::build(on_ground("flat", "dry"));
+  const auto map = planning::PlannerMap::build(app::planner_world(on_ground("flat", "dry")));
   const auto route = straight(300.0, 0.0, 400.0, 0.0);
   REQUIRE(map->judge(route).cost.highest == 64.0);
 
@@ -219,10 +219,10 @@ TEST_CASE("Planner map: a widened map judges a route past the first area on the 
 TEST_CASE("Planner map: a widened map equals a map built over the wider area", "[planner_map][area]")
 {
   const auto settings = with_zones(on_ground("cliffs", "mud"), { pond() });
-  const auto wider = app::PlannerMap::build(settings)->widened_for({ { { 0.0, 0.0 }, { 250.0, -100.0 } } });
+  const auto wider = planning::PlannerMap::build(app::planner_world(settings))->widened_for({ { { 0.0, 0.0 }, { 250.0, -100.0 } } });
   REQUIRE(wider.has_value());
 
-  const auto built = app::PlannerMap::build(settings, wider->area());
+  const auto built = planning::PlannerMap::build(app::planner_world(settings), wider->area());
 
   CHECK(wider->costmap().nav2_values() == built->costmap().nav2_values());
   CHECK(wider->search_costmap().nav2_values() == built->search_costmap().nav2_values());
@@ -230,7 +230,7 @@ TEST_CASE("Planner map: a widened map equals a map built over the wider area", "
 
 TEST_CASE("Planner map: ground that the vehicle sensed past the area is lethal on the wider map", "[planner_map][area]")
 {
-  auto map = app::PlannerMap::build(on_ground("flat", "dry"));
+  auto map = planning::PlannerMap::build(app::planner_world(on_ground("flat", "dry")));
   map->add_sensed({ { .x = 300.25, .y = 0.25 } });
 
   const auto wider = map->widened_for({ { { 0.0, 0.0 }, { 300.0, 0.0 } } });
@@ -241,7 +241,7 @@ TEST_CASE("Planner map: ground that the vehicle sensed past the area is lethal o
 
 TEST_CASE("Planner map: what the vehicle learned past the area counts on the wider map", "[planner_map][area]")
 {
-  auto map = app::PlannerMap::build(on_ground("flat", "dry"));
+  auto map = planning::PlannerMap::build(app::planner_world(on_ground("flat", "dry")));
   const costmap::Pose there{ .x = 300.0, .y = 0.0, .yaw = 0.0 };
   map->add_readings({ { .sequence = 1,
     .pose = there,
@@ -257,7 +257,7 @@ TEST_CASE("Planner map: what the vehicle learned past the area counts on the wid
 
 TEST_CASE("Planner map: ground that the vehicle sensed 25 km from the datum is lethal on the wider map", "[planner_map][area]")
 {
-  auto map = app::PlannerMap::build(on_ground("flat", "dry"));
+  auto map = planning::PlannerMap::build(app::planner_world(on_ground("flat", "dry")));
   map->add_sensed({ { .x = 25'000.25, .y = 0.25 } });
 
   const auto wider = map->widened_for({ { { 24'950.0, 0.0 }, { 25'050.0, 0.0 } } });

@@ -4,16 +4,16 @@
 #include <algorithm>
 #include <cmath>
 
-#include "app/map_area.hpp"
+#include "planning/map_area.hpp"
 
-using app::Leg;
-using app::MapArea;
+using planning::Leg;
+using planning::MapArea;
 using Catch::Approx;
 using costmap::GridGeometry;
 using costmap::Point;
 
 namespace {
-const app::MapAreaParams params{ .margin = 60.0, .clearance = 20.0, .largest_box = 1.0e6 };
+const planning::MapAreaParams params{ .margin = 60.0, .clearance = 20.0, .largest_box = 1.0e6 };
 const auto home = GridGeometry::covering({ .x = -50, .y = -50 }, { .x = 160, .y = 100 }, 0.5);
 
 auto within(const MapArea& area)
@@ -23,7 +23,7 @@ auto within(const MapArea& area)
 
 auto widened(const MapArea& now, const std::vector<Leg>& legs) -> std::optional<MapArea>
 {
-  return app::wider_area(now, within(now), home, legs, params);
+  return planning::wider_area(now, within(now), home, legs, params);
 }
 
 auto right_edge(const MapArea& area) -> double
@@ -84,7 +84,7 @@ TEST_CASE("The legs of a closed route end where they start", "[map_area]")
     control::Path::through_waypoints(
       std::vector<control::Waypoint>{ { 0, 0 }, { 100, 0 }, { 100, 100 }, { 0, 100 } }, control::PathClosure::closed);
 
-  const auto legs = app::legs_of(path, { .x = -30.0, .y = 0.0 });
+  const auto legs = planning::legs_of(path, { .x = -30.0, .y = 0.0 });
 
   CHECK(legs.front().from == Point{ .x = -30.0, .y = 0.0 });
   CHECK(legs.back().from.y == Approx(100.0).margin(0.5));
@@ -98,7 +98,7 @@ TEST_CASE("The legs of a course follow its curve", "[map_area]")
       std::vector<control::Waypoint>{ { 0, 0 }, { 1500, 900 }, { 2500, -200 } }, control::PathClosure::open);
   const auto beside = path.sample(2600.0);
 
-  const auto legs = app::legs_of(path, {});
+  const auto legs = planning::legs_of(path, {});
 
   CHECK(std::ranges::any_of(
     legs, [&](const Leg& leg) { return std::hypot(leg.from.x - beside.x, leg.from.y - beside.y) < 10.0; }));

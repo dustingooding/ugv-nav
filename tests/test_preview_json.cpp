@@ -3,7 +3,7 @@
 
 #include <vector>
 
-#include "app/route_gate.hpp"
+#include "planning/route_gate.hpp"
 #include "costmap/costmap.hpp"
 #include "app/telemetry.hpp"
 #include "shipped_vehicles.hpp"
@@ -16,13 +16,13 @@ const control::SpeedProfileParams profile{
   .cruise_speed = 5.0, .max_lateral_acceleration = 2.0, .max_acceleration = 1.5, .max_deceleration = 2.0
 };
 
-auto preview(const std::optional<app::MapVerdict>& map) -> app::RoutePreview
+auto preview(const std::optional<planning::MapVerdict>& map) -> planning::RoutePreview
 {
-  const app::RouteRequest route{ .waypoints = { { 0, 0 }, { 100, 0 } } };
-  return app::preview_route(route, control::Course{ route.waypoints, route.closure, profile }, {}, map);
+  const planning::RouteRequest route{ .waypoints = { { 0, 0 }, { 100, 0 } } };
+  return planning::preview_route(route, control::Course{ route.waypoints, route.closure, profile }, {}, map);
 }
 
-const app::MapVerdict lethal_at_40{ .cost = { .length = 100.0, .highest = 254.0, .mean = 30.0, .first_lethal = 40.0 },
+const planning::MapVerdict lethal_at_40{ .cost = { .length = 100.0, .highest = 254.0, .mean = 30.0, .first_lethal = 40.0 },
   .impasse = control::Impasse{ .distance = 40.0, .grade = 0.0, .kind = control::ImpasseKind::lethal_ground } };
 }// namespace
 

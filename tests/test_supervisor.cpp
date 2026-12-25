@@ -8,10 +8,10 @@
 #include <vector>
 
 #include "app/app_settings.hpp"
-#include "app/planner_map.hpp"
-#include "app/route_planner.hpp"
-#include "app/route_supervisor.hpp"
-#include "app/supervisor.hpp"
+#include "planning/planner_map.hpp"
+#include "planning/route_planner.hpp"
+#include "planning/route_supervisor.hpp"
+#include "planning/supervisor.hpp"
 #include "shipped_vehicles.hpp"
 
 using Catch::Approx;
@@ -24,8 +24,8 @@ auto f150_simulation() -> app::AckermannSimulation
   return std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
 }
 
-auto open_route(std::vector<control::Waypoint> waypoints, app::RouteMode mode = app::RouteMode::replace)
-  -> app::RouteRequest
+auto open_route(std::vector<control::Waypoint> waypoints, planning::RouteMode mode = planning::RouteMode::replace)
+  -> planning::RouteRequest
 {
   return { .waypoints = std::move(waypoints), .closure = control::PathClosure::open, .mode = mode };
 }
@@ -42,7 +42,7 @@ auto course_end(const app::AckermannSimulation& simulation) -> control::Waypoint
 TEST_CASE("A route that waits for approval leaves the vehicle on its course", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ true };
+  planning::Supervisor supervisor{ true };
   (void)supervisor.send(simulation, open_route(first_route));
   supervisor.set_auto_approve(false);
 
@@ -57,7 +57,7 @@ TEST_CASE("A route that waits for approval leaves the vehicle on its course", "[
 TEST_CASE("An approved route becomes the course of the vehicle", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ false };
+  planning::Supervisor supervisor{ false };
   (void)supervisor.send(simulation, open_route(second_route));
 
   CHECK(supervisor.approve(simulation));
@@ -69,7 +69,7 @@ TEST_CASE("An approved route becomes the course of the vehicle", "[supervisor]")
 TEST_CASE("A rejected route leaves the course of the vehicle and comes back for editing", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ true };
+  planning::Supervisor supervisor{ true };
   (void)supervisor.send(simulation, open_route(first_route));
   supervisor.set_auto_approve(false);
   (void)supervisor.send(simulation, open_route(second_route));
@@ -84,7 +84,7 @@ TEST_CASE("A rejected route leaves the course of the vehicle and comes back for 
 TEST_CASE("With auto-approve, a route reaches the vehicle at once", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ true };
+  planning::Supervisor supervisor{ true };
 
   CHECK(supervisor.send(simulation, open_route(second_route)));
 
@@ -95,7 +95,7 @@ TEST_CASE("With auto-approve, a route reaches the vehicle at once", "[supervisor
 TEST_CASE("An open route that starts away from the vehicle starts at the vehicle", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ true };
+  planning::Supervisor supervisor{ true };
 
   (void)supervisor.send(simulation, open_route({ { 20, 10 }, { 60, 10 } }));
 
@@ -108,7 +108,7 @@ TEST_CASE("An open route that starts away from the vehicle starts at the vehicle
 TEST_CASE("The preview is the course that the vehicle drives when the route is approved", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ false };
+  planning::Supervisor supervisor{ false };
   (void)supervisor.send(simulation, open_route({ { 20, 10 }, { 60, 10 } }));
   const double previewed = supervisor.gate().pending()->course.path().length();
 
@@ -120,11 +120,11 @@ TEST_CASE("The preview is the course that the vehicle drives when the route is a
 TEST_CASE("An appended route waits at the gate, then joins the course", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ true };
+  planning::Supervisor supervisor{ true };
   (void)supervisor.send(simulation, open_route(first_route));
   supervisor.set_auto_approve(false);
 
-  (void)supervisor.send(simulation, open_route({ { 100, 20 } }, app::RouteMode::append));
+  (void)supervisor.send(simulation, open_route({ { 100, 20 } }, planning::RouteMode::append));
   CHECK(course_end(simulation).x == Approx(60.0));
   (void)supervisor.approve(simulation);
 
@@ -135,7 +135,7 @@ TEST_CASE("An appended route waits at the gate, then joins the course", "[superv
 TEST_CASE("The preview of a route that the vehicle cannot turn names the impasse before approval", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ false };
+  planning::Supervisor supervisor{ false };
   // A hairpin 3 m wide: tighter than the full lock of the F-150.
   (void)supervisor.send(simulation, open_route({ { 0, 0 }, { 30, 0 }, { 31.5, 1.5 }, { 30, 3 }, { 0, 3 } }));
 
@@ -165,8 +165,8 @@ TEST_CASE("The vehicle drives a planned route at the speeds of its own speed pro
   settings.terrain = "cliffs";
   auto simulation =
     std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
-  app::Supervisor supervisor{ true };
-  supervisor.set_map(app::PlannerMap::build(settings));
+  planning::Supervisor supervisor{ true };
+  supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
 
   REQUIRE(supervisor.send(simulation, open_route({ { 0, 0 }, { 30, 0 } })));
 
@@ -176,7 +176,7 @@ TEST_CASE("The vehicle drives a planned route at the speeds of its own speed pro
 TEST_CASE("A route that waits while the speed profile changes gets the speeds of the new profile", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ false };
+  planning::Supervisor supervisor{ false };
   (void)supervisor.send(simulation, open_route(second_route));
   auto config = simulation.config();
   config.speed_profile.cruise_speed = 2.0;
@@ -191,7 +191,7 @@ TEST_CASE("A route that waits while the speed profile changes gets the speeds of
 TEST_CASE("A route of one place is refused", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ true };
+  planning::Supervisor supervisor{ true };
 
   CHECK_THROWS_AS(supervisor.send(simulation, open_route({ { 0, 0 }, { 0, 0 } })), std::invalid_argument);
 }
@@ -210,24 +210,24 @@ struct AppendedOnTheMove
     simulation.follow_waypoints({ { 0, 0 }, { 40, 0 }, { 80, 30 }, { 120, 0 } }, control::PathClosure::open);
     simulation.set_gear(control::Gear::drive);
     drive_until(simulation, 10.0);
-    const auto append = open_route({ { 160, 30 } }, app::RouteMode::append);
-    auto result = app::RoutePlanner{}.plan(supervisor.request(simulation, append));
+    const auto append = open_route({ { 160, 30 } }, planning::RouteMode::append);
+    auto result = planning::RoutePlanner{}.plan(supervisor.request(simulation, append));
     planned_speeds = result.preview->course.speeds();
     drive_until(simulation, 13.0);
     taken = supervisor.take(simulation, std::move(result));
   }
 
   app::AckermannSimulation simulation{ f150_simulation() };
-  app::RouteSupervisor supervisor{ true };
+  planning::RouteSupervisor supervisor{ true };
   std::vector<double> planned_speeds;
-  app::Taken taken{};
+  planning::Taken taken{};
 };
 }// namespace
 
 TEST_CASE("A vehicle that drove on while the planner worked takes the planner's course, and stays on it", "[supervisor]")
 {
   AppendedOnTheMove session;
-  REQUIRE(session.taken == app::Taken::applied);
+  REQUIRE(session.taken == planning::Taken::applied);
 
   CHECK(session.simulation.guidance().mission()->course().speeds() == session.planned_speeds);
   drive_until(session.simulation, 14.0);
@@ -253,11 +253,11 @@ TEST_CASE("A vehicle that took an append on the move logs each waypoint of both 
 TEST_CASE("An appended route on a closed course is refused", "[supervisor]")
 {
   auto simulation = f150_simulation();
-  app::Supervisor supervisor{ true };
+  planning::Supervisor supervisor{ true };
   (void)supervisor.send(simulation,
-    { .waypoints = { { 0, 0 }, { 30, 0 }, { 30, 30 } }, .closure = control::PathClosure::closed, .mode = app::RouteMode::replace });
+    { .waypoints = { { 0, 0 }, { 30, 0 }, { 30, 30 } }, .closure = control::PathClosure::closed, .mode = planning::RouteMode::replace });
 
-  CHECK_THROWS_AS(supervisor.send(simulation, open_route({ { 50, 50 } }, app::RouteMode::append)), std::invalid_argument);
+  CHECK_THROWS_AS(supervisor.send(simulation, open_route({ { 50, 50 } }, planning::RouteMode::append)), std::invalid_argument);
 }
 
 TEST_CASE("The preview of a route to a waypoint on a cliff on the planner's map names the lethal ground",
@@ -270,8 +270,8 @@ TEST_CASE("The preview of a route to a waypoint on a cliff on the planner's map 
   for (auto& surface : settings.surfaces) { surface.confidence = 1.0; }
   auto simulation =
     std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 45.0, .y = 0.0, .yaw = -M_PI / 2.0 }));
-  app::Supervisor supervisor{ false };
-  supervisor.set_map(app::PlannerMap::build(settings));
+  planning::Supervisor supervisor{ false };
+  supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
 
   (void)supervisor.send(simulation, open_route({ { 45, 0 }, { 45, -25.5 } }));
 
@@ -297,16 +297,16 @@ struct OnCertainCliffs
   }();
   app::AckermannSimulation simulation =
     std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
-  app::Supervisor supervisor{ false };
+  planning::Supervisor supervisor{ false };
 
-  OnCertainCliffs() { supervisor.set_map(app::PlannerMap::build(settings)); }
+  OnCertainCliffs() { supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings))); }
 };
 
 // An F-150 at rest 25 m north of the cliff, on the shipped cliffs: no ground is certain, so none is lethal.
 struct OnShippedCliffs
 {
   app::AckermannSimulation simulation;
-  app::Supervisor supervisor;
+  planning::Supervisor supervisor;
 };
 
 auto on_shipped_cliffs() -> OnShippedCliffs
@@ -316,8 +316,8 @@ auto on_shipped_cliffs() -> OnShippedCliffs
   settings.terrain = "cliffs";
   const control::VehicleState start{ .x = 45.0, .y = 0.0, .yaw = -std::numbers::pi / 2.0 };
   OnShippedCliffs session{ .simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, start)),
-    .supervisor = app::Supervisor{ true } };
-  session.supervisor.set_map(app::PlannerMap::build(settings));
+    .supervisor = planning::Supervisor{ true } };
+  session.supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   return session;
 }
 
@@ -350,7 +350,7 @@ TEST_CASE("An appended route is searched from where it joins the course, and the
   (void)session.supervisor.send(session.simulation, open_route({ { 0, 0 }, { 30, -12 } }));
   session.supervisor.set_auto_approve(false);
 
-  (void)session.supervisor.send(session.simulation, open_route({ { 36, -22 }, { 65, -22 } }, app::RouteMode::append));
+  (void)session.supervisor.send(session.simulation, open_route({ { 36, -22 }, { 65, -22 } }, planning::RouteMode::append));
   REQUIRE(session.supervisor.approve(session.simulation));
 
   const auto& preview = *session.supervisor.last_preview();
@@ -371,8 +371,8 @@ TEST_CASE("When the guidance finds sensed lethal ground on its course, the super
   settings.costmap.local_confidence = 1.0;
   auto simulation =
     std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
-  app::Supervisor supervisor{ true };
-  supervisor.set_map(app::PlannerMap::build(settings));
+  planning::Supervisor supervisor{ true };
+  supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   (void)supervisor.send(simulation, open_route({ { 0, 0 }, { 30, -12 }, { 36, -22 }, { 65, -22 } }));
   simulation.set_gear(control::Gear::drive);
 
@@ -484,8 +484,8 @@ TEST_CASE("A replan on a closed course starts at the vehicle, and the vehicle dr
   settings.costmap.local_confidence = 1.0;
   const control::VehicleState start{ .x = -44.0, .y = -24.0, .yaw = 0.0 };
   auto simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, start));
-  app::Supervisor supervisor{ true };
-  supervisor.set_map(app::PlannerMap::build(settings));
+  planning::Supervisor supervisor{ true };
+  supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   // Three waypoints at each end of the lane keep the spline straight along it.
   const std::vector<control::Waypoint> loop{ { -44, -24 }, { -40, -24 }, { -36, -24 }, { 96, -24 }, { 100, -24 },
     { 104, -24 }, { 114, -12 }, { 104, 0 }, { -40, 0 }, { -49, -12 } };

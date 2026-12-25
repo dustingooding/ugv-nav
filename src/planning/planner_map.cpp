@@ -1,4 +1,4 @@
-#include "app/planner_map.hpp"
+#include "planning/planner_map.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,45 +9,13 @@
 
 #include "control/ground_costmap.hpp"
 
-namespace app {
+namespace planning {
 
 namespace {
-  template<typename Presets> auto confidence_of(const Presets& presets, const std::string& name) -> double
-  {
-    const auto found = std::ranges::find(presets, name, &std::ranges::range_value_t<Presets>::name);
-    return found == presets.end() ? 0.0 : found->confidence;
-  }
-
-  // The ground map of the active terrain and the mapped surface (see mapped_surface), with the confidence of their
-  // presets.
-  auto planner_ground_of(const AppSettings& settings) -> std::shared_ptr<costmap::GroundMap>
-  {
-    auto ground = std::make_shared<costmap::GroundMap>();
-    ground->set_source(
-      "terrain", control::terrain_source(active_terrain(settings), confidence_of(settings.terrains, settings.terrain)));
-    ground->set_source("surface",
-      control::surface_source(mapped_surface(settings), confidence_of(settings.surfaces, mapped_surface_name(settings))));
-    return ground;
-  }
-
-  // The ground that the vehicle senses near it: the active terrain and surface, with the confidence of their presets or
-  // `confidence`.
-  auto sensed_ground_of(const AppSettings& settings, std::optional<double> confidence) -> std::shared_ptr<costmap::GroundMap>
-  {
-    auto ground = std::make_shared<costmap::GroundMap>();
-    ground->set_source("terrain",
-      control::terrain_source(
-        active_terrain(settings), confidence.value_or(confidence_of(settings.terrains, settings.terrain))));
-    ground->set_source("surface",
-      control::surface_source(
-        active_surface(settings), confidence.value_or(confidence_of(settings.surfaces, settings.surface))));
-    return ground;
-  }
-
   // The threads that build a planner's map: half of the cores, so that the control side keeps its own.
   auto map_workers() -> int { return std::clamp(static_cast<int>(std::thread::hardware_concurrency()) / 2, 1, 8); }
 
-  auto home_of(const CostmapSettings& area) -> costmap::GridGeometry
+  auto home_of(const PlannerMapSettings& area) -> costmap::GridGeometry
   {
     return costmap::GridGeometry::covering(
       { .x = area.min_x, .y = area.min_y }, { .x = area.max_x, .y = area.max_y }, area.resolution);
@@ -66,15 +34,12 @@ namespace {
     return lattice;
   }
 
-  // The ground cost layer of the active vehicle on `ground`. Empty when its speed profile knows no ground.
-  auto ground_layer_of(const AppSettings& settings, const std::shared_ptr<costmap::GroundMap>& ground)
+  // The ground cost layer of the vehicle on `ground`. Empty when its speed profile knows no ground.
+  auto ground_layer_of(const PlannerWorld& world, const std::shared_ptr<costmap::GroundMap>& ground)
     -> costmap::CostLayer
   {
-    return with_active_setup(settings, [&](const auto& setup) -> costmap::CostLayer {
-      const auto profile = simulation_config(settings, setup).speed_profile;
-      if (not profile.ground) { return {}; }
-      return control::ground_cost_layer(ground, profile, settings.costmap.ground);
-    });
+    if (not world.vehicle.ground) { return {}; }
+    return control::ground_cost_layer(ground, world.vehicle, world.map.ground);
   }
 
   // Moves two costmaps of the same cells to `area`. Their ground cost is the same and is most of the work, so the first
@@ -99,17 +64,14 @@ namespace {
     second.set_layer("ground", ground);
   }
 
-  // A costmap over `geometry` with the active vehicle's footprint and its ground cost layer on `ground`, not built.
-  auto costmap_over(const AppSettings& settings,
-    const costmap::GridGeometry& geometry,
-    const std::shared_ptr<costmap::GroundMap>& ground) -> std::shared_ptr<costmap::Costmap>
+  // A costmap over `geometry` with the footprint of the vehicle and `ground` as its ground cost layer, not built.
+  auto costmap_over(const costmap::GridGeometry& geometry,
+    const costmap::CostmapParams& params,
+    const costmap::Footprint& footprint,
+    const costmap::CostLayer& ground) -> std::shared_ptr<costmap::Costmap>
   {
-    const auto& area = settings.costmap;
-    auto costmap = with_active_setup(settings, [&](const auto& setup) {
-      auto built = std::make_shared<costmap::Costmap>(geometry, area.params, control::footprint_of(setup.plant.chassis));
-      return built;
-    });
-    if (auto layer = ground_layer_of(settings, ground)) { costmap->set_layer("ground", std::move(layer)); }
+    auto costmap = std::make_shared<costmap::Costmap>(geometry, params, footprint);
+    if (ground) { costmap->set_layer("ground", ground); }
     return costmap;
   }
 
@@ -157,7 +119,8 @@ PlannerMap::PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
   std::shared_ptr<costmap::Costmap> costmap,
   std::shared_ptr<costmap::Costmap> search_costmap,
   std::vector<costmap::Zone> zones,
-  const CostmapSettings& settings,
+  const PlannerMapSettings& settings,
+  const costmap::LearnedGroundParams& learned,
   MapArea area)
   : ground_{ std::move(ground) }, ground_layer_{ std::move(ground_layer) },
     costmap_{ std::move(costmap) }, search_costmap_{ std::move(search_costmap) },
@@ -165,7 +128,7 @@ PlannerMap::PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
     home_{ home_of(settings) }, growth_{ settings.growth }, search_{ settings.search },
     lattice_{ lattice_around(home_) },
     sensed_lethal_{ std::make_shared<std::unordered_set<std::size_t>>() },
-    learned_{ std::make_shared<costmap::LearnedGround>(lattice_, costmap_->footprint(), settings.learned.map) }
+    learned_{ std::make_shared<costmap::LearnedGround>(lattice_, costmap_->footprint(), learned) }
 {
   ground_->set_source("learned", costmap::learned_source(learned_));
   const auto sensed_layer = [lattice = lattice_, sensed = sensed_lethal_](costmap::Point center) {
@@ -177,36 +140,38 @@ PlannerMap::PlannerMap(std::shared_ptr<costmap::GroundMap> ground,
   search_costmap_->set_layer("sensed", sensed_layer);
 }
 
-auto PlannerMap::build(const AppSettings& settings, const std::optional<MapArea>& area) -> std::optional<PlannerMap>
+auto PlannerMap::build(const PlannerWorld& world, const std::optional<MapArea>& area) -> std::optional<PlannerMap>
 {
-  auto zones = active_zones(settings);
-  if (not settings.terrain_aware_prediction and zones.empty()) { return std::nullopt; }
-  auto over = area.value_or(MapArea{ .geometry = home_of(settings.costmap), .holds = {} });
-  auto ground = planner_ground_of(settings);
+  const auto& zones = world.zones;
+  if (world.ground.empty() and zones.empty()) { return std::nullopt; }
+  auto over = area.value_or(MapArea{ .geometry = home_of(world.map), .holds = {} });
+  auto ground = std::make_shared<costmap::GroundMap>();
+  for (const auto& [name, source] : world.ground) { ground->set_source(name, source); }
+  auto ground_layer = ground_layer_of(world, ground);
   // Each costmap samples its layers once, when it has all of them, and only in the area that it holds.
   const costmap::GridGeometry no_cells{ .origin_x = over.geometry.origin_x,
     .origin_y = over.geometry.origin_y,
     .resolution = over.geometry.resolution,
     .columns = 0,
     .rows = 0 };
-  auto costmap = costmap_over(settings, no_cells, ground);
-  auto search_settings = settings;
-  search_settings.costmap.params.lethal_confidence = 0.0;
-  auto search_costmap = costmap_over(search_settings, no_cells, ground);
+  auto costmap = costmap_over(no_cells, world.map.params, world.footprint, ground_layer);
+  auto search_params = world.map.params;
+  search_params.lethal_confidence = 0.0;
+  auto search_costmap = costmap_over(no_cells, search_params, world.footprint, ground_layer);
   if (not zones.empty()) {
-    const double reach = settings.costmap.zone_margin + search_slack(*search_costmap);
+    const double reach = world.map.zone_margin + search_slack(*search_costmap);
     search_costmap->set_floor("zones", [zones, reach](costmap::Point center) -> double {
       return costmap::clearance(zones, center) < reach ? costmap::inscribed : costmap::free_space;
     });
   }
-  auto ground_layer = ground_layer_of(settings, ground);
   cover_both(*costmap, *search_costmap, ground_layer, over);
   return PlannerMap{ std::move(ground),
     std::move(ground_layer),
     std::move(costmap),
     std::move(search_costmap),
-    std::move(zones),
-    settings.costmap,
+    zones,
+    world.map,
+    world.learned,
     std::move(over) };
 }
 
@@ -280,18 +245,6 @@ auto PlannerMap::add_readings(const std::vector<costmap::GroundReading>& reading
   return true;
 }
 
-auto local_costmap_of(const AppSettings& settings, costmap::Point center) -> std::shared_ptr<costmap::Costmap>
-{
-  if (not settings.terrain_aware_prediction) { return nullptr; }
-  const auto& area = settings.costmap;
-  const double half = 0.5 * area.local_size;
-  const auto geometry = costmap::GridGeometry::covering(
-    { .x = center.x - half, .y = center.y - half }, { .x = center.x + half, .y = center.y + half }, area.resolution);
-  auto costmap = costmap_over(settings, geometry, sensed_ground_of(settings, settings.costmap.local_confidence));
-  costmap->rebuild();
-  return costmap;
-}
-
 auto PlannerMap::judge(const control::Path& path, double start_distance) const -> MapVerdict
 {
   const auto poses = poses_along(path, start_distance, costmap_->geometry().resolution);
@@ -319,4 +272,4 @@ auto PlannerMap::forbidden_from(const costmap::Pose& start) const -> std::functi
   };
 }
 
-}// namespace app
+}// namespace planning

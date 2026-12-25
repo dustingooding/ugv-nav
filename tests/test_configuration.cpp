@@ -416,14 +416,14 @@ TEST_CASE("The settings read the area, resolution and costs of the traversabilit
     "lethal_confidence": 0.8, "ground": { "headings": 8, "weights": { "slope": 0.5 } } })");
   const auto settings = app::settings_from_document(document);
 
-  CHECK(settings.costmap.min_x == -10.0);
-  CHECK(settings.costmap.max_y == 40.0);
-  CHECK(settings.costmap.resolution == 1.0);
-  CHECK(settings.costmap.params.unknown_cost == 80.0);
-  CHECK(settings.costmap.params.lethal_confidence == 0.8);
-  CHECK(settings.costmap.ground.headings == 8);
-  CHECK(settings.costmap.ground.weights.slope == 0.5);
-  CHECK(settings.costmap.ground.weights.grip == Approx(control::GroundCostWeights{}.grip));
+  CHECK(settings.costmap.planner.min_x == -10.0);
+  CHECK(settings.costmap.planner.max_y == 40.0);
+  CHECK(settings.costmap.planner.resolution == 1.0);
+  CHECK(settings.costmap.planner.params.unknown_cost == 80.0);
+  CHECK(settings.costmap.planner.params.lethal_confidence == 0.8);
+  CHECK(settings.costmap.planner.ground.headings == 8);
+  CHECK(settings.costmap.planner.ground.weights.slope == 0.5);
+  CHECK(settings.costmap.planner.ground.weights.grip == Approx(control::GroundCostWeights{}.grip));
 }
 
 TEST_CASE("The shipped settings state the traversability map")

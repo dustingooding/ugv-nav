@@ -7,9 +7,9 @@
 #include <thread>
 #include <vector>
 
-#include "app/planner_thread.hpp"
-#include "app/route_supervisor.hpp"
-#include "app/supervisor.hpp"
+#include "planning/planner_thread.hpp"
+#include "planning/route_supervisor.hpp"
+#include "planning/supervisor.hpp"
 #include "app/zone_input.hpp"
 #include "shipped_vehicles.hpp"
 
@@ -39,12 +39,12 @@ auto simulation_at(const app::AppSettings& settings, const control::VehicleState
   return std::get<app::AckermannSimulation>(app::make_simulation(settings, start));
 }
 
-auto open_route(std::vector<control::Waypoint> waypoints) -> app::RouteRequest
+auto open_route(std::vector<control::Waypoint> waypoints) -> planning::RouteRequest
 {
-  return { .waypoints = std::move(waypoints), .closure = control::PathClosure::open, .mode = app::RouteMode::replace };
+  return { .waypoints = std::move(waypoints), .closure = control::PathClosure::open, .mode = planning::RouteMode::replace };
 }
 
-auto answer_of(app::PlannerThread& planner, std::chrono::seconds limit = 60s) -> std::optional<app::PlanResult>
+auto answer_of(planning::PlannerThread& planner, std::chrono::seconds limit = 60s) -> std::optional<planning::PlanResult>
 {
   const auto end = std::chrono::steady_clock::now() + limit;
   while (std::chrono::steady_clock::now() < end) {
@@ -61,16 +61,16 @@ TEST_CASE("The planner's thread answers a request with a searched route, which t
 {
   const auto settings = with_pond(f150_on("flat"));
   auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(settings);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
 
   planner.submit(routes.request(simulation, open_route(through_the_pond)));
   CHECK(routes.planning());
   auto result = answer_of(planner);
   REQUIRE(result.has_value());
 
-  CHECK(routes.take(simulation, std::move(*result)) == app::Taken::applied);
+  CHECK(routes.take(simulation, std::move(*result)) == planning::Taken::applied);
   CHECK_FALSE(routes.planning());
   CHECK_FALSE(routes.last_preview()->shaped_legs.empty());
   CHECK(simulation.guidance().status().route == 1);
@@ -80,9 +80,9 @@ TEST_CASE("The planner's thread answers only the newest request", "[planner_thre
 {
   const auto settings = with_pond(f150_on("flat"));
   const auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(settings);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
 
   planner.submit(routes.request(simulation, open_route(through_the_pond)));
   const auto newest = routes.request(simulation, open_route({ { 0, 0 }, { 0, 40 } }));
@@ -99,9 +99,9 @@ TEST_CASE("A cancelled request gets no answer, and the next one does", "[planner
 {
   const auto settings = with_pond(f150_on("flat"));
   const auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(settings);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
 
   planner.submit(routes.request(simulation, open_route(through_the_pond)));
   planner.cancel();
@@ -115,12 +115,12 @@ TEST_CASE("A request that waits when the world changes is answered on the new ma
 {
   const auto dry = f150_on("flat");
   const auto simulation = simulation_at(dry, {});
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(dry);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(dry));
 
   planner.submit(routes.request(simulation, open_route(through_the_pond)));
-  planner.set_world(with_pond(dry));
+  planner.set_world(app::planner_world(with_pond(dry)));
 
   const auto result = answer_of(planner);
   REQUIRE(result.has_value());
@@ -130,10 +130,10 @@ TEST_CASE("A request that waits when the world changes is answered on the new ma
 
 TEST_CASE("The planner stops a search that nobody waits for", "[planner_thread]")
 {
-  app::RoutePlanner planner;
-  planner.set_map(app::PlannerMap::build(with_pond(f150_on("flat"))));
+  planning::RoutePlanner planner;
+  planner.set_map(planning::PlannerMap::build(app::planner_world(with_pond(f150_on("flat")))));
   const auto simulation = simulation_at(f150_on("flat"), {});
-  app::RouteSupervisor routes{ true };
+  planning::RouteSupervisor routes{ true };
 
   const auto result = planner.plan(routes.request(simulation, open_route(through_the_pond)), [] { return true; });
 
@@ -144,13 +144,13 @@ TEST_CASE("The planner stops a search that nobody waits for", "[planner_thread]"
 TEST_CASE("The supervisor drops an answer that comes after the plans were cleared", "[planner_thread]")
 {
   auto simulation = simulation_at(f150_on("flat"), {});
-  app::RouteSupervisor routes{ true };
-  const app::RoutePlanner planner;
+  planning::RouteSupervisor routes{ true };
+  const planning::RoutePlanner planner;
   auto late = planner.plan(routes.request(simulation, open_route({ { 0, 0 }, { 40, 0 } })));
 
   routes.clear_pending();
 
-  CHECK(routes.take(simulation, std::move(late)) == app::Taken::dropped);
+  CHECK(routes.take(simulation, std::move(late)) == planning::Taken::dropped);
   CHECK_FALSE(simulation.guidance().mission());
 }
 
@@ -158,7 +158,7 @@ TEST_CASE("With no answer from the planner, a vehicle stops short of a zone on i
 {
   const auto settings = with_pond(f150_on("flat"));
   auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
+  planning::RouteSupervisor routes{ true };
   simulation.follow_waypoints(through_the_pond, control::PathClosure::open);
   simulation.set_gear(control::Gear::drive);
 
@@ -178,12 +178,12 @@ TEST_CASE("The supervisor drops a way around for a route that the vehicle no lon
 {
   const auto settings = with_pond(f150_on("flat"));
   auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
-  app::RoutePlanner planner;
-  planner.set_map(app::PlannerMap::build(settings));
+  planning::RouteSupervisor routes{ true };
+  planning::RoutePlanner planner;
+  planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   simulation.follow_waypoints(through_the_pond, control::PathClosure::open);
   simulation.set_gear(control::Gear::drive);
-  std::optional<app::PlanRequest> request;
+  std::optional<planning::PlanRequest> request;
   while (not request and simulation.time() < 40.0) {
     simulation.step();
     request = routes.replan_request(simulation);
@@ -192,7 +192,7 @@ TEST_CASE("The supervisor drops a way around for a route that the vehicle no lon
 
   simulation.command_heading_speed({ .heading = 1.5, .speed = 1.0 });
 
-  CHECK(routes.take(simulation, planner.plan(std::move(*request))) == app::Taken::dropped);
+  CHECK(routes.take(simulation, planner.plan(std::move(*request))) == planning::Taken::dropped);
   CHECK_FALSE(simulation.guidance().mission());
 }
 
@@ -214,14 +214,14 @@ auto drive_with_late_answers(const std::string& vehicle, const std::string& surf
   auto any = app::make_simulation(settings, {});
   return std::visit(
     [&](auto& simulation) {
-      app::RouteSupervisor routes{ true };
-      app::RoutePlanner planner;
-      planner.set_map(app::PlannerMap::build(settings));
+      planning::RouteSupervisor routes{ true };
+      planning::RoutePlanner planner;
+      planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
       app::apply_settings(simulation, settings);
       simulation.follow_waypoints(through_the_pond, control::PathClosure::open);
       simulation.set_gear(control::Gear::drive);
       LateAnswer outcome;
-      std::optional<app::PlanResult> result;
+      std::optional<planning::PlanResult> result;
       double answer_at = 0.0;
       while (not simulation.guidance().status().arrived and simulation.time() < 150.0) {
         simulation.step();
@@ -295,8 +295,8 @@ TEST_CASE("The place where a way around starts is not scored as a waypoint", "[p
   auto settings = with_pond(f150_on("flat"));
   auto any = app::make_simulation(settings, {});
   auto& simulation = std::get<app::AckermannSimulation>(any);
-  app::Supervisor supervisor{ true };
-  supervisor.set_map(app::PlannerMap::build(settings));
+  planning::Supervisor supervisor{ true };
+  supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   app::apply_settings(simulation, settings);
   simulation.follow_waypoints(through_the_pond, control::PathClosure::open);
   simulation.set_gear(control::Gear::drive);
@@ -312,13 +312,13 @@ TEST_CASE("An answer that waits when the zones change is planned again with the 
 {
   const auto open_ground = f150_on("flat");
   const auto simulation = simulation_at(open_ground, {});
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(open_ground);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(open_ground));
   planner.submit(routes.request(simulation, open_route(through_the_pond)));
   std::this_thread::sleep_for(2s);
 
-  planner.change_zones(with_pond(open_ground));
+  planner.change_zones(app::planner_world(with_pond(open_ground)));
 
   const auto result = answer_of(planner);
   REQUIRE(result.has_value());
@@ -330,17 +330,17 @@ TEST_CASE("The planner keeps the ground that the vehicle sensed when the zones c
 {
   const auto settings = f150_on("flat");
   const auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
-  app::RoutePlanner planner;
-  planner.set_map(app::PlannerMap::build(settings));
+  planning::RouteSupervisor routes{ true };
+  planning::RoutePlanner planner;
+  planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   std::vector<costmap::Point> wall;
   for (double y = -6.0; y <= 6.0; y += 0.1) { wall.push_back({ .x = 45.0, .y = y }); }
   planner.add_sensed(wall);
 
-  planner.change_zones(app::PlannerMap::build(settings));
+  planner.change_zones(planning::PlannerMap::build(app::planner_world(settings)));
   CHECK_FALSE(planner.plan(routes.request(simulation, open_route(through_the_pond))).preview->shaped_legs.empty());
 
-  planner.set_map(app::PlannerMap::build(settings));
+  planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   CHECK(planner.plan(routes.request(simulation, open_route(through_the_pond))).preview->shaped_legs.empty());
 }
 
@@ -348,14 +348,14 @@ TEST_CASE("A route that waits for approval gets a new verdict when the zones cha
 {
   auto settings = f150_on("flat");
   auto simulation = simulation_at(settings, {});
-  app::Supervisor supervisor{ false };
-  supervisor.set_map(app::PlannerMap::build(settings));
+  planning::Supervisor supervisor{ false };
+  supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   (void)supervisor.send(simulation, open_route(through_the_pond));
   REQUIRE(supervisor.gate().pending()->shaped_legs.empty());
 
   settings = with_pond(settings);
   app::install_zones(simulation, settings);
-  supervisor.change_zones(simulation, app::PlannerMap::build(settings));
+  supervisor.change_zones(simulation, planning::PlannerMap::build(app::planner_world(settings)));
 
   REQUIRE(supervisor.gate().pending().has_value());
   CHECK_FALSE(supervisor.gate().pending()->shaped_legs.empty());
@@ -367,12 +367,12 @@ struct NearThePond
 {
   app::AppSettings settings{ with_pond(f150_on("flat")) };
   app::AckermannSimulation simulation;
-  app::Supervisor supervisor{ false };
+  planning::Supervisor supervisor{ false };
 
   explicit NearThePond(const control::VehicleState& start) : simulation{ simulation_at(settings, start) }
   {
     app::apply_settings(simulation, settings);
-    supervisor.set_map(app::PlannerMap::build(settings));
+    supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
     simulation.set_gear(control::Gear::drive);
   }
 
@@ -414,7 +414,7 @@ TEST_CASE("The planner proposes a way back to a vehicle that stands outside the 
   NearThePond session{ { .x = -8.0, .y = 0.0 } };
   app::declare_zones(session.settings, { { "yard", costmap::ZoneKind::keep_in, { { 0, -30 }, { 60, -30 }, { 60, 30 }, { 0, 30 } } } });
   app::install_zones(session.simulation, session.settings);
-  session.supervisor.change_zones(session.simulation, app::PlannerMap::build(session.settings));
+  session.supervisor.change_zones(session.simulation, planning::PlannerMap::build(app::planner_world(session.settings)));
   session.run(0.5);
 
   REQUIRE(session.way_out_waits());
@@ -464,8 +464,8 @@ TEST_CASE("A vehicle that no way leads out of the zone gets no proposal but the 
 {
   auto settings = with_pond(f150_on("flat"));
   const auto simulation = simulation_at(settings, { .x = 45.0, .y = 0.0 });
-  app::RoutePlanner planner;
-  planner.set_map(app::PlannerMap::build(settings));
+  planning::RoutePlanner planner;
+  planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   std::vector<costmap::Point> wall;
   for (double along = -4.0; along <= 4.0; along += 0.1) {
     wall.insert(wall.end(), { { 45 + along, -4 }, { 45 + along, 4 }, { 41, along }, { 49, along } });
@@ -473,7 +473,7 @@ TEST_CASE("A vehicle that no way leads out of the zone gets no proposal but the 
   planner.add_sensed(wall);
 
   const auto result = planner.plan({ .id = 1,
-    .reason = app::PlanReason::zone_breach,
+    .reason = planning::PlanReason::zone_breach,
     .route = {},
     .drawn = {},
     .profile = simulation.config().speed_profile,
@@ -522,9 +522,9 @@ TEST_CASE("The planner judges a route on the grip that the vehicle learned", "[p
 {
   const auto settings = f150_on("incline");
   auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ false };
-  app::RoutePlanner planner;
-  planner.set_map(app::PlannerMap::build(settings));
+  planning::RouteSupervisor routes{ false };
+  planning::RoutePlanner planner;
+  planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   const auto request = routes.request(simulation, open_route({ { 0, 0 }, { 60, 0 } }));
   REQUIRE(planner.plan(request).preview->traversable());
 
@@ -540,12 +540,12 @@ TEST_CASE("The planner keeps the ground that the vehicle learned when the zones 
 {
   const auto settings = f150_on("incline");
   auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ false };
-  app::RoutePlanner planner;
-  planner.set_map(app::PlannerMap::build(settings));
+  planning::RouteSupervisor routes{ false };
+  planning::RoutePlanner planner;
+  planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   CHECK(planner.add_readings(slick_band(20.0, 30.0, 0.05)));
 
-  planner.change_zones(app::PlannerMap::build(settings));
+  planner.change_zones(planning::PlannerMap::build(app::planner_world(settings)));
 
   CHECK(planner.map()->ground().at(25.0, 0.0).grip.value < 0.2);
 }
@@ -553,19 +553,19 @@ TEST_CASE("The planner keeps the ground that the vehicle learned when the zones 
 TEST_CASE("The planner drops the ground that the vehicle learned in a new world", "[planner_thread][learned]")
 {
   const auto settings = f150_on("incline");
-  app::RoutePlanner planner;
-  planner.set_map(app::PlannerMap::build(settings));
+  planning::RoutePlanner planner;
+  planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   CHECK(planner.add_readings(slick_band(20.0, 30.0, 0.05)));
 
-  planner.set_map(app::PlannerMap::build(settings));
+  planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
 
   CHECK(planner.map()->ground().at(25.0, 0.0).grip.value == Approx(1.0));
 }
 
 TEST_CASE("The planner's thread puts the vehicle's ground readings on its map", "[planner_thread][learned]")
 {
-  app::PlannerThread planner;
-  planner.set_world(f150_on("incline"));
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(f150_on("incline")));
   const int built = [&] {
     const auto end = std::chrono::steady_clock::now() + 30s;
     while (planner.map_version() == 0 and std::chrono::steady_clock::now() < end) { std::this_thread::sleep_for(1ms); }
@@ -577,7 +577,7 @@ TEST_CASE("The planner's thread puts the vehicle's ground readings on its map", 
 
   const auto end = std::chrono::steady_clock::now() + 30s;
   while (planner.map_version() == built and std::chrono::steady_clock::now() < end) { std::this_thread::sleep_for(1ms); }
-  CHECK(planner.read_map([](const std::optional<app::PlannerMap>& map, int) {
+  CHECK(planner.read_map([](const std::optional<planning::PlannerMap>& map, int) {
     return map->ground().at(21.0, 0.0).grip.value;
   }) < 0.2);
 }
@@ -586,9 +586,9 @@ TEST_CASE("The planner's thread covers a route past the first area before it ans
 {
   const auto settings = f150_on("flat");
   const auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(settings);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
 
   planner.submit(routes.request(simulation, open_route({ { 0, 0 }, { 300, 0 } })));
 
@@ -602,9 +602,9 @@ TEST_CASE("The planner's thread finds a way around a zone past the first area", 
   app::declare_zones(
     settings, { { "pond", costmap::ZoneKind::keep_out, { { 240, -6 }, { 250, -6 }, { 250, 6 }, { 240, 6 } } } });
   const auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(settings);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
 
   planner.submit(routes.request(simulation, open_route({ { 0, 0 }, { 300, 0 } })));
 
@@ -617,8 +617,8 @@ TEST_CASE("The planner's thread finds a way around a zone past the first area", 
 
 TEST_CASE("The planner's thread covers the ground around the vehicle that it follows", "[planner_thread][area]")
 {
-  app::PlannerThread planner;
-  planner.set_world(f150_on("flat"));
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(f150_on("flat")));
   const auto covers = [&] {
     return planner.read_map([](const auto& map, int) { return map and map->costmap().at(400.0, 0.0).has_value(); });
   };
@@ -636,9 +636,9 @@ template<typename Change> auto covers_route_after(Change change) -> bool
 {
   const auto settings = f150_on("flat");
   const auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(settings);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
   const auto covers_end = [&] {
     return planner.read_map([](const auto& map, int) { return map and map->costmap().at(300.0, 0.0).has_value(); });
   };
@@ -660,27 +660,27 @@ template<typename Change> auto covers_route_after(Change change) -> bool
 
 TEST_CASE("The planner's thread keeps the area of its map when the zones change", "[planner_thread][area]")
 {
-  CHECK(covers_route_after([](auto& planner, const auto& settings) { planner.change_zones(with_pond(settings)); }));
+  CHECK(covers_route_after([](auto& planner, const auto& settings) { planner.change_zones(app::planner_world(with_pond(settings))); }));
 }
 
 TEST_CASE("The planner's thread keeps the area of its map when the surface changes", "[planner_thread][area]")
 {
   CHECK(covers_route_after([](auto& planner, auto settings) {
     settings.surface = "ice";
-    planner.set_world(settings);
+    planner.set_world(app::planner_world(settings));
   }));
 }
 
 TEST_CASE("The planner's thread starts with the first area again at another place", "[planner_thread][area]")
 {
-  CHECK_FALSE(covers_route_after([](auto& planner, const auto& settings) { planner.move_to(settings); }));
+  CHECK_FALSE(covers_route_after([](auto& planner, const auto& settings) { planner.move_to(app::planner_world(settings)); }));
 }
 
 TEST_CASE("A move to another place counts when a change of the world follows at once", "[planner_thread][area]")
 {
   CHECK_FALSE(covers_route_after([](auto& planner, const auto& settings) {
-    planner.move_to(settings);
-    planner.set_world(settings);
+    planner.move_to(app::planner_world(settings));
+    planner.set_world(app::planner_world(settings));
     std::this_thread::sleep_for(500ms);
   }));
 }
@@ -690,9 +690,9 @@ TEST_CASE("The planner's map covers the curve of a long course and not only the 
 {
   const auto settings = f150_on("flat");
   const auto simulation = simulation_at(settings, {});
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(settings);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
 
   planner.submit(routes.request(simulation, open_route({ { 0, 0 }, { 1500, 900 }, { 2500, -200 } })));
 

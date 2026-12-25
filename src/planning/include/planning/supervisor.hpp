@@ -3,10 +3,10 @@
 #include <optional>
 #include <utility>
 
-#include "app/route_planner.hpp"
-#include "app/route_supervisor.hpp"
+#include "planning/route_planner.hpp"
+#include "planning/route_supervisor.hpp"
 
-namespace app {
+namespace planning {
 
 // A route supervisor and a planner in one thread: the planner answers each request at once. Headless runs use it, so
 // that a run gives the same result each time. The visualizer has the planner in its own thread (see PlannerThread).
@@ -98,4 +98,4 @@ private:
   std::size_t readings_learned_{};
 };
 
-}// namespace app
+}// namespace planning

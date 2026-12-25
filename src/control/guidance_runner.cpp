@@ -113,6 +113,7 @@ void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
 
 void GuidanceRunner::follow_course(Course course)
 {
+  if (course.profile() != profile_) { course.set_speed_profile(profile_); }
   const int route = status_.route + 1;
   auto origins = origins_on(course, route_points(course.waypoints(), route));
   start_course(std::move(course), std::move(origins), route);

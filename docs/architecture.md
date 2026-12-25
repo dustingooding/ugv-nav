@@ -338,6 +338,12 @@ classDiagram
     step(Command, dt)
     state() VehicleState
   }
+  class ControlSide {
+    <<concept>>
+    guidance() GuidanceRunner
+    measured_state() VehicleState
+    follow_course(Course)
+  }
   class ControlRuntime {
     cycle(ControlCycleInput) Command
   }
@@ -358,6 +364,10 @@ classDiagram
   VehiclePlant <|.. SkidSteerPlant
   VehiclePlant <|.. AutopilotPlant
 
+  ControlSide <|.. ControlRuntime
+  ControlSide <|.. ClosedLoopSimulation
+
+  RouteSupervisor ..> ControlSide : gives routes to
   TerrainAwareModel ..> MotionModel : wraps one
   MpcController ..> MotionModel : predicts with
   GroundEstimator ..> MotionModel : predicts with
@@ -529,8 +539,9 @@ An arrow means "links to", as the `CMakeLists.txt` files state it. The arrows le
 %%{init: {"flowchart": {"wrappingWidth": 420}}}%%
 flowchart TB
   exe["<b>vehicle_sim</b><br/>[executable, src/app]<br/>main, SimulationServer, headless runner"]:::host
-  app["<b>app::support</b><br/>[library, src/app]<br/>settings, knobs, telemetry,<br/>route supervisor, planner, missions"]:::mixed
+  app["<b>app::support</b><br/>[library, src/app]<br/>settings, knobs, telemetry,<br/>missions, presets"]:::host
   sim["<b>sim::simulation</b><br/>[library, src/simulation]<br/>plants, sensors, closed loop"]:::sim
+  planning["<b>planning::planning</b><br/>[library, src/planning]<br/>route supervisor, approval gate,<br/>planner and its map"]:::vehicle
   config["<b>config::config</b><br/>[library, src/config]<br/>strict JSON documents"]:::vehicle
   estimation["<b>estimation::estimation</b><br/>[library, src/estimation]<br/>navigation filter, slope"]:::vehicle
   mavlink["<b>mavlink_link::link</b><br/>[library, src/mavlink]<br/>guided-mode messages"]:::vehicle
@@ -547,6 +558,8 @@ flowchart TB
   exe --> httplib
   app --> sim
   app --> config
+  app --> planning
+  planning --> control
   sim --> estimation
   sim --> mavlink
   config --> control
@@ -559,18 +572,15 @@ flowchart TB
   control --> eigen
 
   classDef vehicle fill:#1168bd,stroke:#0b4884,color:#ffffff
-  classDef mixed fill:#1168bd,stroke:#a8560f,stroke-width:5px,color:#ffffff
   classDef host fill:#4b5f73,stroke:#334252,color:#ffffff
   classDef sim fill:#a8560f,stroke:#743b0a,color:#ffffff
   classDef ext fill:#8a8a8a,stroke:#5f5f5f,color:#ffffff
 ```
 
-- The five libraries in blue do not link to the simulation. CTest cases check that `control`, `estimation` and `config`
-  define no simulation symbols.
-- **`app::support` has both kinds of code** (blue with an orange edge). The route supervisor and the planner have
-  on-vehicle roles, but they are in a library that links to `sim::simulation`. A vehicle program cannot link to them
-  without the simulation. `RouteSupervisor` is a template on the simulation type, and `PlannerMap::build` takes
-  `AppSettings`.
+- The six libraries in blue do not link to the simulation. CTest cases check that `control`, `estimation`, `config` and
+  `planning` define no simulation symbols.
+- **`planning` takes any vehicle and any site.** `RouteSupervisor` works with a type that satisfies the `ControlSide`
+  concept, as `ControlRuntime` does. `PlannerMap::build` takes a `PlannerWorld`: ground sources, zones and the vehicle.
 - [Source layout](source-layout.md) lists the files of each library.
 
 ## 7. Deployment

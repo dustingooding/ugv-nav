@@ -8,7 +8,7 @@
 #include "costmap/grid.hpp"
 #include "costmap/tile_grid.hpp"
 
-namespace app {
+namespace planning {
 
 // The area of the planner's map: a grid, and the part of it that the map holds (empty: all of it).
 struct MapArea
@@ -49,4 +49,4 @@ auto wider_area(const MapArea& now,
   const std::vector<Leg>& legs,
   const MapAreaParams& params) -> std::optional<MapArea>;
 
-}// namespace app
+}// namespace planning

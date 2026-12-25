@@ -4,12 +4,12 @@
 #include <utility>
 #include <vector>
 
-#include "app/planner_map.hpp"
-#include "app/route_shaping.hpp"
+#include "planning/planner_map.hpp"
+#include "planning/route_shaping.hpp"
 #include "control/reference.hpp"
 #include "control/speed_profile.hpp"
 
-namespace app {
+namespace planning {
 
 // How a route joins the course of the vehicle: it takes the place of the course, or it comes after its end.
 enum class RouteMode { replace, append };
@@ -87,4 +87,4 @@ private:
   std::optional<RoutePreview> pending_;
 };
 
-}// namespace app
+}// namespace planning

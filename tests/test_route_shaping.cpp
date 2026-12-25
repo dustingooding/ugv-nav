@@ -5,7 +5,7 @@
 #include <cmath>
 #include <vector>
 
-#include "app/route_shaping.hpp"
+#include "planning/route_shaping.hpp"
 #include "shipped_vehicles.hpp"
 
 using Catch::Approx;
@@ -29,12 +29,12 @@ auto profile_of(const app::AppSettings& settings) -> control::SpeedProfileParams
 }
 
 auto shaped(const std::vector<control::Waypoint>& waypoints, const control::LearnedGround& learned = {})
-  -> app::ShapedRoute
+  -> planning::ShapedRoute
 {
   static const auto settings = certain_cliffs();
-  static const auto map = app::PlannerMap::build(settings);
-  return app::shape_route(
-    waypoints, control::PathClosure::open, profile_of(settings), learned, *map, settings.costmap.search);
+  static const auto map = planning::PlannerMap::build(app::planner_world(settings));
+  return planning::shape_route(
+    waypoints, control::PathClosure::open, profile_of(settings), learned, *map, settings.costmap.planner.search);
 }
 
 // A lane beside the foot of the cliff: the outline covers the wall near the turn onto the lane.
@@ -110,12 +110,12 @@ TEST_CASE("Route shaping that finds no traversable way keeps the route as drawn,
 TEST_CASE("Route shaping takes a way with no margin when no way has the margin", "[route_shaping]")
 {
   const auto settings = certain_cliffs();
-  const auto map = app::PlannerMap::build(settings);
+  const auto map = planning::PlannerMap::build(app::planner_world(settings));
   // Up the cliff by a ramp. With this margin, the F-150 does not hold any climb.
-  auto search = settings.costmap.search;
+  auto search = settings.costmap.planner.search;
   search.margin = 0.95;
 
-  const auto route = app::shape_route(
+  const auto route = planning::shape_route(
     { { 45, 0 }, { 45, -40 } }, control::PathClosure::open, profile_of(settings), {}, *map, search);
 
   CHECK_FALSE(route.legs.empty());
@@ -139,11 +139,11 @@ auto flat_with_zones(const std::string& vehicle, std::vector<costmap::Zone> zone
 
 auto shaped_on(const app::AppSettings& settings,
   const std::vector<control::Waypoint>& waypoints,
-  std::optional<double> start_yaw = std::nullopt) -> app::ShapedRoute
+  std::optional<double> start_yaw = std::nullopt) -> planning::ShapedRoute
 {
-  const auto map = app::PlannerMap::build(settings);
-  return app::shape_route(
-    waypoints, control::PathClosure::open, profile_of(settings), {}, *map, settings.costmap.search, 0, start_yaw);
+  const auto map = planning::PlannerMap::build(app::planner_world(settings));
+  return planning::shape_route(
+    waypoints, control::PathClosure::open, profile_of(settings), {}, *map, settings.costmap.planner.search, 0, start_yaw);
 }
 }// namespace
 

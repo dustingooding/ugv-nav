@@ -4,7 +4,7 @@
 #include <algorithm>
 #include <vector>
 
-#include "app/route_gate.hpp"
+#include "planning/route_gate.hpp"
 
 using Catch::Approx;
 
@@ -13,16 +13,16 @@ const control::SpeedProfileParams profile{
   .cruise_speed = 5.0, .max_lateral_acceleration = 2.0, .max_acceleration = 1.5, .max_deceleration = 2.0
 };
 
-auto request(std::vector<control::Waypoint> waypoints, app::RouteMode mode = app::RouteMode::replace)
-  -> app::RouteRequest
+auto request(std::vector<control::Waypoint> waypoints, planning::RouteMode mode = planning::RouteMode::replace)
+  -> planning::RouteRequest
 {
   return { .waypoints = std::move(waypoints), .closure = control::PathClosure::open, .mode = mode };
 }
 
-auto preview_of(const app::RouteRequest& route, const control::SpeedProfileParams& params = profile)
-  -> app::RoutePreview
+auto preview_of(const planning::RouteRequest& route, const control::SpeedProfileParams& params = profile)
+  -> planning::RoutePreview
 {
-  return app::preview_route(route, control::Course{ route.waypoints, route.closure, params }, {});
+  return planning::preview_route(route, control::Course{ route.waypoints, route.closure, params }, {});
 }
 
 const std::vector<control::Waypoint> straight{ { 0, 0 }, { 100, 0 } };
@@ -31,7 +31,7 @@ const std::vector<control::Waypoint> corrected{ { 0, 0 }, { 50, 20 } };
 
 TEST_CASE("With approval required, a submitted route waits as the pending course and is not released", "[route_gate]")
 {
-  app::RouteGate gate{ false };
+  planning::RouteGate gate{ false };
 
   const auto released = gate.submit(preview_of(request(straight)));
 
@@ -42,20 +42,20 @@ TEST_CASE("With approval required, a submitted route waits as the pending course
 
 TEST_CASE("Approve releases the pending route and clears it", "[route_gate]")
 {
-  app::RouteGate gate{ false };
-  (void)gate.submit(preview_of(request(straight, app::RouteMode::append)));
+  planning::RouteGate gate{ false };
+  (void)gate.submit(preview_of(request(straight, planning::RouteMode::append)));
 
   const auto released = gate.approve();
 
   REQUIRE(released.has_value());
-  CHECK(released->request.mode == app::RouteMode::append);
+  CHECK(released->request.mode == planning::RouteMode::append);
   CHECK(released->request.waypoints.back().x == Approx(100.0));
   CHECK_FALSE(gate.pending().has_value());
 }
 
 TEST_CASE("Reject drops the pending route and gives it back for editing", "[route_gate]")
 {
-  app::RouteGate gate{ false };
+  planning::RouteGate gate{ false };
   (void)gate.submit(preview_of(request(straight)));
 
   const auto rejected = gate.reject();
@@ -68,7 +68,7 @@ TEST_CASE("Reject drops the pending route and gives it back for editing", "[rout
 
 TEST_CASE("With no pending route, approve and reject release nothing", "[route_gate]")
 {
-  app::RouteGate gate{ false };
+  planning::RouteGate gate{ false };
 
   CHECK_FALSE(gate.approve().has_value());
   CHECK_FALSE(gate.reject().has_value());
@@ -76,7 +76,7 @@ TEST_CASE("With no pending route, approve and reject release nothing", "[route_g
 
 TEST_CASE("A newer route takes the place of the pending one", "[route_gate]")
 {
-  app::RouteGate gate{ false };
+  planning::RouteGate gate{ false };
   (void)gate.submit(preview_of(request(straight)));
 
   (void)gate.submit(preview_of(request(corrected)));
@@ -87,7 +87,7 @@ TEST_CASE("A newer route takes the place of the pending one", "[route_gate]")
 
 TEST_CASE("With auto-approve, a submitted route is released at once and nothing waits", "[route_gate]")
 {
-  app::RouteGate gate{ true };
+  planning::RouteGate gate{ true };
 
   const auto released = gate.submit(preview_of(request(straight)));
 
@@ -135,7 +135,7 @@ TEST_CASE("The preview of a climb beyond the grip that the vehicle learned is im
     .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } };
   const auto route = request(straight);
 
-  const auto preview = app::preview_route(route, control::Course{ route.waypoints, route.closure, known }, { .grip = 1.0 });
+  const auto preview = planning::preview_route(route, control::Course{ route.waypoints, route.closure, known }, { .grip = 1.0 });
 
   REQUIRE(preview.impasse.has_value());
   CHECK(preview.impasse->kind == control::ImpasseKind::climb);
@@ -161,7 +161,7 @@ TEST_CASE("The time from rest of a vehicle with a drive swing covers the whole p
     .limits = { .max_acceleration = 3.0, .max_deceleration = 6.0, .max_speed = 20.0 } };
   const control::Course course{ straight, control::PathClosure::open, swinging };
 
-  const auto time = app::drive_time(course);
+  const auto time = planning::drive_time(course);
 
   // The swing makes the braking start sooner: slower than the time with no swing, but not by much.
   const double without_swing = 5.0 / 1.5 + 5.0 / 2.0 + (100.0 - 8.33 - 6.25) / 5.0;
@@ -180,13 +180,13 @@ TEST_CASE("A route where the plan never leaves rest has no time from rest", "[ro
   const control::Course course{ straight, control::PathClosure::open, stuck };
   REQUIRE(std::ranges::all_of(course.speeds(), [](double speed) { return speed == 0.0; }));
 
-  CHECK_FALSE(app::drive_time(course).has_value());
+  CHECK_FALSE(planning::drive_time(course).has_value());
 }
 
 namespace {
-auto map_verdict(std::optional<double> lethal_at) -> app::MapVerdict
+auto map_verdict(std::optional<double> lethal_at) -> planning::MapVerdict
 {
-  app::MapVerdict verdict{ .cost = { .length = 100.0, .highest = 40.0, .mean = 12.0, .first_lethal = lethal_at },
+  planning::MapVerdict verdict{ .cost = { .length = 100.0, .highest = 40.0, .mean = 12.0, .first_lethal = lethal_at },
     .impasse = std::nullopt };
   if (lethal_at) {
     verdict.impasse = control::Impasse{ .distance = *lethal_at, .grade = 0.0, .kind = control::ImpasseKind::lethal_ground };
@@ -194,11 +194,11 @@ auto map_verdict(std::optional<double> lethal_at) -> app::MapVerdict
   return verdict;
 }
 
-auto preview_on_map(const app::RouteRequest& route,
-  const app::MapVerdict& verdict,
-  const control::SpeedProfileParams& params = profile) -> app::RoutePreview
+auto preview_on_map(const planning::RouteRequest& route,
+  const planning::MapVerdict& verdict,
+  const control::SpeedProfileParams& params = profile) -> planning::RoutePreview
 {
-  return app::preview_route(route, control::Course{ route.waypoints, route.closure, params }, {}, verdict);
+  return planning::preview_route(route, control::Course{ route.waypoints, route.closure, params }, {}, verdict);
 }
 }// namespace
 

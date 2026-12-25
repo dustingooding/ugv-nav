@@ -6,16 +6,16 @@
 #include <unordered_set>
 #include <vector>
 
-#include "app/app_settings.hpp"
-#include "app/map_area.hpp"
 #include "control/path.hpp"
 #include "control/speed_profile.hpp"
 #include "costmap/costmap.hpp"
 #include "costmap/ground_map.hpp"
 #include "costmap/learned_ground.hpp"
 #include "costmap/zones.hpp"
+#include "planning/map_area.hpp"
+#include "planning/planner_world.hpp"
 
-namespace app {
+namespace planning {
 
 // The planner's verdict on a path from its traversability map.
 struct MapVerdict
@@ -31,17 +31,17 @@ auto first_impasse(const std::optional<control::Impasse>& course, const std::opt
 // The centers of the lethal cells of `map`, for example of the guidance's local map.
 auto lethal_cells(const costmap::Costmap& map) -> std::vector<costmap::Point>;
 
-// The planner's traversability map for the active vehicle on the session's ground: the ground map (terrain and surface,
-// each with the confidence of its preset, and what the vehicle learned) and a costmap over the area of the costmap settings, with the vehicle's
-// ground cost layer and footprint. Beside the costmap, the map holds the active zones: judge() checks them against the
+// The planner's traversability map for one vehicle at one site (see PlannerWorld): the ground map (the sources of the
+// world, and what the vehicle learned) and a costmap over the area of the map settings, with the vehicle's ground cost
+// layer and footprint. Beside the costmap, the map holds the active zones: judge() checks them against the
 // outline itself, also beyond the area of the costmap. The planner keeps the outline zone_margin from their edges.
 class PlannerMap
 {
 public:
-  // Empty when there is nothing to judge a route on: no ground map (terrain-unaware prediction) and no zones. With zones
-  // but no ground map, all ground is unknown.
-  // Without `area`, the map covers the area of the costmap settings.
-  static auto build(const AppSettings& settings, const std::optional<MapArea>& area = std::nullopt)
+  // Empty when there is nothing to judge a route on: no ground source and no zones. With zones
+  // but no ground source, all ground is unknown.
+  // Without `area`, the map covers the area of the map settings.
+  static auto build(const PlannerWorld& world, const std::optional<MapArea>& area = std::nullopt)
     -> std::optional<PlannerMap>;
 
   // This map over a wider area that covers `legs` (see wider_area). Empty when this map covers them. The two maps
@@ -82,7 +82,8 @@ private:
     std::shared_ptr<costmap::Costmap> costmap,
     std::shared_ptr<costmap::Costmap> search_costmap,
     std::vector<costmap::Zone> zones,
-    const CostmapSettings& settings,
+    const PlannerMapSettings& settings,
+    const costmap::LearnedGroundParams& learned,
     MapArea area);
 
   std::shared_ptr<costmap::GroundMap> ground_;
@@ -92,7 +93,7 @@ private:
   std::vector<costmap::Zone> zones_;
   double zone_margin_;// [m]
   MapArea area_;
-  costmap::GridGeometry home_;// the area of the costmap settings
+  costmap::GridGeometry home_;// the area of the map settings
   MapAreaParams growth_;
   RouteSearchSettings search_;
   // The vehicle can sense and learn past the area of the costmap, so both are on the lattice of its cells as far as a
@@ -102,4 +103,4 @@ private:
   std::shared_ptr<costmap::LearnedGround> learned_;// a source of ground_
 };
 
-}// namespace app
+}// namespace planning

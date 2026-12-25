@@ -11,13 +11,14 @@
 #include "control/surface.hpp"
 #include "app/app_settings.hpp"
 #include "app/knobs.hpp"
-#include "app/route_gate.hpp"
+#include "planning/route_gate.hpp"
 
 namespace app {
 
 using control::MapFrame;
 using control::SurfaceField;
 using control::Terrain;
+using planning::RoutePreview;
 
 auto knobs_to_json(const KnobRegistry& registry, const AppSettings& settings) -> nlohmann::json;
 auto frame_to_json(const AnySimulation& simulation, const MapFrame& map_frame, bool paused, int course_version)

@@ -8,7 +8,7 @@
 
 #include "app/app_settings.hpp"
 #include "app/operator_mission.hpp"
-#include "app/planner_map.hpp"
+#include "planning/planner_map.hpp"
 #include "shipped_vehicles.hpp"
 
 using nlohmann::json;
@@ -60,7 +60,7 @@ TEST_CASE("A mission file gives one step for each entry, in order", "[operator_m
   REQUIRE(steps.size() == 7);
   CHECK(std::get<app::GearStep>(steps[0]).gear == control::Gear::drive);
   const auto& route = std::get<app::RouteStep>(steps[1]);
-  CHECK(route.mode == app::RouteMode::append);
+  CHECK(route.mode == planning::RouteMode::append);
   CHECK(route.request.map_points.size() == 3);
   CHECK(route.request.kinds[1] == control::WaypointKind::suggested);
   CHECK(std::get<app::WaitStep>(steps[2]).event == app::MissionEvent::arrived);

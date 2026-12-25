@@ -15,15 +15,21 @@
 
 #include <nlohmann/json.hpp>
 
-#include "app/route_gate.hpp"
-#include "app/supervisor.hpp"
+#include "app/app_settings.hpp"
 #include "app/waypoint_input.hpp"
 #include "app/zone_input.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/geodesy.hpp"
+#include "planning/route_gate.hpp"
+#include "planning/supervisor.hpp"
 #include "sim/gnss_receiver.hpp"
 
 namespace app {
+
+using planning::PlannerMap;
+using planning::RouteMode;
+using planning::RouteRequest;
+using planning::Supervisor;
 
 // What a wait step waits for.
 enum class MissionEvent { arrived, parked, pending, blocked, breach, clear };
@@ -179,7 +185,7 @@ public:
   // The settings of the simulation. The planner judges each route of the mission on their traversability map.
   void set_world(AppSettings settings)
   {
-    supervisor_.set_map(PlannerMap::build(settings));
+    supervisor_.set_map(PlannerMap::build(planner_world(settings)));
     settings_ = std::move(settings);
   }
 
@@ -290,7 +296,7 @@ private:
     if (not zones) { return { false, zones.error() }; }
     declare_zones(*settings_, std::move(*zones));
     install_zones(simulation, *settings_);
-    supervisor_.change_zones(simulation, PlannerMap::build(*settings_));
+    supervisor_.change_zones(simulation, PlannerMap::build(planner_world(*settings_)));
     return { true, {} };
   }
 

@@ -123,6 +123,9 @@ public:
     start_ground_pass();
   }
 
+  // See GuidanceRunner::wait_at.
+  void wait_at(std::optional<double> distance) { guidance_.wait_at(distance); }
+
   // Records what each cycle measured of the ground, for the planner's map (see GroundRecorder). Empty: no recording.
   void set_ground_recorder(const std::optional<GroundRecorderParams>& params)
   {
@@ -157,6 +160,14 @@ public:
   [[nodiscard]] auto last_output() const -> const ControllerOutput& { return last_output_; }
   // The estimate that the cycle got, also when it lost a quantity or its time stands still.
   [[nodiscard]] auto last_estimate() const -> const std::optional<StateEstimate>& { return last_estimate_; }
+
+  // The state of the vehicle that the last cycle got. Before the first cycle: the origin of the map.
+  [[nodiscard]] auto measured_state() const -> VehicleState
+  {
+    return last_estimate_ ? last_estimate_->state : VehicleState{};
+  }
+  // The speed profile of the vehicle (see GuidanceRunner::set_speed_profile).
+  [[nodiscard]] auto speed_profile() const -> const SpeedProfileParams& { return guidance_.speed_profile(); }
 
   // What the vehicle learned of the ground, with the readings of the last cycle.
   [[nodiscard]] auto ground() const -> GroundEstimate { return ground_.estimate(); }

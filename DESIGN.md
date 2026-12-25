@@ -116,17 +116,20 @@ headers in `include/<namespace>/`:
   and for the simulated autopilot (§6). It depends on `control`.
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
   depends on `control`, `estimation` and `mavlink_link`.
-- `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner, and
-  the route supervisor and the planner. The last two have on-vehicle roles, but `app::support` depends on the simulation,
-  so a vehicle program cannot link to them yet (§18).
+- `src/planning/` (`planning::planning`, namespace `planning`): the route supervisor, the approval gate, and the planner
+  with its map (§13). It runs on the vehicle and depends only on `control`.
+- `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner and
+  missions. It runs on the development host only.
 - `src/costmap/` (`costmap::costmap`, namespace `costmap`): the traversability map. It holds the ground properties
   fused by confidence and a layered costmap with the nav2 cost values. It has no vehicle physics and does not depend on
   `control`. The control library depends on it and builds the vehicle's cost layers.
 
 The control library does not see the simulation headers. `guidance_tests` links only the control library, and the
 CTest case "build: the control library has no simulation symbols" fails if the control library defines one.
-`estimation_tests` and a CTest case of its own do the same for the estimation library, and `config_tests` and a CTest case
-for the configuration library.
+`estimation_tests` and a CTest case of its own do the same for the estimation library, `config_tests` and a CTest case
+for the configuration library, and `planning_tests` and a CTest case for the planning library. `planning_tests` also has a
+vehicle with a `ControlRuntime`, a `RouteSupervisor` and a `RoutePlanner`, and with no simulator: it drives an approved
+route around a zone.
 
 ### 3c. Concept seams
 
@@ -151,8 +154,18 @@ only swaps it in. A `VerdictRequest` and a `RouteVerdict` do the same for the
 rest of a route. The ground readings and the position of the vehicle go to the planner once a second. The simulator is
 only the plant and the sensors below the control side, so on a vehicle the boundary stays as it is.
 
-The settings do not cross as such messages. The application gives the same terrain and surface presets to the planner map,
-and to the speed profile and the local costmap of the guidance.
+Two interfaces keep the simulator and the settings files out of the planning library:
+
+- **`ControlSide`** (concept): what the route supervisor needs of a vehicle. It reads the guidance, the measured state,
+  the speed profile and the learned ground, and it gives a course or a waiting place. `ControlRuntime` satisfies it, so a
+  vehicle needs no adapter. `ClosedLoopSimulation` satisfies it too.
+- **`PlannerWorld`**: what the planner builds its map from. It has the ground as named sources, the speed profile and the
+  outline of the vehicle, the zones and the map settings. A ground source is a function of the position, so map tiles can
+  be one.
+
+The settings do not cross as messages. The application makes the `PlannerWorld` from its settings (`planner_world`). It
+gives the same terrain and surface presets to the planner map, and to the speed profile and the local costmap of the
+guidance.
 
 > A hard-real-time build replaces the server's mutex and the queue of the planner thread with a lock-free handoff. Then
 > the control loop does not wait for the telemetry or for a message to be written.
@@ -1028,14 +1041,14 @@ lower turn weights because its turn input is a yaw rate.
       `lethal_confidence`. The search map (`search_costmap()`) makes ground that no heading passes lethal at any
       confidence, because the drive check (`find_impasse`) rejects it at any confidence. Both read the same fused
       values; only step 4 differs.
-  - **Planner map** (`app/planner_map.*`, `PlannerMap`): the map of the active vehicle on the session's ground. The
-    ground map has two sources: the active terrain (with the DEM) and the active surface. Each source has the
+  - **Planner map** (`planning/planner_map.*`, `PlannerMap`): the map of one vehicle at one site (`PlannerWorld`).
+    The application gives it two ground sources: the active terrain (with the DEM) and the active surface. Each source has the
     `confidence` of its preset file (default 0.6). The costmap covers the area of the `costmap` settings section
     at the start (default x −50 to 160 m, y −50 to 100 m, 0.5 m cells). It has the vehicle's ground cost layer and outline. A
     terrain-unaware planner has no planner map, unless there are zones: all ground is then unknown. `judge` gives the path cost of a path, with poses about half a cell
     apart. Where the outline first covers a lethal cell, it gives an impasse of kind `lethal_ground`. A build of the
     default area takes about 0.1 s on 8 threads.
-  - **Area of the planner map** (`app/map_area.*`, `costmap.growth`): the map covers the course of each request before
+  - **Area of the planner map** (`planning/map_area.*`, `costmap.growth`): the map covers the course of each request before
     the planner judges it (`RoutePlanner::widened_for`), and the place of the vehicle, which the control side reports
     once a second (`PlannerThread::follow`). When the map does not reach `clearance` (20 m) past them, it grows to
     `margin` (60 m) past them.
@@ -1148,7 +1161,7 @@ lower turn weights because its turn input is a yaw rate.
     and the brakes in the check. The margin covers the distance that the vehicle drives off the path, and the grip that
     it did not learn yet. When no path has the margin, search tries again with none. The check does not see a turn, so
     `find_impasse` stays the check of the whole path.
-  - **Route shaping** (`app/route_shaping.*`, `shape_route`): the planner judges the route as it judges a preview.
+  - **Route shaping** (`planning/route_shaping.*`, `shape_route`): the planner judges the route as it judges a preview.
     It searches the leg of the first impasse, from its first waypoint at the heading of the path (or the heading of
     the vehicle, for a route that starts at the vehicle) to its last waypoint at the bearing of the next leg, or the
     passable heading nearest it. The last leg of an open route arrives on any heading. The searched leg gets
@@ -1420,8 +1433,8 @@ These open items lower the mean or improve determinism:
   setup. Vehicle-specific knobs set geometry, limits, body, terrain and surface. Physical limits set both the plant and
   the MPC.
 - **`scenarios.*`, `terrains.*`, `surfaces.*`:** the preset types, loaded from `config/`, and lookup by name.
-- **Operator workflow** (`route_gate.*`, `supervisor.hpp`, `operator_mission.*`): the steps between the operator and
-  the guidance. The control library has none of them.
+- **Operator workflow** (`planning/route_gate.*`, `planning/supervisor.hpp`, `app/operator_mission.*`): the steps
+  between the operator and the guidance. The control library has none of them.
   - `RouteGate` holds one pending route. A route sent with approval required waits as the pending route until the
     operator approves or rejects it; a newer route takes its place. With auto-approve the gate passes the route at
     once. A pending route does not change the vehicle's course.
@@ -1955,7 +1968,7 @@ These parts already fit the target:
 - **`control/` and `estimation/` have no I/O and no framework.** `control/` depends on Eigen, a QP solver and `costmap/`,
   which has no dependencies. `estimation/` depends on `control/`. The visualization, the server and httplib are in `app/`,
   which is for the development host. A direct-drive image links `control/` and `estimation/`. It also links `config/`, with
-  its JSON library, when it reads its settings from files.
+  its JSON library, when it reads its settings from files. A vehicle that plans its own routes also links `planning/`.
 - **Concepts for dispatch.** Dispatch is at compile time, with no RTTI and no vtable in the hot loop.
 - **A local-measurement controller.** It needs the state estimate, the IMU, the wheel speed, the steering position and the
   drive. The state estimator also needs GNSS and a compass. The controller needs no map. The planner and its map are on
@@ -1975,9 +1988,6 @@ These changes are needed for the target, in order:
 3. **Own the execution environment:** a fixed CPU clock (not `powersave`), a pinned core and RT scheduling. This removes
    the measurement jitter of §12. Some silicon pairs application cores, real-time cores and FPGA fabric (for example a
    Zynq UltraScale+-class MPSoC). There the control loop can run on a real-time core for a hard guarantee.
-4. **Move the route supervisor and the planner out of `app/`.** They have on-vehicle roles, but `app::support` depends on
-   the simulation. `RouteSupervisor` is a template on the simulation type, and `PlannerMap::build` takes `AppSettings`.
-5. **Keep the rest of `app/` (visualization, HTTP) out of the deployed image.** It is a target for the development host
-   only.
+4. **Keep `app/` (visualization, HTTP) out of the deployed image.** It is a target for the development host only.
 
 [Architecture §7b](docs/architecture.md#7b-target) shows the target.

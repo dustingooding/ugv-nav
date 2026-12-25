@@ -7,12 +7,12 @@
 #include <string>
 #include <vector>
 
-#include "app/planner_map.hpp"
-#include "app/route_gate.hpp"
+#include "planning/planner_map.hpp"
+#include "planning/route_gate.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/reference.hpp"
 
-namespace app {
+namespace planning {
 
 // Why the control side asks the planner for a route.
 enum class PlanReason {
@@ -115,4 +115,4 @@ private:
   std::vector<costmap::GroundReading> readings_;// what the vehicle measured of the ground
 };
 
-}// namespace app
+}// namespace planning

@@ -18,6 +18,9 @@
 
 namespace app {
 
+using planning::RouteMode;
+using planning::ShapedLeg;
+
 using control::GuidanceMode;
 using control::MapFrame;
 using control::ReferencePoint;

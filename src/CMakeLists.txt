@@ -1,5 +1,6 @@
 add_subdirectory(costmap)
 add_subdirectory(control)
+add_subdirectory(planning)
 add_subdirectory(estimation)
 add_subdirectory(config)
 add_subdirectory(mavlink)

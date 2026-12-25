@@ -1,4 +1,4 @@
-#include "app/route_shaping.hpp"
+#include "planning/route_shaping.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,7 +11,7 @@
 #include "control/ground_costmap.hpp"
 #include "costmap/search.hpp"
 
-namespace app {
+namespace planning {
 
 namespace {
   auto is_drawn(const control::Waypoint& waypoint) -> bool { return waypoint.kind != control::WaypointKind::searched; }
@@ -188,4 +188,4 @@ auto way_out_of_zones(const costmap::Pose& start,
   return waypoints;
 }
 
-}// namespace app
+}// namespace planning

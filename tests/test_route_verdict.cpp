@@ -6,9 +6,9 @@
 #include <thread>
 #include <vector>
 
-#include "app/planner_thread.hpp"
-#include "app/route_supervisor.hpp"
-#include "app/supervisor.hpp"
+#include "planning/planner_thread.hpp"
+#include "planning/route_supervisor.hpp"
+#include "planning/supervisor.hpp"
 #include "app/zone_input.hpp"
 #include "shipped_vehicles.hpp"
 
@@ -34,10 +34,10 @@ auto with_pond(app::AppSettings settings) -> app::AppSettings
   return settings;
 }
 
-auto planner_on(const app::AppSettings& settings) -> app::RoutePlanner
+auto planner_on(const app::AppSettings& settings) -> planning::RoutePlanner
 {
-  app::RoutePlanner planner;
-  planner.set_map(app::PlannerMap::build(settings));
+  planning::RoutePlanner planner;
+  planner.set_map(planning::PlannerMap::build(app::planner_world(settings)));
   return planner;
 }
 
@@ -47,7 +47,7 @@ const std::vector<control::Waypoint> east{ { 0, 0 }, { 90, 0 } };
 auto request_on(const app::AppSettings& settings,
   std::vector<control::Waypoint> waypoints,
   double progress,
-  control::PathClosure closure = control::PathClosure::open) -> app::VerdictRequest
+  control::PathClosure closure = control::PathClosure::open) -> planning::VerdictRequest
 {
   const auto simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, {}));
   return { .id = 1,
@@ -68,7 +68,7 @@ auto held_before_the_cliff() -> app::AckermannSimulation
   return simulation;
 }
 
-auto verdict_of(app::PlannerThread& planner, std::chrono::seconds limit = 60s) -> std::optional<app::RouteVerdict>
+auto verdict_of(planning::PlannerThread& planner, std::chrono::seconds limit = 60s) -> std::optional<planning::RouteVerdict>
 {
   const auto end = std::chrono::steady_clock::now() + limit;
   while (std::chrono::steady_clock::now() < end) {
@@ -158,14 +158,14 @@ TEST_CASE("The planner does not judge a route when it knows no ground and nothin
   auto request = request_on(settings, east, 10.0);
   request.profile.ground.reset();
 
-  CHECK_FALSE(app::RoutePlanner{}.judge(request).judged());
+  CHECK_FALSE(planning::RoutePlanner{}.judge(request).judged());
 }
 
 TEST_CASE("The supervisor asks for one verdict on each impasse report", "[route_verdict]")
 {
   const auto simulation = held_before_the_cliff();
   REQUIRE(simulation.impasse_reports().size() == 1);
-  app::RouteSupervisor routes{ true };
+  planning::RouteSupervisor routes{ true };
 
   const auto request = routes.verdict_request(simulation);
   REQUIRE(request.has_value());
@@ -180,13 +180,13 @@ TEST_CASE("The supervisor asks for one verdict on each impasse report", "[route_
 TEST_CASE("The supervisor drops a verdict on a route that the vehicle no longer drives", "[route_verdict]")
 {
   auto simulation = held_before_the_cliff();
-  app::RouteSupervisor routes{ true };
+  planning::RouteSupervisor routes{ true };
   const auto request = routes.verdict_request(simulation);
   REQUIRE(request.has_value());
 
   simulation.follow_waypoints({ { 45, 0 }, { 80, 0 } }, control::PathClosure::open);
   CHECK_FALSE(routes.verdict_request(simulation).has_value());
-  routes.take_verdict(app::RoutePlanner{}.judge(*request));
+  routes.take_verdict(planning::RoutePlanner{}.judge(*request));
 
   CHECK(routes.verdicts().empty());
 }
@@ -195,19 +195,19 @@ TEST_CASE("The planner's thread answers a verdict request beside a route request
 {
   const auto settings = with_pond(f150_on("flat"));
   const auto simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, {}));
-  app::RouteSupervisor routes{ true };
-  app::PlannerThread planner;
-  planner.set_world(settings);
+  planning::RouteSupervisor routes{ true };
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
 
   planner.submit(routes.request(
-    simulation, { .waypoints = east, .closure = control::PathClosure::open, .mode = app::RouteMode::replace }));
+    simulation, { .waypoints = east, .closure = control::PathClosure::open, .mode = planning::RouteMode::replace }));
   planner.submit(request_on(settings, east, 10.0));
 
   const auto verdict = verdict_of(planner);
   REQUIRE(verdict.has_value());
   CHECK(verdict->impasse.has_value());
   const auto end = std::chrono::steady_clock::now() + 60s;
-  std::optional<app::PlanResult> route;
+  std::optional<planning::PlanResult> route;
   while (not route and std::chrono::steady_clock::now() < end) {
     route = planner.take();
     std::this_thread::sleep_for(1ms);
@@ -218,8 +218,8 @@ TEST_CASE("The planner's thread answers a verdict request beside a route request
 TEST_CASE("A cancelled verdict request gets no answer", "[route_verdict][planner_thread]")
 {
   const auto settings = f150_on("flat");
-  app::PlannerThread planner;
-  planner.set_world(settings);
+  planning::PlannerThread planner;
+  planner.set_world(app::planner_world(settings));
 
   planner.submit(request_on(settings, east, 10.0));
   planner.cancel();

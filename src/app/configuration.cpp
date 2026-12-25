@@ -102,7 +102,7 @@ template<typename Visitor> void describe(Visitor& visitor, app::HeadlessCriteria
   visitor.field("speed_tolerance", criteria.speed_tolerance);
 }
 
-template<typename Visitor> void describe(Visitor& visitor, app::RouteSearchSettings& search)
+template<typename Visitor> void describe(Visitor& visitor, planning::RouteSearchSettings& search)
 {
   visitor.field("cost_penalty", search.cost_penalty);
   visitor.field("waypoint_spacing", search.waypoint_spacing);
@@ -118,7 +118,7 @@ template<typename Visitor> void describe(Visitor& visitor, app::LearnedGroundSet
   visitor.field("position_tolerance", learned.position_tolerance);
 }
 
-template<typename Visitor> void describe(Visitor& visitor, app::MapAreaParams& growth)
+template<typename Visitor> void describe(Visitor& visitor, planning::MapAreaParams& growth)
 {
   visitor.field("margin", growth.margin);
   visitor.field("clearance", growth.clearance);
@@ -128,18 +128,18 @@ template<typename Visitor> void describe(Visitor& visitor, app::MapAreaParams& g
 // The cost layers flatten into the costmap section: its area and cells, the costmap's own parameters, and "ground".
 template<typename Visitor> void describe(Visitor& visitor, app::CostmapSettings& settings)
 {
-  visitor.field("min_x", settings.min_x);
-  visitor.field("min_y", settings.min_y);
-  visitor.field("max_x", settings.max_x);
-  visitor.field("max_y", settings.max_y);
-  visitor.field("resolution", settings.resolution);
-  visitor.field("growth", settings.growth);
+  visitor.field("min_x", settings.planner.min_x);
+  visitor.field("min_y", settings.planner.min_y);
+  visitor.field("max_x", settings.planner.max_x);
+  visitor.field("max_y", settings.planner.max_y);
+  visitor.field("resolution", settings.planner.resolution);
+  visitor.field("growth", settings.planner.growth);
   visitor.field("local_size", settings.local_size);
   visitor.field("local_confidence", settings.local_confidence);
-  visitor.field("zone_margin", settings.zone_margin);
-  describe(visitor, settings.params);
-  visitor.field("ground", settings.ground);
-  visitor.field("search", settings.search);
+  visitor.field("zone_margin", settings.planner.zone_margin);
+  describe(visitor, settings.planner.params);
+  visitor.field("ground", settings.planner.ground);
+  visitor.field("search", settings.planner.search);
   visitor.field("learned", settings.learned);
 }
 

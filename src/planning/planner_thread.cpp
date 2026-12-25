@@ -1,10 +1,10 @@
-#include "app/planner_thread.hpp"
+#include "planning/planner_thread.hpp"
 
 #include <algorithm>
 #include <exception>
 #include <iostream>
 
-namespace app {
+namespace planning {
 
 PlannerThread::~PlannerThread()
 {
@@ -12,26 +12,26 @@ PlannerThread::~PlannerThread()
   wake_.notify_all();
 }
 
-void PlannerThread::set_world(AppSettings settings) { change_world(std::move(settings), Keeps::area); }
+void PlannerThread::set_world(PlannerWorld world) { change_world(std::move(world), Keeps::area); }
 
-void PlannerThread::move_to(AppSettings settings) { change_world(std::move(settings), Keeps::nothing); }
+void PlannerThread::move_to(PlannerWorld world) { change_world(std::move(world), Keeps::nothing); }
 
-void PlannerThread::change_zones(AppSettings settings)
+void PlannerThread::change_zones(PlannerWorld world)
 {
-  change_world(std::move(settings), Keeps::area_and_ground);
+  change_world(std::move(world), Keeps::area_and_ground);
 }
 
-void PlannerThread::change_elevation(AppSettings settings)
+void PlannerThread::change_elevation(PlannerWorld world)
 {
-  change_world(std::move(settings), Keeps::area_and_ground);
+  change_world(std::move(world), Keeps::area_and_ground);
 }
 
-void PlannerThread::change_world(AppSettings settings, Keeps keeps)
+void PlannerThread::change_world(PlannerWorld world, Keeps keeps)
 {
   {
     const std::scoped_lock lock{ mutex_ };
     if (world_) { keeps = std::min(keeps, world_->keeps); }
-    world_ = World{ .settings = std::move(settings), .keeps = keeps };
+    world_ = NewWorld{ .world = std::move(world), .keeps = keeps };
     if (keeps < Keeps::area_and_ground) { readings_.clear(); }
     if (keeps == Keeps::nothing) { vehicle_.reset(); }
     if (result_) {
@@ -112,7 +112,7 @@ auto PlannerThread::take_verdict() -> std::optional<RouteVerdict>
 void PlannerThread::work(const std::stop_token& stop)
 {
   while (true) {
-    std::optional<World> world;
+    std::optional<NewWorld> world;
     std::vector<costmap::GroundReading> readings;
     std::optional<VerdictRequest> verdict_request;
     std::optional<PlanRequest> request;
@@ -150,18 +150,18 @@ void PlannerThread::work(const std::stop_token& stop)
   }
 }
 
-void PlannerThread::build_map(const World& world)
+void PlannerThread::build_map(const NewWorld& next)
 {
   std::optional<PlannerMap> map;
   std::optional<MapArea> area;
-  if (world.keeps >= Keeps::area and planner_.map()) { area = planner_.map()->area(); }
+  if (next.keeps >= Keeps::area and planner_.map()) { area = planner_.map()->area(); }
   try {
-    map = PlannerMap::build(world.settings, area);
+    map = PlannerMap::build(next.world, area);
   } catch (const std::exception& failure) {
     std::cerr << "warning: the planner has no map: " << failure.what() << '\n';
   }
   const std::unique_lock lock{ map_mutex_ };
-  if (world.keeps == Keeps::area_and_ground) {
+  if (next.keeps == Keeps::area_and_ground) {
     planner_.change_zones(std::move(map));
   } else {
     planner_.set_map(std::move(map));
@@ -210,4 +210,4 @@ void PlannerThread::answer(VerdictRequest request)
   if (not verdict_superseded_) { verdict_ = std::move(verdict); }
 }
 
-}// namespace app
+}// namespace planning
