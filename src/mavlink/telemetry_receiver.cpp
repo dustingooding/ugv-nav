@@ -6,8 +6,7 @@
 namespace mavlink_link {
 
 TelemetryReceiver::TelemetryReceiver(Eigen::Isometry3d imu_mount, double yaw_acceleration_time_constant)
-  : imu_mount_{ imu_mount }, yaw_acceleration_time_constant_{ yaw_acceleration_time_constant },
-    yaw_acceleration_filter_{ yaw_acceleration_time_constant }
+  : imu_mount_{ imu_mount }, imu_filter_{ yaw_acceleration_time_constant }
 {}
 
 void TelemetryReceiver::receive(std::span<const std::uint8_t> bytes, double arrived_at)
@@ -24,14 +23,11 @@ void TelemetryReceiver::apply(const mavlink_message_t& message, double arrived_a
   } else if (auto position = decode_local_position(message)) {
     position_ = position;
   } else if (auto imu = decode_scaled_imu(message)) {
-    if (imu_) {
-      const double dt = imu->time - imu_->time;
-      if (dt > 0.0) {
-        yaw_acceleration_ = yaw_acceleration_filter_.update(
-          (imu_mount_.linear() * imu->sample.angular_rate).z(), dt);
-      }
+    const double dt = imu_ ? imu->time - imu_->time : 0.0;
+    if (attitude_ and (not imu_ or dt > 0.0)) {
+      const auto reading = mounted_reading(imu->sample, attitude_->sample, imu_mount_);
+      imu_ = { .time = imu->time, .sample = imu_filter_.update(reading, imu_mount_, dt) };
     }
-    imu_ = imu;
   } else if (auto wheels = decode_wheel_distance(message)) {
     if (wheel_distance_ and wheels->time > wheel_distance_->time) {
       wheel_speed_ = (wheels->sample - wheel_distance_->sample) / (wheels->time - wheel_distance_->time);
@@ -73,10 +69,7 @@ auto TelemetryReceiver::measurement() const -> CompanionMeasurement
     measurement.velocity = { position.velocity_east, position.velocity_north };
     measurement.measured_at = position_->time;
   }
-  if (imu_ and attitude_) {
-    measurement.imu = mounted_reading(imu_->sample, attitude_->sample, imu_mount_);
-    measurement.yaw_acceleration = yaw_acceleration_;
-  }
+  if (imu_) { measurement.imu = imu_->sample; }
   return measurement;
 }
 
@@ -91,8 +84,7 @@ void TelemetryReceiver::reset()
   filter_.reset();
   gnss_.reset();
   clock_.reset();
-  yaw_acceleration_filter_ = control::YawAccelerationFilter{ yaw_acceleration_time_constant_ };
-  yaw_acceleration_ = 0.0;
+  imu_filter_.reset();
 }
 
 }// namespace mavlink_link

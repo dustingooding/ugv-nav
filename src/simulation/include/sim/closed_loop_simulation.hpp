@@ -218,7 +218,7 @@ public:
     : config_{ config }, physics_dt_{ physics_step_for(config) },
       plant_{ std::move(plant) }, runtime_{ config.guidance, std::move(controller), std::move(ground), std::move(drive) },
       link_{ std::move(link) },
-      random_{ config.seed }, yaw_acceleration_{ config.yaw_acceleration_time_constant },
+      random_{ config.seed }, imu_filter_{ config.yaw_acceleration_time_constant },
       gnss_adapter_{ config.gnss_antenna }, wheel_motion_{ config.wheel_motion },
       body_attitude_{ config.suspension }
   {
@@ -262,8 +262,8 @@ public:
     time_at_step_change_ = 0.0;
     last_control_step_.reset();
     last_control_time_.reset();
-    yaw_acceleration_.reset();
-    yaw_acceleration_estimate_ = 0.0;
+    imu_filter_.reset();
+    imu_motion_ = {};
     imu_sample_.reset();
     if (gnss_) { gnss_->reset(); }
     gnss_adapter_.reset();
@@ -385,7 +385,7 @@ public:
     const double physics_dt = physics_step_for(config);
     const bool profile_changed = config.speed_profile != config_.speed_profile;
     if (config.yaw_acceleration_time_constant != config_.yaw_acceleration_time_constant) {
-      yaw_acceleration_ = YawAccelerationFilter{ config.yaw_acceleration_time_constant };
+      imu_filter_ = control::MountedImuFilter{ config.yaw_acceleration_time_constant };
     }
     runtime_.guidance().set_params(config.guidance);
     if (profile_changed) { runtime_.guidance().set_speed_profile(config.speed_profile); }
@@ -547,7 +547,7 @@ private:
     auto estimate = *autopilot_estimate;
     std::optional<ImuReading> imu;
     if (companion.imu) {
-      imu = to_base_link(*companion.imu, config_.imu_mount, companion.yaw_acceleration);
+      imu = companion.imu;
       imu->measured_at = estimate.valid_at;
       imu->deviations = base_link_deviations(config_.imu_mount,
         { .acceleration = config_.noise.acceleration, .angular_rate = config_.noise.yaw_rate },
@@ -578,7 +578,7 @@ private:
     if (not record.imu_sample) {
       sample_imu();
       record.imu_sample = imu_sample_;
-      record.yaw_acceleration = yaw_acceleration_estimate_;
+      record.imu_motion = imu_motion_;
     }
     link_.publish(time(),
       { .measured_at = record.time,
@@ -652,7 +652,7 @@ private:
     VehicleState state;
     double turn{};
     std::optional<MountedImuReading> imu_sample{};
-    double yaw_acceleration{};// [rad/s²] the filtered gyro derivative at the time of imu_sample
+    ImuReading imu_motion{};// the motion of base_link from the samples up to imu_sample
     std::optional<double> wheel_speed{};
     std::optional<double> drive{};
     std::optional<SideDrives> side_drives{};
@@ -667,7 +667,7 @@ private:
     SensorRecord record{ .time = time(), .state = plant_.state(), .turn = plant_.actuators().turn };
     if constexpr (HasMountedImu<Plant>) {
       record.imu_sample = imu_sample_;
-      record.yaw_acceleration = yaw_acceleration_estimate_;
+      record.imu_motion = imu_motion_;
     }
     if constexpr (HasWheelSpeed<Plant>) { record.wheel_speed = plant_.wheel_speed(); }
     if constexpr (HasLateralSlip<Plant>) { record.lateral_velocity = plant_.lateral_slip(); }
@@ -853,8 +853,9 @@ private:
     };
   }
 
-  // An IMU at a mount samples every physics step, in its own axes, with its noise there. The yaw acceleration filter
-  // runs on each sample. A raw IMU unit reads the motion of the body instead (see record_sensors).
+  // An IMU at a mount samples every physics step, in its own axes, with its noise there. The filter that gives
+  // the motion of base_link runs on each sample. A raw IMU unit reads the motion of the body instead (see
+  // record_sensors).
   void sample_imu()
   {
     if constexpr (HasMountedImu<Plant>) {
@@ -864,24 +865,23 @@ private:
         add_noise(reading.acceleration[axis], config_.noise.acceleration);
         add_noise(reading.angular_rate[axis], config_.noise.yaw_rate);
       }
-      const double yaw_rate = (config_.imu_mount.linear() * reading.angular_rate).z();
-      yaw_acceleration_estimate_ = yaw_acceleration_.update(yaw_rate, physics_dt_);
+      imu_motion_ = imu_filter_.update(reading, config_.imu_mount, physics_dt_);
       imu_sample_ = reading;
     }
   }
 
   // The inertial measurement of the plant, when it has an IMU, as the motion of base_link. For an IMU at a mount, the
-  // measurement path turns the latest sample into the axes of base_link and removes the lever arm of the mount, with
-  // the filtered yaw acceleration.
+  // measurement path turns the samples into the axes of base_link and removes the lever arm of the mount (see
+  // control::MountedImuFilter).
   [[nodiscard]] auto measure_imu(SensorRecord& record) -> std::optional<ImuReading>
   {
     if constexpr (HasMountedImu<Plant>) {
       if (not record.imu_sample) {
         sample_imu();
         record.imu_sample = imu_sample_;
-        record.yaw_acceleration = yaw_acceleration_estimate_;
+        record.imu_motion = imu_motion_;
       }
-      return with_deviations(to_base_link(*record.imu_sample, config_.imu_mount, record.yaw_acceleration), record.time);
+      return with_deviations(record.imu_motion, record.time);
     } else {
       return std::nullopt;
     }
@@ -894,7 +894,7 @@ private:
     reading.measured_at = measured_at;
     reading.deviations = base_link_deviations(config_.imu_mount,
       { .acceleration = config_.noise.acceleration, .angular_rate = config_.noise.yaw_rate },
-      yaw_acceleration_.deviation(config_.noise.yaw_rate, physics_dt_));
+      YawAccelerationFilter{ config_.yaw_acceleration_time_constant }.deviation(config_.noise.yaw_rate, physics_dt_));
     return reading;
   }
 
@@ -1072,8 +1072,8 @@ private:
   AutopilotFilterHealth autopilot_health_;// over MAVLink
   double wheel_distance_{};
   std::mt19937 random_;
-  YawAccelerationFilter yaw_acceleration_;
-  double yaw_acceleration_estimate_{};
+  control::MountedImuFilter imu_filter_;
+  ImuReading imu_motion_{};
   std::optional<MountedImuReading> imu_sample_;
   std::optional<GnssReceiver> gnss_;
   control::LatestValueAdapter gnss_adapter_;

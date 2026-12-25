@@ -231,6 +231,57 @@ TEST_CASE("Ground estimator does not take a cornering shortfall that the stated 
   CHECK(grip_after_cornering_shortfall(0.12) == Approx(8.8));
 }
 
+// Whether the tires slide at 6 m/s while the yaw rate rises through 0.3 rad/s at 1.5 rad/s². The lateral
+// acceleration is 0.1 s later than the gyro, and `missing` [m/s²] of the cornering is lost.
+auto slides_as_the_turn_builds(double missing) -> bool
+{
+  auto config = control::GroundEstimatorConfig{};
+  config.grip.nominal = 8.8;
+  AckermannEstimator estimator{ control::AckermannModel{}, config };
+  constexpr double speed = 6.0;
+  constexpr double yaw_rate = 0.3;
+  constexpr double yaw_acceleration = 1.5;
+  constexpr double lag = 0.1;
+  auto input = input_for({ .speed = speed });
+  input.imu = control::ImuReading{ .lateral_acceleration = speed * (yaw_rate - lag * yaw_acceleration) - missing,
+    .yaw_rate = yaw_rate,
+    .yaw_acceleration = yaw_acceleration,
+    .lateral_lag = lag };
+  estimator.update(input, {});
+  return estimator.estimate().sliding;
+}
+
+TEST_CASE("Ground estimator compares the cornering with the yaw rate at the time of the lateral acceleration",
+  "[ground_estimator][grip]")
+{
+  CHECK_FALSE(slides_as_the_turn_builds(0.0));
+  CHECK(slides_as_the_turn_builds(0.7));
+}
+
+TEST_CASE("Ground estimator does not take a steering that the gyro follows for a slide while the acceleration lags",
+  "[ground_estimator][grip]")
+{
+  // The yaw rate rises from zero with the steering at 3 m/s² per s, and the lateral acceleration is 0.1 s later.
+  auto config = control::GroundEstimatorConfig{};
+  config.grip.nominal = 8.8;
+  AckermannEstimator estimator{ control::AckermannModel{}, config };
+  constexpr double speed = 6.0;
+  constexpr double lag = 0.1;
+  constexpr double yaw_rate = 0.06;
+  constexpr double yaw_acceleration = 0.5;
+  const double wheelbase = control::AckermannModel{}.wheelbase;
+  auto input = input_for({ .speed = speed });
+  input.turn = control::Reading{ .value = std::atan(yaw_rate * wheelbase / speed) };
+  input.imu = control::ImuReading{ .lateral_acceleration = speed * (yaw_rate - lag * yaw_acceleration),
+    .yaw_rate = yaw_rate,
+    .yaw_acceleration = yaw_acceleration,
+    .lateral_lag = lag };
+
+  estimator.update(input, {});
+
+  CHECK_FALSE(estimator.estimate().sliding);
+}
+
 TEST_CASE("Ground estimator learns the grip from an understeering slide, where the steering asks more than the gyro turns",
   "[ground_estimator][grip]")
 {

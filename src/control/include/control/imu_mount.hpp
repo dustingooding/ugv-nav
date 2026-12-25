@@ -63,4 +63,25 @@ private:
   std::optional<double> filtered_;
 };
 
+// The motion of base_link from the samples of a unit at a mount. The yaw acceleration that removes the lever arm is
+// filtered, so the lateral acceleration of the unit passes the same filter. Then a change of the yaw rate leaves the
+// lateral acceleration of base_link completely. The yaw rate and the longitudinal acceleration are those of the last
+// sample: the yaw rate shows the lag (see ImuReading::lateral_lag), and the drive sensors have none.
+class MountedImuFilter
+{
+public:
+  explicit MountedImuFilter(double time_constant)
+    : time_constant_{ time_constant }, yaw_acceleration_{ time_constant }
+  {}
+
+  // `mount` is the pose of the unit in base_link, and `dt` [s] the time since the last reading.
+  auto update(const MountedImuReading& reading, const Eigen::Isometry3d& mount, double dt) -> ImuReading;
+  void reset();
+
+private:
+  double time_constant_;
+  YawAccelerationFilter yaw_acceleration_;
+  std::optional<double> filtered_lateral_;// [m/s²]
+};
+
 }// namespace control

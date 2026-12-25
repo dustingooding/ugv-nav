@@ -65,4 +65,26 @@ auto YawAccelerationFilter::update(double yaw_rate, double dt) -> double
   return (*filtered_ - previous) / dt;
 }
 
+auto MountedImuFilter::update(const MountedImuReading& reading, const Eigen::Isometry3d& mount, double dt) -> ImuReading
+{
+  const double yaw_rate = (mount.linear() * reading.angular_rate).z();
+  auto motion = to_base_link(reading, mount, yaw_acceleration_.update(yaw_rate, dt));
+  const double lever_arm_part = motion.yaw_acceleration * mount.translation().x();
+  const double unit_acceleration = motion.lateral_acceleration + lever_arm_part;
+  if (not filtered_lateral_ or dt <= 0.0) {
+    filtered_lateral_ = unit_acceleration;
+  } else {
+    *filtered_lateral_ += (unit_acceleration - *filtered_lateral_) * dt / (time_constant_ + dt);
+  }
+  motion.lateral_acceleration = *filtered_lateral_ - lever_arm_part;
+  motion.lateral_lag = time_constant_;
+  return motion;
+}
+
+void MountedImuFilter::reset()
+{
+  yaw_acceleration_.reset();
+  filtered_lateral_.reset();
+}
+
 }// namespace control

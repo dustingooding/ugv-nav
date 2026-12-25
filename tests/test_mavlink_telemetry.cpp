@@ -89,8 +89,7 @@ TEST_CASE("The companion removes gravity from the IMU with the attitude and filt
     bytes);
   receiver.receive(bytes);
   REQUIRE(receiver.measurement().imu.has_value());
-  CHECK(receiver.measurement().imu->acceleration.x() == Approx(1.0).margin(0.01));
-  CHECK(receiver.measurement().imu->acceleration.z() == Approx(0.0).margin(0.01));
+  CHECK(receiver.measurement().imu->longitudinal_acceleration == Approx(1.0).margin(0.01));
 
   // The yaw rate rises at 1 rad/s² over 0.2 s of 50 Hz samples.
   for (int sample = 1; sample <= 10; ++sample) {
@@ -102,8 +101,8 @@ TEST_CASE("The companion removes gravity from the IMU with the attitude and filt
       bytes);
     receiver.receive(bytes);
   }
-  CHECK(receiver.measurement().yaw_acceleration > 0.3);
-  CHECK(receiver.measurement().yaw_acceleration < 1.1);
+  CHECK(receiver.measurement().imu->yaw_acceleration > 0.3);
+  CHECK(receiver.measurement().imu->yaw_acceleration < 1.1);
 }
 
 TEST_CASE("The companion reads the steering and the throttle outputs of the autopilot from its servos")

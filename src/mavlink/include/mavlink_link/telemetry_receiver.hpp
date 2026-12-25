@@ -22,9 +22,8 @@ struct CompanionMeasurement
   // The health of the autopilot's filter, with the newest boot time of the telemetry when it arrived.
   std::optional<Timed<FilterStatusSample>> filter;
   std::optional<Timed<GnssStatusSample>> gnss;// with the time of the last fix
-  // The IMU at its mount, with gravity taken out by the latest attitude.
-  std::optional<control::MountedImuReading> imu;
-  double yaw_acceleration{};// [rad/s²] filtered derivative of the gyro yaw rate
+  // The motion of base_link from the IMU, with gravity taken out by the attitude (see control::MountedImuFilter).
+  std::optional<control::ImuReading> imu;
   // [m/s] The change of the wheel distance between the last two WHEEL_DISTANCE messages.
   std::optional<double> wheel_speed;
   // The steering and the throttle outputs of the autopilot (−1 to 1), from its servos.
@@ -54,20 +53,18 @@ private:
   [[nodiscard]] auto newest_stamp() const -> double;
 
   Eigen::Isometry3d imu_mount_;
-  double yaw_acceleration_time_constant_;
   Parser parser_;
   std::vector<mavlink_message_t> messages_;
   std::optional<Timed<AttitudeSample>> attitude_;
   std::optional<Timed<LocalPositionSample>> position_;
-  std::optional<Timed<ImuSample>> imu_;
+  std::optional<Timed<control::ImuReading>> imu_;
   std::optional<Timed<double>> wheel_distance_;
   std::optional<double> wheel_speed_;
   std::optional<ServoSample> servos_;
   std::optional<Timed<FilterStatusSample>> filter_;
   std::optional<Timed<GnssStatusSample>> gnss_;
   AutopilotClock clock_;
-  control::YawAccelerationFilter yaw_acceleration_filter_;
-  double yaw_acceleration_{};
+  control::MountedImuFilter imu_filter_;
 };
 
 }// namespace mavlink_link

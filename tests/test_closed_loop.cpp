@@ -767,6 +767,22 @@ TEST_CASE("Ackermann closed loop: with its drive sensed, learns the grip of slic
   CHECK(simulation.ground().grip.value() == Approx(slick_grip).epsilon(0.02));
 }
 
+TEST_CASE("Ackermann closed loop: on dry ground, steering reversals do not read as slides", "[closed_loop][grip][imu]")
+{
+  // The IMU of the X-Maxx is ahead of base_link, so a change of the yaw rate accelerates it across.
+  auto simulation = make_ackermann_simulation(shipped::x_maxx());
+  simulation.command_heading_speed({ .heading = 0.0, .speed = 4.0 });
+  run_for(simulation, 4.0);
+
+  int slides = 0;
+  for (const double heading : { 0.6, -0.6, 0.6, -0.6 }) {
+    simulation.command_heading_speed({ .heading = heading, .speed = 4.0 });
+    run_for(simulation, 1.5, [&](const AckermannSimulation& sim) { slides += sim.ground().sliding ? 1 : 0; });
+  }
+
+  CHECK(slides == 0);
+}
+
 TEST_CASE("Skid-steer closed loop: learns the grip of unexpected ice from its sides spinning at launch",
   "[closed_loop][grip][skid_steer]")
 {

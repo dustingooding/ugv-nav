@@ -45,6 +45,9 @@ struct ImuReading
   double yaw_rate{};
   // [rad/s²] The derivative of the gyro yaw rate, filtered (see YawAccelerationFilter).
   double yaw_acceleration{};
+  // [s] The time constant of the filter that the lateral acceleration and the yaw acceleration passed, and the yaw rate
+  // did not. Thus the lateral acceleration is later than the yaw rate (see yaw_rate_of_lateral_acceleration).
+  double lateral_lag{};
   // [m/s²] The pull of gravity along the body and across it, in the plane of the ground, from the attitude.
   double longitudinal_gravity{};
   double lateral_gravity{};
@@ -54,6 +57,13 @@ struct ImuReading
   double measured_at{};
   ImuDeviations deviations{};
 };
+
+// [rad/s] The yaw rate through the filter of the lateral acceleration: the yaw rate to compare it with. A first-order
+// filter of time constant τ gives the filtered yaw rate ω_f and its derivative α = (ω − ω_f) / τ.
+[[nodiscard]] constexpr auto yaw_rate_of_lateral_acceleration(const ImuReading& imu) -> double
+{
+  return imu.yaw_rate - imu.lateral_lag * imu.yaw_acceleration;
+}
 
 // `turn` is the model's turning input: steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.
 struct ControlInput

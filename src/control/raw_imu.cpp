@@ -50,6 +50,7 @@ auto RawImuAdapter::update(const RawImuReading& reading, const std::optional<Pla
     .lateral_acceleration = acceleration.y(),
     .yaw_rate = motion_of_base.angular_rate.z(),
     .yaw_acceleration = motion_of_base.yaw_acceleration,
+    .lateral_lag = settings_.yaw_acceleration_time_constant,
     .longitudinal_gravity = gravity.x(),
     .lateral_gravity = gravity.y(),
     .normal_gravity = -gravity.z(),

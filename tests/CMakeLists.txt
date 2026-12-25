@@ -253,7 +253,7 @@ endforeach()
 # On ice, the turn onto the heading fails at speed, and the brakes have no grip to spare.
 foreach(vehicle f150 x_maxx warthog)
   add_test(NAME "headless: ${vehicle} on a heading command on ice stays in the keep-in zone"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface ice --set zone_set=yard --heading 215 --speed 15
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface ice --set zone_set=yard --heading 230 --speed 15
             --duration 60)
   set_tests_properties("headless: ${vehicle} on a heading command on ice stays in the keep-in zone" PROPERTIES
     PASS_REGULAR_EXPRESSION "blocked: held short of the edge of the keep-in zone" FAIL_REGULAR_EXPRESSION "zone breach")

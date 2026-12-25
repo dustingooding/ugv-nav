@@ -194,3 +194,44 @@ TEST_CASE("IMU mount: an exact unit at base_link states no deviation", "[imu_mou
   CHECK(deviations.yaw_rate == 0.0);
   CHECK(deviations.yaw_acceleration == 0.0);
 }
+
+TEST_CASE("IMU mount: when the turn changes, the lateral acceleration is that of the yaw rate at its time",
+  "[imu_mount]")
+{
+  // At a constant speed, the acceleration of base_link across is the speed times the yaw rate. The yaw rate swings from
+  // left to right in 0.5 s, and the unit is 0.5 m ahead of base_link.
+  constexpr double speed = 4.0;
+  constexpr double dt = 0.01;
+  constexpr double swing = -2.0;// [rad/s²]
+  const auto mount = mount_at({ 0.5, 0.1, 0.2 }, tilted());
+  control::MountedImuFilter filter{ 0.03 };
+  double largest_error = 0.0;
+  double largest_lag = 0.0;
+
+  for (int sample = 0; sample < 100; ++sample) {
+    const bool swinging = sample > 25 and sample <= 75;
+    const double yaw_rate = 0.5 + swing * dt * std::clamp(sample - 25, 0, 50);
+    const BaseMotion motion{ .acceleration = { 0.0, speed * yaw_rate, 0.0 },
+      .yaw_rate = yaw_rate,
+      .yaw_acceleration = swinging ? swing : 0.0 };
+    const auto reading = filter.update(reading_at(motion, mount), mount, dt);
+    CHECK(reading.yaw_rate == Approx(yaw_rate));
+    largest_lag = std::max(largest_lag, std::abs(reading.lateral_acceleration - speed * reading.yaw_rate));
+    const double yaw_rate_at_its_time = control::yaw_rate_of_lateral_acceleration(reading);
+    largest_error = std::max(largest_error, std::abs(reading.lateral_acceleration - speed * yaw_rate_at_its_time));
+  }
+
+  CHECK(largest_lag > 0.2);
+  CHECK(largest_error < 0.02);
+}
+
+TEST_CASE("IMU mount: the longitudinal acceleration is that of the last sample", "[imu_mount]")
+{
+  const auto mount = mount_at({ 0.5, 0.0, 0.2 }, Eigen::Matrix3d::Identity());
+  control::MountedImuFilter filter{ 0.03 };
+  filter.update(reading_at({}, mount), mount, 0.01);
+
+  const auto reading = filter.update(reading_at({ .acceleration = { 2.0, 0.0, 0.0 } }, mount), mount, 0.01);
+
+  CHECK(reading.longitudinal_acceleration == Approx(2.0));
+}

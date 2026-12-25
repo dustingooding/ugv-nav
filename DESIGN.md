@@ -1357,11 +1357,15 @@ earth. A headless run starts at its route, so its map comes from the route (`map
 - An IMU at a mount samples every physics step, with its noise in its own axes. The measurement path has its own copy
   of the mount pose (`SimulationConfig::imu_mount`). It turns the latest sample into the axes of `base_link` and
   removes the lever arm: `a = a_mount − α × r − ω × (ω × r)`. The yaw acceleration `α` is a filtered derivative of the
-  gyro (`YawAccelerationFilter`, 0.03 s) at the IMU rate. At the control rate, the filter lag times the lever arm read
-  steering transients as slides (the grip estimator's shortfall threshold is 0.15 m/s²). The controller gets the
-  motion of `base_link`, with the deviation of each part: the filter states the deviation of its output for white gyro
-  noise, σ_ω·√(2/(2 − g))/(τ + dt) with g = dt/(τ + dt) (27 σ_ω at τ = 0.03 s and dt = 10 ms), and the lever arm adds
-  it to the acceleration across it (`base_link_deviations`).
+  gyro (`YawAccelerationFilter`, 0.03 s) at the IMU rate, and the lateral acceleration of the unit passes the same
+  filter (`MountedImuFilter`; `LeverArmFilter` for a raw unit, all axes). Thus a change of the yaw rate leaves the
+  lateral acceleration of `base_link` completely, but that acceleration is later than the gyro by
+  `ImuReading::lateral_lag`. The cornering check of the grip estimator compares it with the yaw rate of the same time,
+  `ω − lag·α`: without that, steering transients read as slides (the shortfall threshold is 0.15 m/s²). The
+  longitudinal acceleration has no such lag, because the estimator compares it with the drive sensors, which have
+  none. The controller gets the motion of `base_link`, with the deviation of each part: the filter states the
+  deviation of its output for white gyro noise, σ_ω·√(2/(2 − g))/(τ + dt) with g = dt/(τ + dt) (27 σ_ω at τ = 0.03 s
+  and dt = 10 ms), and the lever arm adds it to the acceleration across it (`base_link_deviations`).
 - The link (`Link`, `DirectLink` by default) is direct or MAVLink (`MavlinkGuidedLink`, §6). Over MAVLink the
   autopilot streams the delayed, noisy sensor record as telemetry, the controller measures only what it parsed, and
   each setpoint goes through the actuation delay as a frame that the autopilot parses when it arrives.

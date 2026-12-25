@@ -242,6 +242,7 @@ auto GroundEstimator<Model>::grip_forces(const VehicleState& measured,
 {
   if (not config_.side_grip) { return { demanded, delivered }; }
   const auto& vehicle = *config_.side_grip;
+  const double delivered_yaw_rate = yaw_rate_of_lateral_acceleration(imu);
   if (side_drives) {
     const auto reading = [&](double lateral, double yaw_rate) {
       return SideForceReading{ .drives = *side_drives,
@@ -251,8 +252,8 @@ auto GroundEstimator<Model>::grip_forces(const VehicleState& measured,
         .yaw_acceleration = imu.yaw_acceleration,
         .normal_gravity = imu.normal_gravity };
     };
-    const auto forces =
-      hardest_half_forces(vehicle, reading(demanded.lateral, demanded_yaw_rate), reading(delivered.lateral, imu.yaw_rate));
+    const auto forces = hardest_half_forces(
+      vehicle, reading(demanded.lateral, demanded_yaw_rate), reading(delivered.lateral, delivered_yaw_rate));
     const auto planar = [](const Eigen::Vector2d& felt) {
       return PlanarAcceleration{ .longitudinal = felt.x(), .lateral = felt.y() };
     };
@@ -266,8 +267,9 @@ auto GroundEstimator<Model>::grip_forces(const VehicleState& measured,
       hardest_side_force(vehicle, grip, { force.longitudinal, force.lateral }, motion(yaw_rate));
     return PlanarAcceleration{ .longitudinal = hardest.x(), .lateral = hardest.y() };
   };
-  const double grip = grip_at_side_limit(vehicle, { delivered.longitudinal, delivered.lateral }, motion(imu.yaw_rate));
-  return { felt(grip, demanded, demanded_yaw_rate), felt(grip, delivered, imu.yaw_rate) };
+  const double grip =
+    grip_at_side_limit(vehicle, { delivered.longitudinal, delivered.lateral }, motion(delivered_yaw_rate));
+  return { felt(grip, demanded, demanded_yaw_rate), felt(grip, delivered, delivered_yaw_rate) };
 }
 
 // True when the ground speed and the wheel or side speed are both below the least speed for a slip reading. Wheels
@@ -377,14 +379,17 @@ auto GroundEstimator<Model>::speed_difference_deviation() const -> double
 }
 
 // The yaw rate that the turn actuator demands. In an understeer slide the gyro shows only the turn that the tires
-// carry. Thus the sensed steering counts when it surely demands more (see surely_steered_yaw_rate).
+// carry. Thus the sensed steering counts when it surely demands more (see surely_steered_yaw_rate). The steering and
+// the gyro are of one time. The demand is compared with the lateral acceleration, which is later by the lag of its
+// filter, so the change of the yaw rate over that lag comes off.
 template<MotionModel Model>
 auto GroundEstimator<Model>::demanded_yaw_rate(const VehicleState& measured, const ControlCycleInput& input) const -> double
 {
   const double gyro = input.imu->yaw_rate;
-  if (not input.turn) { return gyro; }
+  const double lagged_gyro = yaw_rate_of_lateral_acceleration(*input.imu);
+  if (not input.turn) { return lagged_gyro; }
   const double steered = surely_steered_yaw_rate(measured, input);
-  return std::abs(steered) > std::abs(gyro) ? steered : gyro;
+  return std::abs(steered) > std::abs(gyro) ? steered + (lagged_gyro - gyro) : lagged_gyro;
 }
 
 // The least yaw rate that the measured turn surely commands: the commanded yaw rate, reduced by the error of the

@@ -143,3 +143,27 @@ TEST_CASE("A raw IMU adapter removes the sway of the body on its suspension", "[
 
   CHECK(largest_reading < 0.15 * largest_sway);
 }
+
+TEST_CASE("A raw IMU adapter states by how much its acceleration is later than its yaw rate", "[raw_imu]")
+{
+  // The yaw rate rises at 1 rad/s² at a constant speed: the acceleration across is the speed times the yaw rate.
+  constexpr double speed = 4.0;
+  constexpr double period = 0.01;
+  auto settings = settings_for(control::pose_at(0.5, 0.0, 0.0));
+  control::RawImuAdapter adapter{ settings };
+  control::ImuReading reading;
+
+  for (int index = 0; index < 50; ++index) {
+    const double yaw_rate = index * period;
+    const double yaw_acceleration = index > 0 ? 1.0 : 0.0;
+    reading = adapter.update({ .specific_force = { -yaw_rate * yaw_rate * 0.5,
+                                 speed * yaw_rate + yaw_acceleration * 0.5,
+                                 standard_gravity },
+                               .angular_rate = { 0.0, 0.0, yaw_rate },
+                               .stamp = index * period },
+      control::PlanarMotion{ .lateral_acceleration = speed * yaw_rate });
+  }
+
+  CHECK(reading.lateral_acceleration == Approx(speed * control::yaw_rate_of_lateral_acceleration(reading)).margin(0.06));
+  CHECK(reading.lateral_acceleration < speed * reading.yaw_rate - 0.3);
+}
