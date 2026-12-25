@@ -155,3 +155,47 @@ TEST_CASE("The autopilot streams each telemetry message at its rate, stamped wit
     }
   }
 }
+
+TEST_CASE("The simulated autopilot stamps its telemetry on its own clock")
+{
+  sim::AutopilotTelemetry telemetry{ sim::TelemetryRates{}, level_mount, { .offset = 18.0, .rate_error_ppm = 100.0 } };
+  mavlink_link::Parser parser;
+  std::vector<mavlink_message_t> messages;
+  Bytes bytes;
+  telemetry.publish(100.0, { .measured_at = 100.0 }, bytes);
+  parser.push(bytes, messages);
+
+  int positions = 0;
+  for (const auto& message : messages) {
+    if (const auto position = mavlink_link::decode_local_position(message)) {
+      ++positions;
+      CHECK(position->time == Approx(118.01).margin(1e-6));
+    }
+  }
+  CHECK(positions == 1);
+}
+
+TEST_CASE("The companion learns the health of the filter and the receiver, and the clock of the autopilot")
+{
+  Encoder autopilot{ mavlink_link::autopilot_endpoint };
+  TelemetryReceiver receiver{ level_mount };
+  const auto request = receiver.clock().request(2.0);
+  Bytes bytes;
+  autopilot.attitude({}, 20'000, bytes);
+  autopilot.local_position({ .velocity_east = 3.0 }, 20'000, bytes);
+  autopilot.filter_status({ .position_ratio = 0.4, .position_good = true }, bytes);
+  autopilot.gnss_status({ .fix = GPS_FIX_TYPE_RTK_FLOAT, .position_deviation = 0.3 }, 19.9, bytes);
+  autopilot.time_sync({ .answered_ns = 20'000'000'000, .asked_ns = request.asked_ns }, bytes);
+  receiver.receive(bytes, 2.0);
+
+  const auto measurement = receiver.measurement();
+  CHECK(measurement.velocity.x() == Approx(3.0));
+  REQUIRE(measurement.filter.has_value());
+  CHECK(measurement.filter->time == Approx(20.0));
+  CHECK(measurement.filter->sample.position_ratio == Approx(0.4));
+  REQUIRE(measurement.gnss.has_value());
+  CHECK(measurement.gnss->time == Approx(19.9));
+  CHECK(measurement.gnss->sample.fix == GPS_FIX_TYPE_RTK_FLOAT);
+  REQUIRE(receiver.clock().local_time(20.0).has_value());
+  CHECK(*receiver.clock().local_time(20.0) == Approx(2.0).margin(1e-9));
+}

@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <vector>
 
 #include "mavlink_link/codec.hpp"
@@ -246,4 +247,59 @@ TEST_CASE("The parser finds every message in a stream that arrives in pieces, an
   parser.push(corrupted, survivors);
   CHECK(survivors.size() == 3);
   CHECK(parser.dropped() == 1);
+}
+
+TEST_CASE("The status of the autopilot's filter goes to MAVLink and back")
+{
+  Encoder autopilot{ mavlink_link::autopilot_endpoint };
+  Bytes bytes;
+  autopilot.filter_status({ .velocity_ratio = 0.1,
+                            .position_ratio = 0.2,
+                            .compass_ratio = 0.3,
+                            .attitude_good = true,
+                            .velocity_good = true,
+                            .position_good = false,
+                            .constant_position = true,
+                            .gnss_glitching = true },
+    bytes);
+
+  const auto message = single_message(bytes);
+  const auto status = mavlink_link::decode_filter_status(message);
+  REQUIRE(status.has_value());
+  CHECK(status->velocity_ratio == Approx(0.1));
+  CHECK(status->position_ratio == Approx(0.2));
+  CHECK(status->compass_ratio == Approx(0.3));
+  CHECK(status->attitude_good);
+  CHECK(status->velocity_good);
+  CHECK_FALSE(status->position_good);
+  CHECK(status->constant_position);
+  CHECK(status->gnss_glitching);
+}
+
+TEST_CASE("The status of the receiver goes to MAVLink and back, and an accuracy of zero is an unknown one")
+{
+  Encoder autopilot{ mavlink_link::autopilot_endpoint };
+  Bytes bytes;
+  autopilot.gnss_status(
+    { .fix = GPS_FIX_TYPE_RTK_FIXED, .position_deviation = 0.014, .speed_deviation = std::nullopt }, 12.5, bytes);
+
+  const auto status = mavlink_link::decode_gnss_status(single_message(bytes));
+  REQUIRE(status.has_value());
+  CHECK(status->time == Approx(12.5));
+  CHECK(status->sample.fix == GPS_FIX_TYPE_RTK_FIXED);
+  REQUIRE(status->sample.position_deviation.has_value());
+  CHECK(*status->sample.position_deviation == Approx(0.014));
+  CHECK_FALSE(status->sample.speed_deviation.has_value());
+}
+
+TEST_CASE("A time request and its answer go to MAVLink and back")
+{
+  Encoder companion{ mavlink_link::companion_endpoint };
+  Bytes bytes;
+  companion.time_sync({ .answered_ns = 18'000'000'001, .asked_ns = 1'000'000'003 }, bytes);
+
+  const auto sync = mavlink_link::decode_time_sync(single_message(bytes));
+  REQUIRE(sync.has_value());
+  CHECK(sync->answered_ns == 18'000'000'001);
+  CHECK(sync->asked_ns == 1'000'000'003);
 }

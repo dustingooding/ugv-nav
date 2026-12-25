@@ -32,6 +32,7 @@
 #include "control/waypoint_mission.hpp"
 #include "control/wheel_speed_motion.hpp"
 #include "estimation/state_estimator.hpp"
+#include "sim/autopilot_filter_health.hpp"
 #include "sim/body_attitude.hpp"
 #include "sim/body_motion.hpp"
 #include "sim/gnss_receiver.hpp"
@@ -148,11 +149,8 @@ struct SimulationConfig
     .max_age = 0.25 };
 };
 
-// The standard deviation of each component of the ground slope that the companion reads from the autopilot's attitude.
-// It is a declared value: the autopilot's own variances are not read.
-inline constexpr double autopilot_slope_deviation{ 0.01 };
-
-// The same for the slope from the tilt of a raw IMU with no state estimator, which includes the sway of the body.
+// The standard deviation of each component of the ground slope from the tilt of a raw IMU with no state estimator, which
+// includes the sway of the body.
 inline constexpr double tilt_slope_deviation{ 0.03 };
 
 // [s] The shortest physics step that physics_step_for gives.
@@ -254,7 +252,10 @@ public:
     drive_command_ = {};
     commands_in_flight_.clear();
     sensor_history_.clear();
-    if constexpr (over_mavlink) { link_.reset(); }
+    if constexpr (over_mavlink) {
+      link_.reset();
+      autopilot_health_.reset();
+    }
     wheel_distance_ = 0.0;
     step_count_ = 0;
     step_at_step_change_ = 0;
@@ -345,9 +346,10 @@ public:
   void disturb(double lateral_offset, double yaw_offset) { plant_.displace(lateral_offset, yaw_offset); }
 
   // Applies a scripted fault to the GNSS receiver (see GnssReceiver::add_fault). False without a receiver: the truth
-  // provider or the autopilot gives the estimate.
+  // provider gives the estimate. The receiver of an autopilot takes only an outage (see AutopilotFilterHealth).
   auto add_gnss_fault(const GnssFault& fault) -> bool
   {
+    if constexpr (over_mavlink) { return autopilot_health_.add_fault(fault); }
     if (not gnss_) { return false; }
     gnss_->add_fault(fault);
     return true;
@@ -527,9 +529,11 @@ private:
     return estimate;
   }
 
-  // What the companion parsed from the telemetry of the autopilot. Nothing until it has a position and a heading.
-  // - The estimate is the autopilot's solution, with the noise of the simulation as its covariance. The slope comes
-  //   from the attitude, with autopilot_slope_deviation. The attitude gives no trend.
+  // What the companion parsed from the telemetry of the autopilot. Nothing until it has a position, a heading and the
+  // time of the autopilot.
+  // - The estimate is the autopilot's solution, with the quality that the autopilot states (see
+  //   mavlink_link::AutopilotEstimateAdapter). The slope comes from the attitude, with a declared deviation. The
+  //   attitude gives no trend.
   // - No turn: the vehicle has no steering-angle sensor. The steering output of the autopilot leads the wheels by the
   //   steering lag and rate limit, and as a turn it teaches the controller a wrong turn response.
   // - The drive is the throttle output of the autopilot: what it commands, before the drive lag and any wheel spin. Its
@@ -538,30 +542,30 @@ private:
   auto measure_over_link() -> ControlCycleInput
   {
     const auto companion = link_.receive();
-    if (not companion.state) { return {}; }
-    auto estimate = truth_estimate(*companion.state, companion.measured_at);
-    estimate.position_source = control::PositionSource::external_filter;
+    const auto autopilot_estimate = link_.estimate(companion);
+    if (not autopilot_estimate) { return {}; }
+    auto estimate = *autopilot_estimate;
     std::optional<ImuReading> imu;
     if (companion.imu) {
       imu = to_base_link(*companion.imu, config_.imu_mount, companion.yaw_acceleration);
-      imu->measured_at = companion.measured_at;
+      imu->measured_at = estimate.valid_at;
       imu->deviations = base_link_deviations(config_.imu_mount,
         { .acceleration = config_.noise.acceleration, .angular_rate = config_.noise.yaw_rate },
         control::YawAccelerationFilter{ link_.params().yaw_acceleration_time_constant }.deviation(
           config_.noise.yaw_rate, 1.0 / link_.params().rates.imu));
-      estimate.slope = tilt_slope(*imu, estimate.state.yaw, autopilot_slope_deviation);
+      estimate.slope = tilt_slope(*imu, estimate.state.yaw, link_.estimate_settings().slope_deviation);
     }
     std::optional<DriveMeasurement> drive;
     if (companion.throttle) {
       drive = DriveMeasurement{ .value = link_.drive(*companion.throttle),
         .tolerance = std::numeric_limits<double>::infinity(),
-        .measured_at = companion.measured_at };
+        .measured_at = estimate.valid_at };
     }
     std::optional<Reading> wheel_speed;
     if (companion.wheel_speed) {
       wheel_speed = Reading{ .value = *companion.wheel_speed,
         .standard_deviation = config_.noise.wheel_speed,
-        .measured_at = companion.measured_at };
+        .measured_at = estimate.valid_at };
     }
     return { .estimate = estimate, .imu = imu, .turn = std::nullopt, .wheel_speed = wheel_speed, .drive = drive };
   }
@@ -583,7 +587,9 @@ private:
         .imu = *record.imu_sample,
         .wheel_distance = record.wheel_distance,
         .steering = record.steering_output,
-        .throttle = record.throttle_output });
+        .throttle = record.throttle_output,
+        .health = autopilot_health_.at(record.time,
+          { .position = config_.noise.position, .speed = config_.noise.speed, .yaw = config_.noise.yaw }) });
   }
 
   // The score of a new course: its waypoints take their routes from the guidance.
@@ -597,6 +603,7 @@ private:
 
   void run_controller()
   {
+    if constexpr (over_mavlink) { request_time(); }
     auto input = read_cycle_input();
     input.time = time();
     input.elapsed = time_since_last_control();
@@ -609,6 +616,17 @@ private:
     if constexpr (over_mavlink) { in_flight.frame = link_.transmit(in_flight.command, time()); }
     commands_in_flight_.push_back(std::move(in_flight));
     update_errors();
+  }
+
+  // The companion asks for the time of the autopilot. The frame takes the way of the commands.
+  void request_time()
+  {
+    if (auto frame = link_.time_request(time())) {
+      commands_in_flight_.push_back(
+        CommandInFlight{ .arrival_step = step_count_ + actuation_delay_steps(),
+          .command = drive_command_,
+          .frame = std::move(*frame) });
+    }
   }
 
   // The estimate and the readings of this control cycle. Without an estimate yet, its statuses are invalid.
@@ -718,7 +736,7 @@ private:
       auto& arrived = commands_in_flight_.front();
       bool accepted = true;
       if constexpr (over_mavlink) {
-        const auto setpoint = link_.deliver(arrived.frame);
+        const auto setpoint = link_.deliver(arrived.frame, time());
         accepted = setpoint.has_value();
         if (setpoint) { drive_command_ = *setpoint; }
       } else {
@@ -1051,6 +1069,7 @@ private:
   Plant plant_;
   ControlRuntime<Controller, Ground, Drive> runtime_;
   Link link_;
+  AutopilotFilterHealth autopilot_health_;// over MAVLink
   double wheel_distance_{};
   std::mt19937 random_;
   YawAccelerationFilter yaw_acceleration_;

@@ -68,6 +68,36 @@ struct ServoSample
   double throttle{};
 };
 
+// How the navigation filter (EKF3) of the autopilot is, from EKF_STATUS_REPORT. The message calls the ratios variances,
+// but ArduPilot sends the square roots of its innovation test ratios: 1 is an innovation at the gate of the filter, and
+// the filter rejects a reading above it.
+struct FilterStatusSample
+{
+  double velocity_ratio{};
+  double position_ratio{};
+  double compass_ratio{};
+  bool attitude_good{ false };
+  bool velocity_good{ false };// horizontal
+  bool position_good{ false };// horizontal, absolute
+  bool constant_position{ false };// the filter has no aiding and holds its position
+  bool gnss_glitching{ false };
+};
+
+// The receiver of the autopilot, from GPS_RAW_INT. An accuracy that the receiver does not state is empty.
+struct GnssStatusSample
+{
+  int fix{ GPS_FIX_TYPE_NO_GPS };// a GPS_FIX_TYPE
+  std::optional<double> position_deviation{};// [m] horizontal
+  std::optional<double> speed_deviation{};// [m/s]
+};
+
+// A time request or its answer (TIMESYNC). A request has the time of the asking side, and zero as the answer.
+struct TimeSyncSample
+{
+  std::int64_t answered_ns{};// [ns] on the clock of the answering side
+  std::int64_t asked_ns{};// [ns] on the clock of the asking side
+};
+
 // A decoded message: what it carries and the time of its measurement on the boot clock [s].
 template<typename Sample> struct Timed
 {
@@ -93,6 +123,11 @@ public:
   void wheel_distance(double distance, double time, Bytes& out);
   // The steering and the throttle outputs of the autopilot, at `time` [s].
   void servo_output(const ServoSample& sample, double time, Bytes& out);
+  void filter_status(const FilterStatusSample& sample, Bytes& out);
+  // The receiver, whose last fix was at `fix_time` [s]. The latitude, the longitude and the altitude are zero: the
+  // companion takes the position from the filter.
+  void gnss_status(const GnssStatusSample& sample, double fix_time, Bytes& out);
+  void time_sync(const TimeSyncSample& sample, Bytes& out);
 
 private:
   void append(const mavlink_message_t& message, Bytes& out) const;
@@ -126,6 +161,11 @@ auto decode_scaled_imu(const mavlink_message_t& message) -> std::optional<Timed<
 // The distance that the first wheel rolled since boot [m].
 auto decode_wheel_distance(const mavlink_message_t& message) -> std::optional<Timed<double>>;
 auto decode_servo_output(const mavlink_message_t& message) -> std::optional<Timed<ServoSample>>;
+// EKF_STATUS_REPORT has no time.
+auto decode_filter_status(const mavlink_message_t& message) -> std::optional<FilterStatusSample>;
+// The time is that of the last fix.
+auto decode_gnss_status(const mavlink_message_t& message) -> std::optional<Timed<GnssStatusSample>>;
+auto decode_time_sync(const mavlink_message_t& message) -> std::optional<TimeSyncSample>;
 
 // What the IMU at `mount` reads, from what the navigation filter gives (see MountedImuReading): the gravity terms put
 // gravity back into the acceleration.

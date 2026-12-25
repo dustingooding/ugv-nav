@@ -32,6 +32,8 @@ add_executable(
   test_route_shaping.cpp
   test_mavlink_codec.cpp
   test_mavlink_telemetry.cpp
+  test_autopilot_clock.cpp
+  test_autopilot_estimate.cpp
   test_skid_steer_plant.cpp
   test_path.cpp
   test_dubins.cpp

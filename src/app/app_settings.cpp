@@ -111,6 +111,11 @@ auto choose_vehicle(AppSettings& settings, std::string_view name) -> bool
   return true;
 }
 
+namespace {
+  // The autopilot starts before the companion, and its oscillator is off by a few parts per million.
+  constexpr control::ClockModel autopilot_clock{ .offset = 18.0, .rate_error_ppm = 50.0 };
+}// namespace
+
 auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> AnySimulation
 {
   if (is_ackermann(active_kind(settings))) {
@@ -127,7 +132,8 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
         sim::MavlinkGuidedLink{ { .imu_mount = setup.plant.chassis.imu,
           .max_acceleration = setup.plant.longitudinal.max_acceleration,
           .max_deceleration = setup.plant.longitudinal.max_deceleration,
-          .yaw_acceleration_time_constant = settings.simulation.yaw_acceleration_time_constant } } };
+          .yaw_acceleration_time_constant = settings.simulation.yaw_acceleration_time_constant,
+          .autopilot_clock = autopilot_clock } } };
       install_local_ground(simulation, settings);
       install_local_costmap(simulation, settings);
       install_zones(simulation, settings);

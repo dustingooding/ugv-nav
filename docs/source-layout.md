@@ -63,7 +63,10 @@ src/costmap/              library costmap::costmap (namespace costmap): the trav
   learned_ground          what the vehicle measured of the ground, as a source of the ground map
 src/mavlink/              library mavlink_link::link (namespace mavlink_link): the MAVLink messages of guided mode
   codec                   encoder, parser and decoders: guided setpoint, HEARTBEAT, ATTITUDE, SCALED_IMU,
-                          LOCAL_POSITION_NED, WHEEL_DISTANCE, SERVO_OUTPUT_RAW; NED/FRD to ENU/FLU
+                          LOCAL_POSITION_NED, WHEEL_DISTANCE, SERVO_OUTPUT_RAW, EKF_STATUS_REPORT, GPS_RAW_INT, TIMESYNC;
+                          NED/FRD to ENU/FLU
+  autopilot_clock         the offset of the clock of the autopilot, from TIMESYNC round trips
+  autopilot_estimate      the autopilot's solution as a StateEstimate, with its covariance and statuses
   telemetry_receiver      the companion side: the latest of each message as the controller's measurement
 src/estimation/           library estimation::estimation (namespace estimation): parts of the state estimator
   clock_mapping           local time of the stamps of a sensor's own clock, from the least delay of its samples
@@ -93,6 +96,7 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
   skid_steer_plant        side mixer: per-side lag and saturation, track width multiplier, surface contact
   autopilot_plant         Ackermann plant behind an ArduRover autopilot in guided mode: speed and yaw-rate loops
+  autopilot_filter_health  what the simulated autopilot says of its receiver and its filter, with GNSS outages
   autopilot_telemetry     the autopilot side: streams the telemetry messages at their rates
   mavlink_guided_link     the MAVLink link between the controller and the autopilot, with its CPU time
   sensor_errors           the errors and the timing of a sensor channel

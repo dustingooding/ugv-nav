@@ -269,7 +269,7 @@ private:
             .fix = item.fix,
             .start = now,
             .end = item.duration ? now + *item.duration : std::numeric_limits<double>::infinity() };
-          if (not simulation.add_gnss_fault(fault)) { return { false, "the sensor set has no GNSS receiver" }; }
+          if (not simulation.add_gnss_fault(fault)) { return { false, "the vehicle has no GNSS receiver that takes this fault" }; }
           return { true, {} };
         } else {
           return { false, "a wait does not run" };

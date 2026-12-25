@@ -73,6 +73,6 @@
   reads *wheels carry speed*, and with the wheel speed off too *dead reckoning*. The vehicle drives slower as the
   position gets less certain, then it stops (*position lost*) until GNSS is back. With the IMU off the estimate reads
   *stale* and the vehicle stops by the emergency stop (*e-stopped · state lost*). In guided mode the autopilot has its
-  own sensors, and all are grey.
+  own sensors, and all are grey. *Estimate* shows the quality that the autopilot states.
 - **Tuning knobs**: you can change each parameter in [Tuning knobs](tuning.md) while the simulation runs. The panel shows the knobs for the
   active vehicle type. A • marks each changed knob, and *Restore defaults* resets them all.

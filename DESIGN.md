@@ -237,7 +237,7 @@ plant. The QP code stays the same.
   does not give as missing (an empty optional, or the status invalid), and never states a smaller covariance than its
   source has. In the simulation, the truth provider gives the measured state with the noise of the simulation as its
   covariance, and the true slope and trend under the true pose of the measurement (`ground_truth_slope.hpp`). The state
-  estimator gives the slope and the trend from its sensors. Over MAVLink, the slope comes from the autopilot's attitude (`slope_from_gravity`), with no trend.
+  estimator gives the slope and the trend from its sensors. Over MAVLink, the quality comes from the messages of the autopilot (§6), and the slope from its attitude (`slope_from_gravity`), with no trend.
 - **`SensorSet`** (`sensor_spec.hpp`) describes the sensors of a vehicle as plain data: the IMU, the GNSS receiver
   with the errors of each kind of fix, the compass, the wheel speed and the steering. Each one has its timing (rate,
   latency, jitter, dropout), the error of each channel as a sum of parts (white noise, turn-on bias, bias random walk,
@@ -579,6 +579,9 @@ its cruise speed, and stops when no setpoint has come for `GUID_TIMEOUT` (3 s, a
 | Message | Rate | What the controller takes from it |
 |---|---|---|
 | `HEARTBEAT` | 1 Hz | nothing (guided mode, armed) |
+| `EKF_STATUS_REPORT` | 5 Hz | the health of the filter: its flags, and its innovation test ratios |
+| `GPS_RAW_INT` | 5 Hz | the kind of fix, the time of the last fix, and the accuracy of the position and the speed |
+| `TIMESYNC` | 1 Hz, on request | the offset of the clock of the autopilot |
 | `ATTITUDE` | 40 Hz | the heading, and the gravity components from the roll and the pitch |
 | `SCALED_IMU` | 40 Hz | the specific force (mG) and the rates (mrad/s), at the IMU mount, FRD; gravity removed |
 | `LOCAL_POSITION_NED` | 25 Hz | the position and the speed along the heading; its time is the estimate's `valid_at` |
@@ -587,7 +590,33 @@ its cruise speed, and stops when no setpoint has come for `GUID_TIMEOUT` (3 s, a
 
 ArduPilot sends a message at most at 0.8 times its main loop rate (`SCHED_LOOP_RATE`, 50 Hz on Rover; a higher loop
 rate is for developers), so the attitude and the IMU stream at 40 Hz, their limit on a stock ArduRover. The receiver
-keeps the latest of each message. The controller does not run until it has a position and a heading.
+keeps the latest of each message. The controller does not run until it has a position, a heading, a report on the
+health of the filter and the time of the autopilot.
+
+**The quality of the autopilot's solution** (`AutopilotEstimateAdapter`; checked against the source of ArduRover 4.7.3).
+ArduPilot sends no covariance of its filter (EKF3). The "variances" of `EKF_STATUS_REPORT` are the square roots of its
+innovation test ratios: 1 is an innovation at the gate, and the filter rejects a reading above it. The adapter builds the
+covariance:
+
+- While the filter uses the fixes, the deviation of the position and of the speed is the accuracy that the receiver
+  states, or a declared one for its kind of fix. An innovation of more than one deviation (the ratio times the gate: 5
+  for the position and the speed, 3 for the heading) widens it in proportion.
+- From the last used fix on, the deviation grows with the speed deviation and an acceleration error of 0.2 m/s². After
+  1 s the position is `dead_reckoning`. The adapter finds this itself: without fixes, EKF3 calls its position good for 7 s.
+- The heading has a declared deviation of 0.05 rad, because no message has one. The slope has 0.01.
+- A quantity whose flag falls is `invalid`, and so is each one when the last report is older than 2 s.
+- A jump of the position that the velocity does not explain is a step (`position_steps`), so the pose smoother takes it.
+
+In a GNSS outage at 4 m/s, the X-Maxx slows after 4.5 s and starts the comfortable stop after 6.7 s. After 7 s EKF3 drops
+its velocity too, which is a lost speed: the emergency stop latches (`state_lost`). ArduRover's own EKF failsafe goes to
+Hold then, which the simulated autopilot does not do. Its solution also does not drift in an outage, so these runs show how
+the vehicle reacts, and not that the stated deviation is true.
+
+**The clock** (`AutopilotClock`). The companion asks with `TIMESYNC` until the first answer, then once a second. The middle
+of the round trip gives the offset, wrong by at most half the round trip. The clock keeps the offset with the least doubt,
+which grows by 100 ppm, and the adapter widens the position along the movement by the doubt. The simulated autopilot runs
+18 s ahead and 50 ppm fast.
+
 The frames turn at the boundary: NED to ENU (yaw = π/2 − ψ), FRD to FLU. The yaw acceleration is the filtered
 derivative of the gyro at the rate of `SCALED_IMU`. Two measurements of direct drive have no MAVLink source:
 

@@ -262,7 +262,8 @@ TEST_CASE("X-Maxx closed loop: reaches every waypoint of an open S-curve within 
 
 namespace {
 // The X-Maxx behind its tuned autopilot, with the setpoint and the telemetry as MAVLink frames.
-auto make_mavlink_guided_simulation(sim::TelemetryRates rates = {}) -> MavlinkGuidedSimulation
+auto make_mavlink_guided_simulation(sim::TelemetryRates rates = {}, control::ClockModel autopilot_clock = {})
+  -> MavlinkGuidedSimulation
 {
   const auto& setup = shipped::x_maxx();
   const auto plant = setup.plant;
@@ -283,9 +284,74 @@ auto make_mavlink_guided_simulation(sim::TelemetryRates rates = {}) -> MavlinkGu
     sim::MavlinkGuidedLink{ { .rates = rates,
       .imu_mount = plant.chassis.imu,
       .max_acceleration = plant.longitudinal.max_acceleration,
-      .max_deceleration = plant.longitudinal.max_deceleration } } };
+      .max_deceleration = plant.longitudinal.max_deceleration,
+      .autopilot_clock = autopilot_clock } } };
 }
 }// namespace
+
+TEST_CASE("X-Maxx closed loop: over MAVLink, the estimate is on the clock of the companion and states its quality",
+  "[closed_loop][x_maxx][mavlink][estimate]")
+{
+  auto simulation = make_mavlink_guided_simulation({}, { .offset = 18.0, .rate_error_ppm = 50.0 });
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
+
+  double largest_age = 0.0;
+  double least_age = 1.0;
+  int estimates = 0;
+  run_for(simulation, 20.0, [&](const MavlinkGuidedSimulation& sim) {
+    if (not sim.last_estimate()) { return; }
+    ++estimates;
+    const double age = sim.time() - sim.last_estimate()->valid_at;
+    largest_age = std::max(largest_age, age);
+    least_age = std::min(least_age, age);
+  });
+
+  REQUIRE(estimates > 0);
+  // The position comes at 25 Hz, and the control period is 50 ms. The stamps are whole milliseconds.
+  CHECK(least_age > -0.002);
+  CHECK(largest_age < 0.1);
+  const auto& last = *simulation.last_estimate();
+  CHECK(last.status.position == control::EstimateStatus::aligned);
+  CHECK(last.position_standard_deviation() == Approx(0.014).margin(0.001));
+  CHECK(last.speed_variance > 0.0);
+  CHECK(last.pose_covariance(2, 2) > 0.0);
+  CHECK(last.position_resets == 0);
+}
+
+TEST_CASE("X-Maxx closed loop: behind its autopilot, a short GNSS outage is dead reckoning, and the truck drives on",
+  "[closed_loop][x_maxx][mavlink][estimate]")
+{
+  auto simulation = make_mavlink_guided_simulation();
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
+  REQUIRE(simulation.add_gnss_fault({ .kind = sim::GnssFaultKind::outage, .start = 5.0, .end = 8.0 }));
+
+  bool dead_reckoned = false;
+  run_for(simulation, 60.0, [&](const MavlinkGuidedSimulation& sim) {
+    const auto& estimate = sim.last_estimate();
+    dead_reckoned =
+      dead_reckoned or (estimate and estimate->status.position == control::EstimateStatus::dead_reckoning);
+  });
+
+  CHECK(dead_reckoned);
+  CHECK_FALSE(simulation.guidance().status().emergency_stopped);
+  CHECK(simulation.mission()->completed());
+}
+
+TEST_CASE("X-Maxx closed loop: behind its autopilot, a long GNSS outage stops the truck",
+  "[closed_loop][x_maxx][mavlink][estimate]")
+{
+  auto simulation = make_mavlink_guided_simulation();
+  simulation.follow_waypoints(s_curve, control::PathClosure::open);
+  REQUIRE(simulation.add_gnss_fault({ .kind = sim::GnssFaultKind::outage, .start = 5.0 }));
+
+  double speed_at_loss = 0.0;
+  run_for(simulation, 5.0, [&](const MavlinkGuidedSimulation& sim) { speed_at_loss = sim.plant().state().speed; });
+  run_for(simulation, 15.0);
+
+  CHECK(speed_at_loss > 1.0);
+  CHECK(std::abs(simulation.plant().state().speed) < 0.05);
+  CHECK_FALSE(simulation.mission()->completed());
+}
 
 TEST_CASE("X-Maxx closed loop: over MAVLink, the estimate takes the ground slope from the attitude and has no trend",
   "[closed_loop][x_maxx][mavlink][estimate]")

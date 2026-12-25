@@ -32,6 +32,18 @@ namespace {
   constexpr double servo_center_us = 1'500.0;
   constexpr double servo_half_range_us = 500.0;
 
+  constexpr double millimeter = 1e-3;// [m], and [m/s] for a speed in mm/s
+
+  // An accuracy as GPS_RAW_INT carries it, where zero is unknown.
+  auto to_accuracy(const std::optional<double>& deviation) -> std::uint32_t
+  {
+    return deviation ? static_cast<std::uint32_t>(std::max(1.0, std::round(*deviation / millimeter))) : 0U;
+  }
+  auto from_accuracy(std::uint32_t accuracy) -> std::optional<double>
+  {
+    return accuracy > 0U ? std::optional{ accuracy * millimeter } : std::nullopt;
+  }
+
   // FLU to FRD and back: y and z change sign.
   auto flipped(const Eigen::Vector3d& vector) -> Eigen::Vector3d { return { vector.x(), -vector.y(), -vector.z() }; }
 
@@ -160,6 +172,49 @@ void Encoder::servo_output(const ServoSample& sample, double time, Bytes& out)
   append(message, out);
 }
 
+void Encoder::filter_status(const FilterStatusSample& sample, Bytes& out)
+{
+  mavlink_ekf_status_report_t report{};
+  report.velocity_variance = static_cast<float>(sample.velocity_ratio);
+  report.pos_horiz_variance = static_cast<float>(sample.position_ratio);
+  report.compass_variance = static_cast<float>(sample.compass_ratio);
+  const auto flag = [](bool set, int bit) { return set ? bit : 0; };
+  report.flags = static_cast<std::uint16_t>(
+    flag(sample.attitude_good, EKF_ATTITUDE) | flag(sample.velocity_good, EKF_VELOCITY_HORIZ)
+    | flag(sample.position_good, EKF_POS_HORIZ_REL | EKF_POS_HORIZ_ABS)
+    | flag(sample.constant_position, EKF_CONST_POS_MODE) | flag(sample.gnss_glitching, EKF_GPS_GLITCHING));
+  mavlink_message_t message{};
+  mavlink_msg_ekf_status_report_encode_status(from_.system_id, from_.component_id, &status_, &message, &report);
+  append(message, out);
+}
+
+void Encoder::gnss_status(const GnssStatusSample& sample, double fix_time, Bytes& out)
+{
+  mavlink_gps_raw_int_t receiver{};
+  receiver.time_usec = boot_time_us(fix_time);
+  receiver.fix_type = static_cast<std::uint8_t>(sample.fix);
+  receiver.eph = UINT16_MAX;
+  receiver.epv = UINT16_MAX;
+  receiver.vel = UINT16_MAX;
+  receiver.cog = UINT16_MAX;
+  receiver.satellites_visible = UINT8_MAX;
+  receiver.h_acc = to_accuracy(sample.position_deviation);
+  receiver.vel_acc = to_accuracy(sample.speed_deviation);
+  mavlink_message_t message{};
+  mavlink_msg_gps_raw_int_encode_status(from_.system_id, from_.component_id, &status_, &message, &receiver);
+  append(message, out);
+}
+
+void Encoder::time_sync(const TimeSyncSample& sample, Bytes& out)
+{
+  mavlink_timesync_t sync{};
+  sync.tc1 = sample.answered_ns;
+  sync.ts1 = sample.asked_ns;
+  mavlink_message_t message{};
+  mavlink_msg_timesync_encode_status(from_.system_id, from_.component_id, &status_, &message, &sync);
+  append(message, out);
+}
+
 void Parser::push(std::span<const std::uint8_t> bytes, std::vector<mavlink_message_t>& out)
 {
   for (const auto byte : bytes) {
@@ -251,6 +306,41 @@ auto decode_servo_output(const mavlink_message_t& message) -> std::optional<Time
   return Timed<ServoSample>{ .time = servos.time_usec * 1e-6,
     .sample = { .steering = (servo_center_us - servos.servo1_raw) / servo_half_range_us,
       .throttle = (servos.servo3_raw - servo_center_us) / servo_half_range_us } };
+}
+
+auto decode_filter_status(const mavlink_message_t& message) -> std::optional<FilterStatusSample>
+{
+  if (message.msgid != MAVLINK_MSG_ID_EKF_STATUS_REPORT) { return std::nullopt; }
+  mavlink_ekf_status_report_t report{};
+  mavlink_msg_ekf_status_report_decode(&message, &report);
+  const auto has = [&](int bit) { return (report.flags & bit) != 0; };
+  return FilterStatusSample{ .velocity_ratio = report.velocity_variance,
+    .position_ratio = report.pos_horiz_variance,
+    .compass_ratio = report.compass_variance,
+    .attitude_good = has(EKF_ATTITUDE),
+    .velocity_good = has(EKF_VELOCITY_HORIZ),
+    .position_good = has(EKF_POS_HORIZ_ABS),
+    .constant_position = has(EKF_CONST_POS_MODE),
+    .gnss_glitching = has(EKF_GPS_GLITCHING) };
+}
+
+auto decode_gnss_status(const mavlink_message_t& message) -> std::optional<Timed<GnssStatusSample>>
+{
+  if (message.msgid != MAVLINK_MSG_ID_GPS_RAW_INT) { return std::nullopt; }
+  mavlink_gps_raw_int_t receiver{};
+  mavlink_msg_gps_raw_int_decode(&message, &receiver);
+  return Timed<GnssStatusSample>{ .time = static_cast<double>(receiver.time_usec) * 1e-6,
+    .sample = { .fix = receiver.fix_type,
+      .position_deviation = from_accuracy(receiver.h_acc),
+      .speed_deviation = from_accuracy(receiver.vel_acc) } };
+}
+
+auto decode_time_sync(const mavlink_message_t& message) -> std::optional<TimeSyncSample>
+{
+  if (message.msgid != MAVLINK_MSG_ID_TIMESYNC) { return std::nullopt; }
+  mavlink_timesync_t sync{};
+  mavlink_msg_timesync_decode(&message, &sync);
+  return TimeSyncSample{ .answered_ns = sync.tc1, .asked_ns = sync.ts1 };
 }
 
 auto imu_sample(const control::MountedImuReading& reading, const Eigen::Isometry3d& mount) -> ImuSample

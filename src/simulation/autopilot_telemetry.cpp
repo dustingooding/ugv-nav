@@ -4,10 +4,13 @@
 
 namespace sim {
 
-AutopilotTelemetry::AutopilotTelemetry(TelemetryRates rates, Eigen::Isometry3d imu_mount)
-  : imu_mount_{ imu_mount }, heartbeat_{ .rate = rates.heartbeat }, attitude_{ .rate = rates.attitude },
+AutopilotTelemetry::AutopilotTelemetry(TelemetryRates rates,
+  Eigen::Isometry3d imu_mount,
+  const control::ClockModel& clock)
+  : imu_mount_{ imu_mount }, clock_{ clock }, heartbeat_{ .rate = rates.heartbeat }, attitude_{ .rate = rates.attitude },
     imu_{ .rate = rates.imu }, position_{ .rate = rates.position }, wheel_distance_{ .rate = rates.wheel_distance },
-    servo_output_{ .rate = rates.servo_output }
+    servo_output_{ .rate = rates.servo_output }, filter_status_{ .rate = rates.filter_status },
+    gnss_status_{ .rate = rates.gnss_status }
 {}
 
 namespace {
@@ -30,12 +33,14 @@ auto AutopilotTelemetry::Stream::due(double time) -> bool
 auto AutopilotTelemetry::any_due(double time) const -> bool
 {
   return heartbeat_.is_due(time) or attitude_.is_due(time) or imu_.is_due(time) or position_.is_due(time)
-         or wheel_distance_.is_due(time) or servo_output_.is_due(time);
+         or wheel_distance_.is_due(time) or servo_output_.is_due(time) or filter_status_.is_due(time)
+         or gnss_status_.is_due(time);
 }
 
 void AutopilotTelemetry::publish(double time, const AutopilotSample& sample, mavlink_link::Bytes& out)
 {
-  const auto boot_ms = mavlink_link::boot_time_ms(sample.measured_at);
+  const double measured_at = clock_.stamp(sample.measured_at);
+  const auto boot_ms = mavlink_link::boot_time_ms(measured_at);
   if (heartbeat_.due(time)) { encoder_.heartbeat(out); }
   if (attitude_.due(time)) {
     encoder_.attitude({ .yaw = sample.state.yaw,
@@ -57,15 +62,29 @@ void AutopilotTelemetry::publish(double time, const AutopilotSample& sample, mav
       boot_ms,
       out);
   }
-  if (wheel_distance_.due(time)) { encoder_.wheel_distance(sample.wheel_distance, sample.measured_at, out); }
+  if (wheel_distance_.due(time)) { encoder_.wheel_distance(sample.wheel_distance, measured_at, out); }
   if (servo_output_.due(time)) {
-    encoder_.servo_output({ .steering = sample.steering, .throttle = sample.throttle }, sample.measured_at, out);
+    encoder_.servo_output({ .steering = sample.steering, .throttle = sample.throttle }, measured_at, out);
   }
+  if (filter_status_.due(time)) { encoder_.filter_status(sample.health.filter, out); }
+  if (gnss_status_.due(time)) { encoder_.gnss_status(sample.health.gnss, clock_.stamp(sample.health.fix_time), out); }
+}
+
+void AutopilotTelemetry::answer(const mavlink_link::TimeSyncSample& request, double time, mavlink_link::Bytes& out)
+{
+  encoder_.time_sync({ .answered_ns = std::llround(clock_.stamp(time) * 1e9), .asked_ns = request.asked_ns }, out);
 }
 
 void AutopilotTelemetry::reset()
 {
-  for (auto* stream : { &heartbeat_, &attitude_, &imu_, &position_, &wheel_distance_, &servo_output_ }) {
+  for (auto* stream : { &heartbeat_,
+         &attitude_,
+         &imu_,
+         &position_,
+         &wheel_distance_,
+         &servo_output_,
+         &filter_status_,
+         &gnss_status_ }) {
     stream->sent = 0;
   }
 }

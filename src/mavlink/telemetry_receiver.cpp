@@ -1,5 +1,6 @@
 #include "mavlink_link/telemetry_receiver.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace mavlink_link {
@@ -9,14 +10,14 @@ TelemetryReceiver::TelemetryReceiver(Eigen::Isometry3d imu_mount, double yaw_acc
     yaw_acceleration_filter_{ yaw_acceleration_time_constant }
 {}
 
-void TelemetryReceiver::receive(std::span<const std::uint8_t> bytes)
+void TelemetryReceiver::receive(std::span<const std::uint8_t> bytes, double arrived_at)
 {
   messages_.clear();
   parser_.push(bytes, messages_);
-  for (const auto& message : messages_) { apply(message); }
+  for (const auto& message : messages_) { apply(message, arrived_at); }
 }
 
-void TelemetryReceiver::apply(const mavlink_message_t& message)
+void TelemetryReceiver::apply(const mavlink_message_t& message, double arrived_at)
 {
   if (auto attitude = decode_attitude(message)) {
     attitude_ = attitude;
@@ -38,13 +39,26 @@ void TelemetryReceiver::apply(const mavlink_message_t& message)
     wheel_distance_ = wheels;
   } else if (auto servos = decode_servo_output(message)) {
     servos_ = servos->sample;
+  } else if (auto filter = decode_filter_status(message)) {
+    filter_ = { .time = newest_stamp(), .sample = *filter };
+  } else if (auto gnss = decode_gnss_status(message)) {
+    gnss_ = gnss;
+  } else if (auto answer = decode_time_sync(message)) {
+    clock_.receive(*answer, arrived_at);
   }
+}
+
+auto TelemetryReceiver::newest_stamp() const -> double
+{
+  return std::max(attitude_ ? attitude_->time : 0.0, position_ ? position_->time : 0.0);
 }
 
 auto TelemetryReceiver::measurement() const -> CompanionMeasurement
 {
   CompanionMeasurement measurement;
   measurement.wheel_speed = wheel_speed_;
+  measurement.filter = filter_;
+  measurement.gnss = gnss_;
   if (servos_) {
     measurement.steering = servos_->steering;
     measurement.throttle = servos_->throttle;
@@ -56,6 +70,7 @@ auto TelemetryReceiver::measurement() const -> CompanionMeasurement
       .y = position.y,
       .yaw = yaw,
       .speed = position.velocity_east * std::cos(yaw) + position.velocity_north * std::sin(yaw) };
+    measurement.velocity = { position.velocity_east, position.velocity_north };
     measurement.measured_at = position_->time;
   }
   if (imu_ and attitude_) {
@@ -73,6 +88,9 @@ void TelemetryReceiver::reset()
   wheel_distance_.reset();
   wheel_speed_.reset();
   servos_.reset();
+  filter_.reset();
+  gnss_.reset();
+  clock_.reset();
   yaw_acceleration_filter_ = control::YawAccelerationFilter{ yaw_acceleration_time_constant_ };
   yaw_acceleration_ = 0.0;
 }
