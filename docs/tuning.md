@@ -22,6 +22,15 @@ all vehicles.
 | | Mass, rolling resistance, drag area, traction μ, max drive power | Body physics of the plant. See below for what the controller takes over |
 | Terrain | Height scale, surface grip scale (session) | Scale the selected terrain and the surface grip |
 | Guidance | Cruise speed, max lateral accel, profile acceleration/deceleration, waypoint tolerance | The shape of the speed profile, and the distance that counts as "achieved" |
+| | Cross-track deadband, recovery distance, recovery speed floor | Within the deadband, the vehicle drives at the full profiled speed. Past it, the speed falls over the recovery distance to the floor, a fraction of the profiled speed. A correction of the position larger than the recovery distance is not smoothed |
+| | Margin to lethal ground and zones | How far short of lethal ground or a zone the vehicle stops. Two standard deviations of its position add to it |
+| | Position σ that slows, position σ that stops | In dead reckoning, the vehicle slows from the first deviation on, and stops at the second. Keep the second above the first |
+| Grip learning | Grip margin | The share of the learned grip that the controller uses, and the share of the map's grip that the planner lets the drive use. See below |
+| | Shortfall time constant τ | How quickly a cornering shortfall lowers the learned grip. A slide that a sensor confirms lowers it at once |
+| | Recovery rate after a slide | How quickly the learned grip rises again while no slide occurs |
+| | Caution rate, probe rate, probe fraction | How quickly the vehicle trusts ground that it did not feel yet: at the probe rate while it uses at least the probe fraction of the learned grip, at the caution rate below that |
+| Impasse evidence | Stall time, stall distance | Less progress than the stall distance in the stall time is evidence that the route cannot be made |
+| | Slide growth | The growth of the cross-track error, at the recovery speed floor, that counts as a slide off the path |
 | QP solver | Max ADMM iterations, tolerance | Accuracy against solve time |
 | Simulation | Time scale (session) | 0.1× to 5× real time |
 
@@ -49,6 +58,19 @@ Knobs for one vehicle type:
 
 The center of mass, the brake share, the true wheelbase and the true track width belong to the plant. The controller does
 not follow these knobs. The tip-over check of the planner uses the center of mass and the wheel positions.
+
+**What the grip knobs change.**
+
+- The planner judges climbs and descents with the grip margin. A lower margin can make a route impassable, and a higher
+  one can make it passable with less in reserve.
+- A vehicle with a `headroom` (the F-150: 1.2) learns more grip with time only when headroom times grip margin is above
+  1. Below a grip margin of about 0.83, the F-150 can stay at the grip that it proved.
+- A change of a knob for the learning (all but the grip margin) starts the grip estimate again: the vehicle forgets the
+  grip that it learned.
+
+**What the impasse knobs change.** They set when the guidance reports evidence. Each report asks the planner for a
+verdict on the rest of the route. A vehicle that its plan holds in one place for the stall time also makes the planner
+search for a way around. Fewer reports do not mean a better drive.
 
 Things to try:
 

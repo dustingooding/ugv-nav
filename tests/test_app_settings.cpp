@@ -91,6 +91,99 @@ TEST_CASE("The waypoint_tolerance knob sets the tolerance of the active vehicle 
   CHECK(ackermann_of(settings, "f150").guidance.waypoint_tolerance == Approx(1.0));
 }
 
+TEST_CASE("The grip_margin knob sets the margin of the running controller and of the plan")
+{
+  auto settings = settings_with("warthog");
+  auto simulation = make_simulation(settings, VehicleState{});
+  const KnobRegistry registry;
+
+  REQUIRE(registry.apply(settings, "grip_margin", 0.7));
+  auto& skid_steer = std::get<SkidSteerSimulation>(simulation);
+  apply_settings(skid_steer, settings);
+
+  CHECK(skid_steer.controller().config().grip_margin == Approx(0.7));
+  const auto plan = app::simulation_config(settings, skid_steer_of(settings)).speed_profile;
+  REQUIRE(plan.ground.has_value());
+  CHECK(plan.ground->drive_grip_margin == Approx(0.7));
+}
+
+TEST_CASE("The grip learning knobs set the grip estimator of a running simulation")
+{
+  auto settings = settings_with("warthog");
+  auto simulation = make_simulation(settings, VehicleState{});
+  const KnobRegistry registry;
+
+  REQUIRE(registry.apply(settings, "grip_drop_time_constant", 0.4));
+  REQUIRE(registry.apply(settings, "grip_recovery_rate", 0.1));
+  REQUIRE(registry.apply(settings, "grip_caution_rate", 0.8));
+  REQUIRE(registry.apply(settings, "grip_probe_rate", 1.5));
+  REQUIRE(registry.apply(settings, "grip_probe_fraction", 0.6));
+  auto& skid_steer = std::get<SkidSteerSimulation>(simulation);
+  apply_settings(skid_steer, settings);
+
+  const auto& grip = skid_steer.ground_estimator().config().grip;
+  CHECK(grip.drop_time_constant == Approx(0.4));
+  CHECK(grip.recovery_rate == Approx(0.1));
+  CHECK(grip.caution_rate == Approx(0.8));
+  CHECK(grip.probe_rate == Approx(1.5));
+  CHECK(grip.probe_fraction == Approx(0.6));
+}
+
+TEST_CASE("The guidance knobs set the guidance of a running simulation")
+{
+  auto settings = settings_with("warthog");
+  auto simulation = make_simulation(settings, VehicleState{});
+  const KnobRegistry registry;
+
+  REQUIRE(registry.apply(settings, "cross_track_deadband", 0.4));
+  REQUIRE(registry.apply(settings, "recovery_distance", 3.0));
+  REQUIRE(registry.apply(settings, "recovery_speed_floor", 0.3));
+  REQUIRE(registry.apply(settings, "lethal_margin", 1.5));
+  REQUIRE(registry.apply(settings, "slowing_position_deviation", 1.2));
+  REQUIRE(registry.apply(settings, "most_position_deviation", 3.5));
+  auto& skid_steer = std::get<SkidSteerSimulation>(simulation);
+  apply_settings(skid_steer, settings);
+
+  const auto& guidance = skid_steer.guidance().params();
+  CHECK(guidance.cross_track_deadband == Approx(0.4));
+  CHECK(guidance.recovery_distance == Approx(3.0));
+  CHECK(guidance.recovery_speed_floor == Approx(0.3));
+  CHECK(guidance.lethal_margin == Approx(1.5));
+  CHECK(guidance.slowing_position_deviation == Approx(1.2));
+  CHECK(guidance.most_position_deviation == Approx(3.5));
+}
+
+TEST_CASE("The impasse knobs set the impasse evidence of a running simulation")
+{
+  auto settings = settings_with("warthog");
+  auto simulation = make_simulation(settings, VehicleState{});
+  const KnobRegistry registry;
+
+  REQUIRE(registry.apply(settings, "impasse_stall_time", 8.0));
+  REQUIRE(registry.apply(settings, "impasse_stall_distance", 0.7));
+  REQUIRE(registry.apply(settings, "impasse_slide_growth", 0.9));
+  auto& skid_steer = std::get<SkidSteerSimulation>(simulation);
+  apply_settings(skid_steer, settings);
+
+  const auto& impasse = skid_steer.guidance().params().impasse;
+  CHECK(impasse.stall_time == Approx(8.0));
+  CHECK(impasse.stall_distance == Approx(0.7));
+  CHECK(impasse.slide_growth == Approx(0.9));
+}
+
+TEST_CASE("Each shipped vehicle has its knobs within their ranges")
+{
+  const KnobRegistry registry;
+  for (const auto& [name, vehicle] : shipped::settings().vehicles) {
+    const auto settings = settings_with(name);
+    for (const auto& knob : registry.knobs(app::kind_of(vehicle))) {
+      INFO(name << " " << knob.key);
+      CHECK(knob.get(settings) >= knob.min);
+      CHECK(knob.get(settings) <= knob.max);
+    }
+  }
+}
+
 TEST_CASE("The X-Maxx is a named Ackermann vehicle of its own")
 {
   const auto settings = settings_with("x_maxx");

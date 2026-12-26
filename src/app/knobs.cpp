@@ -33,6 +33,8 @@ namespace {
     const std::string limits = "Actuator limits (plant + MPC)";
     const std::string plant = "True vehicle (plant)";
     const std::string guidance = "Guidance & speed profile";
+    const std::string grip = "Grip learning";
+    const std::string impasse = "Impasse evidence";
     const std::string solver = "QP solver (OSQP)";
     const std::string simulation = "Simulation";
     const std::string terrain = "Terrain";
@@ -211,6 +213,48 @@ namespace {
         [](auto& s) -> auto& { return s.speed_profile.max_deceleration; }),
       bind_active({ "waypoint_tolerance", group::guidance, "Waypoint tolerance", "m", 0.1, 5.0 },
         [](auto& s) -> auto& { return s.guidance.waypoint_tolerance; }),
+      bind_active({ "cross_track_deadband", group::guidance, "Cross-track deadband", "m", 0.05, 3.0 },
+        [](auto& s) -> auto& { return s.guidance.cross_track_deadband; }),
+      bind_active({ "recovery_distance", group::guidance, "Recovery distance", "m", 0.2, 15.0 },
+        [](auto& s) -> auto& { return s.guidance.recovery_distance; }),
+      bind_active({ "recovery_speed_floor", group::guidance, "Recovery speed floor", "", 0.05, 1.0 },
+        [](auto& s) -> auto& { return s.guidance.recovery_speed_floor; }),
+      bind_active({ "lethal_margin", group::guidance, "Margin to lethal ground and zones", "m", 0.2, 5.0 },
+        [](auto& s) -> auto& { return s.guidance.lethal_margin; }),
+      bind_active({ "slowing_position_deviation", group::guidance, "Position σ that slows (dead reckoning)", "m", 0.2, 10.0 },
+        [](auto& s) -> auto& { return s.guidance.slowing_position_deviation; }),
+      bind_active({ "most_position_deviation", group::guidance, "Position σ that stops (dead reckoning)", "m", 0.5, 20.0 },
+        [](auto& s) -> auto& { return s.guidance.most_position_deviation; }),
+    };
+  }
+
+  auto shared_grip_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind_active({ "grip_margin", group::grip, "Grip margin (share of learned grip)", "", 0.5, 1.0 },
+        [](auto& s) -> auto& { return s.mpc.grip_margin; }),
+      bind_active({ "grip_drop_time_constant", group::grip, "Shortfall time constant τ", "s", 0.02, 2.0, 1, true },
+        [](auto& s) -> auto& { return s.ground_estimator.grip.drop_time_constant; }),
+      bind_active({ "grip_recovery_rate", group::grip, "Recovery rate after a slide", "m/s³", 0.005, 1.0, 1, true },
+        [](auto& s) -> auto& { return s.ground_estimator.grip.recovery_rate; }),
+      bind_active({ "grip_caution_rate", group::grip, "Caution rate (light drive)", "m/s³", 0.0, 3.0 },
+        [](auto& s) -> auto& { return s.ground_estimator.grip.caution_rate; }),
+      bind_active({ "grip_probe_rate", group::grip, "Probe rate (hard drive)", "m/s³", 0.0, 5.0 },
+        [](auto& s) -> auto& { return s.ground_estimator.grip.probe_rate; }),
+      bind_active({ "grip_probe_fraction", group::grip, "Probe fraction", "", 0.3, 1.0 },
+        [](auto& s) -> auto& { return s.ground_estimator.grip.probe_fraction; }),
+    };
+  }
+
+  auto shared_impasse_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind_active({ "impasse_stall_time", group::impasse, "Stall time", "s", 1.0, 30.0 },
+        [](auto& s) -> auto& { return s.guidance.impasse.stall_time; }),
+      bind_active({ "impasse_stall_distance", group::impasse, "Stall distance", "m", 0.05, 3.0 },
+        [](auto& s) -> auto& { return s.guidance.impasse.stall_distance; }),
+      bind_active({ "impasse_slide_growth", group::impasse, "Slide growth", "m", 0.05, 3.0 },
+        [](auto& s) -> auto& { return s.guidance.impasse.slide_growth; }),
     };
   }
 
@@ -318,6 +362,8 @@ namespace {
       group::plant,
       group::terrain,
       group::guidance,
+      group::grip,
+      group::impasse,
       group::solver,
       group::simulation };
     std::ranges::stable_sort(
@@ -335,6 +381,8 @@ KnobRegistry::KnobRegistry()
       shared_body_knobs(),
       terrain_knobs(),
       shared_guidance_knobs(),
+      shared_grip_knobs(),
+      shared_impasse_knobs(),
       shared_solver_and_simulation_knobs() }) },
     skid_steer_knobs_{ assemble({ shared_horizon_knobs(),
       skid_steer_specific_knobs(),
@@ -344,6 +392,8 @@ KnobRegistry::KnobRegistry()
       shared_body_knobs(),
       terrain_knobs(),
       shared_guidance_knobs(),
+      shared_grip_knobs(),
+      shared_impasse_knobs(),
       shared_solver_and_simulation_knobs() }) }
 {}
 
