@@ -3,7 +3,7 @@
 - **Operator controls** (top bar). Buttons are actions and say what they do; badges are states and say what is so.
   - *E-STOP* (red, `Esc`) and *Release E-STOP* (shown only while the stop is latched).
   - *Park* (`P`) and *Drive* (`G`). *Drive* is disabled while the emergency stop is latched.
-  - The *vehicle* state badge: *e-stopped*, *stopping*, *parked*, *driving*, *holding*, *position lost* or *arrived*,
+  - The *vehicle* state badge: *e-stopped*, *stopping*, *parked*, *driving*, *filter failed* (drives on slower), *holding*, *position lost* or *arrived*,
     with the route number.
 - **Vehicle selector** (top bar): changes the vehicle in place. The current pose and guidance stay (heading command or
   waypoint course), and each vehicle keeps its own tuning. The X-Maxx has two entries: *Direct*, and *Guided* behind an
@@ -68,8 +68,9 @@
 - **Sensors**: select the sensor set, and switch each sensor off and on while the vehicle drives. A sensor that is off
   gives no readings, as with its cable pulled, and the vehicle drives on with the others. The panel starts with `rtk`
   (`visualizer_sensor_set`). With *Navigation filter* off, the program of
-  the vehicle's own filter stops, and the vehicle drives on with the estimate of the autopilot's filter. With `perfect`, the simulator gives the true position and heading, so GNSS and compass are
-  grey, and the vehicle senses the ground around it, which the other sets do not. A change of the set starts the estimator again, which stops a moving vehicle for a moment. *Estimate* shows what
+  the vehicle's own filter stops, and the vehicle drives on
+  at half its speed with the estimate of the autopilot's filter, until it stands and its own filter works again. With
+  `perfect`, the simulator gives the true position and heading, so GNSS and compass are grey, and the vehicle senses the ground around it, which the other sets do not. A change of the set starts the estimator again, which stops a moving vehicle for a moment. *Estimate* shows what
   the position comes from, its standard deviations, its age, and how many fixes the estimator rejected. With GNSS off it
   reads *wheels carry speed*, and with the wheel speed off too *dead reckoning*. The vehicle drives slower as the
   position gets less certain, then it stops (*position lost*) until GNSS is back. With the IMU off the estimate reads

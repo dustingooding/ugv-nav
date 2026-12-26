@@ -334,3 +334,19 @@ TEST_CASE("In a mission GNSS outage, the IMU carries the estimate, which states 
   CHECK(std::hypot(estimate.state.x - truth.x, estimate.state.y - truth.y)
         < 3.0 * estimate.position_standard_deviation() + 0.06 * truth.speed);
 }
+
+TEST_CASE("A mission step switches sensors off and on", "[operator_mission]")
+{
+  const auto steps = app::parse_operator_mission(
+    json::parse(R"({ "steps": [ { "sensors": { "gnss": true, "navigation_filter": false } } ] })"));
+
+  REQUIRE(steps.has_value());
+  CHECK(app::describe_step(steps->front()) == "switch gnss on, navigation_filter off");
+}
+
+TEST_CASE("A mission step refuses an unknown sensor and a value that is no switch", "[operator_mission]")
+{
+  CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "sensors": { "sonar": false } } ] })")).has_value());
+  CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "sensors": { "gnss": 0 } } ] })")).has_value());
+  CHECK_FALSE(app::parse_operator_mission(json::parse(R"({ "steps": [ { "sensors": {} } ] })")).has_value());
+}

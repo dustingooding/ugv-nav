@@ -211,9 +211,10 @@ TEST_CASE("Behind an autopilot no sensor can be switched", "[sensor_switches]")
 
 TEST_CASE("When the navigation filter stops, the vehicle drives on with the filter of the autopilot", "[sensor_switches]")
 {
-  const auto after = drive_without("rtk", VehicleSensor::navigation_filter, 5.0);
+  const auto after = drive_without("rtk", VehicleSensor::navigation_filter, 10.0);
 
-  CHECK(after.least_speed > 4.5);
+  CHECK(after.least_speed > 2.0);
+  CHECK(after.estimate.state.speed < 3.0);
   CHECK(after.estimate.position_source == control::PositionSource::external_filter);
   CHECK(after.age < 0.1);
 }

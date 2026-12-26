@@ -63,6 +63,7 @@
   | `approve` | `true` approves the pending route, `false` rejects it |
   | `expect_verdict` | `"traversable"` or `"impassable"`: the verdict on the last route |
   | `emergency_stop` | `true` engages the emergency stop, `false` releases it |
+  | `sensors` | Names of sensors, as `/api/sensors` takes them, each with `true` or `false`. `{"navigation_filter": false}` stops the vehicle's own filter |
   | `gnss_fault` | A fault of the GNSS receiver: exactly one of `jump`, `outage` and `fix`, and an optional `duration_s`. In guided drive, only `outage` |
 
   | Event of `wait` | The wait ends when |

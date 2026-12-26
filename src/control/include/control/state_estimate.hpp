@@ -86,6 +86,8 @@ struct StateEstimate
   double speed_variance{};
   EstimateStatuses status{};
   PositionSource position_source{ PositionSource::none };
+  // The vehicle's own filter failed, and the estimate comes from its backup (see EstimateSwitch).
+  bool from_backup{ false };
   // Since the start of the estimator: the fixes whose position it did not use, and the times that it took another
   // position from fixes that agree with each other. At a reset, the position steps.
   int rejected_fixes{};

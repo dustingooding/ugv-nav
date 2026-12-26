@@ -262,6 +262,10 @@ function vehicleState(frame) {
   if (guidance.held_short) return [`blocked · ${blockName(guidance)}`, "bad"];
   if (guidance.blocked) return [`stopping · ${blockName(guidance)}`, "warn"];
   if (guidance.hold) return ["holding", ""];
+  if (frame.estimate && frame.estimate.from_backup) {
+    return ["filter failed", "warn",
+      "The navigation filter failed. The vehicle drives on slower with the estimate of the autopilot's filter"];
+  }
   return [frame.mode === "waypoints" ? `driving · route ${guidance.route}` : "driving", "good"];
 }
 

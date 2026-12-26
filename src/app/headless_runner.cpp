@@ -91,6 +91,7 @@ void report_learned_ground(const Supervisor& supervisor)
     int dead_reckoning_samples{ 0 };
     int rejected_fixes{ 0 };
     int position_resets{ 0 };
+    std::optional<double> backup_since;// [s] when the backup of the navigation filter first took over
 
     void remember_true_position(double time, const Eigen::Vector2d& position)
     {
@@ -115,9 +116,10 @@ void report_learned_ground(const Supervisor& supervisor)
     {
       const auto& estimate = simulation.last_estimate();
       if (not estimate or estimate->position_source == control::PositionSource::ground_truth
-          or estimate->position_source == control::PositionSource::external_filter) {
+          or (estimate->position_source == control::PositionSource::external_filter and not estimate->from_backup)) {
         return;
       }
+      if (estimate->from_backup and not backup_since) { backup_since = simulation.time(); }
       const auto& state = vehicle_of(simulation).state();
       max_position_deviation = std::max(max_position_deviation.value_or(0.0), estimate->position_standard_deviation());
       remember_true_position(simulation.time(), { state.x, state.y });
@@ -126,6 +128,7 @@ void report_learned_ground(const Supervisor& supervisor)
         max_position_error = std::max(max_position_error, (*truth - estimated).norm());
       }
       dead_reckoning_samples += estimate->status.position == control::EstimateStatus::dead_reckoning ? 1 : 0;
+      if (estimate->from_backup) { return; }
       rejected_fixes = estimate->rejected_fixes;
       position_resets = estimate->position_resets;
     }
@@ -588,6 +591,11 @@ void report_learned_ground(const Supervisor& supervisor)
       100.0 * statistics.dead_reckoning_samples / samples,
       statistics.rejected_fixes,
       statistics.position_resets);
+  }
+  if (statistics.backup_since) {
+    std::cout << std::format("warning: the navigation filter failed at {:.1f} s: the vehicle drove on slower, on the "
+                             "estimate of the autopilot's filter\n",
+      *statistics.backup_since);
   }
   std::cout << std::format("QP solve time: mean {:.3f} ms, max {:.3f} ms, failures {}\n",
     statistics.sum_solve_ms / samples,

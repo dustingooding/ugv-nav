@@ -53,6 +53,7 @@ function createSensorPanel({ api }) {
     if (!estimate) return ["starting", "warn"];
     if (estimate.age > STALE_AGE) return ["stale", "bad"];
     if ([position, estimate.heading_status, estimate.speed_status].includes("invalid")) return ["invalid", "bad"];
+    if (estimate.from_backup) return ["autopilot's filter", "bad"];
     if (estimate.wheels_aid) return ["wheels carry speed", "warn"];
     if (position === "dead_reckoning") return ["dead reckoning", "warn"];
     if (estimate.heading_status !== "aligned") return ["aligning heading", "warn"];

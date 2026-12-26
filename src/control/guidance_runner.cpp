@@ -368,6 +368,7 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
   stop_margin_ = params_.lethal_margin + 2.0 * observation.estimate.position_standard_deviation();
   heading_aligned_ = heading_aligned_ or observation.estimate.status.heading == EstimateStatus::aligned;
   position_lost_ = position_lost(observation.estimate);
+  slow_on_backup(observation.estimate);
   watch_for_breach(observation.estimate.state);
   if (route()) {
     route()->update(observation.estimate.state, observation.estimate.valid_at);
@@ -449,15 +450,36 @@ auto GuidanceRunner::position_lost(const StateEstimate& estimate) const -> bool
 
 // [m/s] The most of `speed` that the vehicle drives at with this estimate.
 // - Until the estimator aligns the heading for the first time, the vehicle crawls. The movement shows the heading.
+// - On an estimate of the backup, it slows to backup_speed_share of the speed (see slow_on_backup).
 // - In dead reckoning, it slows from the slowing deviation of the position to a third at the most deviation.
 auto GuidanceRunner::careful_speed(const StateEstimate& estimate, double speed) const -> double
 {
   if (not heading_aligned_) { speed = std::min(speed, crawl_speed); }
+  if (slowing_on_backup_) {
+    speed = std::max(params_.backup_speed_share * speed, speed - slowing_on_backup_->reduction);
+  }
   if (estimate.status.position != EstimateStatus::dead_reckoning) { return speed; }
   constexpr double least_share = 1.0 / 3.0;
   const double range = std::max(1e-6, params_.most_position_deviation - params_.slowing_position_deviation);
   const double excess = (estimate.position_standard_deviation() - params_.slowing_position_deviation) / range;
   return speed * (1.0 - (1.0 - least_share) * std::clamp(excess, 0.0, 1.0));
+}
+
+// Takes speed off while the estimate comes from the backup. The brakes give most_braking at most, with what they need to
+// hold the speed on a descent: ice carries that. So a vehicle on a steep descent keeps its speed until the slope eases.
+void GuidanceRunner::slow_on_backup(const StateEstimate& estimate)
+{
+  if (not estimate.from_backup) {
+    slowing_on_backup_.reset();
+    return;
+  }
+  if (not slowing_on_backup_) { slowing_on_backup_ = SlowingOnBackup{ .updated_at = estimate.valid_at }; }
+  constexpr double most_braking{ 0.5 };// [m/s²]
+  const double grade = estimate.slope ? estimate.slope->along(estimate.state.yaw) : 0.0;
+  const double holds_speed = standard_gravity * std::max(0.0, -grade);
+  auto& [reduction, updated_at] = *slowing_on_backup_;
+  reduction += std::max(0.0, most_braking - holds_speed) * std::max(0.0, estimate.valid_at - updated_at);
+  updated_at = estimate.valid_at;
 }
 
 void GuidanceRunner::report_motion()

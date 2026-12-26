@@ -920,6 +920,10 @@ lower turn weights because its turn input is a yaw rate.
       to a third of the speed at `most_position_deviation` (5 m). Past it, the position is lost: the vehicle stops in
       comfort along its path and holds. The hold is not latched. It ends when a fix corrects the position again, or
       when the deviation is below 2.5 m.
+    - On an estimate of the backup (`StateEstimate::from_backup`), the vehicle drives on at `backup_speed_share` (0.5) of
+      the speed, because the next failure has no backup. It slows with 0.5 m/s² of
+      braking at most, with what the brakes need to hold the speed on a descent. On a steep descent it keeps its speed
+      until the slope eases: on ice, the brakes have no grip to spare there. The report and the visualizer give a warning.
     - A position that fixes correct is never lost, however large its standard deviation is.
     - Until the estimator aligns the heading for the first time, the vehicle drives at 1 m/s at most. The movement shows
       the heading.

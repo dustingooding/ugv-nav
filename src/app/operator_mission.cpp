@@ -1,5 +1,7 @@
 #include "app/operator_mission.hpp"
 
+#include "app/sensor_switches.hpp"
+
 #include <array>
 #include <format>
 #include <string_view>
@@ -12,7 +14,7 @@ namespace {
 
   constexpr std::array step_names{
     "gear", "waypoints", "wait", "wait_s", "auto_approve", "approve", "expect_verdict", "emergency_stop", "zones",
-    "gnss_fault"
+    "gnss_fault", "sensors"
   };
 
   auto parse_gear(const json& value) -> StepResult
@@ -112,6 +114,21 @@ namespace {
     });
   }
 
+  auto parse_sensors(const json& value) -> StepResult
+  {
+    if (not value.is_object() or value.empty()) {
+      return std::unexpected("sensors must name sensors with true or false");
+    }
+    SensorsStep step;
+    for (const auto& [name, on] : value.items()) {
+      const auto sensor = parse_vehicle_sensor(name);
+      if (not sensor) { return std::unexpected(std::format("unknown sensor: {}", name)); }
+      if (not on.is_boolean()) { return std::unexpected(std::format("{} must be true or false", name)); }
+      step.speaks[*sensor] = on.get<bool>();
+    }
+    return step;
+  }
+
   // The name of the step: the one key of the object that names a step.
   auto step_name(const json& step) -> std::expected<std::string, std::string>
   {
@@ -124,7 +141,7 @@ namespace {
     if (found.empty()) {
       return std::unexpected(
         "a step names none of: gear, waypoints, wait, wait_s, auto_approve, approve, expect_verdict, emergency_stop, zones, "
-        "gnss_fault");
+        "gnss_fault, sensors");
     }
     return found;
   }
@@ -152,6 +169,7 @@ namespace {
         return parse_flag(value, name).transform([](bool on) -> MissionStep { return EmergencyStopStep{ on }; });
       }
       if (name == "gnss_fault") { return parse_gnss_fault(value); }
+      if (name == "sensors") { return parse_sensors(value); }
       return parse_verdict(value);
     });
   }
@@ -214,6 +232,12 @@ auto describe_step(const MissionStep& step) -> std::string
         }
         }
         return "GNSS fault";
+      } else if constexpr (std::is_same_v<Step, SensorsStep>) {
+        std::string line = "switch";
+        for (const auto& [sensor, on] : item.speaks) {
+          line += std::format("{} {} {}", line == "switch" ? "" : ",", to_string(sensor), on ? "on" : "off");
+        }
+        return line;
       } else {
         return std::format("expect {}", item.traversable ? "traversable" : "impassable");
       }

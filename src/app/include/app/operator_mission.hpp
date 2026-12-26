@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <expected>
 #include <limits>
+#include <map>
 #include <optional>
 #include <stdexcept>
 #include <format>
@@ -88,6 +89,12 @@ struct GnssFaultStep
   std::optional<double> duration;
 };
 
+// Silences sensors and lets sensors speak (see sim::VehicleSensor). The navigation filter counts as one.
+struct SensorsStep
+{
+  std::map<sim::VehicleSensor, bool> speaks;
+};
+
 // Checks the planner's verdict in the preview of the last route sent.
 struct ExpectVerdictStep
 {
@@ -103,15 +110,17 @@ using MissionStep = std::variant<GearStep,
   ExpectVerdictStep,
   EmergencyStopStep,
   ZonesStep,
-  GnssFaultStep>;
+  GnssFaultStep,
+  SensorsStep>;
 
-// Reads an operator mission: an object with "steps", a list of objects with one key each that names the step:
-// "gear" ("park" or "drive"), "waypoints" (points as /api/waypoints takes them, with optional "frame", "closed" and
-// "mode" ("replace" or "append")), "zones" (as /api/zones takes them, with an optional "frame"), "wait" ("arrived",
-// "parked", "pending", "blocked", "breach" or "clear" (of the zones)), "wait_s" (seconds), "auto_approve" (a boolean), "approve" (true approves the pending route, false rejects it), "expect_verdict" ("traversable" or
-// "impassable"), "emergency_stop" (true engages the emergency stop, false releases it) and "gnss_fault" (an object
-// with one of "jump" (an east and a north offset [m]), "outage" (true) or "fix" ("code_only", "rtk_float" or
-// "rtk_fixed"), and an optional "duration_s").
+// Reads an operator mission: an object with "steps", a list of objects with one key each that names the step: "gear"
+// ("park" or "drive"), "waypoints" (points as /api/waypoints takes them, with optional "frame", "closed" and "mode"
+// ("replace" or "append")), "zones" (as /api/zones takes them, with an optional "frame"), "wait" ("arrived", "parked",
+// "pending", "blocked", "breach" or "clear" (of the zones)), "wait_s" (seconds), "auto_approve" (a boolean), "approve"
+// (true approves the pending route, false rejects it), "expect_verdict" ("traversable" or "impassable"),
+// "emergency_stop" (true engages the emergency stop, false releases it), "sensors" (an object with the names of
+// sensors, true or false for each) and "gnss_fault" (an object with one of "jump" (an east and a north offset [m]),
+// "outage" (true) or "fix" ("code_only", "rtk_float" or "rtk_fixed"), and an optional "duration_s").
 auto parse_operator_mission(const nlohmann::json& mission) -> std::expected<std::vector<MissionStep>, std::string>;
 
 // The step as one line for the report.
@@ -270,6 +279,18 @@ private:
             .start = now,
             .end = item.duration ? now + *item.duration : std::numeric_limits<double>::infinity() };
           if (not simulation.add_gnss_fault(fault)) { return { false, "the vehicle has no GNSS receiver that takes this fault" }; }
+          return { true, {} };
+        } else if constexpr (std::is_same_v<Step, SensorsStep>) {
+          auto silent = simulation.config().silent_sensors;
+          for (const auto& [sensor, on] : item.speaks) {
+            if (not simulation.has_sensor(sensor)) { return { false, "the vehicle has no such sensor" }; }
+            if (on) {
+              silent.erase(sensor);
+            } else {
+              silent.insert(sensor);
+            }
+          }
+          simulation.set_silent_sensors(std::move(silent));
           return { true, {} };
         } else {
           return { false, "a wait does not run" };

@@ -77,6 +77,7 @@ TEST_CASE("When the filter falls silent, the backup takes over before the runtim
   const auto estimate = run_with_dead_filter(estimates, 1.0, 1.15);
 
   CHECK(estimates.uses_backup());
+  CHECK(estimate.from_backup);
   CHECK(estimate.state.y == Approx(0.4));
 }
 

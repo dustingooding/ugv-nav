@@ -65,6 +65,9 @@ struct GuidanceParams
   // when the deviation is below the first again.
   double slowing_position_deviation{ 2.5 };
   double most_position_deviation{ 5.0 };
+  // The share of the speed that the vehicle keeps while the estimate comes from the backup of its own filter. The next
+  // failure has no backup.
+  double backup_speed_share{ 0.5 };
 
   auto operator==(const GuidanceParams&) const -> bool = default;
 };
@@ -358,6 +361,13 @@ private:
   std::optional<double> block_at_;// [m] along the path (not wrapped)
   bool heading_aligned_{ false };// the estimator aligned the heading since it started
   bool position_lost_{ false };
+  struct SlowingOnBackup
+  {
+    double reduction{};// [m/s] what the vehicle took off its speed
+    double updated_at{};// [s]
+  };
+  void slow_on_backup(const StateEstimate& estimate);
+  std::optional<SlowingOnBackup> slowing_on_backup_;// while the estimate comes from the backup
   VehicleState tracked_;// the measured state at the smooth position
   double tracked_progress_{};// [m] of the smooth position along the path
   std::optional<double> last_grip_;// the learned grip in the last update

@@ -119,6 +119,7 @@ auto estimate_to_json(const AnySimulation& simulation) -> json
       if (not estimate) { return nullptr; }
       const auto& covariance = estimate->pose_covariance;
       return { { "position_source", source_name(estimate->position_source) },
+        { "from_backup", estimate->from_backup },
         { "x", estimate->state.x },
         { "y", estimate->state.y },
         { "position_covariance", { covariance(0, 0), covariance(0, 1), covariance(1, 1) } },

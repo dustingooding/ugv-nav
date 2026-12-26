@@ -60,6 +60,7 @@ auto EstimateSwitch::choose(const std::optional<StateEstimate>& filter,
 
   auto chosen = uses_backup_ ? backup : filter;
   if (not chosen) { return chosen; }
+  chosen->from_backup = uses_backup_;
   chosen->odom_to_map = chosen->odom_to_map.after(producer_odom_.inverse());
   if (is_usable(*chosen)) { last_ = chosen; }
   return chosen;

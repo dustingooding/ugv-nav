@@ -153,3 +153,58 @@ TEST_CASE("A heading command crawls too until the heading is aligned", "[guidanc
   observation.estimate.status.heading = EstimateStatus::initializing;
   CHECK(runner.update(observation, steps, dt).points.back().speed <= 1.0 + 1e-9);
 }
+
+namespace {
+// The speed that the guidance asks for at the end of its horizon, `since` seconds after the backup took over, on ground
+// that rises by `grade` to the east.
+auto speed_on_backup(control::GuidanceRunner& runner, double speed, double since, double grade = 0.0) -> double
+{
+  auto observation = at(50.0, speed, 0.1);
+  observation.estimate.from_backup = true;
+  observation.estimate.slope = control::GroundSlope{ .east = grade };
+  (void)runner.update(observation, steps, dt);
+  observation.estimate.valid_at += since;
+  return runner.update(observation, steps, dt).points.back().speed;
+}
+}// namespace
+
+TEST_CASE("On an estimate of the backup, the vehicle drives on at the reduced speed", "[guidance][estimate]")
+{
+  auto runner = runner_east();
+
+  CHECK(speed_on_backup(runner, 4.0, 30.0) == Approx(cruise * control::GuidanceParams{}.backup_speed_share).margin(0.05));
+  CHECK(std::holds_alternative<control::Driving>(runner.status().motion));
+}
+
+TEST_CASE("When the backup takes over, the vehicle slows gently and not at once", "[guidance][estimate]")
+{
+  auto runner = runner_east();
+  CHECK(speed_on_backup(runner, cruise, 2.0) == Approx(cruise - 1.0).margin(0.05));
+}
+
+TEST_CASE("On a steep descent the backup does not slow the vehicle, because the brakes already carry the slope",
+  "[guidance][estimate]")
+{
+  auto on_steep_descent = runner_east();
+  auto on_slight_descent = runner_east();
+
+  CHECK(speed_on_backup(on_steep_descent, cruise, 2.0, -0.15) == Approx(cruise));
+  CHECK(speed_on_backup(on_slight_descent, cruise, 2.0, -0.025) == Approx(cruise - 0.5).margin(0.05));
+}
+
+TEST_CASE("On an estimate of the backup, a heading command drives at the reduced speed", "[guidance][estimate]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .backup_speed_share = 0.25 } };
+  runner.set_speed_profile(profile());
+  runner.command_heading_speed({ .heading = 0.0, .speed = 4.0 });
+
+  CHECK(speed_on_backup(runner, 4.0, 30.0) == Approx(1.0).margin(0.05));
+}
+
+TEST_CASE("When its own filter works again, the vehicle drives at its full speed", "[guidance][estimate]")
+{
+  auto runner = runner_east();
+  (void)speed_on_backup(runner, 4.0, 30.0);
+
+  CHECK(runner.update(at(50.0, cruise, 0.1), steps, dt).points.back().speed == Approx(cruise));
+}

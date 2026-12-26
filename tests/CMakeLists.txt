@@ -253,6 +253,15 @@ foreach(vehicle f150 x_maxx warthog)
   set_tests_properties("mission: ${vehicle} learned_ice without sensing" PROPERTIES
     PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 endforeach()
+# The navigation filter fails while the vehicle drives. It finishes its route on the autopilot's filter, and takes its own
+# filter back at rest.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "mission: ${vehicle} filter_failure"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --sensors rtk
+            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/filter_failure.json --duration 150)
+  set_tests_properties("mission: ${vehicle} filter_failure" PROPERTIES
+    PASS_REGULAR_EXPRESSION "warning: the navigation filter failed at .*-> PASS" LABELS mission)
+endforeach()
 # A keep-out zone that comes across the course of a vehicle that drives, and one that comes over the vehicle, which waits
 # until it is gone or takes the planner's way out.
 foreach(vehicle f150 x_maxx warthog)

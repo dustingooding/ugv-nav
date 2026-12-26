@@ -268,6 +268,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::GuidancePara
   visitor.field("nudge_speed", guidance.nudge_speed);
   visitor.field("slowing_position_deviation", guidance.slowing_position_deviation);
   visitor.field("most_position_deviation", guidance.most_position_deviation);
+  visitor.field("backup_speed_share", guidance.backup_speed_share);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::SideSpeedDriveParams& drive)
