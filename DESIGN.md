@@ -318,7 +318,8 @@ controller, ground estimator and drive interface, over a direct link or MAVLink.
 ### 4a. The state estimator
 
 `estimation::StateEstimator` joins these parts. It takes the readings of the sensors as they arrive, starts the filter
-after one second of standstill, and tells the filter when the vehicle stands still and when its wheels roll. It also gives
+after one second of standstill, and tells the filter when the vehicle stands still and when its wheels roll. A vehicle that creeps while its brakes just
+carry a slope reads as at rest on the IMU, so the mean velocity of the fixes of the last second must show no speed too. It also gives
 the IMU reading of base_link, less the biases of the filter, with gravity from the attitude of the filter.
 
 **Clocks.** `ClockMapping` gives the local time of the stamps of each sensor's own clock.
@@ -1178,7 +1179,10 @@ lower turn weights because its turn input is a yaw rate.
   - **Proof that no way exists** (`SearchParams::proof_after`): after 50 000 poses, the search checks once whether any
     way is possible. It spreads from the goal through the cells where the vehicle passes on at least one heading, with no
     turning radius. When that does not reach the start, there is no path, and the search ends in about 1 s instead of at
-    its limit of 2 million poses. When only the turning radius closes the way, the search still runs to its limit.
+    its limit of 2 million poses. Before that, the search drives its moves back from the goal. When fewer than 5000 poses
+    lead into the goal and none of them from the start, the goal is closed: for example, a waypoint on an icy slope that
+    the vehicle holds on a few headings only, with no room to turn onto them. When the turning radius closes the way
+    anywhere else, the search still runs to its limit.
   - **Search map** (`PlannerMap::search_costmap`): route search uses a second costmap with the same layers. There,
     ground that the vehicle cannot pass on any heading is lethal at any confidence. The drive check rejects that
     ground at any confidence, so search must not go through it. The verdict and the visualizer use the first map.

@@ -19,19 +19,22 @@
 namespace estimation {
 
 // When the vehicle stands still: its command holds it, and over `window` the IMU readings vary by no more than their
-// noise, the wheels do not turn, and the last fix shows no speed. The sensors alone do not show a crawl: at a constant
-// 0.1 m/s the IMU reads as at rest, the speed is within the noise of a fix, and a motor controller cannot read it.
+// noise, the wheels do not turn, and the fixes show no speed: neither the last one nor the mean of those within
+// `fix_window`. At a constant 0.2 m/s the IMU reads as at rest, the speed is within the noise of one fix, and a motor
+// controller cannot read it. The mean shows it, for example when the brakes just carry a slope. The sensors do not show
+// a slower crawl.
 //
-// Without fixes, the estimate must show no speed, and all this must be true for `settle_time`. Steady braking reads as
-// at rest too, but it ends in that time from a speed that the wheels do not show.
+// After the start of the filter, all this must be true for `settle_time`: steady braking reads as at rest too, but it ends
+// in that time from a speed that the wheels do not show. Without fixes, the estimate must show no speed.
 struct StandstillParams
 {
   double window{ 0.5 };// [s]
   double noise_ratio{ 2.0 };// the most that the IMU readings vary, over their white noise
+  double fix_window{ 1.0 };// [s]
   double fix_deviations{ 4.0 };// the most speed of a fix or of the estimate, in standard deviations
   // [m/s] Without fixes, a larger estimated speed than this and fix_deviations shows that the vehicle moves.
   double most_estimated_speed{ 0.5 };
-  double settle_time{ 1.0 };// [s] without fixes
+  double settle_time{ 1.0 };// [s]
   double wheel_deviation{};// [m/s] of the wheel speed
   double velocity_deviation{ 0.01 };// [m/s] that a standstill reading states
   double turn_rate_deviation{ 0.0005 };// [rad/s] that a standstill reading states
@@ -131,7 +134,9 @@ public:
 
 private:
   [[nodiscard]] auto shows_standstill() const -> bool;
+  void remember(const control::GnssReading& fix);
   [[nodiscard]] auto shows_speed() const -> bool;
+  [[nodiscard]] auto mean_fix_shows_speed() const -> bool;
   [[nodiscard]] auto fix_is_old() const -> bool;
   // Whether the command, the wheels and the speed all allow a standstill.
   [[nodiscard]] auto may_stand_still() const -> bool;
@@ -144,6 +149,7 @@ private:
   ClockMapping gnss_clock_;
   RingBuffer<control::RawImuReading> recent_;// the IMU readings of the standstill window
   std::optional<control::GnssReading> fix_;// the newest
+  RingBuffer<control::GnssReading> recent_fixes_;// within fix_window, in the order of their stamps
   std::optional<CompassReading> compass_;// the newest
   std::optional<control::Reading> wheel_speed_;
   std::optional<ReplayingFilter> filter_;

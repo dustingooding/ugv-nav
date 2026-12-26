@@ -324,3 +324,35 @@ TEST_CASE("The proof that no way exists knows that a path may leave a pose that 
   CHECK(costmap::search_path(
     map, east_at_origin, { .x = 30.0, .y = 0.0 }, { .turning_radius = 3.0, .holds = holds, .proof_after = 0 }));
 }
+
+TEST_CASE("Search ends early when no pose leads into the goal at the turning radius", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+  std::size_t checked = 0;
+  // In a block of 6 m around the goal, the vehicle holds only the middle row, and only when it heads north or south. So
+  // the cells lead to the goal, but the vehicle cannot turn onto a heading that it holds there.
+  const auto holds = [&](const costmap::Pose& pose) {
+    ++checked;
+    const bool in_block = std::abs(pose.x - 20.0) < 3.0 and std::abs(pose.y) < 3.0;
+    return not in_block or (std::abs(pose.y) < 0.5 and std::abs(std::sin(pose.yaw)) > 0.9);
+  };
+
+  CHECK_FALSE(costmap::search_path(
+    map, east_at_origin, { .x = 20.0, .y = 0.0 }, { .turning_radius = 6.0, .holds = holds, .proof_after = 1'000 }));
+
+  // A search to its end checks about all headings of all cells.
+  CHECK(checked < 5 * map.geometry().cell_count());
+}
+
+TEST_CASE("Search does not end early when a pose near the start leads into the goal", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+  // Only a narrow lane along y = 0 leads east onto the goal.
+  const auto holds = [](const costmap::Pose& pose) {
+    return std::abs(pose.x - 20.0) > 4.0 or std::abs(pose.y) > 4.0
+           or (std::abs(pose.y) < 0.75 and std::abs(std::remainder(pose.yaw, 2.0 * std::numbers::pi)) < 0.3);
+  };
+
+  CHECK(costmap::search_path(
+    map, east_at_origin, { .x = 20.0, .y = 0.0 }, { .turning_radius = 6.0, .holds = holds, .proof_after = 0 }));
+}

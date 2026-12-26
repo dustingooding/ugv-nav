@@ -9,6 +9,7 @@ namespace estimation {
 
 namespace {
   constexpr std::size_t most_recent_readings{ 512 };
+  constexpr std::size_t most_recent_fixes{ 32 };
 
   auto correlated_error(const control::ErrorModel& error) -> CorrelatedError
   {
@@ -61,7 +62,8 @@ auto state_estimator_params(const control::SensorSet& sensors,
 
 StateEstimator::StateEstimator(const StateEstimatorParams& params)
   : params_{ params }, imu_clock_{ params.imu_clock }, gnss_clock_{ params.gnss_clock },
-    recent_{ most_recent_readings, {} }, lever_arm_{ params.filter.imu_mount, params.turn_time_constant },
+    recent_{ most_recent_readings, {} }, recent_fixes_{ most_recent_fixes, {} },
+    lever_arm_{ params.filter.imu_mount, params.turn_time_constant },
     slope_{ slope_params(params) }
 {}
 
@@ -100,8 +102,18 @@ void StateEstimator::receive(const control::GnssReading& fix, double arrival)
   gnss_clock_.observe(fix.stamp, arrival);
   auto dated = fix;
   dated.stamp = *gnss_clock_.local_time(fix.stamp);
-  if (not fix_ or dated.stamp > fix_->stamp) { fix_ = dated; }
+  if (not fix_ or dated.stamp > fix_->stamp) { remember(dated); }
   if (filter_) { filter_->add(ReplayingFilter::Correction{ dated }); }
+}
+
+void StateEstimator::remember(const control::GnssReading& fix)
+{
+  fix_ = fix;
+  const double oldest = fix.stamp - params_.standstill.fix_window;
+  while (not recent_fixes_.empty() and (recent_fixes_.full() or recent_fixes_[0].stamp < oldest)) {
+    recent_fixes_.pop_front();
+  }
+  recent_fixes_.insert(recent_fixes_.size(), fix);
 }
 
 void StateEstimator::receive_compass(const control::Reading& heading, double drive_fraction)
@@ -151,7 +163,7 @@ auto StateEstimator::shows_standstill() const -> bool
   const auto& limits = params_.standstill;
   const auto count = recent_.size();
   if (not still_since_) { return false; }
-  if (fix_is_old() and recent_[count - 1].stamp - *still_since_ < limits.settle_time) { return false; }
+  if (filter_ and recent_[count - 1].stamp - *still_since_ < limits.settle_time) { return false; }
   if (count < 2 or recent_[count - 1].stamp - recent_[0].stamp < limits.window) { return false; }
   Eigen::Array3d force_sum = Eigen::Array3d::Zero();
   Eigen::Array3d rate_sum = Eigen::Array3d::Zero();
@@ -176,7 +188,7 @@ auto StateEstimator::shows_standstill() const -> bool
          and within(rate_squares, params_.filter.angular_rate.white);
 }
 
-// Whether the last fix shows that the vehicle moves. When that fix is old, the estimate shows it.
+// Whether the fixes show that the vehicle moves. When the last one is old, the estimate shows it.
 auto StateEstimator::shows_speed() const -> bool
 {
   const auto& limits = params_.standstill;
@@ -186,8 +198,22 @@ auto StateEstimator::shows_speed() const -> bool
     const double most = std::max(limits.most_estimated_speed, limits.fix_deviations * deviation);
     return base.velocity.head<2>().norm() > most;
   }
-  return fix_
-         and std::hypot(fix_->velocity_east, fix_->velocity_north) > limits.fix_deviations * fix_->velocity_deviation;
+  if (not fix_) { return false; }
+  const double speed = std::hypot(fix_->velocity_east, fix_->velocity_north);
+  return speed > limits.fix_deviations * fix_->velocity_deviation or mean_fix_shows_speed();
+}
+
+// Whether the mean velocity of the recent fixes is more than their noise explains.
+auto StateEstimator::mean_fix_shows_speed() const -> bool
+{
+  Eigen::Vector2d velocity = Eigen::Vector2d::Zero();
+  double variance = 0.0;
+  for (std::size_t index = 0; index < recent_fixes_.size(); ++index) {
+    const auto& fix = recent_fixes_[index];
+    velocity += Eigen::Vector2d{ fix.velocity_east, fix.velocity_north };
+    variance += fix.velocity_deviation * fix.velocity_deviation;
+  }
+  return velocity.norm() > params_.standstill.fix_deviations * std::sqrt(variance);
 }
 
 // The start needs `start_rest` of standstill, a fix and a compass reading.

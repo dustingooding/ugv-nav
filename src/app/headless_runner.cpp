@@ -3,14 +3,19 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <numbers>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <variant>
+
+#include <Eigen/Dense>
 
 #include "app/operator_mission.hpp"
 #include "app/scenarios.hpp"
@@ -76,10 +81,35 @@ void report_learned_ground(const Supervisor& supervisor)
     double max_speed_error{ 0.0 };
     // Of an estimate that comes from sensors:
     std::optional<double> max_position_deviation;// [m]
-    double max_position_error{ 0.0 };// [m] from the true position
+    double max_position_error{ 0.0 };// [m] from the true position at the time of the estimate
+    struct TimedPosition
+    {
+      double time{};// [s]
+      Eigen::Vector2d position;// [m]
+    };
+    std::deque<TimedPosition> true_positions;// of the last second
     int dead_reckoning_samples{ 0 };
     int rejected_fixes{ 0 };
     int position_resets{ 0 };
+
+    void remember_true_position(double time, const Eigen::Vector2d& position)
+    {
+      constexpr double longest_age{ 1.0 };// [s] of an estimate
+      true_positions.push_back({ .time = time, .position = position });
+      while (true_positions.front().time < time - longest_age) { true_positions.pop_front(); }
+    }
+
+    // The true position at `time` [s], between the recorded ones. Empty for a time out of their range.
+    [[nodiscard]] auto true_position_at(double time) const -> std::optional<Eigen::Vector2d>
+    {
+      const auto later = std::ranges::lower_bound(true_positions, time, {}, &TimedPosition::time);
+      if (later == true_positions.end()) { return std::nullopt; }
+      if (later->time == time) { return later->position; }
+      if (later == true_positions.begin()) { return std::nullopt; }
+      const auto& earlier = *std::prev(later);
+      const double share = (time - earlier.time) / (later->time - earlier.time);
+      return earlier.position + share * (later->position - earlier.position);
+    }
 
     template<typename Simulation> void record_estimate(const Simulation& simulation)
     {
@@ -90,8 +120,11 @@ void report_learned_ground(const Supervisor& supervisor)
       }
       const auto& state = vehicle_of(simulation).state();
       max_position_deviation = std::max(max_position_deviation.value_or(0.0), estimate->position_standard_deviation());
-      max_position_error =
-        std::max(max_position_error, std::hypot(state.x - estimate->state.x, state.y - estimate->state.y));
+      remember_true_position(simulation.time(), { state.x, state.y });
+      if (const auto truth = true_position_at(estimate->valid_at)) {
+        const Eigen::Vector2d estimated{ estimate->state.x, estimate->state.y };
+        max_position_error = std::max(max_position_error, (*truth - estimated).norm());
+      }
       dead_reckoning_samples += estimate->status.position == control::EstimateStatus::dead_reckoning ? 1 : 0;
       rejected_fixes = estimate->rejected_fixes;
       position_resets = estimate->position_resets;

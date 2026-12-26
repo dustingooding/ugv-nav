@@ -18,8 +18,9 @@ struct SearchParams
   std::function<bool(const Pose&)> holds{};
   // Whether a rule forbids a pose. The search keeps off it as it keeps off lethal ground. Empty: no pose is forbidden.
   std::function<bool(const Pose&)> forbids{};
-  // The poses that the search expands before it checks, once, whether the cells leave any way at all. The check costs
-  // more than an easy search, and it ends a search that would find nothing.
+  // The poses that the search expands before it checks, once, whether there can be a way: whether any pose leads into
+  // the goal at the turning radius, and whether the cells leave a way to it. The check costs more than an easy search,
+  // and it ends a search that would find nothing.
   std::size_t proof_after{ 50'000 };
   // Whether the caller no longer wants the path. The search asks now and then, and then ends with no path. Empty: it
   // runs to its end.

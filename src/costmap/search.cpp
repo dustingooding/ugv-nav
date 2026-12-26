@@ -10,6 +10,7 @@
 #include <queue>
 #include <ranges>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace costmap {
@@ -22,6 +23,8 @@ namespace {
   constexpr double pivot_cost = 1.0;
   constexpr std::size_t shot_interval = 10;
   constexpr std::size_t poses_between_cancel_checks = 1'000;
+  // The poses that lead into the goal, driven back from it: with more of them, the goal counts as open.
+  constexpr std::size_t open_goal_poses = 5'000;
   constexpr double infinite = std::numeric_limits<double>::infinity();
 
   auto wrapped(double angle) -> double { return std::remainder(angle, 2.0 * std::numbers::pi); }
@@ -217,7 +220,9 @@ namespace {
         if (expansions % poses_between_cancel_checks == 0 and params_.cancelled and params_.cancelled()) {
           return std::nullopt;
         }
-        if (expansions == params_.proof_after and not any_free_pose_ and not may_reach_goal(start)) { return std::nullopt; }
+        if (expansions == params_.proof_after and not any_free_pose_) {
+          if (goal_is_closed(start) or not may_reach_goal(start)) { return std::nullopt; }
+        }
         expand(index);
       }
       return std::nullopt;
@@ -259,6 +264,61 @@ namespace {
       spread(inscribed);
       if (footprint_cost(start) >= inscribed) { spread(lethal); }
       return reached[*start_cell] != 0;
+    }
+
+    // Whether only a few poses lead into the goal, and none of them from outside: the turns that the vehicle can drive
+    // do not bring it onto a heading that it holds there. The check drives the moves of the search back from the goal,
+    // one pose for each cell and heading bin. A start that is itself off the poses that the search keeps to can be among
+    // those that lead to the goal, so for such a start the check does not count.
+    [[nodiscard]] auto goal_is_closed(const Pose& start) const -> bool
+    {
+      if (footprint_cost(start) >= inscribed) { return false; }
+      std::vector<Pose> leading;
+      std::unordered_set<std::uint64_t> found;
+      const auto add = [&](const Pose& pose) {
+        if (found.insert(key_of(pose)).second) { leading.push_back(pose); }
+      };
+      for (int bin = 0; bin < heading_bins; ++bin) {
+        const Pose arrival{ goal_.x, goal_.y, wrapped(bin * heading_step) };
+        const bool on_heading = not goal_yaw_ or std::abs(wrapped(arrival.yaw - *goal_yaw_)) <= heading_step;
+        if (on_heading and footprint_cost(arrival) < inscribed) { add(arrival); }
+      }
+      const auto start_key = key_of(start);
+      for (std::size_t next = 0; next < leading.size(); ++next) {
+        if (leading.size() > open_goal_poses) { return false; }
+        const auto pose = leading[next];
+        for (const double side : { -1.0, 0.0, 1.0 }) {
+          if (const auto before = driven_back(pose, side)) { add(*before); }
+        }
+      }
+      return not found.contains(start_key);
+    }
+
+    // The pose from which a move of the search ends at `end`: straight on (side 0), or a turn to the left (1) or to the
+    // right (-1). Empty when the vehicle does not pass on the way.
+    [[nodiscard]] auto driven_back(const Pose& end, double side) const -> std::optional<Pose>
+    {
+      const double radius = params_.turning_radius;
+      const bool pivots = side != 0.0 and radius <= 0.0;
+      const int steps = pivots ? 1 : sub_steps(move_length_);
+      Pose pose = end;
+      for (int i = 1; i <= steps; ++i) {
+        const double back = move_length_ * i / steps;
+        if (pivots) {
+          pose.yaw = wrapped(end.yaw - side * heading_step);
+        } else if (side == 0.0) {
+          pose.x = end.x - back * std::cos(end.yaw);
+          pose.y = end.y - back * std::sin(end.yaw);
+        } else {
+          const double yaw = end.yaw - side * back / radius;
+          pose = { end.x + side * radius * (std::sin(yaw) - std::sin(end.yaw)),
+            end.y - side * radius * (std::cos(yaw) - std::cos(end.yaw)),
+            wrapped(yaw) };
+        }
+        const auto cell = map_.geometry().cell_at(pose.x, pose.y);
+        if (not cell or not map_.holds(*cell) or footprint_cost(pose) >= inscribed) { return std::nullopt; }
+      }
+      return pose;
     }
 
     // Calls `visit` with each of the up to eight cells around `cell` that are on the map.
