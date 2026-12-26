@@ -528,7 +528,7 @@ auto NavigationFilter::estimate() const -> control::StateEstimate
   if (not speed_known) { estimate.status.speed = control::EstimateStatus::invalid; }
   estimate.rejected_fixes = rejected_fixes_;
   estimate.position_resets = position_resets_;
-  estimate.position_steps = position_steps_;
+  estimate.odom_to_map.translation = position_steps_;
   if (fix_) { estimate.position_source = position_source(*fix_); }
   return estimate;
 }

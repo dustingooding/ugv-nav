@@ -201,14 +201,14 @@ TEST_CASE("A jump of the autopilot's position is a step of the estimate, and dri
   const auto clock = synchronized_clock();
   for (double time = 5.0; time < 6.0; time += 0.04) { adapter.update(healthy_at(time), clock); }
   const auto before = adapter.update(healthy_at(6.0), clock);
-  CHECK(before->position_steps.isZero(0.0));
+  CHECK(before->odom_to_map.translation.isZero(0.0));
   CHECK(before->position_resets == 0);
 
   auto moved = healthy_at(6.04);
   moved.state->y += 1.0;
   const auto after = adapter.update(moved, clock);
-  CHECK(after->position_steps.x() == Approx(0.0).margin(1e-6));
-  CHECK(after->position_steps.y() == Approx(1.0).margin(1e-6));
+  CHECK(after->odom_to_map.translation.x() == Approx(0.0).margin(1e-6));
+  CHECK(after->odom_to_map.translation.y() == Approx(1.0).margin(1e-6));
   CHECK(after->position_resets == 1);
   // The same solution again is no other step.
   CHECK(adapter.update(moved, clock)->position_resets == 1);

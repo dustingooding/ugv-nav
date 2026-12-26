@@ -14,7 +14,7 @@ constexpr double dt = 0.01;
 auto estimate_at(double time, const Eigen::Vector2d& steps) -> control::StateEstimate
 {
   auto estimate = control::exact_estimate({}, time);
-  estimate.position_steps = steps;
+  estimate.odom_to_map.translation = steps;
   return estimate;
 }
 
@@ -29,7 +29,7 @@ auto offsets(const Eigen::Vector2d& step, const Eigen::Vector2d& second = { 0, 0
     Eigen::Vector2d steps = Eigen::Vector2d::Zero();
     if (time >= 1.0) { steps += step; }
     if (time >= second_at) { steps += second; }
-    result.push_back(smoother.update(estimate_at(time, steps)));
+    result.push_back(smoother.update(estimate_at(time, steps)).position);
   }
   return result;
 }
@@ -82,5 +82,50 @@ TEST_CASE("After a reset, the steps before it do not count", "[pose_smoother]")
   (void)smoother.update(estimate_at(0.0, { 0, 0 }));
   smoother.reset();
 
-  CHECK(smoother.update(estimate_at(0.1, { 0, 1 })).isZero(0.0));
+  CHECK(smoother.update(estimate_at(0.1, { 0, 1 })).is_zero());
+}
+
+namespace {
+constexpr double turn = 0.1;// [rad]
+constexpr double speed = 8.0;// [m/s]
+
+// An estimate whose vehicle drives east in `odom` at `speed`, 200 m from the origin. From 1 s on, `odom` lies in `map`
+// turned by `turn` and moved by 0.5 m.
+auto turned_estimate_at(double time) -> control::StateEstimate
+{
+  auto estimate = control::exact_estimate({}, time);
+  if (time >= 1.0) { estimate.odom_to_map = { .translation = { 0.5, 0.0 }, .rotation = turn }; }
+  const auto position = estimate.odom_to_map.apply({ 200.0 + speed * time, 0.0 });
+  estimate.state = { .x = position.x(), .y = position.y(), .yaw = estimate.odom_to_map.rotation, .speed = speed };
+  return estimate;
+}
+}// namespace
+
+TEST_CASE("At a step of the heading, the smooth pose goes on where it was, and eases to the estimate", "[pose_smoother]")
+{
+  control::PoseSmoother smoother{ { .largest_offset = 50.0 } };
+  std::vector<control::VehicleState> smooth;
+  for (int cycle = 0; cycle < 3000; ++cycle) {
+    const auto estimate = turned_estimate_at(cycle * dt);
+    smooth.push_back(smoother.update(estimate).applied_to(estimate.state));
+  }
+
+  CHECK(smooth[100].x - smooth[99].x == Approx(speed * dt).margin(1e-6));
+  CHECK(smooth[100].y == Approx(0.0).margin(1e-6));
+  CHECK(smooth[100].yaw == Approx(0.0).margin(1e-9));
+  CHECK(smooth.back().yaw == Approx(turn));
+  for (std::size_t i = 101; i < smooth.size(); ++i) {
+    CHECK((smooth[i].yaw - smooth[i - 1].yaw) / dt * speed < 0.52);
+  }
+}
+
+TEST_CASE("A step of the heading that is too large does not run out", "[pose_smoother]")
+{
+  control::PoseSmoother smoother;
+  auto estimate = control::exact_estimate({}, 0.0);
+  (void)smoother.update(estimate);
+  estimate.valid_at = 0.1;
+  estimate.odom_to_map.rotation = 1.0;
+
+  CHECK(smoother.update(estimate).is_zero());
 }

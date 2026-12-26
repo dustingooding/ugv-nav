@@ -207,8 +207,7 @@ private:
     smoother_.set_largest_offset(guidance_.params().recovery_distance);
     const auto offset = smoother_.update(estimate);
     auto smooth = estimate;
-    smooth.state.x += offset.x();
-    smooth.state.y += offset.y();
+    smooth.state = offset.applied_to(estimate.state);
     reference_ = guidance_.update({ .estimate = estimate, .imu = imu, .ground = ground, .smooth_offset = offset },
       controller_.horizon_steps(),
       controller_.step_dt());
@@ -266,7 +265,7 @@ private:
     estimate.state.x = carried.state.x;
     estimate.state.y = carried.state.y;
     estimate.pose_covariance = carried.pose_covariance;
-    estimate.position_steps = carried.position_steps;
+    estimate.odom_to_map = carried.odom_to_map;
     return estimate;
   }
 
@@ -288,9 +287,9 @@ private:
   void record_ground(const StateEstimate& estimate, const GroundReadings& readings)
   {
     if (not ground_recorder_) { return; }
-    // The readings from before and after a step of the position are at places that do not fit together.
-    if (recorded_steps_ != estimate.position_steps) { ground_recorder_->reset(); }
-    recorded_steps_ = estimate.position_steps;
+    // The readings from before and after a step of the pose are at places that do not fit together.
+    if (recorded_in_ != estimate.odom_to_map) { ground_recorder_->reset(); }
+    recorded_in_ = estimate.odom_to_map;
     ground_recorder_->observe({ .x = estimate.state.x, .y = estimate.state.y, .yaw = estimate.state.yaw },
       estimate.position_standard_deviation(),
       readings.grip,
@@ -319,7 +318,7 @@ private:
   std::optional<LocalMap> local_map_;
   Controller controller_;
   Drive drive_;
-  Eigen::Vector2d recorded_steps_{ Eigen::Vector2d::Zero() };// [m] StateEstimate::position_steps at the last reading
+  FrameTransform recorded_in_{};// StateEstimate::odom_to_map at the last reading
   LocalGroundOptions local_ground_{};
   PoseSmoother smoother_;
   ControlInput command_{};

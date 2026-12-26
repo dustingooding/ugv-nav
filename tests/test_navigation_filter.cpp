@@ -663,7 +663,7 @@ TEST_CASE("Navigation filter: it reports how far a correction moved the position
   const auto corrected = run_with_jump(23.5, { .from = 20.0 }).estimate();
   const auto without = run_with_jump(23.5, { .from = 1e9 }).estimate();
 
-  CHECK(corrected.position_steps.x() == Approx(0.0).margin(0.05));
-  CHECK(corrected.position_steps.y() == Approx(1.0).margin(0.05));
-  CHECK(without.position_steps.isZero(0.0));
+  CHECK(corrected.odom_to_map.translation.x() == Approx(0.0).margin(0.05));
+  CHECK(corrected.odom_to_map.translation.y() == Approx(1.0).margin(0.05));
+  CHECK(without.odom_to_map.translation.isZero(0.0));
 }

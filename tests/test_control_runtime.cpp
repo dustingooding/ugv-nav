@@ -517,7 +517,7 @@ TEST_CASE("Control runtime: a step of the position starts a new pass of ground r
   const auto first = stretch_number_after_driving_from(runtime, 0.0);
   const auto second = stretch_number_after_driving_from(runtime, 0.6);
   auto corrected = cycle_at(0.0, { .x = 1.4, .speed = 2.0 });
-  corrected.estimate.position_steps = { 0.2, 0.0 };
+  corrected.estimate.odom_to_map.translation = { 0.2, 0.0 };
   runtime.ground_estimator().next_readings = slide_reading;
   REQUIRE(runtime.cycle(corrected).has_value());
   corrected.estimate.state.x = 2.0;
@@ -613,7 +613,7 @@ namespace {
 auto on_route_at(double x, double y, double time, const Eigen::Vector2d& steps) -> control::ControlCycleInput
 {
   auto estimate = control::exact_estimate({ .x = x, .y = y, .yaw = 0.0, .speed = 4.0 }, time);
-  estimate.position_steps = steps;
+  estimate.odom_to_map.translation = steps;
   control::ControlCycleInput input;
   input.estimate = estimate;
   input.elapsed = 0.1;

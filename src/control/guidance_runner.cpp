@@ -406,11 +406,10 @@ void GuidanceRunner::track_from(const GuidanceObservation& observation)
 {
   tracked_ = observation.estimate.state;
   if (route()) { tracked_progress_ = route()->progress(); }
-  if (observation.smooth_offset.isZero(0.0)) { return; }
-  tracked_.x += observation.smooth_offset.x();
-  tracked_.y += observation.smooth_offset.y();
+  if (observation.smooth_offset.is_zero()) { return; }
+  tracked_ = observation.smooth_offset.applied_to(tracked_);
   if (not route()) { return; }
-  const double window = params_.projection_window + observation.smooth_offset.norm();
+  const double window = params_.projection_window + observation.smooth_offset.position.norm();
   const auto& path = route()->course().path();
   const double shift = path.project(tracked_.x, tracked_.y, tracked_progress_, window) - tracked_progress_;
   tracked_progress_ += path.is_closed() ? std::remainder(shift, path.length()) : shift;

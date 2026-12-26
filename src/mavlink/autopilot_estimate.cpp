@@ -47,7 +47,7 @@ auto AutopilotEstimateAdapter::update(const CompanionMeasurement& measurement, c
     .state = state,
     .position_source = control::PositionSource::external_filter,
     .position_resets = position_resets_,
-    .position_steps = position_steps_ };
+    .odom_to_map = { .translation = position_steps_ } };
   const bool reported =
     measurement.filter and measurement.measured_at - measurement.filter->time <= settings_.status_timeout;
   if (not reported) { return estimate; }

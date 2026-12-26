@@ -9,6 +9,7 @@
 #include "control/ground_estimate.hpp"
 #include "control/impasse_monitor.hpp"
 #include "control/motion_state.hpp"
+#include "control/pose_smoother.hpp"
 #include "control/recovery_governor.hpp"
 #include "control/reference.hpp"
 #include "control/state_estimate.hpp"
@@ -77,9 +78,8 @@ struct GuidanceObservation
   StateEstimate estimate;// the state of the vehicle, at the time that the sensors read it
   std::optional<ImuReading> imu{};
   GroundEstimate ground{};// what the vehicle learned of the ground, with the readings of this cycle
-  // [m] East and north, from the position of the estimate to the smooth position that the controller steers by (see
-  // PoseSmoother).
-  Eigen::Vector2d smooth_offset{ Eigen::Vector2d::Zero() };
+  // From the pose of the estimate to the smooth pose that the controller steers by (see PoseSmoother).
+  PoseOffset smooth_offset{};
 };
 
 // Impasse evidence from the drive, with what the guidance knows of the place. The planner judges the rest of the route

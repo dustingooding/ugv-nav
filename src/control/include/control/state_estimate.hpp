@@ -4,6 +4,7 @@
 
 #include <Eigen/Dense>
 
+#include "control/frame_transform.hpp"
 #include "control/vehicle_state.hpp"
 
 namespace control {
@@ -89,9 +90,9 @@ struct StateEstimate
   // position from fixes that agree with each other. At a reset, the position steps.
   int rejected_fixes{};
   int position_resets{};
-  // [m] East and north: the sum of the steps of the position since the start of the estimator. A step is a correction
-  // of the position that is no movement of the vehicle.
-  Eigen::Vector2d position_steps{ Eigen::Vector2d::Zero() };
+  // Where the frame `odom` lies in `map`. The pose of the vehicle in `odom` never steps: a step of the pose in `map` is a
+  // correction that is no movement of the vehicle, and it changes this transform.
+  FrameTransform odom_to_map{};
   // The wheel speed corrects the speed, so the two do not show a small slip of the wheels.
   bool wheels_aid{ false };
   std::optional<WheelScale> wheel_scale{};// when the estimator learns it from the fixes

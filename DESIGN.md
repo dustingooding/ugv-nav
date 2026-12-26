@@ -212,7 +212,7 @@ plant. The QP code stays the same.
   - The input (`ControlCycleInput`) has the time, the time since the last command, the `StateEstimate` and the readings
     of the sensors. The turn, the wheel speed, the drive and the IMU readings each carry their standard deviation and
     the time at which the sensor read them.
-  - A step of the position is a correction, not a movement (`StateEstimate::position_steps`). `PoseSmoother` keeps the
+  - A step of the pose in `map` is a correction, not a movement: it changes `StateEstimate::odom_to_map`. `PoseSmoother` keeps the
     position that the vehicle steers by free of it: it gives the offset from the estimate back to where the vehicle was,
     and the offset runs out along a quintic within 0.5 m/s² (3.4 s for 1 m). The controller and the start of its
     reference use the smooth position. The progress, the zones, the lethal ground, the stops, the waypoint record, the
@@ -606,7 +606,7 @@ covariance:
   1 s the position is `dead_reckoning`. The adapter finds this itself: without fixes, EKF3 calls its position good for 7 s.
 - The heading has a declared deviation of 0.05 rad, because no message has one. The slope has 0.01.
 - A quantity whose flag falls is `invalid`, and so is each one when the last report is older than 2 s.
-- A jump of the position that the velocity does not explain is a step (`position_steps`), so the pose smoother takes it.
+- A jump of the position that the velocity does not explain is a step (it changes `odom_to_map`), so the pose smoother takes it.
 
 In a GNSS outage at 4 m/s, the X-Maxx slows after 4.5 s and starts the comfortable stop after 6.7 s. After 7 s EKF3 drops
 its velocity too, which is a lost speed: the emergency stop latches (`state_lost`). ArduRover's own EKF failsafe goes to

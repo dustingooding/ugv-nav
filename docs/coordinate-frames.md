@@ -12,8 +12,10 @@ Planning, control and simulation all run in `map`. `control::MapFrame` (`control
 translation between `wgs84` and `map`. It converts exactly through ECEF. Within a few kilometers of the datum, horizontal
 distances on the tangent plane match those on the ellipsoid to millimeters. The ellipsoid falls away below the plane, by
 about 0.7 m at 3 km. The position in `map` can jump when a GNSS fix corrects the
-estimate, as REP-105 allows. There is no `odom` frame. `PoseSmoother` does a part of its work: the controller steers by a
-position that does not jump, and the progress, the zones and the planner use the estimate.
+estimate, as REP-105 allows. The estimate also states where the frame `odom` lies in `map`
+(`StateEstimate::odom_to_map`): in `odom` the pose drifts but never jumps, and a jump in `map` changes only that
+transform. The controller steers by a transform that eases to the new one (`PoseSmoother`). The progress, the zones and
+the planner use the estimate in `map`.
 
 Waypoints can be in either frame. The `POST /api/waypoints` body and `--waypoints FILE` use the same format (see
 [`examples/`](../examples)):
