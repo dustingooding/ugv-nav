@@ -41,6 +41,7 @@ add_library(
   ground_costmap.cpp
   local_map.cpp
   ground_in_frame.cpp
+  estimate_switch.cpp
   tipping.cpp
   ground_recorder.cpp)
 add_library(control::control ALIAS vehicle_control)

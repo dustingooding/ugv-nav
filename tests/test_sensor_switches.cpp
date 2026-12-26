@@ -208,3 +208,43 @@ TEST_CASE("Behind an autopilot no sensor can be switched", "[sensor_switches]")
 
   for (const auto& sensor : app::sensors_to_json(simulation)) { CHECK(sensor.at("available") == false); }
 }
+
+TEST_CASE("When the navigation filter stops, the vehicle drives on with the filter of the autopilot", "[sensor_switches]")
+{
+  const auto after = drive_without("rtk", VehicleSensor::navigation_filter, 5.0);
+
+  CHECK(after.least_speed > 4.5);
+  CHECK(after.estimate.position_source == control::PositionSource::external_filter);
+  CHECK(after.age < 0.1);
+}
+
+TEST_CASE("The vehicle takes its navigation filter back when it stands and the filter works again", "[sensor_switches]")
+{
+  auto simulation = f150_with("rtk");
+  run_for(simulation, before_fault);
+  simulation.set_silent_sensors({ VehicleSensor::navigation_filter });
+  run_for(simulation, 2.0);
+  REQUIRE(simulation.uses_backup_filter());
+
+  simulation.set_silent_sensors({});
+  run_for(simulation, 3.0);
+  CHECK(simulation.uses_backup_filter());
+  simulation.set_gear(control::Gear::park);
+  run_for(simulation, 10.0);
+
+  CHECK_FALSE(simulation.uses_backup_filter());
+}
+
+TEST_CASE("When the navigation filter stops in a GNSS outage, the vehicle stops", "[sensor_switches]")
+{
+  auto simulation = f150_with("rtk");
+  run_for(simulation, before_fault);
+  simulation.set_silent_sensors({ VehicleSensor::gnss });
+  run_for(simulation, 3.0);
+
+  simulation.set_silent_sensors({ VehicleSensor::gnss, VehicleSensor::navigation_filter });
+  run_for(simulation, 6.0);
+
+  CHECK_FALSE(simulation.uses_backup_filter());
+  CHECK(simulation.guidance().status().emergency_stopped);
+}

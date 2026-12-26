@@ -2,7 +2,7 @@
 
 // The sensor panel: the sensor set, a switch for each sensor, and what the control side knows of its state. A sensor
 // that is off gives no readings, as with its cable pulled. The vehicle drives on with the rest, but it stops without
-// the IMU, and when its position gets too uncertain.
+// the IMU, and when its position gets too uncertain. With its navigation filter off, it uses the filter of the autopilot.
 function createSensorPanel({ api }) {
   const $ = (id) => document.getElementById(id);
   const LABELS = {
@@ -12,6 +12,7 @@ function createSensorPanel({ api }) {
     wheel_speed: "Wheel speed",
     steering: "Steering angle",
     drive: "Drive torque",
+    navigation_filter: "Navigation filter",
   };
   const SOURCES = {
     none: "none",

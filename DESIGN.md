@@ -261,6 +261,22 @@ plant. The QP code stays the same.
   sensors the vehicle has with its set and its drive: `perfect` has no GNSS receiver and no compass, and in guided mode
   the autopilot has its own sensors, so none can be silent. With the IMU silent the estimate stays at its last value
   and its age grows, and the vehicle stops by the emergency stop.
+- **`EstimateSwitch`** (`control/estimate_switch.hpp`) gives the control side one estimate from two producers: the
+  `StateEstimator` drives, and the filter of the autopilot (EKF3) runs beside it as its backup.
+  - The estimator fails when it gives no newer estimate for 0.1 s (`silence`, shorter than the 0.3 s after which the
+    runtime stops the vehicle), or no usable position, heading or speed. The backup then takes over, if its position,
+    heading and speed are aligned. A GNSS outage makes no switch: the estimator carries the position on, and the backup
+    is not aligned. When both fail, the vehicle stops as it does without a backup.
+  - The backup stays in use until the vehicle stands and the estimator works again. An estimator that starts again needs a
+    vehicle at rest anyway.
+  - `odom` goes on through a switch. The pose in it moves on from the last estimate, and the difference between the two
+    producers changes `odom_to_map`. So the pose smoother spreads it, heading included, and the ground on the local map
+    stays beside the vehicle.
+  - In a direct drive the simulation has no autopilot. `sim::AutopilotFilter` stands in for its filter: the true state
+    with errors of its own that wander, sized by the receiver and the compass of the sensor set, at 50 Hz and 20 ms
+    late. The IMU reading and the slope then come from the tilt filter. In guided mode the estimate comes from the
+    autopilot anyway, and there is no switch.
+  - `VehicleSensor::navigation_filter` silences the estimator, as when its program stops.
 - **`LatestValueAdapter`** (`latest_value_adapter.hpp`) is the plainest producer of the estimate, with no filter. It
   keeps the newest GNSS fix by its stamp. It takes the fix to base_link with the heading, and gives the speed as the
   velocity along the heading, less the turn over the lever arm of the antenna. The covariance has the position, the

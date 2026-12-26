@@ -234,3 +234,19 @@ TEST_CASE("When a correction moves the vehicle in map, the ground stays in its p
   const auto odom_now = *simulation.odom_on_ground();
   CHECK((odom_now.apply(here) - odom_before.apply(here)).norm() < 0.15);
 }
+
+TEST_CASE("When the navigation filter stops, the switch to the filter of the autopilot does not jerk the vehicle",
+  "[estimate_faults][estimate_switch]")
+{
+  auto undisturbed = f150_on_a_straight();
+  const auto without = drive_on(undisturbed, 10.0);
+  auto simulation = f150_on_a_straight();
+  simulation.set_silent_sensors({ VehicleSensor::navigation_filter });
+
+  const auto with = drive_on(simulation, 10.0);
+
+  CHECK(simulation.uses_backup_filter());
+  CHECK_FALSE(simulation.guidance().status().emergency_stopped);
+  CHECK(with.most_lateral_acceleration < without.most_lateral_acceleration + 0.6);
+  CHECK(with.most_offset < 0.5);
+}

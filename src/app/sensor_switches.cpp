@@ -63,6 +63,8 @@ auto to_string(VehicleSensor sensor) -> const char*
     return "steering";
   case VehicleSensor::drive:
     return "drive";
+  case VehicleSensor::navigation_filter:
+    return "navigation_filter";
   }
   return "";
 }

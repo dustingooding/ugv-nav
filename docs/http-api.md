@@ -55,6 +55,6 @@ moves the datum: each point keeps its place on the earth.
 | `GET /api/config` | | The configuration with the knob edits, as an overlay |
 | `GET /api/sensor_sets` | | The sensor sets |
 | `POST /api/sensor_set` | `{"name": "rtk"}` | Selects a sensor set |
-| `POST /api/sensors` | `{"sensor": "gnss", "on": false}` | Switches `gnss`, `imu`, `compass`, `wheel_speed`, `steering` or `drive`. 400 for a sensor that the vehicle does not have now |
+| `POST /api/sensors` | `{"sensor": "gnss", "on": false}` | Switches `gnss`, `imu`, `compass`, `wheel_speed`, `steering`, `drive` or `navigation_filter`. 400 for a sensor that the vehicle does not have now |
 | `POST /api/action` | `{"action": "pause"}` | `pause`, `resume`, `toggle_pause`, `step`, `reset` or `disturb` |
 | `GET /api/stream` | | Telemetry frames as server-sent events, about 30 each second |

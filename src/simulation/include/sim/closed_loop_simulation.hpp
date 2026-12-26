@@ -19,6 +19,7 @@
 #include "control/angles.hpp"
 #include "control/control_runtime.hpp"
 #include "control/drive_interface.hpp"
+#include "control/estimate_switch.hpp"
 #include "control/frame_transform.hpp"
 #include "control/ground_estimator.hpp"
 #include "control/guidance_runner.hpp"
@@ -33,6 +34,7 @@
 #include "control/waypoint_mission.hpp"
 #include "control/wheel_speed_motion.hpp"
 #include "estimation/state_estimator.hpp"
+#include "sim/autopilot_filter.hpp"
 #include "sim/autopilot_filter_health.hpp"
 #include "sim/body_attitude.hpp"
 #include "sim/body_motion.hpp"
@@ -85,15 +87,17 @@ struct MeasurementNoise
   double drive{ 0.0 };// drive torque sensors, as force per unit mass [m/s²]
 };
 
-// The sensors that an operator can silence while the vehicle drives.
-enum class VehicleSensor { gnss, imu, compass, wheel_speed, steering, drive };
+// What an operator can silence while the vehicle drives: the sensors, and the navigation filter of the vehicle, which
+// then gives no newer estimate, as when its program stops.
+enum class VehicleSensor { gnss, imu, compass, wheel_speed, steering, drive, navigation_filter };
 
 inline constexpr std::array vehicle_sensors{ VehicleSensor::gnss,
   VehicleSensor::imu,
   VehicleSensor::compass,
   VehicleSensor::wheel_speed,
   VehicleSensor::steering,
-  VehicleSensor::drive };
+  VehicleSensor::drive,
+  VehicleSensor::navigation_filter };
 
 struct SimulationConfig
 {
@@ -380,6 +384,8 @@ public:
       return config_.sensors.ground_truth or steering_sensor_.has_value();
     case VehicleSensor::drive:
       return HasAppliedDrive<Plant> and config_.drive_sensor_tolerance.has_value();
+    case VehicleSensor::navigation_filter:
+      return estimator_.has_value();
     }
     return false;
   }
@@ -458,10 +464,12 @@ public:
   [[nodiscard]] auto errors() const -> const TrackingErrors& { return errors_; }
   // What the vehicle learned of the ground, with the readings of the last control cycle.
   [[nodiscard]] auto ground() const -> control::GroundEstimate { return runtime_.ground(); }
-  // The estimate of the last control cycle that gave a command. Empty before the first one.
+  // Whether the estimate comes from the filter of the autopilot, because the navigation filter of the vehicle failed.
+  [[nodiscard]] auto uses_backup_filter() const -> bool { return estimate_switch_.uses_backup(); }
   // CPU time of the state estimator in the last control cycle [ms]. Empty when no estimator runs.
   [[nodiscard]] auto estimator_cpu_ms() const -> std::optional<double> { return estimator_cpu_ms_; }
 
+  // The estimate of the last control cycle that gave a command. Empty before the first one.
   [[nodiscard]] auto last_estimate() const -> const std::optional<StateEstimate>& { return runtime_.last_estimate(); }
   // The state of the vehicle as the control side knows it: the measurement of the last control cycle. Before the first
   // cycle, it is the state at the start.
@@ -791,7 +799,8 @@ private:
   }
 
   // The state estimator gives the estimate and the IMU reading, from the readings that arrived since the last cycle.
-  // Nothing until it starts.
+  // Nothing until it starts. When it fails, the filter of the autopilot takes its place (see control::EstimateSwitch):
+  // the IMU reading and the slope then come from the tilt of the IMU, as from the attitude of the autopilot.
   auto measure_with_estimator(const SensorRecord& record) -> ControlCycleInput
   {
     const auto wheel_speed = read_wheel_speed(record);
@@ -799,7 +808,58 @@ private:
     const auto heading = read_compass();
     const auto fixes = gnss_->arrivals(time());
     const auto imu_readings = imu_unit_->arrivals(time());
+    const auto backup = measure_with_autopilot(record, fixes, imu_readings, wheel_speed);
+    if (silent(VehicleSensor::navigation_filter)) {
+      filter_was_silent_ = true;
+    } else {
+      if (std::exchange(filter_was_silent_, false)) { estimator_->reset(); }
+      run_estimator(wheel_speed, drive, heading, fixes, imu_readings);
+      filter_estimate_ = estimator_->estimate();
+    }
+    auto estimate = estimate_switch_.choose(filter_estimate_, backup, time());
+    if (not estimate) { return {}; }
+    auto imu = estimator_->imu();
+    if (estimate_switch_.uses_backup()) {
+      imu = raw_imu_reading_;
+      if (imu) {
+        imu->measured_at = estimate->valid_at;
+        estimate->slope = tilt_slope(*imu, estimate->state.yaw, tilt_slope_deviation);
+      }
+    }
+    return { .estimate = *estimate,
+      .imu = imu,
+      .turn = read_turn(record),
+      .wheel_speed = wheel_speed,
+      .drive = drive };
+  }
 
+  // The estimate of the autopilot's filter, and in raw_imu_reading_ the motion that its attitude gives.
+  auto measure_with_autopilot(const SensorRecord& record,
+    const std::vector<StreamSample<control::GnssReading>>& fixes,
+    const std::vector<StreamSample<control::RawImuReading>>& imu_readings,
+    const std::optional<Reading>& wheel_speed) -> std::optional<StateEstimate>
+  {
+    if (not fixes.empty() and not silent(VehicleSensor::gnss)) { autopilot_filter_->receive_fix(time()); }
+    if (not silent(VehicleSensor::imu)) { autopilot_filter_->update(record.state, record.time); }
+    const auto estimate = autopilot_filter_->estimate(time());
+    if (wheel_speed) { wheel_motion_.add(*wheel_speed); }
+    if (not silent(VehicleSensor::imu)) {
+      for (const auto& reading : imu_readings) {
+        const double yaw_rate = (config_.imu_mount.linear() * reading.value.angular_rate).z();
+        const auto motion = estimate ? wheel_motion_.motion(*estimate, yaw_rate) : std::nullopt;
+        raw_imu_reading_ = raw_imu_->update(reading.value, motion);
+      }
+    }
+    return estimate;
+  }
+
+  // Gives the state estimator the readings that arrived since the last cycle.
+  void run_estimator(const std::optional<Reading>& wheel_speed,
+    const std::optional<DriveMeasurement>& drive,
+    const std::optional<Reading>& heading,
+    const std::vector<StreamSample<control::GnssReading>>& fixes,
+    const std::vector<StreamSample<control::RawImuReading>>& imu_readings)
+  {
     const double start_ms = control::thread_cpu_ms();
     estimator_->receive_wheel_speed(wheel_speed);
     estimator_->set_sliding(runtime_.ground().sliding);
@@ -814,15 +874,7 @@ private:
     for (const auto& reading : imu_readings) {
       if (not silent(VehicleSensor::imu)) { estimator_->receive(reading.value, reading.arrives_at); }
     }
-    const auto estimate = estimator_->estimate();
-    const auto imu = estimator_->imu();
     estimator_cpu_ms_ = control::thread_cpu_ms() - start_ms;
-    if (not estimate) { return {}; }
-    return { .estimate = *estimate,
-      .imu = imu,
-      .turn = read_turn(record),
-      .wheel_speed = wheel_speed,
-      .drive = drive };
   }
 
   // Whether the applied command holds a vehicle at rest: a torque drive that does not push it, or sides that stand
@@ -1038,6 +1090,10 @@ private:
   {
     estimator_.reset();
     estimator_cpu_ms_.reset();
+    filter_estimate_.reset();
+    filter_was_silent_ = false;
+    estimate_switch_.reset();
+    autopilot_filter_.reset();
     runtime_.restart_estimate();
     if (not imu_unit_ or not gnss_ or not compass_) { return; }
     auto params =
@@ -1045,6 +1101,8 @@ private:
         config_.sensors, config_.imu_mount, config_.gnss_antenna, config_.suspension, config_.slip);
     params.turn_time_constant = config_.yaw_acceleration_time_constant;
     estimator_.emplace(params);
+    constexpr std::uint32_t autopilot_seed_offset{ 6000 };
+    autopilot_filter_.emplace(config_.sensors, config_.seed + autopilot_seed_offset);
     drive_command_ = {};
     if constexpr (std::same_as<typename Drive::Command, ControlInput>) {
       drive_command_.acceleration = -config_.full_drive;
@@ -1112,6 +1170,10 @@ private:
   std::optional<ScalarSensor> steering_sensor_;
   std::optional<estimation::StateEstimator> estimator_;
   std::optional<double> estimator_cpu_ms_;
+  std::optional<StateEstimate> filter_estimate_;// the last one of estimator_
+  bool filter_was_silent_{ false };
+  std::optional<AutopilotFilter> autopilot_filter_;// the backup of estimator_
+  control::EstimateSwitch estimate_switch_;
   std::optional<WaypointMission> mission_;
   control::WaypointLog score_log_;
   typename Drive::Command drive_command_{};

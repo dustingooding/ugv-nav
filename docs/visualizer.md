@@ -67,7 +67,8 @@
   - Mouse: scroll to zoom, drag to pan. A pan turns off follow mode, and `F` turns it on again.
 - **Sensors**: select the sensor set, and switch each sensor off and on while the vehicle drives. A sensor that is off
   gives no readings, as with its cable pulled, and the vehicle drives on with the others. The panel starts with `rtk`
-  (`visualizer_sensor_set`). With `perfect`, the simulator gives the true position and heading, so GNSS and compass are
+  (`visualizer_sensor_set`). With *Navigation filter* off, the program of
+  the vehicle's own filter stops, and the vehicle drives on with the estimate of the autopilot's filter. With `perfect`, the simulator gives the true position and heading, so GNSS and compass are
   grey, and the vehicle senses the ground around it, which the other sets do not. A change of the set starts the estimator again, which stops a moving vehicle for a moment. *Estimate* shows what
   the position comes from, its standard deviations, its age, and how many fixes the estimator rejected. With GNSS off it
   reads *wheels carry speed*, and with the wheel speed off too *dead reckoning*. The vehicle drives slower as the

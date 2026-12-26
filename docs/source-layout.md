@@ -49,6 +49,7 @@ src/control/              library control::control (namespace control): guidance
   sensor_spec             SensorSet: the sensors of a vehicle, their timing and their errors
   frame_transform, ground_in_frame   where one frame lies in another, and a ground source seen from another frame
   pose_smoother           spreads a correction of the position over time
+  estimate_switch         takes the autopilot's estimate when the vehicle's own filter fails
   state_estimate          StateEstimate: the state with its covariance, status and age, and the ground slope
   local_ground            the estimated slope and its trend for the prediction models, and no map
   control_cycle_input     ControlCycleInput: the estimate and the sensor readings of one cycle
@@ -101,6 +102,7 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   autopilot_telemetry     the autopilot side: streams the telemetry messages at their rates
   mavlink_guided_link     the MAVLink link between the controller and the autopilot, with its CPU time
   sensor_errors           the errors and the timing of a sensor channel
+  autopilot_filter        stands in for the autopilot's filter as the backup in a direct drive
   gnss_receiver           GNSS fixes of the antenna, with scripted faults
   imu_unit                raw IMU readings at the mount
   scalar_sensor           compass, motor-speed wheel speed and steering sensor

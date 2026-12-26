@@ -5,6 +5,7 @@ add_library(
   surface_contact.cpp
   wheeled_body.cpp
   ackermann_plant.cpp
+  autopilot_filter.cpp
   autopilot_filter_health.cpp
   autopilot_plant.cpp
   autopilot_telemetry.cpp
