@@ -2,13 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numbers>
 #include <utility>
+
+#include "control/heading_walk.hpp"
 
 namespace control {
 
 namespace {
-  constexpr double check_step = 0.25;// [m] between the poses that the guard checks
+  constexpr double check_step = HeadingWalk::check_step;// [m] between the poses that the guard checks
 }// namespace
 
 auto ZoneGuard::set_zones(std::vector<costmap::Zone> zones, costmap::Footprint footprint) -> bool
@@ -74,31 +75,21 @@ auto ZoneGuard::on_heading(const VehicleState& vehicle, double heading, double r
   -> std::optional<ZoneAhead>
 {
   if (zones_.empty()) { return std::nullopt; }
-  constexpr double pivot_step = std::numbers::pi / 36.0;// 5°
-  costmap::Pose pose{ .x = vehicle.x, .y = vehicle.y, .yaw = vehicle.yaw };
-  double to_turn = std::remainder(heading - vehicle.yaw, 2.0 * std::numbers::pi);
-  double distance = 0.0;
+  HeadingWalk walk{ { .x = vehicle.x, .y = vehicle.y, .yaw = vehicle.yaw }, heading, radius };
   std::optional<costmap::ZoneKind> not_yet_out;
-  while (distance <= reach) {
+  while (walk.distance() <= reach) {
+    const auto& pose = walk.pose();
     const auto broken = costmap::broken_zone(zones_, footprint_, pose);
-    if (broken and not leaving) { return ZoneAhead{ .distance = distance, .kind = *broken }; }
+    if (broken and not leaving) { return ZoneAhead{ .distance = walk.distance(), .kind = *broken }; }
     leaving = leaving and broken;
     not_yet_out = broken;
-    double step = check_step;
-    if (std::abs(to_turn) > 1e-9) {
-      const double most = radius > 0.0 ? check_step / radius : pivot_step;
-      const double turn = std::clamp(to_turn, -most, most);
-      step = radius * std::abs(turn);
-      pose.yaw += turn;
-      to_turn -= turn;
-    } else {
+    double straight = check_step;
+    if (not walk.turns()) {
       // The outline cannot reach a zone within its clearance less the circumscribed radius.
       const double free = costmap::clearance(zones_, { .x = pose.x, .y = pose.y }) - footprint_.circumscribed_radius();
-      step = std::max(check_step, free);
+      straight = std::max(check_step, free);
     }
-    pose.x += step * std::cos(pose.yaw);
-    pose.y += step * std::sin(pose.yaw);
-    distance += step;
+    walk.advance(straight);
   }
   if (not_yet_out) { return ZoneAhead{ .distance = 0.0, .kind = *not_yet_out }; }
   return std::nullopt;

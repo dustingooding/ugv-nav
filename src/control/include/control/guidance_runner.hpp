@@ -119,7 +119,7 @@ struct GuidanceStatus
   // The waypoints passed on all routes since the start, with the route and the index that each came from.
   std::vector<LoggedWaypoint> waypoint_log;
   std::vector<ImpasseReport> impasse_reports;
-  // Lethal ground of the local costmap on the course ahead, or a zone on the course or on the commanded heading. The
+  // Lethal ground of the local costmap or a zone, on the course ahead or on the commanded heading. The
   // vehicle stops short of it and holds there until it clears or a new command comes. Kind lethal_ground, keep_out or
   // keep_in. The distance is where the outline first covers the lethal ground or breaks the zone: along the path on a
   // route, from the vehicle on a heading command.
@@ -311,6 +311,10 @@ private:
   };
   auto way_back_to_course(const GuidanceObservation& observation, const PathPoint& nearest) -> std::optional<WayBack>;
   [[nodiscard]] auto straight_ahead(const VehicleState& measured, double reach) const -> std::optional<Impasse>;
+  [[nodiscard]] auto block_on_heading(const VehicleState& measured, double heading, double radius, double reach, bool leaving)
+    const -> std::optional<Impasse>;
+  [[nodiscard]] auto lethal_ground_on_heading(const VehicleState& measured, double heading, double radius, double reach) const
+    -> std::optional<double>;
   [[nodiscard]] auto facing_away_from_path(const VehicleState& measured, const PathPoint& nearest) const -> bool;
   void watch_for_impasse(const GuidanceObservation& observation, const ReferenceTrajectory& reference);
   void watch_course_ahead(const VehicleState& measured);

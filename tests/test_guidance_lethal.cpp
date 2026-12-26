@@ -171,3 +171,93 @@ TEST_CASE("Park stops short of lethal ground that is nearer than a comfortable s
   CHECK(reference.points.back().x < 48.5);
   CHECK(runner.status().urgent_stop);
 }
+
+namespace {
+// A runner on a heading command [rad], with a wall across x = 50 m.
+auto runner_on_heading(double heading, double speed = 5.0, double min_turning_radius = 3.0) -> control::GuidanceRunner
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .lethal_margin = 1.0 } };
+  runner.set_speed_profile(control::SpeedProfileParams{ .cruise_speed = 8.0,
+    .max_deceleration = 2.0,
+    .turning_radius = min_turning_radius,
+    .min_turning_radius = min_turning_radius });
+  runner.set_local_costmap(local_costmap(ground_with_wall));
+  runner.command_heading_speed({ .heading = heading, .speed = speed });
+  return runner;
+}
+}// namespace
+
+TEST_CASE("A heading command stops short of lethal ground on its heading by the outline and the margin",
+  "[guidance][lethal][heading]")
+{
+  auto runner = runner_on_heading(0.0);
+
+  const auto reference = runner.update(at(42.0, 5.0), steps, dt);
+
+  REQUIRE(runner.status().blocked.has_value());
+  CHECK(runner.status().blocked->kind == control::ImpasseKind::lethal_ground);
+  CHECK(runner.status().blocked->distance == Approx(6.5).margin(0.3));
+  for (const auto& point : reference.points) { CHECK(point.x <= 47.5 + 0.3); }
+  CHECK(reference.points.back().speed == Approx(0.0).margin(1e-6));
+}
+
+TEST_CASE("A heading command holds at rest short of lethal ground, and drives on when it leads away",
+  "[guidance][lethal][heading]")
+{
+  auto runner = runner_on_heading(0.0, 5.0, 0.0);
+  const auto held = runner.update(at(47.4, 0.0), steps, dt);
+  CHECK(held.tracking == control::TrackingMode::hold);
+  CHECK(runner.status().held_short);
+
+  runner.command_heading_speed({ .heading = 3.0, .speed = 5.0 });
+  const auto away = runner.update(at(47.4, 0.0), steps, dt);
+
+  CHECK_FALSE(runner.status().held_short);
+  CHECK_FALSE(runner.status().blocked.has_value());
+  CHECK(away.tracking != control::TrackingMode::hold);
+}
+
+TEST_CASE("A heading command counts the turn onto the heading: a turn into lethal ground is blocked",
+  "[guidance][lethal][heading]")
+{
+  auto runner = runner_on_heading(3.0);
+
+  (void)runner.update(at(47.4, 0.0), steps, dt);
+
+  REQUIRE(runner.status().blocked.has_value());
+  CHECK(runner.status().blocked->kind == control::ImpasseKind::lethal_ground);
+}
+
+TEST_CASE("A vehicle that turns away from lethal ground slows until it can stop on the heading that it has",
+  "[guidance][lethal][heading]")
+{
+  auto near = runner_on_heading(1.5, 8.0);
+  auto far = runner_on_heading(1.5, 8.0);
+
+  const auto slowed = near.update(at(33.0, 5.0), steps, dt);
+  const auto free = far.update(at(0.0, 5.0), steps, dt);
+
+  CHECK_FALSE(near.status().blocked.has_value());
+  CHECK(slowed.points.back().speed < free.points.back().speed - 0.3);
+}
+
+TEST_CASE("A heading command brakes with an urgent stop when lethal ground is nearer than the planned braking",
+  "[guidance][lethal][heading]")
+{
+  auto runner = runner_on_heading(0.0, 8.0);
+
+  (void)runner.update(at(42.0, 8.0), steps, dt);
+
+  CHECK(runner.status().urgent_stop);
+}
+
+TEST_CASE("A heading command along lethal ground beside the vehicle drives on", "[guidance][lethal][heading]")
+{
+  auto runner = runner_on_heading(0.5 * 3.14159265, 5.0);
+  auto observation = at(47.0, 5.0);
+  observation.estimate.state.yaw = 0.5 * 3.14159265;
+
+  (void)runner.update(observation, steps, dt);
+
+  CHECK_FALSE(runner.status().blocked.has_value());
+}

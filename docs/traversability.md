@@ -67,6 +67,11 @@ Ground that no source knows is not lethal. When the vehicle outline would cover 
 brakes. It goes on when the ground clears or a new route comes. The visualizer badge shows STOPPING · LETHAL and then
 BLOCKED · LETHAL. The headless report gives a `blocked:` line. The route cost does not set the speed.
 
+This holds on a route and on a heading command. The vehicle stops only for ground that is lethal on the local map, which
+needs a confidence of at least `lethal_confidence` (default 0.9). The preset maps have a confidence of 0.6, so with them
+alone a heading command drives over a cliff. The headless report of a heading command then says `drove over lethal ground`
+and fails.
+
 ## Route search
 
 A leg of a route that is impassable as drawn is searched around the impasse (a hybrid A* at the

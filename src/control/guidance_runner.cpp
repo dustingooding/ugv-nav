@@ -9,6 +9,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "control/heading_walk.hpp"
+
 namespace control {
 
 namespace {
@@ -522,17 +524,18 @@ auto GuidanceRunner::must_stop_in_zone(const VehicleState& measured) const -> bo
 }
 
 // The plan of a heading command, or of a vehicle that goes back to its course near a zone.
-// - The vehicle stops the stop margin short of a zone on the turn onto the heading or on the heading, and holds there
-//   until the command leads clear of the zone.
-// - A vehicle on slick ground can fail to make the turn. So it goes no faster than it can stop short of a zone on the
-//   heading that it has. A vehicle that pivots also keeps the room to turn in place until it is on the heading. Any
-//   other goes at a crawl at least, because it must roll to turn.
+// - The vehicle stops the stop margin short of a zone or lethal ground on the turn onto the heading or on the heading,
+//   and holds there until the command leads clear of it.
+// - A vehicle on slick ground can fail to make the turn. So it goes no faster than it can stop short of a zone or lethal
+//   ground on the heading that it has. A vehicle that pivots also keeps the room to turn in place short of a zone, until
+//   it is on the heading. Any other goes at a crawl at least, because it must roll to turn.
 // - In a zone, the command drives the vehicle out at nudge_speed at most. The vehicle holds when the command does not
 //   lead out.
 auto GuidanceRunner::plan_heading(const GuidanceObservation& observation, HeadingSpeedCommand command) -> DrivePlan
 {
   const auto& measured = observation.estimate.state;
   const auto& grip = observation.ground.grip;
+  if (local_costmap_) { (void)local_costmap_->recenter({ .x = measured.x, .y = measured.y }); }
   constexpr double exit_reach = 200.0;// [m] how far a command may lead before it is out of a zone
   const double reach = look_ahead_distance(std::max(std::abs(measured.speed), command.speed));
   const double reaction_distance = std::abs(measured.speed) * brake_reaction_time;
@@ -543,8 +546,8 @@ auto GuidanceRunner::plan_heading(const GuidanceObservation& observation, Headin
   const bool leaving = status_.zone_breach.has_value();
   if (leaving) {
     command.speed = std::min(command.speed, params_.nudge_speed);
-  } else if (const auto zone = zones_.on_heading(measured, measured.yaw, 0.0, reach, false)) {
-    const double distance = zone->distance - stop_margin_ - reaction_distance;
+  } else if (const auto ahead = straight_ahead(measured, reach)) {
+    const double distance = ahead->distance - stop_margin_ - reaction_distance;
     const double stoppable = stoppable_speed(measured, measured.yaw, profile_, grip, distance, command.speed);
     command.speed = std::min(command.speed, std::max(least_speed, stoppable));
   }
@@ -555,13 +558,14 @@ auto GuidanceRunner::plan_heading(const GuidanceObservation& observation, Headin
       command.speed = stoppable_speed(measured, measured.yaw, profile_, grip, distance, command.speed);
     }
   }
-  const auto zone = zones_.on_heading(measured, command.heading, radius, leaving ? std::max(reach, exit_reach) : reach, leaving);
-  if (not zone) { return { .heading = command }; }
-  status_.blocked = Impasse{ .distance = zone->distance, .grade = 0.0, .kind = impasse_kind(zone->kind) };
-  const double stop_at = std::max(0.0, zone->distance - stop_margin_);
+  const auto block =
+    block_on_heading(measured, command.heading, radius, leaving ? std::max(reach, exit_reach) : reach, leaving);
+  if (not block) { return { .heading = command }; }
+  status_.blocked = block;
+  const double stop_at = std::max(0.0, block->distance - stop_margin_);
   const bool at_stop = std::abs(measured.speed) < params_.stopped_speed and stop_at <= params_.waypoint_tolerance;
   if (not at_stop
-      and measured.speed > stoppable_speed(measured, command.heading, profile_, grip, zone->distance, measured.speed)) {
+      and measured.speed > stoppable_speed(measured, command.heading, profile_, grip, block->distance, measured.speed)) {
     return { .heading = command,
       .stop = StopRequest{ .cause = StopCause::near_block, .kind = StopKind::urgent, .way = StopWay::own_heading } };
   }
@@ -624,7 +628,7 @@ auto GuidanceRunner::park_stop_ahead(const GuidanceObservation& observation) -> 
 }
 
 // Whether a vehicle that does not follow a path needs more than the planned braking to keep lethal_margin to the first
-// zone or lethal ground on the heading that it has, or to the first zone on its turn onto the commanded heading.
+// zone or lethal ground on the heading that it has, or on its turn onto the commanded heading.
 auto GuidanceRunner::must_brake_hard_off_course(const GuidanceObservation& observation) -> bool
 {
   const auto& measured = observation.estimate.state;
@@ -640,7 +644,7 @@ auto GuidanceRunner::must_brake_hard_off_course(const GuidanceObservation& obser
   const auto* command = std::get_if<HeadingSpeedCommand>(&command_);
   if (not command) { return false; }
   const double heading = command->heading;
-  const auto on_turn = zones_.on_heading(measured, heading, turn_radius(measured.speed, grip), reach, false);
+  const auto on_turn = block_on_heading(measured, heading, turn_radius(measured.speed, grip), reach, false);
   return on_turn and needs_more(heading, on_turn->distance);
 }
 
@@ -831,22 +835,38 @@ auto GuidanceRunner::way_back_to_course(const GuidanceObservation& observation, 
 // The first zone or lethal ground on the heading that the vehicle has, within `reach` [m].
 auto GuidanceRunner::straight_ahead(const VehicleState& measured, double reach) const -> std::optional<Impasse>
 {
+  return block_on_heading(measured, measured.yaw, 0.0, reach, false);
+}
+
+// The first zone or lethal ground within `reach` [m] for a vehicle that turns onto `heading` at `radius` [m] and then
+// drives straight on. A vehicle that is `leaving` a zone may drive out of it (see ZoneGuard::on_heading), but not over
+// lethal ground.
+auto GuidanceRunner::block_on_heading(const VehicleState& measured, double heading, double radius, double reach, bool leaving) const
+  -> std::optional<Impasse>
+{
   std::optional<Impasse> first;
-  if (const auto zone = zones_.on_heading(measured, measured.yaw, 0.0, reach, false)) {
+  if (const auto zone = zones_.on_heading(measured, heading, radius, reach, leaving)) {
     first = Impasse{ .distance = zone->distance, .grade = 0.0, .kind = impasse_kind(zone->kind) };
     reach = zone->distance;
   }
-  if (not local_costmap_) { return first; }
-  const double step = 0.5 * local_costmap_->geometry().resolution;
-  for (double distance = 0.0; distance < reach; distance += step) {
-    const costmap::Pose pose{ .x = measured.x + distance * std::cos(measured.yaw),
-      .y = measured.y + distance * std::sin(measured.yaw),
-      .yaw = measured.yaw };
-    if (local_costmap_->footprint_cost(pose).value >= costmap::lethal) {
-      return Impasse{ .distance = distance, .grade = 0.0, .kind = ImpasseKind::lethal_ground };
-    }
+  if (const auto lethal = lethal_ground_on_heading(measured, heading, radius, reach)) {
+    first = Impasse{ .distance = *lethal, .grade = 0.0, .kind = ImpasseKind::lethal_ground };
   }
   return first;
+}
+
+// [m] Where the outline first covers lethal ground on the local costmap, on the way of block_on_heading. The search ends
+// where the vehicle leaves the map.
+auto GuidanceRunner::lethal_ground_on_heading(const VehicleState& measured, double heading, double radius, double reach) const
+  -> std::optional<double>
+{
+  if (not local_costmap_) { return std::nullopt; }
+  const auto on_map = [&](const costmap::Pose& pose) { return local_costmap_->geometry().cell_at(pose.x, pose.y); };
+  HeadingWalk walk{ { .x = measured.x, .y = measured.y, .yaw = measured.yaw }, heading, radius };
+  for (; walk.distance() < reach and on_map(walk.pose()); walk.advance()) {
+    if (local_costmap_->footprint_cost(walk.pose()).value >= costmap::lethal) { return walk.distance(); }
+  }
+  return std::nullopt;
 }
 
 // The first of the lethal ground on the local costmap and the zone on the course ahead blocks the course: the plan stops

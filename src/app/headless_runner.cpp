@@ -467,6 +467,37 @@ void report_learned_ground(const Supervisor& supervisor)
     return std::abs(errors.heading) < criteria.heading_tolerance and std::abs(errors.speed) < criteria.speed_tolerance;
   }
 
+  // Watches the true ground under base_link for a place that the vehicle cannot pass, whatever its maps say.
+  class LethalGroundWatch
+  {
+  public:
+    LethalGroundWatch(const AppSettings& settings, control::SpeedProfileParams vehicle)
+      : terrain_{ active_terrain(settings) }, surface_{ active_surface(settings) }, vehicle_{ std::move(vehicle) },
+        params_{ settings.costmap.planner.ground }
+    {}
+
+    void observe(const VehicleState& vehicle)
+    {
+      if (crossed_ or not vehicle_.ground) { return; }
+      const auto gradient = terrain_.gradient(vehicle.x, vehicle.y);
+      const auto surface = surface_.at(vehicle.x, vehicle.y);
+      const costmap::GroundEstimate ground{ .grade_east = { .value = gradient.east, .confidence = 1.0 },
+        .grade_north = { .value = gradient.north, .confidence = 1.0 },
+        .grip = { .value = surface.grip, .confidence = 1.0 },
+        .drag = { .value = surface.drag, .confidence = 1.0 } };
+      if (control::assess_ground(vehicle_, ground, params_).lethal) { crossed_ = { .x = vehicle.x, .y = vehicle.y }; }
+    }
+    // The first place that the vehicle drove over and cannot pass.
+    [[nodiscard]] auto crossed() const -> const std::optional<costmap::Point>& { return crossed_; }
+
+  private:
+    Terrain terrain_;
+    SurfaceField surface_;
+    control::SpeedProfileParams vehicle_;
+    control::GroundCostParams params_;
+    std::optional<costmap::Point> crossed_;
+  };
+
   // Reads a waypoint file in the /api/waypoints JSON format and prints the points in both frames.
   auto load_waypoint_file(const std::string& path, const GeodeticPosition& default_datum) -> std::optional<Scenario>
   {
@@ -597,6 +628,7 @@ void report_learned_ground(const Supervisor& supervisor)
     }
 
     RunStatistics statistics;
+    LethalGroundWatch lethal_ground{ settings, simulation.speed_profile() };
     const auto control_steps = simulation.control_interval_steps();
     const double budget_ms = simulation.controller().config().real_time_budget_ms;
     std::int64_t step = 0;
@@ -604,6 +636,7 @@ void report_learned_ground(const Supervisor& supervisor)
       simulation.step();
       if (step++ % control_steps == 0) {
         statistics.record(simulation, budget_ms);
+        if (options.heading_deg) { lethal_ground.observe(vehicle_of(simulation).state()); }
         if (csv.is_open()) { write_csv_row(csv, simulation); }
         // No planner takes the ground readings of a run without a mission.
         (void)simulation.take_ground_readings();
@@ -616,8 +649,12 @@ void report_learned_ground(const Supervisor& supervisor)
       if (laps_done(simulation, options.laps)) { break; }
     }
 
-    const bool success =
+    const bool reached =
       simulation.mission() ? report_mission(simulation, supervisor) : report_heading(simulation, settings.headless);
+    const bool success = reached and not lethal_ground.crossed();
+    if (const auto& place = lethal_ground.crossed()) {
+      std::cout << std::format("drove over lethal ground at ({:.1f}, {:.1f}) m\n", place->x, place->y);
+    }
     report_emergency_stop(simulation);
     report_lost_position(simulation);
     report_blocked(simulation);

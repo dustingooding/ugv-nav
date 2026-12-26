@@ -33,6 +33,7 @@ add_library(
   ground_estimator.cpp
   mpc_controller.cpp
   waypoint_mission.cpp
+  heading_walk.cpp
   zone_guard.cpp
   motion_state.cpp
   pose_smoother.cpp

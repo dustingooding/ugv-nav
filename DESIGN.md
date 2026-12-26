@@ -1139,6 +1139,12 @@ lower turn weights because its turn input is a yaw rate.
     the drive to the brakes: on ice the plan uses all the grip, so a late start cannot be made good. On ice a vehicle at
     speed can also fail to make the turn. So it goes no faster than it can stop short of a zone on the heading that it has,
     but at least at a crawl (1 m/s), so that it can turn away.
+  - **Lethal ground on a heading command** (`GuidanceRunner::block_on_heading`): the guidance walks the same way over the
+    local costmap (`HeadingWalk`), as far as the map reaches, and treats lethal ground as it treats a zone: the vehicle
+    stops short of it, holds, and goes no faster than it can stop short of it on the heading that it has. A vehicle whose
+    outline covers lethal ground holds, as on a route: no command drives it on. Only ground that is lethal on the local
+    map counts, so it must be known with at least `lethal_confidence` (0.9). The preset maps have 0.6. A headless run on a
+    heading command fails when base_link drives over ground that is lethal in the true terrain (`LethalGroundWatch`).
   - **Zone breach** (`GuidanceStatus::zone_breach`): the outline at the measured pose breaks a zone. In Drive, the vehicle
     makes an urgent stop and holds. A route or a heading command that the vehicle took while it was in the zone may drive it
     out, once. The command that took it in does not count, and a change of the zones ends the permission. A heading command

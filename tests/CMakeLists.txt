@@ -261,6 +261,20 @@ foreach(vehicle f150 x_maxx warthog)
   endforeach()
   set_tests_properties("mission: ${vehicle} zone_added" PROPERTIES FAIL_REGULAR_EXPRESSION "zone breach")
 endforeach()
+# On a heading command toward the cliff, the vehicle stops short of the wall that it senses with certainty.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "headless: ${vehicle} on a heading command stops short of a cliff"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} ${sensed_cliffs} --heading -30 --speed 5 --duration 30)
+  set_tests_properties("headless: ${vehicle} on a heading command stops short of a cliff" PROPERTIES
+    PASS_REGULAR_EXPRESSION "blocked: held short of lethal ground at [0-9.]+ m ahead" FAIL_REGULAR_EXPRESSION
+    "drove over lethal ground")
+endforeach()
+# Nothing tells this vehicle of the wall, so it drives over it, and the run fails.
+add_test(NAME "headless: a run that drives over a cliff on a heading command fails"
+  COMMAND vehicle_sim --headless --vehicle warthog --terrain cliffs --set costmap.sensing.enabled=false
+          --set terrains.cliffs.confidence=0 --heading -30 --speed 5 --duration 30)
+set_tests_properties("headless: a run that drives over a cliff on a heading command fails" PROPERTIES
+  PASS_REGULAR_EXPRESSION "drove over lethal ground at .*-> FAIL")
 # On ice, the turn onto the heading fails at speed, and the brakes have no grip to spare.
 foreach(vehicle f150 x_maxx warthog)
   add_test(NAME "headless: ${vehicle} on a heading command on ice stays in the keep-in zone"
