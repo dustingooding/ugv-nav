@@ -62,6 +62,8 @@ private:
   void exchange_with_planner();
   void report_to_planner();
   [[nodiscard]] auto local_costmap() const -> const costmap::Costmap*;
+  // Where the frame of the local map lies in `map`.
+  [[nodiscard]] auto local_costmap_frame() const -> control::FrameTransform;
   void set_gear(control::Gear gear);
   [[nodiscard]] auto gear() const -> control::Gear;
   void emergency_stop();

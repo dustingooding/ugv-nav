@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "control/frame_transform.hpp"
 #include "control/path.hpp"
 #include "control/speed_profile.hpp"
 #include "costmap/costmap.hpp"
@@ -29,8 +30,9 @@ struct MapVerdict
 auto first_impasse(const std::optional<control::Impasse>& course, const std::optional<MapVerdict>& map)
   -> std::optional<control::Impasse>;
 
-// The centers of the lethal cells of `map`, for example of the guidance's local map.
-auto lethal_cells(const costmap::Costmap& map) -> std::vector<costmap::Point>;
+// The centers, in `map`, of the lethal cells of the guidance's local map, whose frame `odom` lies at `odom_to_map`.
+auto lethal_cells(const costmap::Costmap& local, const control::FrameTransform& odom_to_map)
+  -> std::vector<costmap::Point>;
 
 // The planner's traversability map for one vehicle at one site (see PlannerWorld): the ground map (the sources of the
 // world, and what the vehicle learned) and a costmap over the area of the map settings, with the vehicle's ground cost

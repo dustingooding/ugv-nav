@@ -1225,9 +1225,15 @@ lower turn weights because its turn input is a yaw rate.
       confidence is that of the preset when it is empty.
     - Learned ground, of this drive and of earlier ones, fuses with the sensed ground, or with the prior where nothing
       is sensed. Each ground reading goes onto it in the cycle that ends its
-    stretch. The cells are those of a lattice that is fixed in `map`, so what the vehicle learned shows again when the
-    window comes back. It stays through routes, zone changes and resets, goes with a new map (new settings, a new
-    elevation), and is forgotten more than 500 m from the vehicle.
+    stretch. What the vehicle learned shows again when the window comes back. It stays through routes, zone changes and
+    resets, goes with a new map (new settings, a new elevation), and is forgotten more than 500 m from the vehicle.
+    - The cells are those of a lattice that is fixed in `odom`. When a correction moves the vehicle in `map`, the ground
+      that it sensed or learned stays beside it, and the snapshot moves over the lattice. The guidance turns the course
+      and the pose into `odom` to check them, and the planner gets the lethal cells in `map`.
+    - When the estimator starts again, `odom` is a new frame. The map then forgets what it sensed and learned, unless the
+      old frame lay on `map`: the places in the new frame are not known.
+    - The simulated sensors see the ground from the true pose (`ClosedLoopSimulation::odom_on_ground`), so an error of
+      the position moves what they see on the planner's map, and not beside the vehicle.
   - **Route search** (`costmap/search.hpp`, `search_path`, `search_path_to_pose`): a hybrid A* on the costmap. The
     vehicle drives forward in straight steps and arcs at its tightest turning radius (`min_turning_radius`), or
     pivots in place when that radius is 0. Each move is at least a cell diagonal long and turns by whole heading bins
@@ -2033,8 +2039,6 @@ This section records why the design is as it is, and which approaches it replace
   from it, a distance is about 3 cm short and the plane is 0.18° off the level. At 100 km it is 4 m and 0.9°. REP-105
   moves to another map for this: the vehicle keeps its place on the earth, and the route, the zones, the elevation, the
   estimate and the learned ground change to the new map together.
-- **An explicit `odom` frame.** `PoseSmoother` gives the controller a position that does not jump. A frame of its own is of
-  use for a ROS stack, and for a local obstacle map that must not shift with a GNSS correction.
 - **Additive items:** longitudinal backslide, reverse driving, and a dynamic (tire)
   model. Each fits behind the same `MotionModel` and `VehiclePlant` interfaces, and none of them changes the QP.
 

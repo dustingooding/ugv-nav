@@ -43,7 +43,7 @@ moves the datum: each point keeps its place on the earth.
 | `POST /api/datum` | `{"datum": [lat, lon]}` | Moves the datum. The vehicle and the course keep their place in `map` |
 | `POST /api/teleport` | `{"position": [lat, lon], "elevation": {grid}}` | Puts the vehicle at rest at another place. The elevation is optional |
 | `GET /api/costmap` | | The map of the planner |
-| `GET /api/local_costmap` | | The local map of the guidance |
+| `GET /api/local_costmap` | | The local map of the guidance. `frame` is where its grid lies in `map`: x, y and yaw |
 
 ## The session
 

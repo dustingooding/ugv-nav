@@ -195,11 +195,13 @@ public:
   // The profile of the route, and the braking limits of a stop in Park.
   void set_speed_profile(const SpeedProfileParams& profile);
   [[nodiscard]] auto speed_profile() const -> const SpeedProfileParams& { return profile_; }
-  // The local costmap (a rolling window) that guidance checks the course against while it drives. Each update moves
-  // it to the vehicle. Empty: no check. The controller never reads it.
+  // The local costmap (a rolling window) that guidance checks the course against while it drives. It is in the frame
+  // `odom`. Each update moves it to the vehicle. Empty: no check. The controller never reads it.
   void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { local_costmap_ = std::move(costmap); }
   // The local costmap, or null without one.
   [[nodiscard]] auto local_costmap() const -> const costmap::Costmap* { return local_costmap_.get(); }
+  // Where the frame of the local costmap lies in `map`, by the estimate of the last update.
+  [[nodiscard]] auto odom_to_map() const -> const FrameTransform& { return odom_to_map_; }
 
   // The zones that the vehicle keeps its outline out of or in, and that outline. A change of the zones ends the
   // permission of a route to drive out of a zone.
@@ -338,7 +340,11 @@ private:
   std::optional<double> parked_since_;// [s] in Park: when the vehicle last became slower than stopped_speed
   WaypointLog log_;
   std::optional<VehicleState> last_measured_;
+  // Moves the local costmap to the vehicle.
+  void center_local_costmap(const VehicleState& measured);
+
   std::shared_ptr<costmap::Costmap> local_costmap_;
+  FrameTransform odom_to_map_{};
   ZoneGuard zones_;
   // Whether the vehicle drives its command (a route or a heading) out of the zone that it was in when it took the
   // command. Empty until the first measurement on the command.

@@ -370,7 +370,9 @@ private:
       place->vehicle);
     request.reason = reason;
     const auto* local = guidance.local_costmap();
-    if (local and reason == PlanReason::lethal_block) { request.sensed_lethal = lethal_cells(*local); }
+    if (local and reason == PlanReason::lethal_block) {
+      request.sensed_lethal = lethal_cells(*local, guidance.odom_to_map());
+    }
     place_ = Place{ .distance = distance,
       .vehicle = place->vehicle,
       .route = guidance.status().route,

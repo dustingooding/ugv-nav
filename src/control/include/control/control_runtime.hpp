@@ -11,6 +11,7 @@
 #include "control/drive_interface.hpp"
 #include "control/ground_estimate.hpp"
 #include "control/ground_estimator.hpp"
+#include "control/ground_in_frame.hpp"
 #include "control/ground_recorder.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/local_ground.hpp"
@@ -90,6 +91,7 @@ public:
   void restart_estimate()
   {
     guidance_.restart_estimate();
+    if (local_map_) { local_map_->start_odom(); }
     driven_by_.reset();
     newest_.reset();
     blind_ = false;
@@ -202,7 +204,10 @@ private:
     -> Command
   {
     driven_by_ = estimate;
-    if (local_map_) { local_map_->move_to({ .x = estimate.state.x, .y = estimate.state.y }); }
+    if (local_map_) {
+      const costmap::Point place{ .x = estimate.state.x, .y = estimate.state.y };
+      local_map_->move_to(transformed(place, estimate.odom_to_map.inverse()), estimate.odom_to_map);
+    }
     const auto ground = ground_.estimate();
     smoother_.set_largest_offset(guidance_.params().recovery_distance);
     const auto offset = smoother_.update(estimate);
@@ -295,7 +300,12 @@ private:
       readings.grip,
       readings.resistance);
     const auto finished = ground_recorder_->take();
-    if (local_map_) { local_map_->add_readings(finished); }
+    if (local_map_) {
+      auto in_odom = finished;
+      const auto map_to_odom = estimate.odom_to_map.inverse();
+      for (auto& reading : in_odom) { reading.pose = transformed(reading.pose, map_to_odom); }
+      local_map_->add_readings(in_odom);
+    }
     untaken_readings_.insert(untaken_readings_.end(), finished.begin(), finished.end());
   }
 

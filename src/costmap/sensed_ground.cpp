@@ -41,6 +41,12 @@ auto SensedGround::sense(Point vehicle, const GridGeometry& window) -> std::vect
   return seen;
 }
 
+void SensedGround::forget()
+{
+  cells_.clear();
+  last_.reset();
+}
+
 auto SensedGround::seen_last(Point center) const -> bool
 {
   return last_ and within(center, last_->vehicle, range_) and last_->window.cell_at(center.x, center.y);

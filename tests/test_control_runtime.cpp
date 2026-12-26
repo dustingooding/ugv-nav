@@ -476,6 +476,7 @@ TEST_CASE("Control runtime: a ground reading is on the local map in the cycle th
     {},
     {} });
   const auto cost = [&] { return runtime.guidance().local_costmap()->at(0.2, 0.1)->value; };
+  measure_ground_at(runtime, 0.0, {});
   const double before = cost();
 
   measure_ground_at(runtime, 0.2, slide_reading);
@@ -638,4 +639,37 @@ TEST_CASE("Control runtime: at a step of the position, the controller and its re
   CHECK(request.reference.points.front().x == Approx(20.4).margin(0.01));
   CHECK(std::as_const(runtime).guidance().status().progress == Approx(21.4).margin(0.01));
   CHECK(runtime.last_estimate()->state.x == Approx(21.4));
+}
+
+TEST_CASE("Control runtime: a ground reading stays beside the vehicle on the local map when the position steps",
+  "[control_runtime][ground_readings][local_map][odom]")
+{
+  auto runtime = runtime_with();
+  runtime.set_ground_recorder(recorder_params);
+  runtime.set_local_map(control::LocalMap{ std::nullopt,
+    { .ground = control::GroundCapability{ .terrain = {}, .body = {}, .limits = {} } },
+    {},
+    {},
+    {} });
+  costmap::GroundMap dry;
+  dry.set_source("terrain", control::terrain_source({}, 0.7));
+  dry.set_source("surface", control::surface_source({}, 0.7));
+  runtime.set_ground_snapshot(std::make_shared<const costmap::GroundSnapshot>(
+    costmap::snapshot_of(dry, {}, costmap::GridGeometry::around({}, 100.0, 0.5))));
+  const control::FrameTransform step{ .translation = { 10.0, 0.0 } };
+  const auto measure = [&](double x, const control::GroundReadings& readings) {
+    runtime.ground_estimator().next_readings = readings;
+    auto input = cycle_at(0.0, { .x = x, .speed = 2.0 });
+    input.estimate.odom_to_map = step;
+    REQUIRE(runtime.cycle(input).has_value());
+  };
+  const auto cost = [&](double x) { return runtime.guidance().local_costmap()->at(x, 0.1)->value; };
+
+  measure(10.2, slide_reading);
+  measure(10.8, {});
+
+  CHECK(cost(0.2) > cost(5.2) + 10.0);
+  const auto readings = runtime.take_ground_readings();
+  REQUIRE(readings.size() == 1);
+  CHECK(readings.front().pose.x == Approx(10.2));
 }

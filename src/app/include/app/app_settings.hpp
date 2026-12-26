@@ -405,16 +405,18 @@ auto planner_world(const AppSettings& settings) -> planning::PlannerWorld;
 
 // The local traversability map of the control side: a square of local_size around `place`, with the cell size, the cost
 // parameters and the learning parameters of the planner's map, for the active vehicle. It senses the ground of the session
-// as the sensing settings say. It has no snapshot of the planner and has learned nothing. Empty when the planner has no
-// ground map.
-auto local_map_of(const AppSettings& settings, costmap::Point place) -> std::optional<control::LocalMap>;
+// as the sensing settings say, from the vehicle's `odom` at `odom_on_ground` (see ClosedLoopSimulation::odom_on_ground).
+// It has no snapshot of the planner and has learned nothing. Empty when the planner has no ground map.
+auto local_map_of(const AppSettings& settings,
+  costmap::Point place,
+  std::shared_ptr<const control::FrameTransform> odom_on_ground) -> std::optional<control::LocalMap>;
 
 // Gives the control side of the simulation a new local traversability map, around the vehicle. What the vehicle learned
 // goes with the map before.
 template<typename Simulation> void install_local_map(Simulation& simulation, const AppSettings& settings)
 {
   const auto& pose = vehicle_of(simulation).state();
-  simulation.set_local_map(local_map_of(settings, { .x = pose.x, .y = pose.y }));
+  simulation.set_local_map(local_map_of(settings, { .x = pose.x, .y = pose.y }, simulation.odom_on_ground()));
 }
 
 // Gives the guidance of the simulation the active zones and the outline of the vehicle.

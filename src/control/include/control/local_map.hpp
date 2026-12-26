@@ -4,6 +4,7 @@
 #include <optional>
 #include <span>
 
+#include "control/frame_transform.hpp"
 #include "control/ground_costmap.hpp"
 #include "control/speed_profile.hpp"
 #include "costmap/costmap.hpp"
@@ -27,7 +28,7 @@ struct LocalMapParams
 // How the vehicle senses the ground around it.
 struct GroundSensing
 {
-  costmap::GroundMap sensor;// what the sensors measure of the ground at a point within their range
+  costmap::GroundMap sensor;// what the sensors measure of the ground at a point in `odom` within their range
   double range{ 45.0 };// [m]
 };
 
@@ -37,8 +38,11 @@ struct GroundSensing
 // - what the vehicle senses, in the place of the prior, for the cells that it saw (see costmap::SensedGround),
 // - what the vehicle learned of the ground on this drive.
 // Where none of them knows the ground, a cell has the unknown cost, and it is not lethal.
-// - The cells are those of a lattice that is fixed in `map`, so learned ground stays in its place when the window moves,
-//   and shows again when the vehicle comes back.
+// - The cells are those of a lattice that is fixed in the frame `odom`, and so are its places: the window, the poses of
+//   the readings and what the vehicle senses. The pose of the vehicle in `odom` never steps, so ground that the vehicle
+//   sensed or learned stays in its place beside the vehicle when the position in `map` steps. The snapshot is in `map`
+//   and moves over the lattice then.
+// - Learned ground shows again when the vehicle comes back.
 // - Learned ground makes a cell expensive, not lethal (see ground_cost_layer).
 // - The map forgets what it learned more than `memory` from the vehicle.
 class LocalMap
@@ -46,15 +50,20 @@ class LocalMap
 public:
   static constexpr double memory{ 500.0 };// [m]
 
-  // Without `sensing`, the vehicle senses nothing ahead of it.
+  // The window is around `place`. Without `sensing`, the vehicle senses nothing ahead of it. With it, it senses from the
+  // first move_to() on.
   LocalMap(std::optional<GroundSensing> sensing,
     const SpeedProfileParams& vehicle,
     const costmap::Footprint& footprint,
     const LocalMapParams& params,
     costmap::Point place);
 
-  // Moves the window to the vehicle at `place` and senses the ground from there.
-  void move_to(costmap::Point place);
+  // Moves the window to the vehicle at `place` and senses the ground from there. `odom_to_map` is where `odom` lies in
+  // `map` now.
+  void move_to(costmap::Point place, const FrameTransform& odom_to_map);
+  // The estimator starts again, with a new `odom`. When the one before did not lie on `map`, the map forgets the ground
+  // that the vehicle sensed and learned, because its places in the new one are not known.
+  void start_odom();
   // Takes a snapshot of the planner in the place of the one before.
   void take(std::shared_ptr<const costmap::GroundSnapshot> snapshot);
   // Puts readings onto the map, in the order in which the vehicle made them.
@@ -65,11 +74,15 @@ public:
   [[nodiscard]] auto ground() const -> const costmap::GroundMap& { return *ground_; }
 
 private:
+  // Puts the ground of `snapshot`, for `odom` at `odom_to_map`, in the place of the one before.
+  void use_snapshot(std::shared_ptr<const costmap::GroundSnapshot> snapshot, const FrameTransform& odom_to_map);
+
   std::shared_ptr<costmap::GroundMap> ground_;
   std::shared_ptr<costmap::Costmap> costmap_;
   std::shared_ptr<costmap::LearnedGround> learned_;// a source of ground_
   std::shared_ptr<costmap::SensedGround> sensed_;// a source of ground_, or null
   std::shared_ptr<const costmap::GroundSnapshot> snapshot_;// the last one of the planner, or null
+  FrameTransform odom_to_map_{};
   costmap::Point trimmed_at_;// where the vehicle was when the map last forgot what is far
 };
 

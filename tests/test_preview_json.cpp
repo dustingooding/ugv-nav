@@ -185,3 +185,17 @@ TEST_CASE("The version of a moving map changes when the map goes away", "[previe
   const int first = tracker.observe(&map);
   CHECK(tracker.observe(nullptr) != first);
 }
+
+TEST_CASE("The version of a moving map changes when its frame moves", "[preview_json][local_map][odom]")
+{
+  app::MapWindowVersion tracker;
+  const auto map = small_map(0.0);
+  const int first = tracker.observe(&map);
+  CHECK(tracker.observe(&map, { .translation = { 1.0, 0.0 } }) != first);
+}
+
+TEST_CASE("The costmap message gives where the frame of the grid lies in map", "[preview_json][local_map][odom]")
+{
+  const auto message = app::costmap_to_json(small_map(0.0), 1, { .translation = { 1.0, 2.0 }, .rotation = 0.5 });
+  CHECK(message["frame"].get<std::vector<double>>() == std::vector<double>{ 1.0, 2.0, 0.5 });
+}

@@ -126,6 +126,12 @@ auto LearnedGround::least_grip(double confidence) const -> std::optional<LeastGr
   return least;
 }
 
+void LearnedGround::forget()
+{
+  grip_.clear();
+  drag_.clear();
+}
+
 void LearnedGround::forget_beyond(Point place, double distance)
 {
   const auto far = [&](const auto& item) {

@@ -63,6 +63,9 @@ square). Its ground comes from three sources:
   effect.
 - **Learned ground:** the readings of this drive (see below).
 
+A correction of the position does not move the ground that the vehicle sensed or learned: it stays beside the vehicle, and
+the planner's map moves under it (see [coordinate frames](coordinate-frames.md)).
+
 Ground that no source knows is not lethal. When the vehicle outline would cover lethal ground ahead, the vehicle stops
 `lethal_margin` (default 1 m) and two standard deviations of its position short of that place and holds there on the
 brakes. It goes on when the ground clears or a new route comes. The visualizer badge shows STOPPING · LETHAL and then

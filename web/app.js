@@ -790,7 +790,7 @@ function costColor(value) {
 // One pixel for each cell, as { image, grid }. The image is drawn without smoothing, so each cell keeps its own color.
 function buildCostImage(message) {
   if (!message.values) return { image: null, grid: null };
-  const { columns, rows, values, resolution, origin_x: originX, origin_y: originY } = message;
+  const { columns, rows, values, resolution, origin_x: originX, origin_y: originY, frame } = message;
   const canvas = document.createElement("canvas");
   canvas.width = columns;
   canvas.height = rows;
@@ -803,16 +803,21 @@ function buildCostImage(message) {
     }
   }
   context.putImageData(pixels, 0, 0);
-  return { image: canvas, grid: { left: originX, top: originY + rows * resolution, resolution } };
+  return { image: canvas, grid: { left: originX, top: originY + rows * resolution, resolution, frame } };
 }
 
-// Draws a cost layer. With `outlined`, a dashed edge shows where the map ends.
+// Draws a cost layer, whose grid lies at `frame` (x, y, yaw) in the map. With `outlined`, a dashed edge shows where the
+// map ends.
 function drawCostLayer(ctx, layer, outlined = false) {
   const { enabled, image, grid } = layer;
   if (!enabled || !image) return;
-  const [left, top] = worldToScreen(grid.left, grid.top);
-  const size = grid.resolution * state.camera.scale;
+  const { scale } = state.camera;
+  const [frameX, frameY, frameYaw] = grid.frame;
+  const [left, top] = [grid.left * scale, -grid.top * scale];
+  const size = grid.resolution * scale;
   ctx.save();
+  ctx.translate(...worldToScreen(frameX, frameY));
+  ctx.rotate(-frameYaw);
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(image, left, top, image.width * size, image.height * size);
   if (outlined) {

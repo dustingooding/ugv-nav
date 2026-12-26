@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <utility>
 
+#include "control/ground_in_frame.hpp"
 #include "control/heading_walk.hpp"
 
 namespace control {
@@ -357,6 +358,7 @@ void GuidanceRunner::set_zones(std::vector<costmap::Zone> zones, costmap::Footpr
 auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, double dt) -> ReferenceTrajectory
 {
   last_measured_ = observation.estimate.state;
+  odom_to_map_ = observation.estimate.odom_to_map;
   last_grip_ = observation.ground.grip;
   status_.blocked.reset();
   status_.held_short = false;
@@ -534,7 +536,7 @@ auto GuidanceRunner::plan_heading(const GuidanceObservation& observation, Headin
 {
   const auto& measured = observation.estimate.state;
   const auto& grip = observation.ground.grip;
-  if (local_costmap_) { (void)local_costmap_->recenter({ .x = measured.x, .y = measured.y }); }
+  center_local_costmap(measured);
   constexpr double exit_reach = 200.0;// [m] how far a command may lead before it is out of a zone
   const double reach = look_ahead_distance(std::max(std::abs(measured.speed), command.speed));
   const double reaction_distance = std::abs(measured.speed) * brake_reaction_time;
@@ -636,7 +638,7 @@ auto GuidanceRunner::must_brake_hard_off_course(const GuidanceObservation& obser
     const double stop_at = distance - params_.lethal_margin;
     return measured.speed > stoppable_speed(measured, heading, profile_, grip, stop_at, measured.speed);
   };
-  if (local_costmap_) { (void)local_costmap_->recenter({ .x = measured.x, .y = measured.y }); }
+  center_local_costmap(measured);
   const double reach = look_ahead_distance(measured.speed);
   const auto ahead = straight_ahead(measured, reach);
   if (ahead and needs_more(measured.yaw, ahead->distance)) { return true; }
@@ -866,11 +868,21 @@ auto GuidanceRunner::lethal_ground_on_heading(const VehicleState& measured, doub
     if (not route()) { return local_costmap_->called_lethal(pose); }
     return local_costmap_->footprint_cost(pose).value >= costmap::lethal;
   };
+  const auto map_to_odom = odom_to_map_.inverse();
   HeadingWalk walk{ { .x = measured.x, .y = measured.y, .yaw = measured.yaw }, heading, radius };
-  for (; walk.distance() < reach and on_map(walk.pose()); walk.advance()) {
-    if (blocks(walk.pose())) { return walk.distance(); }
+  for (; walk.distance() < reach; walk.advance()) {
+    const auto pose = transformed(walk.pose(), map_to_odom);
+    if (not on_map(pose)) { break; }
+    if (blocks(pose)) { return walk.distance(); }
   }
   return std::nullopt;
+}
+
+void GuidanceRunner::center_local_costmap(const VehicleState& measured)
+{
+  if (not local_costmap_) { return; }
+  const costmap::Point place{ .x = measured.x, .y = measured.y };
+  (void)local_costmap_->recenter(transformed(place, odom_to_map_.inverse()));
 }
 
 // The first of the lethal ground on the local costmap and the zone on the course ahead blocks the course: the plan stops
@@ -938,10 +950,10 @@ auto GuidanceRunner::waiting_place() const -> std::optional<WaitingPlace>
 auto GuidanceRunner::lethal_ground_ahead(const VehicleState& measured) -> std::optional<double>
 {
   if (not local_costmap_) { return std::nullopt; }
-  (void)local_costmap_->recenter({ .x = measured.x, .y = measured.y });
+  center_local_costmap(measured);
   const auto& geometry = local_costmap_->geometry();
   const double reach = local_costmap_->footprint().circumscribed_radius();
-  const auto on_map = [&](const PathPoint& point) {
+  const auto on_map = [&](const costmap::Pose& point) {
     return point.x - reach >= geometry.origin_x and point.y - reach >= geometry.origin_y
            and point.x + reach <= geometry.origin_x + geometry.resolution * geometry.columns
            and point.y + reach <= geometry.origin_y + geometry.resolution * geometry.rows;
@@ -950,11 +962,13 @@ auto GuidanceRunner::lethal_ground_ahead(const VehicleState& measured) -> std::o
   const double start = mission()->progress();
   const double end = path.is_closed() ? start + path.length() : path.length();
   const double step = 0.5 * geometry.resolution;
+  const auto map_to_odom = odom_to_map_.inverse();
   std::vector<costmap::Pose> poses;
   for (double distance = start; distance <= end; distance += step) {
     const auto point = path.sample(distance);
-    if (not on_map(point)) { break; }
-    poses.push_back({ .x = point.x, .y = point.y, .yaw = point.yaw });
+    const auto pose = transformed(costmap::Pose{ .x = point.x, .y = point.y, .yaw = point.yaw }, map_to_odom);
+    if (not on_map(pose)) { break; }
+    poses.push_back(pose);
   }
   if (poses.empty()) { return std::nullopt; }
   const auto cost = local_costmap_->path_cost(poses);

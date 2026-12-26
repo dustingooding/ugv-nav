@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <vector>
 
@@ -29,11 +30,13 @@ auto map_at(costmap::Point place, double grade = 0.0, double confidence = 0.7) -
   control::GroundSensing sensing;
   sensing.sensor.set_source("terrain", control::terrain_source({ .grade_east = grade }, 1.0));
   sensing.sensor.set_source("surface", control::surface_source({}, confidence));
-  return { sensing,
+  LocalMap map{ sensing,
     { .ground = control::GroundCapability{ .terrain = {}, .body = {}, .limits = {} } },
     test_footprint(),
     { .size = 20.0 },
     place };
+  map.move_to(place, {});
+  return map;
 }
 
 auto slide_at(double x, double y, std::uint64_t sequence = 1) -> std::vector<costmap::GroundReading>
@@ -107,11 +110,13 @@ auto map_with_ice_in_range(std::optional<double> range) -> LocalMap
     sensing = control::GroundSensing{ .sensor = {}, .range = *range };
     sensing->sensor.set_source("surface", control::surface_source({ .grip = ice }, 0.6));
   }
-  return { sensing,
+  LocalMap map{ sensing,
     { .ground = control::GroundCapability{ .terrain = {}, .body = {}, .limits = {} } },
     test_footprint(),
     { .size = 20.0 },
     {} };
+  map.move_to({}, {});
+  return map;
 }
 
 // Level ground of grip `grip` around the origin, as the planner's map states it, and `earlier` from earlier drives.
@@ -155,7 +160,7 @@ TEST_CASE("Local map: sensed ground replaces the snapshot within the range, also
   CHECK(grip_at(map, 4.0, 0.0).value == Approx(ice));
   CHECK(grip_at(map, 8.0, 0.0).value == Approx(1.0));
 
-  map.move_to({ .x = 6.0, .y = 0.0 });
+  map.move_to({ .x = 6.0, .y = 0.0 }, {});
 
   CHECK(grip_at(map, 8.0, 0.0).value == Approx(ice));
   CHECK(cost_at(map, 8.0, 0.0) > dry + 10.0);
@@ -189,4 +194,98 @@ TEST_CASE("Local map: ground that the vehicle learned on an earlier drive raises
 
   CHECK(cost_at(map, 1.0, 0.0) > before + 20.0);
   CHECK(cost_at(map, 1.0, 0.0) <= costmap::max_graded);
+}
+
+namespace {
+// The ground of the planner's map: ice east of x = 5 m, on ground that rises to the east by `grade`.
+auto snapshot_with_ice_in_the_east(double grade = 0.0) -> std::shared_ptr<const costmap::GroundSnapshot>
+{
+  costmap::GroundMap map;
+  map.set_source("terrain", control::terrain_source({ .grade_east = grade }, 0.6));
+  map.set_source("surface", [](double x, double) {
+    return costmap::GroundSample{ .grip = costmap::Estimate{ .value = x > 5.0 ? ice : 1.0, .confidence = 0.6 },
+      .drag = costmap::Estimate{ .value = 1.0, .confidence = 0.6 } };
+  });
+  return std::make_shared<const costmap::GroundSnapshot>(
+    costmap::snapshot_of(map, {}, costmap::GridGeometry::around({}, 40.0, 0.5)));
+}
+}// namespace
+
+TEST_CASE("Local map: when odom moves in map, the ground of the snapshot stays in its place in map", "[local_map][odom]")
+{
+  auto map = map_with_ice_in_range(std::nullopt);
+  map.take(snapshot_with_ice_in_the_east());
+  const double dry = cost_at(map, 3.0, 0.0);
+
+  map.move_to({}, { .translation = { 3.0, 0.0 } });
+
+  CHECK(grip_at(map, 3.0, 0.0).value == Approx(ice));
+  CHECK(grip_at(map, 1.0, 0.0).value == Approx(1.0));
+  CHECK(cost_at(map, 3.0, 0.0) > dry + 10.0);
+}
+
+TEST_CASE("Local map: when odom turns in map, the ground of the snapshot turns with map", "[local_map][odom]")
+{
+  auto map = map_with_ice_in_range(std::nullopt);
+  map.take(snapshot_with_ice_in_the_east(0.2));
+
+  // The x axis of odom points north in map, so east in map is -y in odom.
+  map.move_to({}, { .rotation = 0.5 * std::numbers::pi });
+
+  CHECK(grip_at(map, 0.0, -7.0).value == Approx(ice));
+  CHECK(grip_at(map, 7.0, 0.0).value == Approx(1.0));
+  const auto ground = map.ground().at(0.0, 0.0);
+  CHECK(ground.grade_east.value == Approx(0.0).margin(1e-9));
+  CHECK(ground.grade_north.value == Approx(-0.2));
+}
+
+TEST_CASE("Local map: a snapshot goes onto the map where odom lies in map", "[local_map][odom]")
+{
+  auto map = map_with_ice_in_range(std::nullopt);
+  map.move_to({}, { .translation = { 3.0, 0.0 } });
+
+  map.take(snapshot_with_ice_in_the_east());
+
+  CHECK(grip_at(map, 3.0, 0.0).value == Approx(ice));
+  CHECK(grip_at(map, 1.0, 0.0).value == Approx(1.0));
+}
+
+TEST_CASE("Local map: ground that the vehicle sensed or learned stays in its place in odom", "[local_map][odom]")
+{
+  auto map = map_with_ice_in_range(2.0);
+  map.take(snapshot_with(1.0));
+  map.add_readings(slide_at(6.0, 0.0));
+  const auto learned = grip_at(map, 6.0, 0.0);
+
+  map.move_to({}, { .translation = { 3.0, 0.0 }, .rotation = 0.1 });
+
+  CHECK(grip_at(map, 1.0, 0.0).value == Approx(ice));
+  CHECK(grip_at(map, 6.0, 0.0).value == Approx(learned.value));
+}
+
+TEST_CASE("Local map: with a new odom in another place, it forgets the ground that the vehicle sensed and learned",
+  "[local_map][odom]")
+{
+  auto map = map_with_ice_in_range(2.0);
+  map.take(snapshot_with(1.0));
+  map.add_readings(slide_at(6.0, 0.0));
+  map.move_to({ .x = 8.0, .y = 0.0 }, { .translation = { 3.0, 0.0 } });
+
+  map.start_odom();
+  map.move_to({ .x = 8.0, .y = 0.0 }, {});
+
+  CHECK(grip_at(map, 0.0, 0.0).value == Approx(1.0));
+  CHECK(grip_at(map, 4.5, 0.0).value == Approx(1.0));
+  CHECK(cost_at(map, 4.5, 0.0) == Approx(cost_at(map, 4.5, 5.0)));
+}
+
+TEST_CASE("Local map: with a new odom in the same place, it keeps the ground that the vehicle learned", "[local_map][odom]")
+{
+  auto map = map_with_ice_in_range(std::nullopt);
+  map.add_readings(slide_at(0.0, 0.0));
+
+  map.start_odom();
+  map.move_to({}, {});
+
+  CHECK(grip_at(map, 0.0, 0.0).value < 0.5);
 }

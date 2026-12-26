@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <memory>
+#include <numbers>
 
 #include "control/guidance_runner.hpp"
 
@@ -293,4 +294,44 @@ TEST_CASE("A heading command along lethal ground beside the vehicle drives on", 
   (void)runner.update(observation, steps, dt);
 
   CHECK_FALSE(runner.status().blocked.has_value());
+}
+
+namespace {
+// Where `odom` lies in `map`: turned to the left by 90 degrees, so that the wall lies across the y axis of `map`.
+const control::FrameTransform turned_odom{ .translation = { 3.0, 5.0 }, .rotation = 0.5 * std::numbers::pi };
+
+// The vehicle `x` along the x axis of `odom`.
+auto in_turned_odom(double x, double speed) -> control::GuidanceObservation
+{
+  const auto place = turned_odom.apply({ x, 0.0 });
+  control::GuidanceObservation observation{
+    .estimate = control::exact_estimate({ .x = place.x(), .y = place.y(), .yaw = turned_odom.rotation, .speed = speed }, 0.0)
+  };
+  observation.estimate.odom_to_map = turned_odom;
+  return observation;
+}
+}// namespace
+
+TEST_CASE("A route in map stops short of lethal ground on the local map in odom", "[guidance][lethal][odom]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .lethal_margin = 1.0 } };
+  runner.follow_waypoints({ { 3.0, 5.0 }, { 3.0, 105.0 } },
+    control::PathClosure::open,
+    control::SpeedProfileParams{ .cruise_speed = 8.0, .max_deceleration = 2.0, .turning_radius = 3.0 });
+  runner.set_local_costmap(local_costmap(ground_with_wall));
+
+  (void)runner.update(in_turned_odom(30.0, 8.0), steps, dt);
+
+  REQUIRE(runner.status().blocked.has_value());
+  CHECK(runner.status().blocked->distance == Approx(48.5).margin(0.3));
+}
+
+TEST_CASE("A heading in map stops short of lethal ground on the local map in odom", "[guidance][lethal][heading][odom]")
+{
+  auto runner = runner_on_heading(turned_odom.rotation);
+
+  (void)runner.update(in_turned_odom(42.0, 5.0), steps, dt);
+
+  REQUIRE(runner.status().blocked.has_value());
+  CHECK(runner.status().blocked->distance == Approx(6.5).margin(0.3));
 }

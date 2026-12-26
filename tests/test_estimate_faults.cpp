@@ -218,3 +218,19 @@ TEST_CASE("When the IMU speaks again during the emergency stop, the vehicle stay
     CHECK(std::abs(simulation.plant().state().y) < 0.5);
   }
 }
+
+TEST_CASE("When a correction moves the vehicle in map, the ground stays in its place in odom", "[estimate_faults][odom]")
+{
+  auto simulation = f150_on_a_straight();
+  (void)drive_on(simulation, 0.5);
+  const auto odom_before = *simulation.odom_on_ground();
+  REQUIRE(simulation.add_gnss_fault(jump_of(1.0, 60.0, simulation.time())));
+
+  (void)drive_on(simulation, 4.0);
+
+  REQUIRE(simulation.last_estimate()->odom_to_map.translation.norm() == Approx(1.0).margin(0.1));
+  const auto place = simulation.plant().state();
+  const Eigen::Vector2d here{ place.x, place.y };
+  const auto odom_now = *simulation.odom_on_ground();
+  CHECK((odom_now.apply(here) - odom_before.apply(here)).norm() < 0.15);
+}

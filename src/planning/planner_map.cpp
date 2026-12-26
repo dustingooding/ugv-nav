@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "control/ground_costmap.hpp"
+#include "control/ground_in_frame.hpp"
 
 namespace planning {
 
@@ -182,15 +183,16 @@ auto PlannerMap::over(const MapArea& area) const -> PlannerMap
   return map;
 }
 
-auto lethal_cells(const costmap::Costmap& map) -> std::vector<costmap::Point>
+auto lethal_cells(const costmap::Costmap& local, const control::FrameTransform& odom_to_map)
+  -> std::vector<costmap::Point>
 {
-  const auto& geometry = map.geometry();
+  const auto& geometry = local.geometry();
   std::vector<costmap::Point> cells;
   for (int row = 0; row < geometry.rows; ++row) {
     for (int column = 0; column < geometry.columns; ++column) {
       const auto center = geometry.center({ .column = column, .row = row });
-      const auto cost = map.at(center.x, center.y);
-      if (cost and cost->value >= costmap::lethal) { cells.push_back(center); }
+      const auto cost = local.at(center.x, center.y);
+      if (cost and cost->value >= costmap::lethal) { cells.push_back(control::transformed(center, odom_to_map)); }
     }
   }
   return cells;

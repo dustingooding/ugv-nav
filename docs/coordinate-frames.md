@@ -6,6 +6,7 @@ The frames follow the ROS conventions: REP-103 for axes, REP-105 for frame names
 |---|---|---|
 | `wgs84` (`earth`) | latitude/longitude on the WGS-84 ellipsoid (ECEF internally) | waypoint input, telemetry |
 | `map` | east-north-up plane tangent to the ellipsoid at a datum: x = east, y = north [m], yaw counter-clockwise from east | planning, control, simulation, drawing |
+| `odom` | the plane in which the pose drifts but never jumps | the local map: the ground that the vehicle sensed or learned |
 | `base_link` | the vehicle reference point (rear axle for the Ackermann, center for the skid-steer) | vehicle state |
 
 Planning, control and simulation all run in `map`. `control::MapFrame` (`control/geodesy.hpp`) is the only
@@ -15,7 +16,8 @@ about 0.7 m at 3 km. The position in `map` can jump when a GNSS fix corrects the
 estimate, as REP-105 allows. The estimate also states where the frame `odom` lies in `map`
 (`StateEstimate::odom_to_map`): in `odom` the pose drifts but never jumps, and a jump in `map` changes only that
 transform. The controller steers by a transform that eases to the new one (`PoseSmoother`). The progress, the zones and
-the planner use the estimate in `map`.
+the planner use the estimate in `map`. The cells of the local map are fixed in `odom`, so the ground that the vehicle
+sensed or learned stays beside it when the position in `map` jumps.
 
 Waypoints can be in either frame. The `POST /api/waypoints` body and `--waypoints FILE` use the same format (see
 [`examples/`](../examples)):

@@ -21,6 +21,12 @@ struct FrameTransform
     return { .translation = -(Eigen::Rotation2Dd{ -rotation } * translation), .rotation = -rotation };
   }
 
+  // The transform that applies `inner` first and then this one.
+  [[nodiscard]] auto after(const FrameTransform& inner) const -> FrameTransform
+  {
+    return { .translation = apply(inner.translation), .rotation = rotation + inner.rotation };
+  }
+
   auto operator==(const FrameTransform&) const -> bool = default;
 };
 

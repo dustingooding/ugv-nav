@@ -19,6 +19,7 @@
 #include "control/angles.hpp"
 #include "control/control_runtime.hpp"
 #include "control/drive_interface.hpp"
+#include "control/frame_transform.hpp"
 #include "control/ground_estimator.hpp"
 #include "control/guidance_runner.hpp"
 #include "control/imu_mount.hpp"
@@ -285,6 +286,9 @@ public:
   void wait_at(std::optional<double> distance) { runtime_.guidance().wait_at(distance); }
   // See ControlRuntime::set_local_map.
   void set_local_map(std::optional<control::LocalMap> map) { runtime_.set_local_map(std::move(map)); }
+  // Where the vehicle's `odom` truly lies on the ground of the simulation, for the sensors of its local map: they see the
+  // ground from the true pose, and the vehicle puts it beside its pose in `odom`. Each control cycle updates it.
+  [[nodiscard]] auto odom_on_ground() const -> std::shared_ptr<const control::FrameTransform> { return odom_on_ground_; }
   // See ControlRuntime::set_ground_snapshot.
   void set_ground_snapshot(std::shared_ptr<const costmap::GroundSnapshot> snapshot)
   {
@@ -610,6 +614,7 @@ private:
     auto input = read_cycle_input();
     input.time = time();
     input.elapsed = time_since_last_control();
+    place_odom_on_ground(input.estimate);
     const auto command = runtime_.cycle(input);
     if (not command) { return; }
     last_control_step_ = step_count_;
@@ -619,6 +624,20 @@ private:
     if constexpr (over_mavlink) { in_flight.frame = link_.transmit(in_flight.command, time()); }
     commands_in_flight_.push_back(std::move(in_flight));
     update_errors();
+  }
+
+  // Compares the estimate with the true pose at its time. The record of the sensors has the true pose near that time.
+  void place_odom_on_ground(const StateEstimate& estimate)
+  {
+    if (estimate.status.position == control::EstimateStatus::invalid) { return; }
+    const auto& record = delayed_record();
+    const auto& truth = record.state;
+    const double traveled = truth.speed * (estimate.valid_at - record.time);
+    const Eigen::Vector2d true_place{ truth.x + traveled * std::cos(truth.yaw), truth.y + traveled * std::sin(truth.yaw) };
+    const auto& known = estimate.state;
+    control::FrameTransform map_on_ground{ .rotation = truth.yaw - known.yaw };
+    map_on_ground.translation = true_place - map_on_ground.apply({ known.x, known.y });
+    *odom_on_ground_ = map_on_ground.after(estimate.odom_to_map);
   }
 
   // The companion asks for the time of the autopilot. The frame takes the way of the commands.
@@ -1105,6 +1124,7 @@ private:
   };
   std::deque<CommandInFlight> commands_in_flight_;
   std::deque<SensorRecord> sensor_history_;
+  std::shared_ptr<control::FrameTransform> odom_on_ground_{ std::make_shared<control::FrameTransform>() };
   std::int64_t step_count_{ 0 };
   std::optional<std::int64_t> last_control_step_;
   std::optional<double> last_control_time_;

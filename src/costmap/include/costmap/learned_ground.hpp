@@ -73,6 +73,8 @@ public:
   // Adds a reading. `map` gives the ground that a least value is compared with. Returns the area of the cells that
   // changed, or nothing when no cell changed.
   auto add(const GroundReading& reading, const GroundMap& map) -> std::optional<Area>;
+  // Forgets every cell.
+  void forget();
   // Forgets the cells farther than `distance` [m] from `place`.
   void forget_beyond(Point place, double distance);
   // What the vehicle learned at (x, y): only the properties that it measured there.

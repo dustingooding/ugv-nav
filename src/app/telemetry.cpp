@@ -517,7 +517,7 @@ auto surface_to_json(const SurfaceField& surface, const std::string& name, int v
     { "drag", drag } };
 }
 
-auto costmap_to_json(const costmap::Costmap& map, int version) -> json
+auto costmap_to_json(const costmap::Costmap& map, int version, const control::FrameTransform& frame) -> json
 {
   const auto& grid = map.geometry();
   // A large map goes out with several cells in one, so that a message has at most this many values.
@@ -525,6 +525,7 @@ auto costmap_to_json(const costmap::Costmap& map, int version) -> json
   const double cells_per_value = static_cast<double>(grid.cell_count()) / most_values;
   const int block = std::max(1, static_cast<int>(std::ceil(std::sqrt(cells_per_value))));
   return { { "version", version },
+    { "frame", { frame.translation.x(), frame.translation.y(), frame.rotation } },
     { "origin_x", grid.origin_x },
     { "origin_y", grid.origin_y },
     { "resolution", grid.resolution * block },
@@ -533,7 +534,7 @@ auto costmap_to_json(const costmap::Costmap& map, int version) -> json
     { "values", map.nav2_values(block) } };
 }
 
-auto MapWindowVersion::observe(const costmap::Costmap* map) -> int
+auto MapWindowVersion::observe(const costmap::Costmap* map, const control::FrameTransform& frame) -> int
 {
   std::optional<costmap::GridGeometry> geometry;
   std::vector<std::uint8_t> values;
@@ -541,8 +542,9 @@ auto MapWindowVersion::observe(const costmap::Costmap* map) -> int
     geometry = map->geometry();
     values = map->nav2_values();
   }
-  if (geometry != geometry_ or values != values_) {
+  if (geometry != geometry_ or values != values_ or frame != frame_) {
     geometry_ = geometry;
+    frame_ = frame;
     values_ = std::move(values);
     ++version_;
   }

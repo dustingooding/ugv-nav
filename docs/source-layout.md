@@ -47,6 +47,7 @@ src/control/              library control::control (namespace control): guidance
   wheel_speed_motion      the acceleration from the wheel speed, for the tilt filter
   latest_value_adapter    the estimate from the newest GNSS fix, with no filter
   sensor_spec             SensorSet: the sensors of a vehicle, their timing and their errors
+  frame_transform, ground_in_frame   where one frame lies in another, and a ground source seen from another frame
   pose_smoother           spreads a correction of the position over time
   state_estimate          StateEstimate: the state with its covariance, status and age, and the ground slope
   local_ground            the estimated slope and its trend for the prediction models, and no map

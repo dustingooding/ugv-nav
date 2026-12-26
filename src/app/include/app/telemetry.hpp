@@ -28,19 +28,23 @@ auto terrain_to_json(const Terrain& terrain, const std::string& name, int versio
 // Grip sampled on a regular grid (same layout as terrain_to_json), to shade slick and sticky patches.
 auto surface_to_json(const SurfaceField& surface, const std::string& name, int version) -> nlohmann::json;
 // The grid of a costmap and the nav2 value of each cell (0-252 graded, 253 inscribed, 254 lethal, 255 unknown), row
-// by row from the origin (see costmap::GridGeometry).
-auto costmap_to_json(const costmap::Costmap& map, int version) -> nlohmann::json;
+// by row from the origin (see costmap::GridGeometry). `frame` is where the frame of the
+// grid lies in `map`: x, y and yaw.
+auto costmap_to_json(const costmap::Costmap& map, int version, const control::FrameTransform& frame = {})
+  -> nlohmann::json;
 // The version of a costmap that moves with the vehicle, such as the guidance's local map. It changes when the map
-// moves, when its cells change, and when the map comes or goes.
+// moves, when its frame moves, when its cells change, and when the map comes or goes.
 class MapWindowVersion
 {
 public:
-  // Compares `map` (null: no map) with the map of the last call, and gives the version.
-  auto observe(const costmap::Costmap* map) -> int;
+  // Compares `map` (null: no map), whose frame lies at `frame` in the frame `map`, with the map of the last call, and
+  // gives the version.
+  auto observe(const costmap::Costmap* map, const control::FrameTransform& frame = {}) -> int;
   [[nodiscard]] auto version() const -> int { return version_; }
 
 private:
   std::optional<costmap::GridGeometry> geometry_;
+  control::FrameTransform frame_{};
   std::vector<std::uint8_t> values_;
   int version_{};
 };

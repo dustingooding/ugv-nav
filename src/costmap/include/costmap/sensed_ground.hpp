@@ -23,6 +23,8 @@ public:
   // Senses from `vehicle` the cells of `window`, a part of the lattice, and forgets the cells off it. Returns the
   // centers of the cells that were not known before.
   auto sense(Point vehicle, const GridGeometry& window) -> std::vector<Point>;
+  // Forgets every cell.
+  void forget();
   [[nodiscard]] auto sample(double x, double y) const -> GroundSample;
 
 private:

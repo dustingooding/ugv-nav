@@ -5,6 +5,8 @@
 #include <utility>
 #include <vector>
 
+#include "control/ground_in_frame.hpp"
+
 namespace control {
 
 namespace {
@@ -12,6 +14,31 @@ namespace {
   auto replaces_prior(const costmap::GroundSample& sensed) -> bool
   {
     return sensed.grade_east and sensed.grade_north and sensed.grip and sensed.drag;
+  }
+
+  // `source`, which is in `map`, as a source in `odom`.
+  auto in_odom(costmap::GroundSource source, const FrameTransform& odom_to_map) -> costmap::GroundSource
+  {
+    return [source = std::move(source), odom_to_map](double x, double y) {
+      return sample_in_frame(source, odom_to_map, { .x = x, .y = y });
+    };
+  }
+
+  struct SnapshotSources
+  {
+    costmap::GroundSource prior;
+    costmap::GroundSource earlier_drives;
+  };
+
+  auto sources_of(const std::shared_ptr<const costmap::GroundSnapshot>& snapshot, const FrameTransform& odom_to_map)
+    -> SnapshotSources
+  {
+    if (not snapshot) {
+      const auto nothing = [](double, double) { return costmap::GroundSample{}; };
+      return { .prior = nothing, .earlier_drives = nothing };
+    }
+    return { .prior = in_odom(costmap::prior_source(snapshot), odom_to_map),
+      .earlier_drives = in_odom(costmap::earlier_drives_source(snapshot), odom_to_map) };
   }
 }// namespace
 
@@ -30,15 +57,15 @@ LocalMap::LocalMap(std::optional<GroundSensing> sensing,
   ground_->set_source("learned", costmap::learned_source(learned_), costmap::GroundSourceKind::learned);
   if (sensing) {
     sensed_ = std::make_shared<costmap::SensedGround>(std::move(sensing->sensor), sensing->range, learned_->geometry());
-    (void)sensed_->sense(place, costmap_->geometry());
     ground_->set_source("sensed", costmap::sensed_source(sensed_), costmap::GroundSourceKind::sensed);
   }
   costmap_->set_layer("ground", ground_cost_layer(ground_, vehicle, params.ground));
   costmap_->rebuild();
 }
 
-void LocalMap::move_to(costmap::Point place)
+void LocalMap::move_to(costmap::Point place, const FrameTransform& odom_to_map)
 {
+  if (odom_to_map != odom_to_map_) { use_snapshot(snapshot_, odom_to_map); }
   const auto before = costmap_->geometry();
   auto seen = sensed_ ? sensed_->sense(place, before.recentered(place)) : std::vector<costmap::Point>{};
   // The move samples the cells that come onto the window. The cells that stay need it when the vehicle saw them now.
@@ -47,17 +74,28 @@ void LocalMap::move_to(costmap::Point place)
   costmap_->rebuild(seen);
 }
 
+void LocalMap::start_odom()
+{
+  if (odom_to_map_ == FrameTransform{}) { return; }
+  learned_->forget();
+  if (sensed_) { sensed_->forget(); }
+  costmap_->rebuild();
+}
+
 void LocalMap::take(std::shared_ptr<const costmap::GroundSnapshot> snapshot)
 {
-  const auto old = std::exchange(snapshot_, std::move(snapshot));
-  const auto prior = costmap::prior_source(snapshot_);
-  const auto earlier = costmap::earlier_drives_source(snapshot_);
+  use_snapshot(std::move(snapshot), odom_to_map_);
+}
+
+void LocalMap::use_snapshot(std::shared_ptr<const costmap::GroundSnapshot> snapshot, const FrameTransform& odom_to_map)
+{
+  const auto [old_prior, old_earlier] = sources_of(snapshot_, odom_to_map_);
+  const auto [prior, earlier] = sources_of(snapshot, odom_to_map);
+  snapshot_ = std::move(snapshot);
+  odom_to_map_ = odom_to_map;
   ground_->set_source("prior", prior);
   ground_->set_source("earlier drives", earlier, costmap::GroundSourceKind::learned);
 
-  const costmap::GroundSource nothing = [](double, double) { return costmap::GroundSample{}; };
-  const auto old_prior = old ? costmap::prior_source(old) : nothing;
-  const auto old_earlier = old ? costmap::earlier_drives_source(old) : nothing;
   const auto& window = costmap_->geometry();
   std::vector<costmap::Point> changed;
   for (int row = 0; row < window.rows; ++row) {

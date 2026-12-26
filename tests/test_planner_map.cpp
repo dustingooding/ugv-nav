@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <memory>
+#include <numbers>
+#include <string>
 #include <vector>
 
 #include "planning/planner_map.hpp"
@@ -30,6 +32,14 @@ auto straight(double from_x, double from_y, double to_x, double to_y) -> control
 }
 
 auto south_across_the_cliff() -> control::Path { return straight(45.0, 0.0, 45.0, -40.0); }
+
+// The local map of a vehicle at `place` that has sensed the ground from there.
+auto local_map_at(const app::AppSettings& settings, costmap::Point place) -> control::LocalMap
+{
+  auto map = app::local_map_of(settings, place, std::make_shared<const control::FrameTransform>()).value();
+  map.move_to(place, {});
+  return map;
+}
 }// namespace
 
 TEST_CASE("Planner map: a route on flat dry ground is passable at a low cost", "[planner_map]")
@@ -84,7 +94,7 @@ TEST_CASE("The local map senses the ground with the local confidence: at 1, the 
   settings.costmap.sensing.confidence = 1.0;
   set_terrain_confidence(settings, 0.0);
 
-  const auto local = app::local_map_of(settings, { .x = 45.0, .y = -20.0 })->costmap();
+  const auto local = local_map_at(settings, { .x = 45.0, .y = -20.0 }).costmap();
   const auto planner = planning::PlannerMap::build(app::planner_world(settings));
 
   CHECK(local->path_cost(std::vector<costmap::Pose>{ { 45.0, -25.0, -1.5708 } }).first_lethal.has_value());
@@ -96,10 +106,10 @@ TEST_CASE("Lethal ground sensed on the local map makes the planner's map lethal 
   auto settings = on_ground("cliffs", "dry");
   settings.costmap.sensing.confidence = 1.0;
   set_terrain_confidence(settings, 0.0);
-  const auto local = app::local_map_of(settings, { .x = 45.0, .y = -20.0 })->costmap();
+  const auto local = local_map_at(settings, { .x = 45.0, .y = -20.0 }).costmap();
   auto planner = planning::PlannerMap::build(app::planner_world(settings));
 
-  planner->add_sensed(planning::lethal_cells(*local));
+  planner->add_sensed(planning::lethal_cells(*local, {}));
 
   const auto verdict = planner->judge(south_across_the_cliff());
   REQUIRE(verdict.impasse.has_value());
@@ -280,14 +290,14 @@ TEST_CASE("Without sensing, the local map on the planner's snapshot equals the o
 {
   auto settings = on_ground("rolling_hills", "ice_patches");
   const costmap::Point place{ .x = 30.0, .y = 10.0 };
-  const auto sensing = app::local_map_of(settings, place);
+  const auto sensing = local_map_at(settings, place);
   settings.costmap.sensing.enabled = false;
-  auto on_snapshot = app::local_map_of(settings, place);
+  auto on_snapshot = local_map_at(settings, place);
 
-  on_snapshot->take(std::make_shared<const costmap::GroundSnapshot>(
+  on_snapshot.take(std::make_shared<const costmap::GroundSnapshot>(
     planning::PlannerMap::build(app::planner_world(settings))->ground_around(place, 200.0)));
 
-  CHECK(on_snapshot->costmap()->nav2_values() == sensing->costmap()->nav2_values());
+  CHECK(on_snapshot.costmap()->nav2_values() == sensing.costmap()->nav2_values());
 }
 
 TEST_CASE("The ground for the local map has the learned ground of earlier drives, and no reading of this drive",
@@ -312,9 +322,26 @@ TEST_CASE("The local map of a vehicle with realistic sensors knows no ground bef
   "[planner_map][local_map]")
 {
   auto settings = on_ground("flat", "ice_patches");
-  const auto confidence = [&] { return app::local_map_of(settings, {})->costmap()->at(5.0, 5.0)->confidence; };
+  const auto confidence = [&] { return local_map_at(settings, {}).costmap()->at(5.0, 5.0)->confidence; };
   CHECK(confidence() > 0.5);
 
   settings.sensor_set = "rtk";
   CHECK(confidence() == 0.0);
+}
+
+TEST_CASE("The lethal cells of the local map are at their places in map", "[planner_map][local_map][odom]")
+{
+  costmap::Costmap local{ costmap::GridGeometry::around({}, 10.0, 0.5), {} };
+  local.set_layer("ground", [](costmap::Point center) {
+    const bool wall = center.x == 2.25 and center.y == 0.25;
+    return costmap::Estimate{ .value = wall ? costmap::lethal : 0.0, .confidence = 1.0 };
+  });
+  local.rebuild();
+
+  const auto cells =
+    planning::lethal_cells(local, { .translation = { 10.0, 20.0 }, .rotation = 0.5 * std::numbers::pi });
+
+  REQUIRE(cells.size() == 1);
+  CHECK(cells.front().x == Catch::Approx(9.75));
+  CHECK(cells.front().y == Catch::Approx(22.25));
 }

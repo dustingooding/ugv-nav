@@ -152,7 +152,7 @@ void SimulationServer::publish_frame()
     data["terrain_version"] = terrain_version_;
     data["zones_version"] = zones_version_;
     data["costmap_version"] = planner_.map_version();
-    data["local_costmap_version"] = local_costmap_version_.observe(local_costmap());
+    data["local_costmap_version"] = local_costmap_version_.observe(local_costmap(), local_costmap_frame());
     data["sensor_set"] = settings_.sensor_set;
     data["sensors"] = sensors_to_json(simulation_);
     data["estimate"] = estimate_to_json(simulation_);
@@ -306,6 +306,11 @@ auto SimulationServer::emergency_stopped() const -> bool
 }
 
 // The guidance's local map, or null without one. Call it under the simulation lock.
+auto SimulationServer::local_costmap_frame() const -> control::FrameTransform
+{
+  return std::visit([](const auto& simulation) { return simulation.guidance().odom_to_map(); }, simulation_);
+}
+
 auto SimulationServer::local_costmap() const -> const costmap::Costmap*
 {
   return std::visit([](const auto& simulation) { return simulation.guidance().local_costmap(); }, simulation_);
@@ -657,8 +662,9 @@ void SimulationServer::register_routes()
     // Only the version when the guidance has no local map.
     const std::scoped_lock lock{ simulation_mutex_ };
     const auto* local = local_costmap();
-    const int version = local_costmap_version_.observe(local);
-    respond_json(response, local != nullptr ? costmap_to_json(*local, version) : json{ { "version", version } });
+    const int version = local_costmap_version_.observe(local, local_costmap_frame());
+    respond_json(response,
+      local != nullptr ? costmap_to_json(*local, version, local_costmap_frame()) : json{ { "version", version } });
   });
 
   http_.Post("/api/preset", json_endpoint([this](const json& body, httplib::Response& response) {

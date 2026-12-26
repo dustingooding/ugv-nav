@@ -1,10 +1,13 @@
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "app/app_settings.hpp"
 #include "control/ground_costmap.hpp"
+#include "control/ground_in_frame.hpp"
 
 namespace app {
 
@@ -20,17 +23,25 @@ namespace {
     return confidence_of(settings.terrains, settings.terrain);
   }
 
-  // The sensors of the vehicle: they measure the active terrain and surface. Empty when sensing is off.
-  auto sensing_of(const AppSettings& settings) -> std::optional<control::GroundSensing>
+  // The sensors of the vehicle: they measure the active terrain and surface, from its `odom` at `odom_on_ground`. Empty
+  // when sensing is off.
+  auto sensing_of(const AppSettings& settings, const std::shared_ptr<const control::FrameTransform>& odom_on_ground)
+    -> std::optional<control::GroundSensing>
   {
     const auto& sensing = settings.costmap.sensing;
     if (not senses_ground(settings)) { return std::nullopt; }
     control::GroundSensing ground{ .sensor = {}, .range = sensing.range };
+    const auto from_odom = [&](costmap::GroundSource source) -> costmap::GroundSource {
+      return [source = std::move(source), odom_on_ground](double x, double y) {
+        return control::sample_in_frame(source, *odom_on_ground, { .x = x, .y = y });
+      };
+    };
     ground.sensor.set_source("terrain",
-      control::terrain_source(active_terrain(settings), sensing.confidence.value_or(terrain_confidence(settings))));
+      from_odom(
+        control::terrain_source(active_terrain(settings), sensing.confidence.value_or(terrain_confidence(settings)))));
     ground.sensor.set_source("surface",
-      control::surface_source(active_surface(settings),
-        sensing.confidence.value_or(confidence_of(settings.surfaces, settings.surface))));
+      from_odom(control::surface_source(active_surface(settings),
+        sensing.confidence.value_or(confidence_of(settings.surfaces, settings.surface)))));
     return ground;
   }
 
@@ -63,11 +74,13 @@ auto planner_world(const AppSettings& settings) -> planning::PlannerWorld
   return world;
 }
 
-auto local_map_of(const AppSettings& settings, costmap::Point place) -> std::optional<control::LocalMap>
+auto local_map_of(const AppSettings& settings,
+  costmap::Point place,
+  std::shared_ptr<const control::FrameTransform> odom_on_ground) -> std::optional<control::LocalMap>
 {
   if (not settings.terrain_aware_prediction) { return std::nullopt; }
   const auto& map = settings.costmap.planner;
-  return control::LocalMap{ sensing_of(settings),
+  return control::LocalMap{ sensing_of(settings, odom_on_ground),
     active_speed_profile(settings),
     active_footprint(settings),
     { .size = settings.costmap.local_size,
