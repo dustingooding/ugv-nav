@@ -90,7 +90,7 @@ x_maxx_guided figure_eight steep_hill mud_patches impassable
 x_maxx_guided figure_eight steep_hill wet impassable
 x_maxx_guided hairpins crater dry pass
 x_maxx_guided hairpins crater ice impassable
-x_maxx_guided hairpins crater ice_patches pass
+x_maxx_guided hairpins crater ice_patches impassable
 x_maxx_guided hairpins crater mud impassable
 x_maxx_guided hairpins crater mud_patches pass
 x_maxx_guided hairpins crater wet pass

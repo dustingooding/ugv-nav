@@ -198,7 +198,9 @@ set_tests_properties("mission: f150 gate_turn_impasse" PROPERTIES PASS_REGULAR_E
 # senses it with certainty on its local map, finds the block ahead and replans around it; with approval required, it
 # holds short while the new route waits.
 set(certain_cliffs --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1)
-set(sensed_cliffs --terrain cliffs --set costmap.sensing.enabled=true --set costmap.sensing.confidence=1)
+# Only the vehicle knows this cliff.
+set(sensed_cliffs --terrain cliffs --set terrains.cliffs.confidence=0 --set costmap.sensing.enabled=true
+    --set costmap.sensing.confidence=1)
 add_test(NAME "mission: f150 lethal_cliff searched"
   COMMAND vehicle_sim --headless --vehicle f150 ${certain_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
@@ -269,6 +271,15 @@ foreach(vehicle f150 x_maxx warthog)
     PASS_REGULAR_EXPRESSION "blocked: held short of lethal ground at [0-9.]+ m ahead" FAIL_REGULAR_EXPRESSION
     "drove over lethal ground")
 endforeach()
+# The preset maps state the wall with a moderate confidence, and the realistic sensors do not see the ground.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "headless: ${vehicle} on a heading command stops short of a cliff on the preset map"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain cliffs --sensors rtk --heading -30 --speed 5
+            --duration 30)
+  set_tests_properties("headless: ${vehicle} on a heading command stops short of a cliff on the preset map" PROPERTIES
+    PASS_REGULAR_EXPRESSION "blocked: held short of lethal ground at [0-9.]+ m ahead" FAIL_REGULAR_EXPRESSION
+    "drove over lethal ground")
+endforeach()
 # Nothing tells this vehicle of the wall, so it drives over it, and the run fails.
 add_test(NAME "headless: a run that drives over a cliff on a heading command fails"
   COMMAND vehicle_sim --headless --vehicle warthog --terrain cliffs --set costmap.sensing.enabled=false
@@ -288,11 +299,11 @@ add_test(NAME "headless: the route verdict names a keep-out zone"
 set_tests_properties("headless: the route verdict names a keep-out zone" PROPERTIES
   PASS_REGULAR_EXPRESSION "route: impassable, a keep-out zone at [0-9.]+ m")
 add_test(NAME "mission: f150 lethal_cliff sensed"
-  COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
+  COMMAND vehicle_sim --headless --vehicle f150 --sensors rtk ${sensed_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
 set_tests_properties("mission: f150 lethal_cliff sensed" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 add_test(NAME "mission: the report counts the replans after a block"
-  COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
+  COMMAND vehicle_sim --headless --vehicle f150 --sensors rtk ${sensed_cliffs}
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
 set_tests_properties("mission: the report counts the replans after a block" PROPERTIES
   PASS_REGULAR_EXPRESSION "replans after a block or a hold: 1" LABELS mission)

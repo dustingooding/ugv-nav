@@ -6,7 +6,8 @@ The planner builds a costmap of the ground for the active vehicle. It uses the n
 values: 0 free to 252 very expensive, 254 lethal. The `costmap` section of `settings.json` sets its area, cell size, inflation
 and cost weights. Each terrain and surface file has a `confidence` from 0 to 1 (default 0.6): how well the planner
 knows that ground. Only ground known with at least `lethal_confidence` (default 0.9) can be lethal. Below it, ground
-that the vehicle cannot cross is very expensive, not lethal. A route across lethal ground is impassable there. [DESIGN.md](../DESIGN.md) ("Confidence from source to cell")
+that the vehicle cannot cross is very expensive, not lethal. A route is impassable where the vehicle outline covers
+ground that the map calls lethal, whatever its confidence, and the planner searches a way around. [DESIGN.md](../DESIGN.md) ("Confidence from source to cell")
 gives the rules from a source to a cell, with a worked example. The route
 preview and the headless report give the route cost (mean and highest). To set the confidence for one run:
 
@@ -67,10 +68,17 @@ Ground that no source knows is not lethal. When the vehicle outline would cover 
 brakes. It goes on when the ground clears or a new route comes. The visualizer badge shows STOPPING · LETHAL and then
 BLOCKED · LETHAL. The headless report gives a `blocked:` line. The route cost does not set the speed.
 
-This holds on a route and on a heading command. The vehicle stops only for ground that is lethal on the local map, which
-needs a confidence of at least `lethal_confidence` (default 0.9). The preset maps have a confidence of 0.6, so with them
-alone a heading command drives over a cliff. The headless report of a heading command then says `drove over lethal ground`
-and fails.
+This holds on a route and on a heading command. The confidence that it needs differs:
+
+- **On a route:** the ground must be lethal on the local map, with a confidence of at least `lethal_confidence`
+  (default 0.9). The planner already checked the route against ground of less confidence.
+- **On a heading command:** no planner checked the way, so the vehicle stops for ground that the local map calls lethal
+  with any confidence. The preset maps have a confidence of 0.6, so with them a heading command stops short of a cliff.
+  The map shows such ground as very expensive, not lethal. When the map is wrong, for example when it states ice on a
+  slope that is dry, the vehicle stops where it could drive. Send a route to go on.
+
+A heading command still drives over a cliff that no source knows. The headless report then says
+`drove over lethal ground` and fails.
 
 ## Route search
 

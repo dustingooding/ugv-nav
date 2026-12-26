@@ -24,6 +24,12 @@ auto f150_simulation() -> app::AckermannSimulation
   return std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
 }
 
+// Only the vehicle can know the shape of the active terrain: the planner's map states it with no confidence.
+void forget_terrain(app::AppSettings& settings)
+{
+  std::ranges::find(settings.terrains, settings.terrain, &app::TerrainPreset::name)->confidence = 0.0;
+}
+
 auto open_route(std::vector<control::Waypoint> waypoints, planning::RouteMode mode = planning::RouteMode::replace)
   -> planning::RouteRequest
 {
@@ -302,7 +308,7 @@ struct OnCertainCliffs
   OnCertainCliffs() { supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings))); }
 };
 
-// An F-150 at rest 25 m north of the cliff, on the shipped cliffs: no ground is certain, so none is lethal.
+// An F-150 at rest 25 m north of the cliff, on the shipped cliffs: no ground is certain, so no cell is lethal.
 struct OnShippedCliffs
 {
   app::AckermannSimulation simulation;
@@ -368,6 +374,7 @@ TEST_CASE("When the guidance finds sensed lethal ground on its course, the super
   auto settings = shipped::settings();
   settings.vehicle = "f150";
   settings.terrain = "cliffs";
+  forget_terrain(settings);
   settings.costmap.sensing.confidence = 1.0;
   auto simulation =
     std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
@@ -481,6 +488,7 @@ TEST_CASE("A replan on a closed course starts at the vehicle, and the vehicle dr
   auto settings = shipped::settings();
   settings.vehicle = "f150";
   settings.terrain = "cliffs";
+  forget_terrain(settings);
   settings.costmap.sensing.confidence = 1.0;
   const control::VehicleState start{ .x = -44.0, .y = -24.0, .yaw = 0.0 };
   auto simulation = std::get<app::AckermannSimulation>(app::make_simulation(settings, start));

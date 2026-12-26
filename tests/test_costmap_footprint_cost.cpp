@@ -29,12 +29,12 @@ const Footprint long_nose{ .outline = { { .x = -0.5, .y = -0.5 },
 const CostmapParams steep_decay{ .unknown_cost = 64.0, .inflation_margin = 0.0, .cost_scaling_factor = 100.0 };
 
 // Free ground with a lethal wall in the column of cells from x = 10 to x = 10.5.
-auto wall_at_x_10() -> Costmap
+auto wall_at_x_10(double confidence = 1.0) -> Costmap
 {
   Costmap costmap{ twenty_by_twenty, steep_decay, long_nose };
-  costmap.set_layer("ground", [](Point center) {
+  costmap.set_layer("ground", [confidence](Point center) {
     const bool in_wall = center.x > 10.0 and center.x < 10.5;
-    return Estimate{ .value = in_wall ? costmap::lethal : 10.0, .confidence = 1.0 };
+    return Estimate{ .value = in_wall ? costmap::lethal : 10.0, .confidence = confidence };
   });
   costmap.rebuild();
   return costmap;
@@ -95,4 +95,49 @@ TEST_CASE("Path cost: gives the mean cost along the path", "[costmap][path_cost]
   CHECK_FALSE(cost.first_lethal.has_value());
   CHECK(cost.mean == Approx(10.0));
   CHECK(cost.length == Approx(4.0));
+}
+
+TEST_CASE("Called lethal: a wall known with little confidence is called lethal, but costs less than lethal",
+  "[costmap][called_lethal]")
+{
+  const auto costmap = wall_at_x_10(0.6);
+  const Pose nose_in_wall{ .x = 8.75, .y = 10.0, .yaw = 0.0 };
+  CHECK(costmap.called_lethal(nose_in_wall));
+  CHECK(costmap.footprint_cost(nose_in_wall).value < costmap::lethal);
+}
+
+TEST_CASE("Called lethal: a pose beside the wall is clear, also within the inflation of a certain wall",
+  "[costmap][called_lethal]")
+{
+  const Pose tail_to_wall{ .x = 9.25, .y = 10.0, .yaw = std::numbers::pi };
+  CHECK_FALSE(wall_at_x_10(0.6).called_lethal(tail_to_wall));
+  CHECK_FALSE(wall_at_x_10(1.0).called_lethal(tail_to_wall));
+}
+
+TEST_CASE("Called lethal: a wall of no confidence is unknown ground, which nobody calls lethal",
+  "[costmap][called_lethal]")
+{
+  CHECK_FALSE(wall_at_x_10(0.0).called_lethal({ .x = 8.75, .y = 10.0, .yaw = 0.0 }));
+}
+
+TEST_CASE("Called lethal: a layer of more confidence that gives another cost overrules the call",
+  "[costmap][called_lethal]")
+{
+  auto costmap = wall_at_x_10(0.6);
+  costmap.set_layer("seen", [](Point) { return Estimate{ .value = 10.0, .confidence = 0.8 }; });
+  costmap.rebuild();
+  CHECK_FALSE(costmap.called_lethal({ .x = 8.75, .y = 10.0, .yaw = 0.0 }));
+}
+
+TEST_CASE("Called lethal: a cell that stays when the window moves is still called lethal", "[costmap][called_lethal]")
+{
+  auto costmap = wall_at_x_10(0.6);
+  costmap.remove_layer("ground");
+  REQUIRE(costmap.recenter({ .x = 12.0, .y = 10.0 }));
+  CHECK(costmap.called_lethal({ .x = 8.75, .y = 10.0, .yaw = 0.0 }));
+}
+
+TEST_CASE("Called lethal: poses off the grid are not called lethal", "[costmap][called_lethal]")
+{
+  CHECK_FALSE(wall_at_x_10().called_lethal({ .x = 100.0, .y = 100.0, .yaw = 0.0 }));
 }

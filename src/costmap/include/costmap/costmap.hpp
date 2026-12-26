@@ -67,6 +67,8 @@ struct CostmapParams
 // - A cell is lethal when a layer gives it the lethal cost with at least lethal_confidence, and no layer of more
 //   confidence gives another cost. A lethal cost of less confidence pulls the cell only part of the way: it is very
 //   expensive (at most max_graded), not forbidden.
+// - For each cell, the map also knows whether it is called lethal: a layer gives the lethal cost with any confidence
+//   above zero, and no layer of more confidence gives another cost (see called_lethal).
 // - A cost floor raises the cells below it, with confidence 1. No layer of any confidence lowers them again.
 // - Inflation: around each lethal cell, cells within the footprint's inscribed radius get the inscribed cost, and cells
 //   out to the inflation radius get a cost that falls with distance. A cell keeps the higher of its own and the
@@ -113,6 +115,9 @@ public:
   // centers inside it, and the cell of base_link. The confidence is that of the costliest cell. A cell off the grid
   // counts as unknown.
   [[nodiscard]] auto footprint_cost(const Pose& pose) const -> Estimate;
+  // Whether the footprint at `pose` covers a cell that is called lethal, whatever the confidence. The cells are those
+  // of footprint_cost. Inflation calls no cell lethal, and neither is a cell that the map does not hold.
+  [[nodiscard]] auto called_lethal(const Pose& pose) const -> bool;
   // The footprint cost along `poses`, in order.
   [[nodiscard]] auto path_cost(std::span<const Pose> poses) const -> PathCost;
   // The nav2 values of all cells, row by row (see GridGeometry). With a `block` of more than one, a value is the
@@ -124,10 +129,18 @@ public:
   [[nodiscard]] auto inflation_radius() const -> double;
 
 private:
+  // What the layers and the floors give for a cell, before inflation.
+  struct LayeredCell
+  {
+    Estimate cost;
+    bool called_lethal{ false };
+  };
+
   // Samples the layers in the cells of `windows`, which the map holds, except those that `skips` accepts.
   void sample_layers(const std::vector<CellWindow>& windows, int workers, const std::function<bool(Cell)>& skips = {});
   void sample_layers(CellWindow window, const std::function<bool(Cell)>& skips);
   void inflate(CellWindow window);
+  [[nodiscard]] auto unknown_ground() const -> Estimate { return { .value = params_.unknown_cost, .confidence = 0.0 }; }
   [[nodiscard]] auto nav2_value(Cell cell) const -> std::uint8_t;
   [[nodiscard]] auto cost_or_unknown(Point point) const -> Estimate;
 
@@ -137,7 +150,7 @@ private:
   std::map<std::string, CostLayer, std::less<>> layers_;
   std::map<std::string, CostFloor, std::less<>> floors_;
   AreaFilter area_filter_;
-  TileGrid<Estimate> base_;// fused cost of the layers and the floors, before inflation
+  TileGrid<LayeredCell> base_;
   TileGrid<Estimate> inflated_;
 };
 

@@ -54,7 +54,9 @@
     // in proportion to its confidence.
     "unknown_cost": 64,
     // A cell is lethal when a source calls it lethal with at least this confidence, and no source of more confidence
-    // disagrees. Below it, the cell is very expensive.
+    // disagrees. Below it, the cell is very expensive. The guidance stops a vehicle on its route only for lethal cells.
+    // A route that the planner checks and a heading command are blocked where a source calls a cell lethal with any
+    // confidence.
     "lethal_confidence": 0.9,
     // [m] Inflation reaches this far past the circumscribed radius of the footprint. [1/m] The inflated cost falls
     // as 252 · exp(-factor · distance past the inscribed radius).

@@ -856,15 +856,20 @@ auto GuidanceRunner::block_on_heading(const VehicleState& measured, double headi
 }
 
 // [m] Where the outline first covers lethal ground on the local costmap, on the way of block_on_heading. The search ends
-// where the vehicle leaves the map.
+// where the vehicle leaves the map. No planner checked the way of a vehicle without a route, so there each cell that
+// the map calls lethal counts, whatever its confidence. On a route, the cell must be known well enough to be lethal.
 auto GuidanceRunner::lethal_ground_on_heading(const VehicleState& measured, double heading, double radius, double reach) const
   -> std::optional<double>
 {
   if (not local_costmap_) { return std::nullopt; }
   const auto on_map = [&](const costmap::Pose& pose) { return local_costmap_->geometry().cell_at(pose.x, pose.y); };
+  const auto blocks = [&](const costmap::Pose& pose) {
+    if (not route()) { return local_costmap_->called_lethal(pose); }
+    return local_costmap_->footprint_cost(pose).value >= costmap::lethal;
+  };
   HeadingWalk walk{ { .x = measured.x, .y = measured.y, .yaw = measured.yaw }, heading, radius };
   for (; walk.distance() < reach and on_map(walk.pose()); walk.advance()) {
-    if (local_costmap_->footprint_cost(walk.pose()).value >= costmap::lethal) { return walk.distance(); }
+    if (blocks(walk.pose())) { return walk.distance(); }
   }
   return std::nullopt;
 }

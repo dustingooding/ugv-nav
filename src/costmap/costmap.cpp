@@ -55,11 +55,53 @@ namespace {
       }
     }
   }
+
+  // Visits points in each cell of `geometry` under `footprint` at `pose`: base_link, the outline, and the centers of
+  // the cells inside it.
+  template<typename Visit>
+  void for_each_point_under(const Footprint& footprint, const Pose& pose, const GridGeometry& geometry, Visit&& visit)
+  {
+    const double cos_yaw = std::cos(pose.yaw);
+    const double sin_yaw = std::sin(pose.yaw);
+    const auto to_map = [&](Point local) {
+      return Point{ .x = pose.x + cos_yaw * local.x - sin_yaw * local.y,
+        .y = pose.y + sin_yaw * local.x + cos_yaw * local.y };
+    };
+    const auto to_local = [&](Point point) {
+      const double dx = point.x - pose.x;
+      const double dy = point.y - pose.y;
+      return Point{ .x = cos_yaw * dx + sin_yaw * dy, .y = -sin_yaw * dx + cos_yaw * dy };
+    };
+    visit(Point{ .x = pose.x, .y = pose.y });
+    const auto& outline = footprint.outline;
+    if (outline.empty()) { return; }
+    // Along the outline, at half the cell size.
+    Point lower_left = to_map(outline.front());
+    Point upper_right = lower_left;
+    for (std::size_t i = 0; i < outline.size(); ++i) {
+      const auto from = to_map(outline[i]);
+      const auto to = to_map(outline[(i + 1) % outline.size()]);
+      const double length = std::hypot(to.x - from.x, to.y - from.y);
+      const int steps = std::max(1, static_cast<int>(std::ceil(2.0 * length / geometry.resolution)));
+      for (int step = 0; step <= steps; ++step) {
+        const double along = static_cast<double>(step) / steps;
+        visit(Point{ .x = from.x + along * (to.x - from.x), .y = from.y + along * (to.y - from.y) });
+      }
+      lower_left = { .x = std::min(lower_left.x, from.x), .y = std::min(lower_left.y, from.y) };
+      upper_right = { .x = std::max(upper_right.x, from.x), .y = std::max(upper_right.y, from.y) };
+    }
+    const auto window = geometry.cells_touching(lower_left, upper_right);
+    if (window.empty()) { return; }
+    for_each_cell(window, [&](Cell cell) {
+      const auto center = geometry.center(cell);
+      if (footprint.contains(to_local(center))) { visit(center); }
+    });
+  }
 }// namespace
 
 Costmap::Costmap(GridGeometry geometry, CostmapParams params, Footprint footprint)
   : geometry_{ geometry }, params_{ params }, footprint_{ std::move(footprint) },
-    base_{ geometry, Estimate{ .value = params.unknown_cost, .confidence = 0.0 } }, inflated_{ base_ }
+    base_{ geometry, LayeredCell{ .cost = unknown_ground() } }, inflated_{ geometry, unknown_ground() }
 {}
 
 void Costmap::set_layer(const std::string& name, CostLayer layer) { layers_[name] = std::move(layer); }
@@ -110,8 +152,7 @@ void Costmap::cover(const GridGeometry& geometry, const AreaFilter& holds, int w
   };
   const int shift_columns = cells_between(geometry_.origin_x, geometry.origin_x);
   const int shift_rows = cells_between(geometry_.origin_y, geometry.origin_y);
-  const Estimate unknown{ .value = params_.unknown_cost, .confidence = 0.0 };
-  TileGrid<Estimate> base{ geometry, unknown, holds };
+  TileGrid<LayeredCell> base{ geometry, LayeredCell{ .cost = unknown_ground() }, holds };
   const auto old_cell = [&](Cell cell) {
     return Cell{ .column = cell.column + shift_columns, .row = cell.row + shift_rows };
   };
@@ -131,7 +172,7 @@ void Costmap::cover(const GridGeometry& geometry, const AreaFilter& holds, int w
   };
   geometry_ = geometry;
   area_filter_ = holds;
-  inflated_ = base_;
+  inflated_ = TileGrid<Estimate>{ geometry, unknown_ground(), holds };
   sample_layers(base_.tiles(), workers, stays);
   inflate(geometry_.all_cells());
 }
@@ -160,47 +201,23 @@ auto Costmap::nav2_value(double x, double y) const -> std::uint8_t
 
 auto Costmap::footprint_cost(const Pose& pose) const -> Estimate
 {
-  const double cos_yaw = std::cos(pose.yaw);
-  const double sin_yaw = std::sin(pose.yaw);
-  const auto to_map = [&](Point local) {
-    return Point{ .x = pose.x + cos_yaw * local.x - sin_yaw * local.y, .y = pose.y + sin_yaw * local.x + cos_yaw * local.y };
-  };
-  const auto to_local = [&](Point point) {
-    const double dx = point.x - pose.x;
-    const double dy = point.y - pose.y;
-    return Point{ .x = cos_yaw * dx + sin_yaw * dy, .y = -sin_yaw * dx + cos_yaw * dy };
-  };
   auto worst = cost_or_unknown({ .x = pose.x, .y = pose.y });
-  const auto consider = [&](Point point) {
+  for_each_point_under(footprint_, pose, geometry_, [&](Point point) {
     const auto cost = cost_or_unknown(point);
     if (cost.value > worst.value) { worst = cost; }
-  };
-  const auto& outline = footprint_.outline;
-  if (outline.empty()) { return worst; }
-  // Along the outline, at half the cell size.
-  Point lower_left = to_map(outline.front());
-  Point upper_right = lower_left;
-  for (std::size_t i = 0; i < outline.size(); ++i) {
-    const auto from = to_map(outline[i]);
-    const auto to = to_map(outline[(i + 1) % outline.size()]);
-    const double length = std::hypot(to.x - from.x, to.y - from.y);
-    const int steps = std::max(1, static_cast<int>(std::ceil(2.0 * length / geometry_.resolution)));
-    for (int step = 0; step <= steps; ++step) {
-      const double along = static_cast<double>(step) / steps;
-      consider({ .x = from.x + along * (to.x - from.x), .y = from.y + along * (to.y - from.y) });
-    }
-    lower_left = { .x = std::min(lower_left.x, from.x), .y = std::min(lower_left.y, from.y) };
-    upper_right = { .x = std::max(upper_right.x, from.x), .y = std::max(upper_right.y, from.y) };
-  }
-  // The cells with their centers inside the outline.
-  const auto window = geometry_.cells_touching(lower_left, upper_right);
-  if (not window.empty()) {
-    for_each_cell(window, [&](Cell cell) {
-      const auto center = geometry_.center(cell);
-      if (footprint_.contains(to_local(center))) { consider(center); }
-    });
-  }
+  });
   return worst;
+}
+
+auto Costmap::called_lethal(const Pose& pose) const -> bool
+{
+  bool called = false;
+  for_each_point_under(footprint_, pose, geometry_, [&](Point point) {
+    if (called) { return; }
+    const auto cell = geometry_.cell_at(point.x, point.y);
+    called = cell and base_.holds(*cell) and base_[*cell].called_lethal;
+  });
+  return called;
 }
 
 auto Costmap::path_cost(std::span<const Pose> poses) const -> PathCost
@@ -226,7 +243,7 @@ auto Costmap::path_cost(std::span<const Pose> poses) const -> PathCost
 
 auto Costmap::cost_or_unknown(Point point) const -> Estimate
 {
-  return at(point.x, point.y).value_or(Estimate{ .value = params_.unknown_cost, .confidence = 0.0 });
+  return at(point.x, point.y).value_or(unknown_ground());
 }
 
 auto Costmap::nav2_values(int block) const -> std::vector<std::uint8_t>
@@ -270,18 +287,19 @@ void Costmap::sample_layers(CellWindow window, const std::function<bool(Cell)>& 
     estimates.clear();
     const auto center = geometry_.center(cell);
     for (const auto& layer : layers_ | std::views::values) { estimates.push_back(layer(center)); }
-    auto& cost = base_[cell];
-    cost = cell_cost(estimates, params_);
+    auto cost = cell_cost(estimates, params_);
     for (const auto& floor : floors_ | std::views::values) {
       if (const double least = floor(center); least > cost.value) { cost = { .value = least, .confidence = 1.0 }; }
     }
+    base_[cell] = { .cost = cost,
+      .called_lethal = cost.value >= lethal or deciding_lethal_confidence(estimates, 0.0).has_value() };
   });
 }
 
 void Costmap::inflate(CellWindow window)
 {
   for (const auto& part : base_.parts_of(window)) {
-    for_each_cell(part, [&](Cell cell) { inflated_[cell] = base_[cell]; });
+    for_each_cell(part, [&](Cell cell) { inflated_[cell] = base_[cell].cost; });
   }
   const double radius = inflation_radius();
   const int reach = static_cast<int>(std::floor(radius / geometry_.resolution));
@@ -293,7 +311,7 @@ void Costmap::inflate(CellWindow window)
   };
   // The lethal cells that can reach the window are within `reach` of it.
   const auto inflate_from = [&](Cell source) {
-    if (base_[source].value < lethal) { return; }
+    if (base_[source].cost.value < lethal) { return; }
     for (int row = -reach; row <= reach; ++row) {
       for (int column = -reach; column <= reach; ++column) {
         const Cell target{ .column = source.column + column, .row = source.row + row };

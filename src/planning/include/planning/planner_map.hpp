@@ -53,6 +53,7 @@ public:
   [[nodiscard]] auto area() const -> const MapArea& { return area_; }
 
   // The verdict on the rest of `path` from `start_distance` [m]: to the end of an open path, one lap of a closed path.
+  // Ground that the map calls lethal blocks the path where the outline covers it, whatever its confidence.
   // A path that starts in a zone may leave it, but not come back (see costmap::check_path).
   [[nodiscard]] auto judge(const control::Path& path, double start_distance = 0.0) const -> MapVerdict;
   // The poses that a path from `start` may not have, whatever else it does: those in a zone, unless it starts in one.

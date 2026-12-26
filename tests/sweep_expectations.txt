@@ -3,7 +3,8 @@
 #   pass        the planner judges the route traversable, and the vehicle completes the mission.
 #   impassable  the planner judges the route impassable: a climb the vehicle cannot carry itself up from rest, a
 #               descent it cannot hold, a side slope that takes the grip, or a turn it cannot make within the waypoint
-#               tolerance, on that ground. How the drive itself ends does not count.
+#               tolerance, on that ground. Also ground that the vehicle cannot pass under its outline, at any
+#               confidence, beside a center line that it can. How the drive itself ends does not count.
 #   marginal    the planner judges the route traversable, but the drive needs about all of the grip the controller
 #               lets it use (its grip margin, 0.9 of the learned grip). Run, but how it ends does not count. To
 #               revisit as the planner judges cornering and side slopes against the grip.
@@ -31,7 +32,7 @@
 #   the vehicle (DESIGN §16).
 f150 circuit cliffs dry pass
 f150 circuit crater dry pass
-f150 circuit crater ice pass
+f150 circuit crater ice impassable
 f150 circuit crater ice_patches pass
 f150 circuit crater mud pass
 f150 circuit crater mud_patches pass
@@ -61,7 +62,7 @@ f150 circuit rolling_hills mud pass
 f150 circuit rolling_hills mud_patches pass
 f150 circuit rolling_hills wet pass
 f150 circuit steep_hill dry pass
-f150 circuit steep_hill ice pass
+f150 circuit steep_hill ice impassable
 f150 circuit steep_hill ice_patches pass
 f150 circuit steep_hill mud pass
 f150 circuit steep_hill mud_patches pass
@@ -206,7 +207,7 @@ f150 slalom rolling_hills mud_patches pass
 f150 slalom rolling_hills wet pass
 f150 slalom steep_hill dry pass
 f150 slalom steep_hill ice impassable
-f150 slalom steep_hill ice_patches pass
+f150 slalom steep_hill ice_patches impassable
 f150 slalom steep_hill mud impassable
 f150 slalom steep_hill mud_patches pass
 f150 slalom steep_hill wet impassable
@@ -242,7 +243,7 @@ warthog circuit rolling_hills mud impassable
 warthog circuit rolling_hills mud_patches pass
 warthog circuit rolling_hills wet pass
 warthog circuit steep_hill dry pass
-warthog circuit steep_hill ice pass
+warthog circuit steep_hill ice impassable
 warthog circuit steep_hill ice_patches pass
 warthog circuit steep_hill mud pass
 warthog circuit steep_hill mud_patches pass
@@ -285,7 +286,7 @@ warthog figure_eight steep_hill mud_patches impassable
 warthog figure_eight steep_hill wet impassable
 warthog hairpins crater dry pass
 warthog hairpins crater ice impassable
-warthog hairpins crater ice_patches pass
+warthog hairpins crater ice_patches impassable
 warthog hairpins crater mud impassable
 warthog hairpins crater mud_patches pass
 warthog hairpins crater wet pass
@@ -387,7 +388,7 @@ warthog slalom rolling_hills mud_patches pass
 warthog slalom rolling_hills wet pass
 warthog slalom steep_hill dry pass
 warthog slalom steep_hill ice impassable
-warthog slalom steep_hill ice_patches pass
+warthog slalom steep_hill ice_patches impassable
 warthog slalom steep_hill mud impassable
 warthog slalom steep_hill mud_patches pass
 warthog slalom steep_hill wet impassable
@@ -423,7 +424,7 @@ x_maxx circuit rolling_hills mud pass
 x_maxx circuit rolling_hills mud_patches pass
 x_maxx circuit rolling_hills wet pass
 x_maxx circuit steep_hill dry pass
-x_maxx circuit steep_hill ice pass
+x_maxx circuit steep_hill ice impassable
 x_maxx circuit steep_hill ice_patches pass
 x_maxx circuit steep_hill mud pass
 x_maxx circuit steep_hill mud_patches pass
@@ -466,7 +467,7 @@ x_maxx figure_eight steep_hill mud_patches impassable
 x_maxx figure_eight steep_hill wet impassable
 x_maxx hairpins crater dry pass
 x_maxx hairpins crater ice impassable
-x_maxx hairpins crater ice_patches pass
+x_maxx hairpins crater ice_patches impassable
 x_maxx hairpins crater mud impassable
 x_maxx hairpins crater mud_patches pass
 x_maxx hairpins crater wet pass

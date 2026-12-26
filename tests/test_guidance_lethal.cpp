@@ -20,6 +20,12 @@ auto ground_with_wall(costmap::Point center) -> costmap::Estimate
   return { .value = 0.0, .confidence = 1.0 };
 }
 
+// The same wall, as a map with moderate confidence states it.
+auto ground_with_probable_wall(costmap::Point center) -> costmap::Estimate
+{
+  return { .value = ground_with_wall(center).value, .confidence = 0.6 };
+}
+
 auto free_ground(costmap::Point) -> costmap::Estimate { return { .value = 0.0, .confidence = 1.0 }; }
 
 // A 60 m local window of 0.5 m cells around the start.
@@ -174,14 +180,17 @@ TEST_CASE("Park stops short of lethal ground that is nearer than a comfortable s
 
 namespace {
 // A runner on a heading command [rad], with a wall across x = 50 m.
-auto runner_on_heading(double heading, double speed = 5.0, double min_turning_radius = 3.0) -> control::GuidanceRunner
+auto runner_on_heading(double heading,
+  double speed = 5.0,
+  double min_turning_radius = 3.0,
+  costmap::CostLayer ground = ground_with_wall) -> control::GuidanceRunner
 {
   control::GuidanceRunner runner{ control::GuidanceParams{ .lethal_margin = 1.0 } };
   runner.set_speed_profile(control::SpeedProfileParams{ .cruise_speed = 8.0,
     .max_deceleration = 2.0,
     .turning_radius = min_turning_radius,
     .min_turning_radius = min_turning_radius });
-  runner.set_local_costmap(local_costmap(ground_with_wall));
+  runner.set_local_costmap(local_costmap(std::move(ground)));
   runner.command_heading_speed({ .heading = heading, .speed = speed });
   return runner;
 }
@@ -199,6 +208,30 @@ TEST_CASE("A heading command stops short of lethal ground on its heading by the 
   CHECK(runner.status().blocked->distance == Approx(6.5).margin(0.3));
   for (const auto& point : reference.points) { CHECK(point.x <= 47.5 + 0.3); }
   CHECK(reference.points.back().speed == Approx(0.0).margin(1e-6));
+}
+
+TEST_CASE("A heading command stops short of ground that the map calls lethal with moderate confidence",
+  "[guidance][lethal][heading]")
+{
+  auto runner = runner_on_heading(0.0, 5.0, 3.0, ground_with_probable_wall);
+
+  const auto reference = runner.update(at(42.0, 5.0), steps, dt);
+
+  REQUIRE(runner.status().blocked.has_value());
+  CHECK(runner.status().blocked->kind == control::ImpasseKind::lethal_ground);
+  CHECK(runner.status().blocked->distance == Approx(6.5).margin(0.3));
+  CHECK(reference.points.back().speed == Approx(0.0).margin(1e-6));
+}
+
+TEST_CASE("On a route, the guidance drives on over ground that the map calls lethal with moderate confidence",
+  "[guidance][lethal]")
+{
+  auto runner = runner_on_route(local_costmap(ground_with_probable_wall));
+
+  const auto reference = runner.update(at(42.0, 5.0), steps, dt);
+
+  CHECK_FALSE(runner.status().blocked.has_value());
+  CHECK(reference.points.back().x > 50.0);
 }
 
 TEST_CASE("A heading command holds at rest short of lethal ground, and drives on when it leads away",

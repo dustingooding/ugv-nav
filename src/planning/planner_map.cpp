@@ -247,7 +247,8 @@ auto PlannerMap::judge(const control::Path& path, double start_distance) const -
   const auto impasse_at = [&](double distance, control::ImpasseKind kind) {
     return control::Impasse{ .distance = path.sample(start_distance + distance).distance, .grade = 0.0, .kind = kind };
   };
-  const auto& lethal = verdict.cost.first_lethal;
+  // The search map calls ground lethal at any confidence, as the drive check does on the center line (find_impasse).
+  const auto lethal = search_costmap_->path_cost(poses).first_lethal;
   const auto zone = costmap::check_path(zones_, costmap_->footprint(), poses, zone_margin_).entry;
   if (zone and (not lethal or zone->distance <= *lethal)) {
     verdict.impasse = impasse_at(zone->distance,

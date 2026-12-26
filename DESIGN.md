@@ -1028,7 +1028,8 @@ lower turn weights because its turn input is a yaw rate.
     cell. The layers fuse by confidence. A cell that no layer knows has the unknown cost (64). Each layer moves the
     cost from it in proportion to its confidence. A cell is lethal (254) when a layer says lethal with at least
     `lethal_confidence` (default 0.9), and no layer of more confidence gives another cost. A lethal cost of less
-    confidence makes the cell very expensive (at most 252), not lethal. `rebuild` samples the layers again in all cells
+    confidence makes the cell very expensive (at most 252), not lethal, but the map keeps that the cell is called lethal
+    (`called_lethal`), for heading commands. `rebuild` samples the layers again in all cells
     or in a window. `cover` moves the map to another area and samples only the new cells, on several threads. The cells
     are in square tiles (`TileGrid`), and the map can hold a part of its grid only. A cell that it does not hold has
     no information and the inscribed cost, and route search does not go there. The export gives the nav2 values: 0 free, 1-252 graded, 253 inscribed, 254 lethal, 255 no
@@ -1087,16 +1088,17 @@ lower turn weights because its turn input is a yaw rate.
     - *The reference spreads set how a measurement weighs against a preset.* A preset's 0.6 has the odds of a reading
       of σ = s · √(0.4 / 0.6) = 0.82 s: 0.16 for grip and 0.41 for drag. A grip reading more precise than 0.16
       outweighs the preset.
-    - *Lethal needs confidence, impassable does not.* The verdict map (`costmap()`) is lethal only at
+    - *Lethal needs confidence, impassable does not.* The cost map (`costmap()`) is lethal only at
       `lethal_confidence`. The search map (`search_costmap()`) makes ground that no heading passes lethal at any
       confidence, because the drive check (`find_impasse`) rejects it at any confidence. Both read the same fused
-      values; only step 4 differs.
+      values; only step 4 differs. The verdict takes the path cost from the cost map and the lethal ground under the
+      outline from the search map.
   - **Planner map** (`planning/planner_map.*`, `PlannerMap`): the map of one vehicle at one site (`PlannerWorld`).
     The application gives it two ground sources: the active terrain (with the DEM) and the active surface. Each source has the
     `confidence` of its preset file (default 0.6). The costmap covers the area of the `costmap` settings section
     at the start (default x −50 to 160 m, y −50 to 100 m, 0.5 m cells). It has the vehicle's ground cost layer and outline. A
     terrain-unaware planner has no planner map, unless there are zones: all ground is then unknown. `judge` gives the path cost of a path, with poses about half a cell
-    apart. Where the outline first covers a lethal cell, it gives an impasse of kind `lethal_ground`. A build of the
+    apart. Where the outline first covers a cell that is lethal on the search map, it gives an impasse of kind `lethal_ground`. A build of the
     default area takes about 0.1 s on 8 threads.
   - **Area of the planner map** (`planning/map_area.*`, `costmap.growth`): the map covers the course of each request before
     the planner judges it (`RoutePlanner::widened_for`), and the place of the vehicle, which the control side reports
@@ -1111,9 +1113,11 @@ lower turn weights because its turn input is a yaw rate.
       The control side does not wait for it.
     - A change of the surface, the terrain, the vehicle or a knob builds the map again over the same area. Only a
       teleport starts with the first area again (`PlannerThread::move_to`).
-  - **Lethal needs high confidence:** at the default confidence 0.6, no cell is lethal. A cliff is then very
-    expensive (above 150), and the drive check (`find_impasse`) still finds it as a climb. Presets with a confidence
-    of at least `costmap.lethal_confidence` (0.9) make the lethal cells lethal on the map.
+  - **Which confidence blocks what:** at the default confidence 0.6, no cell is lethal, and a cliff is very expensive
+    (above 150). A route over it is impassable all the same: the drive check (`find_impasse`) finds it as a climb on the
+    center line, and `judge` finds it under the outline. A heading command stops short of it. The guidance on a route
+    stops only for cells of at least `costmap.lethal_confidence` (0.9): the planner accepted the route, and a map of
+    moderate confidence that is wrong must not stop the vehicle on it.
   - **Zones** (`costmap/zones.hpp`): keep-out and keep-in zones are simple polygons in `map`. They are rules, not
     knowledge of the ground, so they have no confidence and do not fuse with the layers. `broken_zone` checks the
     outline of the vehicle against the polygons themselves, not against cells. `PlannerMap::judge` uses it for each pose
@@ -1142,8 +1146,9 @@ lower turn weights because its turn input is a yaw rate.
   - **Lethal ground on a heading command** (`GuidanceRunner::block_on_heading`): the guidance walks the same way over the
     local costmap (`HeadingWalk`), as far as the map reaches, and treats lethal ground as it treats a zone: the vehicle
     stops short of it, holds, and goes no faster than it can stop short of it on the heading that it has. A vehicle whose
-    outline covers lethal ground holds, as on a route: no command drives it on. Only ground that is lethal on the local
-    map counts, so it must be known with at least `lethal_confidence` (0.9). The preset maps have 0.6. A headless run on a
+    outline covers lethal ground holds, as on a route: no command drives it on. No planner checked the way, so a cell
+    that the local map calls lethal counts at any confidence (`Costmap::called_lethal`), also at the 0.6 of the preset
+    maps. A vehicle on a route that is off its course uses the walk with the rule of the route (0.9). A headless run on a
     heading command fails when base_link drives over ground that is lethal in the true terrain (`LethalGroundWatch`).
   - **Zone breach** (`GuidanceStatus::zone_breach`): the outline at the measured pose breaks a zone. In Drive, the vehicle
     makes an urgent stop and holds. A route or a heading command that the vehicle took while it was in the zone may drive it

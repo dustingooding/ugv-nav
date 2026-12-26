@@ -57,11 +57,17 @@ TEST_CASE("Planner map: a route across a cliff known with certainty is impassabl
   CHECK(verdict.impasse->distance < 23.0);
 }
 
-TEST_CASE("Planner map: a cliff known with moderate confidence is very expensive, not lethal", "[planner_map]")
+TEST_CASE("Planner map: a route across a cliff known with moderate confidence is impassable, but no cell is lethal",
+  "[planner_map]")
 {
-  const auto verdict = planning::PlannerMap::build(app::planner_world(on_ground("cliffs", "dry")))->judge(south_across_the_cliff());
-  CHECK_FALSE(verdict.impasse.has_value());
+  const auto verdict =
+    planning::PlannerMap::build(app::planner_world(on_ground("cliffs", "dry")))->judge(south_across_the_cliff());
+  REQUIRE(verdict.impasse.has_value());
+  CHECK(verdict.impasse->kind == control::ImpasseKind::lethal_ground);
+  CHECK(verdict.impasse->distance > 17.0);
+  CHECK(verdict.impasse->distance < 23.0);
   CHECK(verdict.cost.highest > 150.0);
+  CHECK(verdict.cost.highest < costmap::lethal);
 }
 
 TEST_CASE("Planner map: a planner without a ground map has no traversability map", "[planner_map]")
@@ -76,6 +82,7 @@ TEST_CASE("The local map senses the ground with the local confidence: at 1, the 
 {
   auto settings = on_ground("cliffs", "dry");
   settings.costmap.sensing.confidence = 1.0;
+  set_terrain_confidence(settings, 0.0);
 
   const auto local = app::local_map_of(settings, { .x = 45.0, .y = -20.0 })->costmap();
   const auto planner = planning::PlannerMap::build(app::planner_world(settings));
@@ -88,6 +95,7 @@ TEST_CASE("Lethal ground sensed on the local map makes the planner's map lethal 
 {
   auto settings = on_ground("cliffs", "dry");
   settings.costmap.sensing.confidence = 1.0;
+  set_terrain_confidence(settings, 0.0);
   const auto local = app::local_map_of(settings, { .x = 45.0, .y = -20.0 })->costmap();
   auto planner = planning::PlannerMap::build(app::planner_world(settings));
 
