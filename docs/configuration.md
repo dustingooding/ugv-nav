@@ -76,4 +76,4 @@ The [traversability map](traversability.md) says what the vehicle makes of this 
 
 ## Surfaces
 
-`dry`, `wet`, `ice`, `mud`, `ice_patches`, `mud_patches`. See [Terrain and surface friction](terrain-and-friction.md).
+`dry`, `wet`, `ice`, `mud`, `ice_patches`, `mud_patches`, `stream`. See [Terrain and surface friction](terrain-and-friction.md).

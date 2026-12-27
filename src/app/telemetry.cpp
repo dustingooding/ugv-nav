@@ -488,7 +488,8 @@ auto terrain_to_json(const Terrain& terrain, const std::string& name, int versio
 
 auto surface_to_json(const SurfaceField& surface, const std::string& name, int version) -> json
 {
-  constexpr double x_min = -40.0, y_min = -40.0, x_max = 160.0, y_max = 90.0, spacing = 2.5;
+  constexpr double x_min = -40.0, y_min = -40.0, x_max = 160.0, y_max = 90.0;
+  constexpr double spacing = 1.0;// [m] narrow enough to show a stream
   const auto columns = static_cast<int>((x_max - x_min) / spacing) + 1;
   const auto rows = static_cast<int>((y_max - y_min) / spacing) + 1;
   json grip = json::array();

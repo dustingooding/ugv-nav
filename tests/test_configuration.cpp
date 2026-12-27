@@ -410,6 +410,41 @@ TEST_CASE("A terrain or surface preset states the confidence of its map, 0.6 unl
   CHECK(surface.confidence == Approx(0.6));
 }
 
+TEST_CASE("The grip scale of a surface reaches its base, its patches and its strips")
+{
+  const control::SurfaceField surface{ .grip = 1.0,
+    .patches = { { .grip = 0.5 } },
+    .strips = { { .points = { { 0.0, 0.0 }, { 1.0, 0.0 } }, .grip = 0.4 } } };
+
+  const auto scaled = app::grip_scaled(surface, 0.5);
+
+  CHECK(scaled.grip == Approx(0.5));
+  CHECK(scaled.patches[0].grip == Approx(0.25));
+  CHECK(scaled.strips[0].grip == Approx(0.2));
+}
+
+TEST_CASE("A negative width or edge of a surface strip is refused with its path")
+{
+  CHECK_THROWS_WITH(
+    app::resolve_surface("stream", Json::parse(R"({ "strips": [ { "width": -1 } ] })"), "surfaces.stream"),
+    ContainsSubstring("surfaces.stream.strips[0].width"));
+  CHECK_THROWS_WITH(
+    app::resolve_surface("stream", Json::parse(R"({ "strips": [ {}, { "edge": -1 } ] })"), "surfaces.stream"),
+    ContainsSubstring("surfaces.stream.strips[1].edge"));
+}
+
+TEST_CASE("The shipped stream runs along the route of its mission, with dry ground beside it")
+{
+  const auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  const auto* stream = app::find_surface(settings.surfaces, "stream");
+  REQUIRE(stream != nullptr);
+
+  for (const double x : { 30.0, 50.0, 70.0 }) {
+    CHECK(stream->surface.at(x, 10.0).grip < 0.5);
+    CHECK(stream->surface.at(x, 8.65).grip > 0.95);// 2.5 widths of an X-Maxx beside the route
+  }
+}
+
 TEST_CASE("A preset confidence outside 0 to 1 is refused with its path")
 {
   CHECK_THROWS_WITH(app::resolve_surface("ice", Json::parse(R"({ "confidence": 1.5 })"), "surfaces.ice"),

@@ -86,5 +86,8 @@ A **friction polygon** in the QP keeps the drive and the lateral force within a 
 guidance replans the speeds ahead within the learned grip, so the vehicle slows before corners on slick ground. A
 disturbance estimator learns an unmodeled longitudinal load, such as the drag of mud, from the speed error.
 
-**Surface presets:** `dry`, `wet`, `ice`, `mud`, `ice_patches`, `mud_patches` (`--surface NAME`, or the UI selector).
+**Surface presets:** `dry`, `wet`, `ice`, `mud`, `ice_patches`, `mud_patches`, `stream` (`--surface NAME`, or the UI selector).
+A surface has a base condition, round `patches` with a soft falloff, and `strips`: lines of `[x, y]` points with a
+`width`, on which the condition is uniform, and a soft `edge` beside it. `stream` has less grip and four times the
+rolling resistance of dry ground. The model has no drag of the water that grows with the speed or the depth.
 The world view tints slick ground blue and sticky ground orange. The readout shows the surface grip and the lateral slip below the vehicle.

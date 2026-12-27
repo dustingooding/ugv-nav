@@ -16,6 +16,7 @@ auto grip_scaled(SurfaceField surface, double scale) -> SurfaceField
 {
   surface.grip *= scale;
   for (auto& patch : surface.patches) { patch.grip *= scale; }
+  for (auto& strip : surface.strips) { strip.grip *= scale; }
   return surface;
 }
 

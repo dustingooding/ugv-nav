@@ -416,9 +416,10 @@ The gradients are analytic, so the plant and the MPC linearization can both use 
 slope, rolling resistance and aero drag, per unit mass. A `tanh` ramp brings in the rolling resistance near rest.
 `drive_limits` gives the traction and power caps: `{max_drive = min(μ·g·cosθ, P/(m·v)), max_brake = μ·g·cosθ}`.
 
-**Surface friction field** (`surface.hpp`): `SurfaceField` is a base condition plus Gaussian patches. Each patch gives
-a `grip` multiplier on μ and a `drag` multiplier on rolling resistance. `with_surface(body, condition)` returns the
-body as it behaves locally (`μ·grip`, `C_rr·drag`). The surface field and the height field are independent:
+**Surface friction field** (`surface.hpp`): `SurfaceField` is a base condition plus Gaussian patches, and strips
+over them (a line with a uniform width and a Gaussian edge, as a stream). Each patch or strip gives a `grip` multiplier
+on μ and a `drag` multiplier on rolling resistance. `with_surface(body, condition)` returns the body as it behaves
+locally (`μ·grip`, `C_rr·drag`). The surface field and the height field are independent:
 
 - flat ground can be slick
 - mud is sticky (high drag) and slippery (low grip).

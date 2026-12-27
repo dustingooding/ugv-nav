@@ -270,6 +270,14 @@ foreach(vehicle f150 x_maxx warthog)
   set_tests_properties("mission: ${vehicle} learned_ice without sensing" PROPERTIES
     PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 endforeach()
+# A stream runs along the straight route, and the planner's map holds dry ground there. The vehicle drives through it.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "mission: ${vehicle} stream"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface stream --set map_surface=dry
+            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
+  set_tests_properties("mission: ${vehicle} stream" PROPERTIES PASS_REGULAR_EXPRESSION
+    "ground readings on the planner's map: [0-9]+, least grip learned 0\\.3[0-9] .*-> PASS" LABELS mission)
+endforeach()
 # The navigation filter fails while the vehicle drives. It finishes its route on the autopilot's filter, and takes its own
 # filter back at rest.
 foreach(vehicle f150 x_maxx warthog)

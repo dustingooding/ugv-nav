@@ -593,6 +593,12 @@ auto resolve_surface(const std::string& name, const Json& document, const std::s
   SurfacePreset preset{ .name = name, .description = {}, .surface = {}, .confidence = read_confidence(document, path) };
   read_member(document, "description", preset.description, path);
   config::read_onto(without_preset_members(document), preset.surface, path);
+  for (std::size_t i = 0; i < preset.surface.strips.size(); ++i) {
+    const auto& strip = preset.surface.strips[i];
+    const auto strip_path = config::element_path(member_path(path, "strips"), i);
+    if (strip.width < 0.0) { throw ConfigError(member_path(strip_path, "width") + ": must not be negative"); }
+    if (strip.edge < 0.0) { throw ConfigError(member_path(strip_path, "edge") + ": must not be negative"); }
+  }
   return preset;
 }
 

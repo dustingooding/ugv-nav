@@ -120,6 +120,13 @@ vehicle_sim --headless --vehicle f150 --terrain incline --surface ice_patches --
 
 With `--set costmap.sensing.enabled=false`, the local map starts dry too, and shows ice only where the vehicle drove.
 
+The surface `stream` has a narrow stream along a straight route, with dry ground beside it:
+
+```sh
+# The map does not hold the stream. The vehicle drives through it.
+vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry --mission tests/missions/stream.json
+```
+
 ## Cliff missions
 
 The missions `tests/missions/lethal_cliff*.json` drive an F-150 on a lane beside the cliff:

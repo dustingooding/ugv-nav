@@ -25,7 +25,7 @@ auto frame_to_json(const AnySimulation& simulation, const MapFrame& map_frame, b
   -> nlohmann::json;
 // Heights sampled on a regular grid over `bounds` ({x_min, y_min, x_max, y_max}) for drawing. Row-major from y_min.
 auto terrain_to_json(const Terrain& terrain, const std::string& name, int version) -> nlohmann::json;
-// Grip sampled on a regular grid (same layout as terrain_to_json), to shade slick and sticky patches.
+// Grip and drag sampled on a regular grid (same layout as terrain_to_json), to shade slick and sticky ground.
 auto surface_to_json(const SurfaceField& surface, const std::string& name, int version) -> nlohmann::json;
 // The grid of a costmap and the nav2 value of each cell (0-252 graded, 253 inscribed, 254 lethal, 255 unknown), row
 // by row from the origin (see costmap::GridGeometry). `frame` is where the frame of the

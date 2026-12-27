@@ -1,0 +1,5 @@
+{ "steps": [
+  { "gear": "drive" },
+  { "auto_approve": true },
+  { "waypoints": [[0, 10], [100, 10]] },
+  { "wait": "arrived" } ] }

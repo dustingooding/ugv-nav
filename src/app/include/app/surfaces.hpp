@@ -21,7 +21,7 @@ struct SurfacePreset
 // The preset of that name, or null.
 auto find_surface(const std::vector<SurfacePreset>& presets, std::string_view name) -> const SurfacePreset*;
 
-// Scales the grip of the base field and of the patches: < 1 is more slick, > 1 gives more grip.
+// Scales the grip of the base field, of the patches and of the strips: < 1 is more slick, > 1 gives more grip.
 auto grip_scaled(SurfaceField surface, double scale) -> SurfaceField;
 
 }// namespace app

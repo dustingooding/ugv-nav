@@ -131,6 +131,20 @@ TEST_CASE("A list is replaced as a whole")
   CHECK(surface.patches[0].radius == control::SurfacePatch{}.radius);
 }
 
+TEST_CASE("A strip of a surface has a line of points as [x, y]")
+{
+  control::SurfaceField surface;
+  config::read_onto(
+    Json::parse(R"({ "strips": [ { "points": [[1, 2], [3, 4]], "width": 1.5, "edge": 0.2, "grip": 0.4, "drag": 5 } ] })"),
+    surface);
+
+  REQUIRE(surface.strips.size() == 1);
+  const control::SurfaceStrip stream{
+    .points = { { 1.0, 2.0 }, { 3.0, 4.0 } }, .width = 1.5, .edge = 0.2, .grip = 0.4, .drag = 5.0
+  };
+  CHECK(surface.strips[0] == stream);
+}
+
 TEST_CASE("An unknown key in a list element is refused with its index")
 {
   control::SurfaceField surface;

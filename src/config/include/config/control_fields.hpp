@@ -351,11 +351,21 @@ template<typename Visitor> void describe(Visitor& visitor, control::SurfacePatch
   visitor.field("drag", patch.drag);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, control::SurfaceStrip& strip)
+{
+  visitor.field("points", strip.points);
+  visitor.field("width", strip.width);
+  visitor.field("edge", strip.edge);
+  visitor.field("grip", strip.grip);
+  visitor.field("drag", strip.drag);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, control::SurfaceField& surface)
 {
   visitor.field("grip", surface.grip);
   visitor.field("drag", surface.drag);
   visitor.field("patches", surface.patches);
+  visitor.field("strips", surface.strips);
 }
 
 // A waypoint in the map frame, as in the waypoint files: [x_east, y_north] [m].
