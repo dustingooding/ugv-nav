@@ -32,6 +32,7 @@ out/build/gcc-release/src/vehicle_sim --headless --control-rate 100 --sensing-de
 out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --drive guided --scenario s_curve  # behind an ArduRover autopilot
 out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --scenario slalom  # the 1/5-scale RC truck
 out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_routes.json  # a scripted operator mission
+out/build/gcc-release/src/vehicle_sim --batch examples/batch.json --jobs 8  # many runs, one line of JSON each (see batch-runs.md)
 ```
 
 The sweeps cover these combinations of vehicle, scenario, terrain and surface:

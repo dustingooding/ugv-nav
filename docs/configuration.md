@@ -46,6 +46,8 @@ A key that names no setting, or a value of the wrong type, is an error that name
 the overlays and the `--set` assignments of the run. It does not name the session flags. The vehicle with its drive, the
 scenario, the terrain, the surface and the timing have their own columns. No column names the sensor set.
 
+`--seed N` is the same as `--set simulation.seed=N`, applied last.
+
 ## Scenarios
 
 `s_curve`, `circuit`, `slalom`, `figure_eight`, `hairpins`. All are closed loops on one shared footprint. Its core band is

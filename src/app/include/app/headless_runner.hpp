@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <iosfwd>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,10 +31,29 @@ struct HeadlessOptions
   std::vector<std::string> config_layers;
 };
 
-// Runs a scenario faster than real time, prints a report and returns a process exit code: 0 when the vehicle reached
-// every waypoint within tolerance, or met the heading and speed command within settings.headless. An operator mission
-// passes when every step did what it states and the vehicle reached every required waypoint of every route within
-// tolerance.
-auto run_headless(const AppSettings& settings, const HeadlessOptions& options) -> int;
+// What a run gave. The errors are those of the true vehicle, over all control cycles.
+struct HeadlessResult
+{
+  std::string vehicle;// see vehicle_label
+  std::string scenario;// its name, the path of the waypoint or mission file, or "heading"
+  bool passed{};
+  // Whether the planner judges the route traversable. Empty for a mission and for a heading command.
+  std::optional<bool> route_traversable;
+  double simulated_time{};// [s]
+  double max_lateral{};// [m]
+  double rms_lateral{};// [m]
+  double max_speed_error{};// [m/s]
+  std::size_t waypoints_passed{};// on the last route
+  std::optional<double> first_lap{};// [s] when the vehicle first closed a lap of a closed course
+  int solver_failures{};
+  bool emergency_stopped{};// latched at the end of the run
+};
+
+// Runs a scenario faster than real time and prints a report to `out`. A run passes when the vehicle reached every
+// waypoint within tolerance, or met the heading and speed command within settings.headless and drove over no lethal
+// ground. An operator mission passes when every step did what it states and the vehicle reached every required waypoint
+// of every route within tolerance. Throws std::invalid_argument for a scenario or a file that it cannot use. Runs on
+// separate settings can go in parallel threads.
+auto run_headless(const AppSettings& settings, const HeadlessOptions& options, std::ostream& out) -> HeadlessResult;
 
 }// namespace app

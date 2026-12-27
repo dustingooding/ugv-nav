@@ -1622,6 +1622,11 @@ These open items lower the mean or improve determinism:
   mission run (`--mission`) starts parked at the start of the first route, with auto-approve until a step sets it off.
   It prints each step with its time and result, and the scored waypoints of every route. It passes when every step did
   what it states and every required waypoint is within tolerance.
+- **`batch_runner.*`** (`--batch`, [Batch runs](docs/batch-runs.md)) does the headless runs of a JSON list on `--jobs` threads.
+  Each run merges its `set` values into the configuration document before the settings resolve, so the values that derive
+  from the plant follow. The runs share nothing that changes, and the lines come in the order of the list, so the results do
+  not depend on the number of jobs. OSQP builds without its Ctrl-C listener (`OSQP_ENABLE_INTERRUPT`), which would share one
+  signal handler between the solves. A run gives a `HeadlessResult`, and its report is dropped.
 - **`web/`:** plain HTML, CSS and JS, with no build step.
   - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its trail and
     its slip.

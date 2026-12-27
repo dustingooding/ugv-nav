@@ -6,10 +6,10 @@
 #include <deque>
 #include <format>
 #include <fstream>
-#include <iostream>
 #include <iterator>
 #include <numbers>
 #include <optional>
+#include <ostream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -40,19 +40,19 @@ using sim::ContactMode;
 namespace {
 // The ground readings that went onto the planner's map, and the least grip that the map then holds where the vehicle
 // learned it.
-void report_learned_ground(const Supervisor& supervisor)
+void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
 {
   if (supervisor.readings_learned() == 0) { return; }
-  std::cout << std::format("ground readings on the planner's map: {}", supervisor.readings_learned());
+  out << std::format("ground readings on the planner's map: {}", supervisor.readings_learned());
   const auto& map = supervisor.planner().map();
   if (const auto least = map ? map->learned().least_grip(0.5) : std::nullopt) {
-    std::cout << std::format(", least grip learned {:.2f} (confidence {:.2f}) at ({:.1f}, {:.1f}) m",
+    out << std::format(", least grip learned {:.2f} (confidence {:.2f}) at ({:.1f}, {:.1f}) m",
       least->grip.value,
       least->grip.confidence,
       least->center.x,
       least->center.y);
   }
-  std::cout << '\n';
+  out << '\n';
 }
 
   constexpr double radians_to_degrees = 180.0 / std::numbers::pi;
@@ -180,6 +180,16 @@ void report_learned_ground(const Supervisor& supervisor)
            "position_status,heading_status,speed_status\n";
   }
 
+  // The telemetry file of the options with its header, or a closed file without one.
+  auto open_csv(const HeadlessOptions& options) -> std::ofstream
+  {
+    if (not options.csv_path) { return {}; }
+    std::ofstream csv{ *options.csv_path };
+    if (not csv) { throw std::invalid_argument("cannot write CSV file " + *options.csv_path); }
+    write_csv_header(csv);
+    return csv;
+  }
+
   auto contact_mode_name(ContactMode mode) -> std::string_view
   {
     switch (mode) {
@@ -299,26 +309,27 @@ void report_learned_ground(const Supervisor& supervisor)
   }
 
   // Whether the planner judges the course traversable on the ground that it knows and on its traversability map. If
-  // not, where and why. With the map: the route cost.
-  void report_route(const Course& course, const std::optional<PlannerMap>& map)
+  // not, where and why. With the map: the route cost. Returns the verdict.
+  auto report_route(std::ostream& out, const Course& course, const std::optional<PlannerMap>& map) -> bool
   {
     const auto verdict = map.transform([&](const PlannerMap& built) { return built.judge(course.path()); });
-    std::cout << "route: " << describe_route(first_impasse(find_impasse(course.path(), course.profile()), verdict))
-              << "\n";
+    const auto impasse = first_impasse(find_impasse(course.path(), course.profile()), verdict);
+    out << "route: " << describe_route(impasse) << "\n";
     if (verdict) {
-      std::cout << std::format("route cost: mean {:.0f}, highest {:.0f} of {} (lethal)\n",
+      out << std::format("route cost: mean {:.0f}, highest {:.0f} of {} (lethal)\n",
         verdict->cost.mean,
         verdict->cost.highest,
         static_cast<int>(costmap::lethal));
     }
+    return not impasse;
   }
 
   // What the drive showed of an impasse, and the planner's verdict on the rest of the route from there. It is a report
   // only: it does not change pass or fail.
-  void report_impasse_evidence(const std::vector<RouteVerdict>& verdicts)
+  void report_impasse_evidence(std::ostream& out, const std::vector<RouteVerdict>& verdicts)
   {
     if (verdicts.empty()) {
-      std::cout << "impasse evidence: none\n";
+      out << "impasse evidence: none\n";
       return;
     }
     for (const auto& verdict : verdicts) {
@@ -329,7 +340,7 @@ void report_learned_ground(const Supervisor& supervisor)
       const std::string grip = item.learned_grip ? std::format("{:.2f} m/s²", *item.learned_grip) : "not learned";
       const std::string route =
         verdict.judged() ? describe_route(verdict.impasse) : "not judged, " + verdict.error;
-      std::cout << std::format(
+      out << std::format(
         "impasse evidence: {} at {:.2f} s, {:.1f} m along the path, {:.2f} m off it, grade {:.1f}%, learned grip {}, "
         "felt resistance {:.2f} m/s²\n"
         "  route ahead on the ground that the vehicle learned: {}\n",
@@ -352,21 +363,21 @@ void report_learned_ground(const Supervisor& supervisor)
   }
 
   // A vehicle in a keep-out zone or outside the keep-in zones at the end of the run.
-  template<typename Simulation> void report_zone_breach(const Simulation& simulation)
+  template<typename Simulation> void report_zone_breach(std::ostream& out, const Simulation& simulation)
   {
     const auto& breach = simulation.guidance().status().zone_breach;
     if (not breach) { return; }
-    std::cout << "zone breach: "
+    out << "zone breach: "
               << (*breach == costmap::ZoneKind::keep_out ? "in a keep-out zone" : "outside the keep-in zone") << "\n";
   }
 
   // Lethal ground or a zone that blocks the vehicle at the end of the run: where the outline first meets it, along the
   // path or ahead on the commanded heading, and whether the vehicle is at rest short of it.
-  template<typename Simulation> void report_blocked(const Simulation& simulation)
+  template<typename Simulation> void report_blocked(std::ostream& out, const Simulation& simulation)
   {
     const auto& status = simulation.guidance().status();
     if (not status.blocked) { return; }
-    std::cout << std::format("blocked: {} short of {} at {:.1f} m {}\n",
+    out << std::format("blocked: {} short of {} at {:.1f} m {}\n",
       status.held_short ? "held" : "stopping",
       describe_block(status.blocked->kind),
       status.blocked->distance,
@@ -384,18 +395,18 @@ void report_learned_ground(const Supervisor& supervisor)
   }
 
   // A latched emergency stop at the end of the run, with its cause.
-  template<typename Simulation> void report_emergency_stop(const Simulation& simulation)
+  template<typename Simulation> void report_emergency_stop(std::ostream& out, const Simulation& simulation)
   {
     const auto& status = simulation.guidance().status();
     if (not status.emergency_stopped) { return; }
-    std::cout << "emergency stop: latched, " << describe_cause(*status.emergency_stop_cause) << "\n";
+    out << "emergency stop: latched, " << describe_cause(*status.emergency_stop_cause) << "\n";
   }
 
-  template<typename Simulation> void report_lost_position(const Simulation& simulation)
+  template<typename Simulation> void report_lost_position(std::ostream& out, const Simulation& simulation)
   {
     const auto* hold = std::get_if<control::Holding>(&simulation.guidance().status().motion);
     if (not hold or hold->cause != control::StopCause::position_lost) { return; }
-    std::cout << "position lost: held until it is back\n";
+    out << "position lost: held until it is back\n";
   }
 
   // A suggested waypoint is not scored: its result shows only how close the vehicle came.
@@ -405,12 +416,13 @@ void report_learned_ground(const Supervisor& supervisor)
     return record.within_tolerance ? "ok" : "MISSED";
   }
 
-  template<typename Simulation> auto report_mission(const Simulation& simulation, const Supervisor& supervisor) -> bool
+  template<typename Simulation>
+  auto report_mission(std::ostream& out, const Simulation& simulation, const Supervisor& supervisor) -> bool
   {
     const auto& mission = *simulation.mission();
-    std::cout << std::format("\n{:>4} {:>8} {:>4} {:>12} {:>8}\n", "wp", "time[s]", "lap", "closest[m]", "result");
+    out << std::format("\n{:>4} {:>8} {:>4} {:>12} {:>8}\n", "wp", "time[s]", "lap", "closest[m]", "result");
     for (const auto& record : mission.history()) {
-      std::cout << std::format("{:>4} {:>8.2f} {:>4} {:>12.3f} {:>8}\n",
+      out << std::format("{:>4} {:>8.2f} {:>4} {:>12.3f} {:>8}\n",
         record.index,
         record.time,
         record.lap,
@@ -419,11 +431,11 @@ void report_learned_ground(const Supervisor& supervisor)
     }
     const bool all_achieved = control::mission_passed(mission.history());
     const bool finished = mission.course().path().is_closed() ? mission.laps() >= 1 : mission.completed();
-    std::cout << std::format("\nwaypoints passed: {}, laps: {}, completed: {}\n",
+    out << std::format("\nwaypoints passed: {}, laps: {}, completed: {}\n",
       mission.history().size(),
       mission.laps(),
       mission.completed() ? "yes" : "no");
-    report_impasse_evidence(supervisor.verdicts());
+    report_impasse_evidence(out, supervisor.verdicts());
     return all_achieved and finished and not mission.history().empty();
   }
 
@@ -459,45 +471,66 @@ void report_learned_ground(const Supervisor& supervisor)
     return cell;
   }
 
+  auto name_of_run(const HeadlessOptions& options) -> std::string
+  {
+    if (options.mission_path) { return *options.mission_path; }
+    if (options.heading_deg) { return "heading"; }
+    return options.waypoints_path ? *options.waypoints_path : options.scenario;
+  }
+
   template<typename Simulation>
-  void write_summary(const std::string& path,
-    const Simulation& simulation,
+  auto result_of(const Simulation& simulation,
     const AppSettings& settings,
     const HeadlessOptions& options,
     const RunStatistics& statistics,
-    bool success)
+    bool passed) -> HeadlessResult
+  {
+    const double samples = std::max(1, statistics.control_samples);
+    return { .vehicle = vehicle_label(settings),
+      .scenario = name_of_run(options),
+      .passed = passed,
+      .route_traversable = {},
+      .simulated_time = simulation.time(),
+      .max_lateral = statistics.max_lateral,
+      .rms_lateral = std::sqrt(statistics.sum_squared_lateral / samples),
+      .max_speed_error = statistics.max_speed_error,
+      .waypoints_passed = simulation.mission() ? simulation.mission()->history().size() : std::size_t{ 0 },
+      .first_lap = first_lap_time(simulation),
+      .solver_failures = statistics.solver_failures,
+      .emergency_stopped = simulation.guidance().status().emergency_stopped };
+  }
+
+  void write_summary(const std::string& path,
+    const HeadlessResult& result,
+    const AppSettings& settings,
+    const HeadlessOptions& options)
   {
     std::ofstream file{ path };
     if (not file) { throw std::invalid_argument("cannot write summary file " + path); }
-    const double samples = std::max(1, statistics.control_samples);
-    const auto lap = first_lap_time(simulation);
-    const auto waypoints_passed = simulation.mission() ? simulation.mission()->history().size() : std::size_t{ 0 };
     file << "vehicle,scenario,terrain,surface,control_rate_hz,sensing_delay_ms,actuation_delay_ms,result,max_lateral_m,rms_lateral_m,"
             "max_speed_error_mps,waypoints_passed,first_lap_s,config\n";
     file << std::format("{},{},{},{},{:.1f},{:.1f},{:.1f},{},{:.3f},{:.3f},{:.3f},{},{},{}\n",
-      vehicle_label(settings),
-      options.mission_path    ? *options.mission_path
-      : options.heading_deg   ? "heading"
-      : options.waypoints_path ? *options.waypoints_path
-                               : options.scenario,
+      result.vehicle,
+      result.scenario,
       settings.terrain,
       settings.surface,
-      1.0 / simulation.config().control_period,
-      1000.0 * simulation.config().sensing_delay,
-      1000.0 * simulation.config().actuation_delay,
-      success ? "PASS" : "FAIL",
-      statistics.max_lateral,
-      std::sqrt(statistics.sum_squared_lateral / samples),
-      statistics.max_speed_error,
-      waypoints_passed,
-      lap ? std::format("{:.2f}", *lap) : std::string{},
+      1.0 / settings.simulation.control_period,
+      1000.0 * settings.simulation.sensing_delay,
+      1000.0 * settings.simulation.actuation_delay,
+      result.passed ? "PASS" : "FAIL",
+      result.max_lateral,
+      result.rms_lateral,
+      result.max_speed_error,
+      result.waypoints_passed,
+      result.first_lap ? std::format("{:.2f}", *result.first_lap) : std::string{},
       config_cell(options.config_layers));
   }
 
-  template<typename Simulation> auto report_heading(const Simulation& simulation, const HeadlessCriteria& criteria) -> bool
+  template<typename Simulation>
+  auto report_heading(std::ostream& out, const Simulation& simulation, const HeadlessCriteria& criteria) -> bool
   {
     const auto& errors = simulation.errors();
-    std::cout << std::format("\nfinal heading error: {:.2f} deg, final speed error: {:.3f} m/s\n",
+    out << std::format("\nfinal heading error: {:.2f} deg, final speed error: {:.3f} m/s\n",
       errors.heading * radians_to_degrees,
       errors.speed);
     return std::abs(errors.heading) < criteria.heading_tolerance and std::abs(errors.speed) < criteria.speed_tolerance;
@@ -535,7 +568,8 @@ void report_learned_ground(const Supervisor& supervisor)
   };
 
   // Reads a waypoint file in the /api/waypoints JSON format and prints the points in both frames.
-  auto load_waypoint_file(const std::string& path, const GeodeticPosition& default_datum) -> std::optional<Scenario>
+  auto load_waypoint_file(std::ostream& out, const std::string& path, const GeodeticPosition& default_datum)
+    -> std::optional<Scenario>
   {
     std::ifstream file{ path };
     if (not file) { throw std::invalid_argument("cannot open waypoint file " + path); }
@@ -545,11 +579,11 @@ void report_learned_ground(const Supervisor& supervisor)
     const auto points = resolve_waypoints(*request, map_frame);
 
     const auto& datum = map_frame.origin();
-    std::cout << std::format("datum: {:.7f}, {:.7f}\n", datum.latitude_deg, datum.longitude_deg);
+    out << std::format("datum: {:.7f}, {:.7f}\n", datum.latitude_deg, datum.longitude_deg);
     for (std::size_t index = 0; index < points.size(); ++index) {
       const auto& point = points[index];
       const auto geodetic = map_frame.to_geodetic(point);
-      std::cout << std::format("  wp {:2}: {:12.7f}, {:12.7f}  ->  east {:9.2f} m, north {:9.2f} m\n",
+      out << std::format("  wp {:2}: {:12.7f}, {:12.7f}  ->  east {:9.2f} m, north {:9.2f} m\n",
         index,
         geodetic.latitude_deg,
         geodetic.longitude_deg,
@@ -563,9 +597,9 @@ void report_learned_ground(const Supervisor& supervisor)
       .closure = request->closure };
   }
 
-  template<typename Simulation> void report_timing(const Simulation& simulation)
+  template<typename Simulation> void report_timing(std::ostream& out, const Simulation& simulation)
   {
-    std::cout << std::format(
+    out << std::format(
       "timing: control {:.1f} Hz, physics step {:.3f} ms, sensing delay {:.1f} ms, actuation delay {:.1f} ms\n",
       1.0 / simulation.config().control_period,
       1000.0 * simulation.physics_dt(),
@@ -573,17 +607,17 @@ void report_learned_ground(const Supervisor& supervisor)
       1000.0 * simulation.config().actuation_delay);
   }
 
-  void report_statistics(const RunStatistics& statistics, double budget_ms)
+  void report_statistics(std::ostream& out, const RunStatistics& statistics, double budget_ms)
   {
   const double samples = std::max(1, statistics.control_samples);
-  std::cout << std::format("lateral error: max {:.3f} m, rms {:.3f} m\n",
+  out << std::format("lateral error: max {:.3f} m, rms {:.3f} m\n",
     statistics.max_lateral,
     std::sqrt(statistics.sum_squared_lateral / samples));
-  std::cout << std::format("max speed error {:.3f} m/s, steepest grade {:.1f}%\n",
+  out << std::format("max speed error {:.3f} m/s, steepest grade {:.1f}%\n",
     statistics.max_speed_error,
     100.0 * statistics.max_abs_grade);
   if (statistics.max_position_deviation) {
-    std::cout << std::format(
+    out << std::format(
       "position estimate: error at most {:.3f} m, deviation at most {:.3f} m, dead reckoning {:.0f}% of the run, "
       "fixes rejected {}, position resets {}\n",
       statistics.max_position_error,
@@ -593,15 +627,15 @@ void report_learned_ground(const Supervisor& supervisor)
       statistics.position_resets);
   }
   if (statistics.backup_since) {
-    std::cout << std::format("warning: the navigation filter failed at {:.1f} s: the vehicle drove on slower, on the "
+    out << std::format("warning: the navigation filter failed at {:.1f} s: the vehicle drove on slower, on the "
                              "estimate of the autopilot's filter\n",
       *statistics.backup_since);
   }
-  std::cout << std::format("QP solve time: mean {:.3f} ms, max {:.3f} ms, failures {}\n",
+  out << std::format("QP solve time: mean {:.3f} ms, max {:.3f} ms, failures {}\n",
     statistics.sum_solve_ms / samples,
     statistics.max_solve_ms,
     statistics.solver_failures);
-  std::cout << std::format(
+  out << std::format(
     "controller CPU time (mean/max ms): assembly {:.3f}/{:.3f}, solve {:.3f}/{:.3f}; "
     "compute WCET {:.3f} ms, deadline misses {}/{} over {:.2f} ms budget\n",
     statistics.sum_assembly_ms / samples,
@@ -613,44 +647,45 @@ void report_learned_ground(const Supervisor& supervisor)
     statistics.control_samples,
     budget_ms);
   if (statistics.max_estimator_ms) {
-    std::cout << std::format("state estimator CPU time (mean/max ms): {:.4f}/{:.4f}, in the compute WCET\n",
+    out << std::format("state estimator CPU time (mean/max ms): {:.4f}/{:.4f}, in the compute WCET\n",
       statistics.sum_estimator_ms / samples,
       *statistics.max_estimator_ms);
   }
   if (statistics.max_link_ms) {
-    std::cout << std::format("MAVLink CPU time (mean/max ms): parse and encode {:.4f}/{:.4f}, in the compute WCET\n",
+    out << std::format("MAVLink CPU time (mean/max ms): parse and encode {:.4f}/{:.4f}, in the compute WCET\n",
       statistics.sum_link_ms / samples,
       *statistics.max_link_ms);
   }
   }
 
   template<typename Simulation>
-  auto run_scenario(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options) -> int
+  auto run_scenario(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options, std::ostream& out)
+    -> HeadlessResult
   {
-    report_timing(simulation);
+    report_timing(out, simulation);
     // It only judges the impasse reports: a run without a mission has no replans.
     Supervisor supervisor{ true };
+    std::optional<bool> traversable;
     if (options.heading_deg) {
       const double speed = options.speed.value_or(setup_for<Simulation>(settings).speed_profile.cruise_speed);
       simulation.command_heading_speed({ .heading = *options.heading_deg / radians_to_degrees, .speed = speed });
-      std::cout << std::format("heading/speed command: {:.1f} deg at {:.1f} m/s\n", *options.heading_deg, speed);
+      out << std::format("heading/speed command: {:.1f} deg at {:.1f} m/s\n", *options.heading_deg, speed);
       supervisor.set_map(PlannerMap::build(planner_world(settings)));
     } else {
       std::optional<Scenario> scenario;
       if (options.waypoints_path) {
-        scenario = load_waypoint_file(*options.waypoints_path, settings.datum);
+        scenario = load_waypoint_file(out, *options.waypoints_path, settings.datum);
       } else if (const auto* named = find_scenario(settings.scenarios, options.scenario)) {
         scenario = *named;
       }
       if (not scenario) {
-        std::cerr << "unknown scenario '" << options.scenario << "'. available:";
-        for (const auto& known : settings.scenarios) { std::cerr << ' ' << known.name; }
-        std::cerr << '\n';
-        return 2;
+        std::string message = "unknown scenario '" + options.scenario + "'. available:";
+        for (const auto& known : settings.scenarios) { message += ' ' + known.name; }
+        throw std::invalid_argument(message);
       }
       simulation.reset(start_pose(*scenario));
       simulation.follow_waypoints(scenario->waypoints, scenario->closure);
-      std::cout << std::format("scenario: {} ({})\n", scenario->name, scenario->description);
+      out << std::format("scenario: {} ({})\n", scenario->name, scenario->description);
       const auto& course = simulation.mission()->course();
       auto map = PlannerMap::build(planner_world(settings));
       if (map) {
@@ -658,15 +693,11 @@ void report_learned_ground(const Supervisor& supervisor)
         const auto legs = planning::legs_of(course.path(), { .x = start.x, .y = start.y });
         if (auto wider = map->widened_for(legs)) { map = std::move(wider); }
       }
-      report_route(course, map);
+      traversable = report_route(out, course, map);
       supervisor.set_map(std::move(map));
     }
 
-    std::ofstream csv;
-    if (options.csv_path) {
-      csv.open(*options.csv_path);
-      write_csv_header(csv);
-    }
+    auto csv = open_csv(options);
 
     RunStatistics statistics;
     LethalGroundWatch lethal_ground{ settings, simulation.speed_profile() };
@@ -691,19 +722,20 @@ void report_learned_ground(const Supervisor& supervisor)
     }
 
     const bool reached =
-      simulation.mission() ? report_mission(simulation, supervisor) : report_heading(simulation, settings.headless);
+      simulation.mission() ? report_mission(out, simulation, supervisor) : report_heading(out, simulation, settings.headless);
     const bool success = reached and not lethal_ground.crossed();
     if (const auto& place = lethal_ground.crossed()) {
-      std::cout << std::format("drove over lethal ground at ({:.1f}, {:.1f}) m\n", place->x, place->y);
+      out << std::format("drove over lethal ground at ({:.1f}, {:.1f}) m\n", place->x, place->y);
     }
-    report_emergency_stop(simulation);
-    report_lost_position(simulation);
-    report_blocked(simulation);
-    report_zone_breach(simulation);
-    report_statistics(statistics, budget_ms);
-    std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
-    if (options.summary_path) { write_summary(*options.summary_path, simulation, settings, options, statistics, success); }
-    return success ? 0 : 1;
+    report_emergency_stop(out, simulation);
+    report_lost_position(out, simulation);
+    report_blocked(out, simulation);
+    report_zone_breach(out, simulation);
+    report_statistics(out, statistics, budget_ms);
+    out << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
+    auto result = result_of(simulation, settings, options, statistics, success);
+    result.route_traversable = traversable;
+    return result;
   }
   auto load_mission_file(const std::string& path) -> std::vector<MissionStep>
   {
@@ -737,15 +769,15 @@ void report_learned_ground(const Supervisor& supervisor)
     return {};
   }
 
-  void report_steps(const OperatorMissionRunner& runner)
+  void report_steps(std::ostream& out, const OperatorMissionRunner& runner)
   {
-    std::cout << "\nsteps:\n";
+    out << "\nsteps:\n";
     std::size_t number = 0;
     for (const auto& outcome : runner.outcomes()) {
       const std::string span = outcome.ended > outcome.started + 1e-9
                                  ? std::format("{:7.2f}-{:7.2f} s", outcome.started, outcome.ended)
                                  : std::format("{:7.2f} s{:9}", outcome.started, "");
-      std::cout << std::format("  {:>2} {} {:<28} {}{}\n",
+      out << std::format("  {:>2} {} {:<28} {}{}\n",
         ++number,
         span,
         outcome.description,
@@ -755,15 +787,15 @@ void report_learned_ground(const Supervisor& supervisor)
   }
 
   // The waypoints of every route, scored from the true state. True when every required one is within tolerance.
-  template<typename Simulation> auto report_routes(const Simulation& simulation) -> bool
+  template<typename Simulation> auto report_routes(std::ostream& out, const Simulation& simulation) -> bool
   {
     const auto& score = simulation.score_log();
-    std::cout << std::format("\n{:>5} {:>4} {:>8} {:>4} {:>12} {:>8}\n", "route", "wp", "time[s]", "lap", "closest[m]", "result");
+    out << std::format("\n{:>5} {:>4} {:>8} {:>4} {:>12} {:>8}\n", "route", "wp", "time[s]", "lap", "closest[m]", "result");
     std::vector<WaypointRecord> records;
     for (const auto& entry : score) {
       const auto& record = entry.record;
       records.push_back(record);
-      std::cout << std::format("{:>5} {:>4} {:>8.2f} {:>4} {:>12.3f} {:>8}\n",
+      out << std::format("{:>5} {:>4} {:>8.2f} {:>4} {:>12.3f} {:>8}\n",
         entry.route,
         entry.index,
         record.time,
@@ -771,27 +803,24 @@ void report_learned_ground(const Supervisor& supervisor)
         record.closest_approach,
         waypoint_result(record));
     }
-    std::cout << std::format("\nwaypoints passed: {} on {} routes\n", score.size(), simulation.guidance().status().route);
+    out << std::format("\nwaypoints passed: {} on {} routes\n", score.size(), simulation.guidance().status().route);
     return not records.empty() and control::mission_passed(records);
   }
 
   template<typename Simulation>
-  auto run_mission(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options) -> int
+  auto run_mission(Simulation& simulation, const AppSettings& settings, const HeadlessOptions& options, std::ostream& out)
+    -> HeadlessResult
   {
-    report_timing(simulation);
+    report_timing(out, simulation);
     auto steps = load_mission_file(*options.mission_path);
     const auto map_frame = mission_map(steps, settings.datum);
-    std::cout << std::format("mission: {} ({} steps)\n", *options.mission_path, steps.size());
+    out << std::format("mission: {} ({} steps)\n", *options.mission_path, steps.size());
     simulation.reset(mission_start_pose(steps, map_frame));
     simulation.set_gear(control::Gear::park);
     OperatorMissionRunner runner{ std::move(steps), map_frame };
     runner.set_world(settings);
 
-    std::ofstream csv;
-    if (options.csv_path) {
-      csv.open(*options.csv_path);
-      write_csv_header(csv);
-    }
+    auto csv = open_csv(options);
     RunStatistics statistics;
     const auto control_steps = simulation.control_interval_steps();
     const double budget_ms = simulation.controller().config().real_time_budget_ms;
@@ -807,37 +836,38 @@ void report_learned_ground(const Supervisor& supervisor)
     }
     runner.stop(simulation.time());
 
-    report_steps(runner);
-    const bool routes_passed = report_routes(simulation);
+    report_steps(out, runner);
+    const bool routes_passed = report_routes(out, simulation);
     runner.judge_reports(simulation);
-    report_impasse_evidence(runner.supervisor().verdicts());
-    report_emergency_stop(simulation);
-    report_lost_position(simulation);
-    report_blocked(simulation);
-    report_zone_breach(simulation);
+    report_impasse_evidence(out, runner.supervisor().verdicts());
+    report_emergency_stop(out, simulation);
+    report_lost_position(out, simulation);
+    report_blocked(out, simulation);
+    report_zone_breach(out, simulation);
     if (runner.supervisor().replans() > 0) {
-      std::cout << std::format("replans after a block or a hold: {}\n", runner.supervisor().replans());
+      out << std::format("replans after a block or a hold: {}\n", runner.supervisor().replans());
     }
-    report_learned_ground(runner.supervisor());
-    report_statistics(statistics, budget_ms);
+    report_learned_ground(out, runner.supervisor());
+    report_statistics(out, statistics, budget_ms);
     const bool success = runner.passed() and routes_passed;
-    std::cout << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
-    if (options.summary_path) { write_summary(*options.summary_path, simulation, settings, options, statistics, success); }
-    return success ? 0 : 1;
+    out << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
+    return result_of(simulation, settings, options, statistics, success);
   }
 }// namespace
 
-auto run_headless(const AppSettings& settings, const HeadlessOptions& options) -> int
+auto run_headless(const AppSettings& settings, const HeadlessOptions& options, std::ostream& out) -> HeadlessResult
 {
-  std::cout << "vehicle: " << vehicle_label(settings) << ", terrain: " << settings.terrain
-            << ", surface: " << settings.surface
-            << (settings.terrain_aware_prediction ? "" : " (controller predicts flat ground)") << '\n';
+  out << "vehicle: " << vehicle_label(settings) << ", terrain: " << settings.terrain << ", surface: " << settings.surface
+      << (settings.terrain_aware_prediction ? "" : " (controller predicts flat ground)") << '\n';
   auto simulation = make_simulation(settings, {});
-  return std::visit(
+  const auto result = std::visit(
     [&](auto& active) {
-      return options.mission_path ? run_mission(active, settings, options) : run_scenario(active, settings, options);
+      return options.mission_path ? run_mission(active, settings, options, out)
+                                  : run_scenario(active, settings, options, out);
     },
     simulation);
+  if (options.summary_path) { write_summary(*options.summary_path, result, settings, options); }
+  return result;
 }
 
 }// namespace app

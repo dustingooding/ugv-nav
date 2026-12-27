@@ -14,7 +14,9 @@ add_library(
   planner_world.cpp
   teleport.cpp
   telemetry.cpp
-  operator_mission.cpp)
+  operator_mission.cpp
+  headless_runner.cpp
+  batch_runner.cpp)
 add_library(app::support ALIAS app_support)
 target_include_directories(app_support PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(app_support PUBLIC control::control planning::planning config::config sim::simulation nlohmann_json::nlohmann_json)
@@ -24,7 +26,6 @@ target_compile_options(app_support PRIVATE -Wall -Wextra -Wpedantic -Wshadow)
 add_executable(
   vehicle_sim
   main.cpp
-  headless_runner.cpp
   simulation_server.cpp)
 target_link_libraries(vehicle_sim PRIVATE control::control sim::simulation app::support nlohmann_json::nlohmann_json httplib::httplib)
 target_compile_definitions(vehicle_sim PRIVATE CONTROLLER_WEB_ROOT="${PROJECT_SOURCE_DIR}/web")

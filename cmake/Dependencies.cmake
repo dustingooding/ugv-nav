@@ -15,6 +15,9 @@ add_library(Eigen3::Eigen ALIAS eigen_headers)
 set(OSQP_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
 set(OSQP_BUILD_DEMO_EXE OFF CACHE BOOL "" FORCE)
 set(OSQP_BUILD_UNITTESTS OFF CACHE BOOL "" FORCE)
+# With it, each solve takes the SIGINT handler of the process: Ctrl-C then fails a solve instead of ending the program, and
+# solves in parallel threads race for the handler.
+set(OSQP_ENABLE_INTERRUPT OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(
   osqp
   GIT_REPOSITORY https://github.com/osqp/osqp.git

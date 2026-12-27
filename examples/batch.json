@@ -1,0 +1,7 @@
+// Runs for vehicle_sim --batch (see docs/batch-runs.md): the same course with two grip margins, on the same noise.
+[
+  { "name": "margin 0.9", "scenario": "slalom",
+    "set": { "surface": "ice_patches", "sensor_set": "rtk", "simulation.seed": 1 } },
+  { "name": "margin 0.85", "scenario": "slalom",
+    "set": { "surface": "ice_patches", "sensor_set": "rtk", "simulation.seed": 1, "vehicles.f150.mpc.grip_margin": 0.85 } }
+]

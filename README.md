@@ -57,6 +57,7 @@ out/build/gcc-release/src/vehicle_sim --headless --scenario slalom
 | [Configuration files](docs/configuration.md) | The files in `config/`, overlays, and the vehicle, terrain and scenario presets |
 | [Coordinate frames](docs/coordinate-frames.md) | `map` and `wgs84` waypoints, the datum, teleport and real elevation |
 | [Tuning knobs](docs/tuning.md) | Each knob and its effect, and things to try |
+| [Batch runs](docs/batch-runs.md) | Many headless runs in one process, with JSON results, for parameter tuning |
 | **How it works** | |
 | [Architecture](docs/architecture.md) | C4 diagrams: context, containers, components, code, control cycle, routes, stops, libraries, deployment |
 | [Terrain and surface friction](docs/terrain-and-friction.md) | Grade, grip and sliding, in the plant and in the prediction |

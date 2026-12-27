@@ -275,7 +275,8 @@ In guided drive, the setpoint goes back to the autopilot plant as a MAVLink fram
 
 ### 3e. The headless mode
 
-`vehicle_sim --headless` has one thread. The planner answers each request at once, so a run gives the same result each
+`vehicle_sim --headless` has one thread. (`--batch` does several such runs side by side, each with its own simulation, planner and
+settings.) The planner answers each request at once, so a run gives the same result each
 time. `Supervisor` joins the `RouteSupervisor` and the `RoutePlanner` for this. The flags select one of two kinds of run:
 
 ```mermaid

@@ -16,6 +16,7 @@ add_executable(
   test_guided_drive.cpp
   test_side_speed_drive.cpp
   test_app_settings.cpp
+  test_batch_runner.cpp
   test_sensor_switches.cpp
   test_estimate_switch.cpp
   test_teleport.cpp
@@ -157,6 +158,22 @@ set_tests_properties("headless: drives the X-Maxx behind an autopilot in guided 
   PASS_REGULAR_EXPRESSION "vehicle: x_maxx_guided")
 add_test(NAME "headless: refuses a control rate that is not positive" COMMAND vehicle_sim --headless --control-rate 0)
 set_tests_properties("headless: refuses a control rate that is not positive" PROPERTIES WILL_FAIL TRUE)
+
+add_test(NAME "headless: takes the seed of the noise"
+  COMMAND vehicle_sim --set simulation.seed=3 --seed 41 --dump-config)
+set_tests_properties("headless: takes the seed of the noise" PROPERTIES PASS_REGULAR_EXPRESSION "\"seed\": 41")
+add_test(NAME "headless: refuses a seed that is not a whole number" COMMAND vehicle_sim --headless --seed 1.5)
+set_tests_properties("headless: refuses a seed that is not a whole number" PROPERTIES
+  PASS_REGULAR_EXPRESSION "simulation\\.seed: expected a whole number")
+
+add_test(NAME "batch: prints one line of JSON for each run"
+  COMMAND vehicle_sim --batch ${PROJECT_SOURCE_DIR}/examples/batch.json --jobs 2)
+set_tests_properties("batch: prints one line of JSON for each run" PROPERTIES
+  PASS_REGULAR_EXPRESSION "^{[^\n]*\"run\":0,[^\n]*}\n{[^\n]*\"run\":1,[^\n]*}\n$" PROCESSORS 2)
+add_test(NAME "batch: refuses an option for one run"
+  COMMAND vehicle_sim --batch ${PROJECT_SOURCE_DIR}/examples/batch.json --terrain ridge)
+set_tests_properties("batch: refuses an option for one run" PROPERTIES
+  PASS_REGULAR_EXPRESSION "--terrain does not go with --batch")
 
 # The report gives the route cost on the planner's traversability map, and names lethal ground on it as an impasse.
 add_test(NAME "headless: reports the route cost on the planner's map" COMMAND vehicle_sim --headless --duration 1)

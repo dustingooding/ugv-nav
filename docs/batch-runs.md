@@ -1,0 +1,59 @@
+# Batch runs
+
+`vehicle_sim --batch FILE` does many headless runs in one process and prints one line of JSON for each. It is the interface
+for a program that tunes parameters: the program proposes values, the simulator drives with them, and the program scores
+the results. The optimizer and its score are not part of this repo.
+
+```bash
+out/build/gcc-release/src/vehicle_sim --batch examples/batch.json --jobs 8 > results.jsonl
+```
+
+`--config-dir`, `--config`, `--set` and `--seed` give the configuration that all runs share. The other options do not go
+with `--batch`. `--jobs N` sets how many runs go at the same time (default 1). The results do not depend on it.
+
+## The batch file
+
+A JSON list with one object for each run. Comments are allowed, as in the [configuration files](configuration.md). All
+members are optional:
+
+| Member | Meaning |
+|---|---|
+| `name` | Text that comes back in the result |
+| `set` | Configuration values by their dotted path, for example `{"vehicles.f150.mpc.grip_margin": 0.8, "terrain": "ridge"}`. They win over the shared configuration. `--dump-config` lists all paths |
+| `scenario`, `waypoints`, `mission`, `heading`, `speed`, `laps`, `duration`, `csv` | As the command line options with these names. The paths of files start at the working directory |
+
+The vehicle, the terrain, the surface, the sensor set and the drive are configuration values too: `vehicle`, `terrain`,
+`surface`, `sensor_set`, `vehicles.x_maxx.drive.kind`. A run of a [mission](operator-workflow.md) needs a `duration` that is
+long enough for all its steps.
+
+## The results
+
+The lines come in the order of the batch, each as soon as its run and all runs before it end.
+
+| Key | Meaning |
+|---|---|
+| `run`, `name` | The index of the run in the batch, from 0, and its name when it has one |
+| `error` | Why the run could not start. The line then has no other result |
+| `vehicle`, `scenario`, `terrain`, `surface`, `sensor_set`, `seed` | What ran |
+| `result` | `PASS` or `FAIL`, as in the headless report |
+| `route_traversable` | Whether the planner judges the route traversable. `null` for a mission and for a heading |
+| `simulated_s` | The simulated time at the end of the run |
+| `max_lateral_m`, `rms_lateral_m`, `max_speed_error_mps` | The errors of the true vehicle over the run |
+| `waypoints_passed`, `first_lap_s` | On the last route. `first_lap_s` is `null` without a full lap |
+| `solver_failures`, `emergency_stopped` | Failed solves, and whether an emergency stop was latched at the end |
+
+Solve times are not in the results: runs that go together slow each other down. For more than these values, for example the
+jerk, give the run a `csv` file.
+
+The exit code is 0 when every run ran, passed or not, 1 when some could not start, and 2 when the batch file or the shared
+configuration has an error. Then nothing runs.
+
+## Tuning with it
+
+- **Tune the controller, not the world.** Values under `plant`, the noise and the ground define the test. See
+  [Tuning knobs](tuning.md) for the values with ranges, and for `least_grip`, which must stay as it is.
+- **Compare on the same noise.** Use the same list of `simulation.seed` for each candidate. With the sensor set `perfect`
+  and no noise, the seed changes nothing.
+- **Watch `route_traversable`.** Some values, such as `grip_margin`, change the verdict of the planner. A candidate must not
+  win because the planner refuses a hard route.
+- **Check the winner with the sweeps** (see [Build, test and CI](development.md)) before its values go into `config/`.

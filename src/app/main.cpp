@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <iostream>
@@ -6,11 +8,13 @@
 #include <string>
 #include <string_view>
 
+#include "app/batch_runner.hpp"
 #include "app/configuration.hpp"
 #include "app/headless_runner.hpp"
 #include "app/simulation_server.hpp"
 #include "app/surfaces.hpp"
 #include "app/terrains.hpp"
+#include "config/document.hpp"
 
 namespace {
 
@@ -18,6 +22,8 @@ struct CommandLine
 {
   bool headless{ false };
   bool dump_config{ false };
+  std::optional<std::string> batch_path;
+  std::optional<int> jobs;
   std::string host{ "127.0.0.1" };
   int port{ 8080 };
   std::string web_root{ CONTROLLER_WEB_ROOT };
@@ -57,6 +63,7 @@ void print_usage()
                "  --sensors NAME     sensor set: the name of a file in sensor_sets/ (default perfect,\n"
                "                     and rtk in the visualizer)\n"
                "  --datum LAT,LON    wgs84 origin of the map (east/north) frame\n"
+               "  --seed N           seed of the simulated noise and sensor errors (simulation.seed; wins over --set)\n"
                "  --control-rate HZ  control rate\n"
                "  --sensing-delay S  age of the measurement when the controller reads it\n"
                "  --actuation-delay S  delay from the command to the plant that applies it\n"
@@ -72,7 +79,11 @@ void print_usage()
                "  --summary PATH     write a one-row CSV summary of the run\n"
                "  --waypoints FILE   JSON waypoints in the map (x/y) or wgs84 (lat/lon) frame; overrides --scenario\n"
                "  --mission FILE     JSON operator mission: gear, routes, approvals and waits, in order; the vehicle\n"
-               "                     starts parked; overrides --scenario and --waypoints\n";
+               "                     starts parked; overrides --scenario and --waypoints\n"
+               "batch (with the configuration options and --seed only):\n"
+               "  --batch FILE       run each entry of a JSON list, and print one line of JSON for each (see\n"
+               "                     docs/batch-runs.md); exit code 0 = every run ran, 1 = some could not start\n"
+               "  --jobs N           runs at the same time (default 1)\n";
 }
 
 auto parse_number(std::string_view text) -> double
@@ -105,9 +116,32 @@ auto parse_datum(std::string_view text) -> control::GeodeticPosition
   return datum;
 }
 
+auto parse_whole_number(std::string_view flag, std::string_view text, int least) -> int
+{
+  int value{};
+  const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+  if (error != std::errc{} or end != text.data() + text.size() or value < least) {
+    throw std::invalid_argument(std::string{ flag } + " must be a whole number >= " + std::to_string(least));
+  }
+  return value;
+}
+
+// A batch states what each run drives, so an option for one run has no meaning beside it.
+void refuse_options_beside_batch(std::span<char*> arguments)
+{
+  constexpr std::array<std::string_view, 6> allowed{ "--batch", "--jobs", "--config-dir", "--config", "--set", "--seed" };
+  for (std::size_t i = 1; i < arguments.size(); i += 2) {
+    const std::string_view flag{ arguments[i] };
+    if (std::ranges::find(allowed, flag) == allowed.end()) {
+      throw std::invalid_argument(std::string{ flag } + " does not go with --batch: state it in the runs or with --set");
+    }
+  }
+}
+
 auto parse_command_line(std::span<char*> arguments) -> CommandLine
 {
   CommandLine options;
+  std::optional<std::string> seed;
   for (std::size_t i = 1; i < arguments.size(); ++i) {
     const std::string_view flag{ arguments[i] };
     const auto next_value = [&]() -> std::string_view {
@@ -123,6 +157,12 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       options.config_sources.overlays.emplace_back(next_value());
     } else if (flag == "--set") {
       options.config_sources.assignments.emplace_back(next_value());
+    } else if (flag == "--seed") {
+      seed = std::string{ next_value() };
+    } else if (flag == "--batch") {
+      options.batch_path = std::string{ next_value() };
+    } else if (flag == "--jobs") {
+      options.jobs = parse_whole_number(flag, next_value(), 1);
     } else if (flag == "--dump-config") {
       options.dump_config = true;
     } else if (flag == "--host") {
@@ -144,9 +184,7 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
     } else if (flag == "--speed") {
       options.headless_options.speed = parse_number(next_value());
     } else if (flag == "--laps") {
-      const double laps = parse_number(next_value());
-      if (not(laps >= 0.0) or laps != std::floor(laps)) { throw std::invalid_argument("--laps must be a whole number >= 0"); }
-      options.headless_options.laps = static_cast<int>(laps);
+      options.headless_options.laps = parse_whole_number(flag, next_value(), 0);
     } else if (flag == "--duration") {
       options.headless_options.duration = parse_number(next_value());
     } else if (flag == "--control-rate") {
@@ -183,7 +221,19 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       throw std::invalid_argument("unknown option " + std::string{ flag });
     }
   }
+  if (seed) { options.config_sources.assignments.push_back("simulation.seed=" + *seed); }
+  if (options.batch_path) { refuse_options_beside_batch(arguments); }
+  if (options.jobs and not options.batch_path) { throw std::invalid_argument("--jobs needs --batch"); }
   return options;
+}
+
+// Exit code 0: every run ran.
+auto run_batch_file(const CommandLine& options) -> int
+{
+  const auto runs = app::parse_batch(config::load_document(*options.batch_path));
+  const auto base = app::load_configuration_document(options.config_sources);
+  (void)app::settings_from_document(base);// refuses a bad value of the common configuration before the first run
+  return app::run_batch(base, runs, options.jobs.value_or(1), std::cout) ? 0 : 1;
 }
 
 // Applies the session options of the command line over the settings from the configuration files.
@@ -234,6 +284,7 @@ auto main(int argc, char* argv[]) -> int
 {
   try {
     const auto options = parse_command_line(std::span{ argv, static_cast<std::size_t>(argc) });
+    if (options.batch_path) { return run_batch_file(options); }
     auto settings = app::load_settings(options.config_sources);
     auto headless_options = options.headless_options;
     if (options.config_sources.root != app::shipped_config_root()) {
@@ -246,7 +297,7 @@ auto main(int argc, char* argv[]) -> int
       std::cout << app::settings_to_document(settings).dump(2) << '\n';
       return 0;
     }
-    if (options.headless) { return app::run_headless(settings, headless_options); }
+    if (options.headless) { return app::run_headless(settings, headless_options, std::cout).passed ? 0 : 1; }
 
     settings.sensor_set = settings.visualizer_sensor_set;
     app::SimulationServer server{ settings, options.web_root };

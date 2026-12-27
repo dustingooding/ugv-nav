@@ -126,7 +126,9 @@ src/app/                  library app::support and the vehicle_sim executable (n
   teleport, sensor_switches   actions of the UI on a running simulation
   telemetry               JSON for the UI
   simulation_server       HTTP and SSE server with the simulation thread (vehicle_sim only)
-  headless_runner, main   headless runs and the command line (vehicle_sim only)
+  headless_runner         one headless run: its report and its result
+  batch_runner            many headless runs in parallel, from JSON to JSON lines
+  main                    the command line (vehicle_sim only)
 config/                   the configuration files (see docs/configuration.md)
 examples/                 waypoint files in the map and wgs84 frames
 web/                      dashboard (plain HTML/CSS/JS, no build step), served by the executable
