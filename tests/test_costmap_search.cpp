@@ -344,6 +344,27 @@ TEST_CASE("Search ends early when no pose leads into the goal at the turning rad
   CHECK(checked < 5 * map.geometry().cell_count());
 }
 
+TEST_CASE("Search counts a goal as open when more poses lead into it than its settings say", "[costmap][search]")
+{
+  const auto map = map_with(free_ground);
+  const auto poses_checked = [&](std::size_t open_goal_poses) {
+    std::size_t checked = 0;
+    // As above: the vehicle cannot turn onto a heading that it holds at the goal.
+    const auto holds = [&](const costmap::Pose& pose) {
+      ++checked;
+      const bool in_block = std::abs(pose.x - 20.0) < 3.0 and std::abs(pose.y) < 3.0;
+      return not in_block or (std::abs(pose.y) < 0.5 and std::abs(std::sin(pose.yaw)) > 0.9);
+    };
+    const costmap::SearchParams search{
+      .turning_radius = 6.0, .holds = holds, .proof_after = 1'000, .open_goal_poses = open_goal_poses
+    };
+    CHECK_FALSE(costmap::search_path(map, east_at_origin, { .x = 20.0, .y = 0.0 }, search));
+    return checked;
+  };
+
+  CHECK(poses_checked(0) > 5 * poses_checked(5'000));
+}
+
 TEST_CASE("Search does not end early when a pose near the start leads into the goal", "[costmap][search]")
 {
   const auto map = map_with(free_ground);

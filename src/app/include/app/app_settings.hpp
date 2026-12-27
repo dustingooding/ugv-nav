@@ -16,6 +16,7 @@
 #include "app/surfaces.hpp"
 #include "app/terrains.hpp"
 #include "app/zone_sets.hpp"
+#include "control/estimate_switch.hpp"
 #include "control/geodesy.hpp"
 #include "control/ground_costmap.hpp"
 #include "control/guided_drive.hpp"
@@ -25,6 +26,7 @@
 #include "control/surface.hpp"
 #include "costmap/learned_ground.hpp"
 #include "control/terrain_aware_model.hpp"
+#include "estimation/navigation_filter.hpp"
 #include "planning/planner_world.hpp"
 #include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
@@ -64,8 +66,16 @@ auto to_string(VehicleKind kind) -> const char*;
 // True for the vehicles that steer their front wheels.
 auto is_ackermann(VehicleKind kind) -> bool;
 
+// How the vehicle estimates its own state: which readings its navigation filter trusts, and when the filter of the
+// autopilot takes over.
+struct StateEstimatorSettings
+{
+  estimation::NavigationFilterTuning filter{};
+  control::EstimateSwitchParams backup_switch{};
+};
+
 // All settings for one vehicle: the kinematic model of the controller (its model of the geometry), the true plant,
-// the MPC tuning, the ground estimator, the speed profile, the guidance settings and the drive interface for it. The
+// the MPC tuning, the ground estimator, the state estimator, the speed profile, the guidance settings and the drive interface for it. The
 // controller knows the body of the plant (mass, rolling resistance, drag).
 template<typename Model, typename PlantParams, typename DriveParams> struct VehicleSetup
 {
@@ -76,6 +86,7 @@ template<typename Model, typename PlantParams, typename DriveParams> struct Vehi
   config::Json actual_plant = config::Json::object();
   MpcConfig mpc;
   GroundEstimatorConfig ground_estimator;// see ground_estimator_config
+  StateEstimatorSettings state_estimator;
   SpeedProfileParams speed_profile;
   GuidanceParams guidance;
   DriveParams drive;
@@ -343,6 +354,8 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
   config.gnss_antenna = setup.plant.chassis.gnss_antenna;
   config.suspension = setup.plant.chassis.suspension;
   config.slip = setup.plant.chassis.slip;
+  config.filter_tuning = setup.state_estimator.filter;
+  config.estimate_switch = setup.state_estimator.backup_switch;
   config.sensors = active_sensor_set(settings);
   config.full_drive = setup.plant.longitudinal.max_acceleration;
   // The planner holds the map. With terrain-aware prediction, the plan includes the grade and the grip and rolling

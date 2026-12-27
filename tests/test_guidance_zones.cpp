@@ -218,6 +218,38 @@ TEST_CASE("A heading command stops short of a keep-out zone on its heading", "[g
   CHECK(runner.status().blocked->kind == control::ImpasseKind::keep_out);
 }
 
+TEST_CASE("A vehicle that takes longer to reach its brakes slows earlier for a zone", "[guidance][zones]")
+{
+  const auto speed_at_end = [](double reaction_time) {
+    auto runner = runner_with({ pond });
+    auto params = runner.params();
+    params.brake_reaction_time = reaction_time;
+    runner.set_params(params);
+    runner.command_heading_speed({ .heading = 0.0, .speed = 8.0 });
+    return runner.update(at(25.0, 8.0), 20, dt).points.back().speed;
+  };
+
+  CHECK(speed_at_end(1.2) < speed_at_end(0.2) - 0.5);
+}
+
+TEST_CASE("A heading command looks for a zone as far ahead as its settings say", "[guidance][zones]")
+{
+  const auto finds_pond = [](double least_look_ahead, double look_ahead_braking) {
+    auto runner = runner_with({ pond });
+    auto params = runner.params();
+    params.least_look_ahead = least_look_ahead;
+    params.look_ahead_braking = look_ahead_braking;
+    runner.set_params(params);
+    runner.command_heading_speed({ .heading = 0.0, .speed = 4.0 });
+    (void)runner.update(at(10.0, 4.0), steps, dt);
+    return runner.status().blocked.has_value();
+  };
+
+  CHECK_FALSE(finds_pond(10.0, 0.5));
+  CHECK(finds_pond(60.0, 0.5));
+  CHECK(finds_pond(10.0, 0.1));
+}
+
 TEST_CASE("A heading command away from the zone drives on after a stop short of it", "[guidance][zones]")
 {
   auto runner = runner_with({ pond });

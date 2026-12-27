@@ -6,7 +6,7 @@ Only geodetic coordinates (`datum`, `wgs84` points) are in degrees.
 
 ```
 config/settings.json      the session (vehicle, terrain, surface, datum, ...) and the simulation (timing, noise, seed)
-config/vehicles/NAME.json one vehicle: plant, actual_plant, model, mpc, ground_estimator, speed_profile, guidance, drive (see f150.json)
+config/vehicles/NAME.json one vehicle: plant, actual_plant, model, mpc, ground_estimator, state_estimator, speed_profile, guidance, drive (see f150.json)
 config/terrains/NAME.json one height field          config/surfaces/NAME.json  one friction field
 config/scenarios/NAME.json one course, in the waypoint file format
 config/zone_sets/NAME.json one set of keep-in and keep-out zones

@@ -144,6 +144,16 @@ TEST_CASE("The vehicle crawls until its heading is aligned, once from the start"
   CHECK(runner.update(observation, steps, dt).points.back().speed == Approx(cruise));
 }
 
+TEST_CASE("The crawl of a vehicle with no aligned heading is a setting", "[guidance][estimate]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{ .crawl_speed = 0.4 } };
+  runner.set_speed_profile(profile());
+  runner.command_heading_speed({ .heading = 0.0, .speed = 5.0 });
+  auto observation = at(0.0, 0.0, 0.0);
+  observation.estimate.status.heading = EstimateStatus::initializing;
+  CHECK(runner.update(observation, steps, dt).points.back().speed == Approx(0.4));
+}
+
 TEST_CASE("A heading command crawls too until the heading is aligned", "[guidance][estimate]")
 {
   control::GuidanceRunner runner{ control::GuidanceParams{} };

@@ -641,6 +641,24 @@ TEST_CASE("Control runtime: at a step of the position, the controller and its re
   CHECK(runtime.last_estimate()->state.x == Approx(21.4));
 }
 
+TEST_CASE("Control runtime: a step of the position runs out as fast as the smoothing of the guidance allows",
+  "[control_runtime][jump]")
+{
+  const auto left_after_a_second = [](double acceleration) {
+    control::ControlRuntime runtime{ control::GuidanceParams{ .smoothing = { .acceleration = acceleration } },
+      RecordingController{} };
+    runtime.follow_waypoints(
+      { { 0, 0 }, { 100, 0 } }, control::PathClosure::open, control::SpeedProfileParams{ .cruise_speed = 4.0 });
+    (void)runtime.cycle(on_route_at(20.0, 0.0, 1.0, { 0, 0 }));
+    (void)runtime.cycle(on_route_at(20.4, 0.8, 1.1, { 0, 0.8 }));
+    (void)runtime.cycle(on_route_at(24.4, 0.8, 2.1, { 0, 0.8 }));
+    return 0.8 - std::as_const(runtime).controller().requests.back().estimate.state.y;
+  };
+
+  CHECK(left_after_a_second(0.5) > 0.3);
+  CHECK(left_after_a_second(10.0) == Approx(0.0).margin(1e-9));
+}
+
 TEST_CASE("Control runtime: a ground reading stays beside the vehicle on the local map when the position steps",
   "[control_runtime][ground_readings][local_map][odom]")
 {

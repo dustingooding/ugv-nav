@@ -68,6 +68,18 @@ struct GuidanceParams
   // The share of the speed that the vehicle keeps while the estimate comes from the backup of its own filter. The next
   // failure has no backup.
   double backup_speed_share{ 0.5 };
+  // [s] The vehicle takes about this long to swing from the drive to the brakes. A stop short of a zone or of lethal
+  // ground starts earlier by the distance that it covers in that time.
+  double brake_reaction_time{ 0.7 };
+  // [m/s] The speed of a vehicle whose heading is not aligned yet, and near a zone on its way back to its course.
+  double crawl_speed{ 1.0 };
+  // A vehicle looks for what it must stop short of as far ahead as least_look_ahead [m] and the distance in which
+  // look_ahead_braking [m/s²] stops it.
+  double least_look_ahead{ 10.0 };
+  double look_ahead_braking{ 0.5 };
+  // How the vehicle eases a step of its position or heading (see PoseSmoother). Its largest_offset is not used: a step
+  // of more than recovery_distance ends at once.
+  PoseSmootherParams smoothing{};
 
   auto operator==(const GuidanceParams&) const -> bool = default;
 };

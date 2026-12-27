@@ -15,18 +15,10 @@
 namespace control {
 
 namespace {
-  // [s] The vehicle takes about this long to swing from the drive to the brakes. A stop short of a zone starts earlier by
-  // the distance that it covers in that time.
-  constexpr double brake_reaction_time = 0.7;
-
-  constexpr double crawl_speed = 1.0;// [m/s]
-
   // [m] How far ahead a vehicle at `speed` looks for what it must stop short of.
-  auto look_ahead_distance(double speed) -> double
+  auto look_ahead_distance(const GuidanceParams& params, double speed) -> double
   {
-    constexpr double least_braking = 0.5;// [m/s²]
-    constexpr double least_reach = 10.0;// [m]
-    return least_reach + 0.5 * speed * speed / least_braking;
+    return params.least_look_ahead + 0.5 * speed * speed / params.look_ahead_braking;
   }
 
   auto impasse_kind(costmap::ZoneKind kind) -> ImpasseKind
@@ -454,7 +446,7 @@ auto GuidanceRunner::position_lost(const StateEstimate& estimate) const -> bool
 // - In dead reckoning, it slows from the slowing deviation of the position to a third at the most deviation.
 auto GuidanceRunner::careful_speed(const StateEstimate& estimate, double speed) const -> double
 {
-  if (not heading_aligned_) { speed = std::min(speed, crawl_speed); }
+  if (not heading_aligned_) { speed = std::min(speed, params_.crawl_speed); }
   if (slowing_on_backup_) {
     speed = std::max(params_.backup_speed_share * speed, speed - slowing_on_backup_->reduction);
   }
@@ -560,10 +552,10 @@ auto GuidanceRunner::plan_heading(const GuidanceObservation& observation, Headin
   const auto& grip = observation.ground.grip;
   center_local_costmap(measured);
   constexpr double exit_reach = 200.0;// [m] how far a command may lead before it is out of a zone
-  const double reach = look_ahead_distance(std::max(std::abs(measured.speed), command.speed));
-  const double reaction_distance = std::abs(measured.speed) * brake_reaction_time;
+  const double reach = look_ahead_distance(params_, std::max(std::abs(measured.speed), command.speed));
+  const double reaction_distance = std::abs(measured.speed) * params_.brake_reaction_time;
   const bool pivots = profile_.min_turning_radius <= 0.0;
-  const double least_speed = pivots ? 0.0 : crawl_speed;
+  const double least_speed = pivots ? 0.0 : params_.crawl_speed;
   const double radius = turn_radius(measured.speed, grip);
 
   const bool leaving = status_.zone_breach.has_value();
@@ -606,7 +598,7 @@ auto GuidanceRunner::heading_reference(const DrivePlan& plan,
   double dt) const -> ReferenceTrajectory
 {
   if (not plan.stop) { return make_heading_reference(tracked_, *plan.heading, steps, dt); }
-  const double reaction_distance = std::abs(tracked_.speed) * brake_reaction_time;
+  const double reaction_distance = std::abs(tracked_.speed) * params_.brake_reaction_time;
   const VehicleCondition condition{ .measured_speed = tracked_.speed,
     .learned_grip = observation.ground.grip,
     .stop_at = *plan.stop->place - reaction_distance };
@@ -661,7 +653,7 @@ auto GuidanceRunner::must_brake_hard_off_course(const GuidanceObservation& obser
     return measured.speed > stoppable_speed(measured, heading, profile_, grip, stop_at, measured.speed);
   };
   center_local_costmap(measured);
-  const double reach = look_ahead_distance(measured.speed);
+  const double reach = look_ahead_distance(params_, measured.speed);
   const auto ahead = straight_ahead(measured, reach);
   if (ahead and needs_more(measured.yaw, ahead->distance)) { return true; }
   const auto* command = std::get_if<HeadingSpeedCommand>(&command_);
@@ -819,15 +811,15 @@ auto GuidanceRunner::way_back_to_course(const GuidanceObservation& observation, 
   const double turn = std::abs(std::remainder(measured.yaw - nearest.yaw, 2.0 * std::numbers::pi));
   const bool on_course = cross_track <= 0.5 * params_.lethal_margin and turn <= small_turn;
   if (on_course or leaving_zone_.value_or(false)) { return std::nullopt; }
-  const auto ahead = straight_ahead(measured, look_ahead_distance(measured.speed));
+  const auto ahead = straight_ahead(measured, look_ahead_distance(params_, measured.speed));
   if (not ahead) { return std::nullopt; }
 
   const auto stoppable_within = [&](double distance) {
     return stoppable_speed(measured, measured.yaw, profile_, grip, distance, profile_.cruise_speed);
   };
-  const double reaction_distance = std::abs(measured.speed) * brake_reaction_time;
+  const double reaction_distance = std::abs(measured.speed) * params_.brake_reaction_time;
   WayBack way_back{ .speed = stoppable_within(ahead->distance - stop_margin_ - reaction_distance), .instead = {} };
-  if (way_back.speed >= crawl_speed and measured.speed <= stoppable_within(ahead->distance)) {
+  if (way_back.speed >= params_.crawl_speed and measured.speed <= stoppable_within(ahead->distance)) {
     return way_back;
   }
 
@@ -842,7 +834,7 @@ auto GuidanceRunner::way_back_to_course(const GuidanceObservation& observation, 
     const double way = radius * std::numbers::pi + cross_track;// [m] the longest turn and the distance to the course
     const bool ahead_is_clear = not zones_.on_heading(measured, toward(join), radius, way, false);
     const double bearing = ahead_is_clear or cross_track < join_distance ? toward(join) : toward(nearest);
-    way_back.instead = plan_heading(observation, { .heading = bearing, .speed = crawl_speed });
+    way_back.instead = plan_heading(observation, { .heading = bearing, .speed = params_.crawl_speed });
     return way_back;
   }
 
@@ -961,7 +953,7 @@ auto GuidanceRunner::waiting_place() const -> std::optional<WaitingPlace>
   const double end = std::min(stop_at_.value_or(progress + course.path().length()), progress + course.path().length());
   VehicleCondition condition{ .measured_speed = measured.speed, .learned_grip = last_grip_, .stop_at = progress };
   while (*condition.stop_at < end and not course.stops_in_time(progress, condition)) { *condition.stop_at += step; }
-  const double distance = std::min(end, *condition.stop_at + measured.speed * brake_reaction_time);
+  const double distance = std::min(end, *condition.stop_at + measured.speed * params_.brake_reaction_time);
   const auto place = course.path().sample(distance);
   return WaitingPlace{ .distance = distance,
     .vehicle = { .x = place.x, .y = place.y, .yaw = place.yaw, .speed = 0.0 } };

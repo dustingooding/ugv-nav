@@ -199,6 +199,13 @@ private:
 
   static constexpr double estimate_timeout = 0.3;// [s]
 
+  static auto smoothing_params(const GuidanceParams& guidance) -> PoseSmootherParams
+  {
+    auto params = guidance.smoothing;
+    params.largest_offset = guidance.recovery_distance;
+    return params;
+  }
+
   // The guidance, the controller and the drive for `estimate`, with the ground that the vehicle learned.
   auto drive_by(const StateEstimate& estimate, const std::optional<ImuReading>& imu, const ControlCycleInput& input)
     -> Command
@@ -209,7 +216,7 @@ private:
       local_map_->move_to(transformed(place, estimate.odom_to_map.inverse()), estimate.odom_to_map);
     }
     const auto ground = ground_.estimate();
-    smoother_.set_largest_offset(guidance_.params().recovery_distance);
+    smoother_.set_params(smoothing_params(guidance_.params()));
     const auto offset = smoother_.update(estimate);
     auto smooth = estimate;
     smooth.state = offset.applied_to(estimate.state);

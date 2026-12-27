@@ -9,9 +9,6 @@
 namespace control {
 
 namespace {
-  // [m/s²] No ground that a vehicle drives on has less. A vehicle that believes in less can neither steer nor brake.
-  constexpr double least_grip{ 0.3 };
-
   auto magnitude(const PlanarAcceleration& acceleration) -> double
   {
     return std::hypot(acceleration.longitudinal, acceleration.lateral);
@@ -175,7 +172,7 @@ void GripEstimator::set_braking_need(BrakingNeed need)
 auto GripEstimator::risen(double value, double rate, double elapsed) const -> double
 {
   const bool limited = rest_time_ <= params_.longest_rest and std::isfinite(params_.headroom);
-  const double unproven = slid_ ? least_grip : std::max(params_.initial, params_.ceiling_before_slide);
+  const double unproven = slid_ ? params_.least_grip : std::max(params_.initial, params_.ceiling_before_slide);
   const double ceiling =
     limited ? std::max(params_.headroom * proven_, unproven) : std::numeric_limits<double>::infinity();
   if (value >= ceiling) { return value; }
@@ -207,7 +204,7 @@ void GripEstimator::update(const GripObservation& unfiltered, double elapsed)
     // A slide that a sensor confirms puts the tires at their grip, so the delivered acceleration is the grip. A
     // shortfall alone is noisier, so a filter applies it.
     const double gain = observation.saturated ? 1.0 : filter_gain(elapsed, params_.drop_time_constant);
-    const double left = observation.saturated ? std::max(params_.slide_fraction * delivered, std::min(least_grip, estimated)) : delivered;
+    const double left = observation.saturated ? std::max(params_.slide_fraction * delivered, std::min(params_.least_grip, estimated)) : delivered;
     evidence_ = estimated + gain * (left - estimated);
   } else {
     evidence_ = risen(evidence_, params_.recovery_rate, elapsed);

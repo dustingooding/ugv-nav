@@ -466,6 +466,7 @@ struct WheelRun
   double spin{};// [m/s] the wheels turn faster than the ground from the last fix on
   double last_fix{ 1e9 };// [s]
   bool wheels{ true };
+  estimation::NavigationFilterTuning tuning{};
 };
 
 // Drives with a bias of the accelerometer, which the filter does not know when the fixes end.
@@ -473,7 +474,9 @@ auto run_with_wheels(const Drive& drive, double duration, const WheelRun& settin
 {
   const Mounts mounts;
   const auto moments = moments_of(drive, duration);
-  estimation::NavigationFilter filter{ params(mounts), start_of(moments.front()) };
+  auto model = params(mounts);
+  model.tuning = settings.tuning;
+  estimation::NavigationFilter filter{ model, start_of(moments.front()) };
   for (std::size_t index = 1; index < moments.size(); ++index) {
     const auto& moment = moments[index];
     const bool fixes = moment.time <= settings.last_fix;
@@ -553,6 +556,32 @@ TEST_CASE("Navigation filter: without fixes wheels that spin do not move the spe
 
   CHECK(spinning.state.speed == Approx(without.state.speed).margin(1e-9));
   CHECK_FALSE(spinning.wheels_aid);
+}
+
+TEST_CASE("Navigation filter: a wide gate lets a wheel speed far from the estimate correct it",
+  "[navigation_filter][wheels]")
+{
+  const auto wide = run_with_wheels(
+    winding(), 30.0, { .spin = 1.0, .last_fix = 20.0, .tuning = { .wheel_gate_deviations = 1000.0 } });
+
+  CHECK(wide.estimate().wheels_aid);
+}
+
+TEST_CASE("Navigation filter: the noise of the fixes and of a maneuver is as its tuning states", "[navigation_filter]")
+{
+  const auto yaw_variance = [](const estimation::NavigationFilterTuning& tuning) {
+    auto model = params();
+    model.angular_rate.scale = 0.01;
+    model.tuning = tuning;
+    const auto drive = winding();
+    const auto moments = moments_of(drive, 20.0);
+    const auto none = [](auto&) {};
+    return run(drive, moments, start_of(moments.front()), none, none, none, model).estimate().pose_covariance;
+  };
+  const auto usual = yaw_variance({});
+
+  CHECK(yaw_variance({ .maneuver_time = 20.0 })(2, 2) > usual(2, 2));
+  CHECK(yaw_variance({ .least_noise_fraction = 5.0 })(0, 0) > usual(0, 0));
 }
 
 namespace {

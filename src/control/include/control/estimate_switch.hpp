@@ -13,6 +13,8 @@ struct EstimateSwitchParams
   // control runtime stops the vehicle.
   double silence{ 0.1 };
   double rest_speed{ 0.1 };// [m/s] below this speed the vehicle stands
+
+  auto operator==(const EstimateSwitchParams&) const -> bool = default;
 };
 
 // Gives the control side one estimate from two producers: the navigation filter of the vehicle, and the filter of the

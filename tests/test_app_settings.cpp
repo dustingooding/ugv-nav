@@ -153,6 +153,31 @@ TEST_CASE("The guidance knobs set the guidance of a running simulation")
   CHECK(guidance.most_position_deviation == Approx(3.5));
 }
 
+TEST_CASE("The brake reaction and filter gate knobs reach a running simulation")
+{
+  auto settings = settings_with("warthog");
+  auto simulation = make_simulation(settings, VehicleState{});
+  const KnobRegistry registry;
+
+  REQUIRE(registry.apply(settings, "brake_reaction_time", 1.1));
+  REQUIRE(registry.apply(settings, "filter_position_gate", 7.0));
+  REQUIRE(registry.apply(settings, "filter_wheel_gate", 4.0));
+  auto& skid_steer = std::get<SkidSteerSimulation>(simulation);
+  apply_settings(skid_steer, settings);
+
+  CHECK(skid_steer.guidance().params().brake_reaction_time == Approx(1.1));
+  CHECK(skid_steer.config().filter_tuning.position_gate.most_deviations == Approx(7.0));
+  CHECK(skid_steer.config().filter_tuning.wheel_gate_deviations == Approx(4.0));
+}
+
+TEST_CASE("No knob lowers the least grip, which is a safety floor")
+{
+  const KnobRegistry registry;
+
+  CHECK(registry.find(VehicleKind::ackermann, "least_grip") == nullptr);
+  CHECK(registry.find(VehicleKind::skid_steer, "least_grip") == nullptr);
+}
+
 TEST_CASE("The impasse knobs set the impasse evidence of a running simulation")
 {
   auto settings = settings_with("warthog");

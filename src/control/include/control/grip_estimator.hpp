@@ -126,6 +126,9 @@ struct GripEstimatorParams
   // Tires past their peak grip again only when the force of the wheels falls well below what the slide delivers. A
   // slide that a sensor confirms sets the estimate to this fraction of the delivered acceleration.
   double slide_fraction{ 1.0 };
+  // [m/s²] A slide that a sensor confirms leaves the estimate at least this high. No ground that a vehicle drives on has
+  // less, and a vehicle that believes in less can neither steer nor brake. A safety floor: tuning must not lower it.
+  double least_grip{ 0.3 };
 
   auto operator==(const GripEstimatorParams&) const -> bool = default;
 };

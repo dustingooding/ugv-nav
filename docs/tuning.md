@@ -25,12 +25,14 @@ all vehicles.
 | | Cross-track deadband, recovery distance, recovery speed floor | Within the deadband, the vehicle drives at the full profiled speed. Past it, the speed falls over the recovery distance to the floor, a fraction of the profiled speed. A correction of the position larger than the recovery distance is not smoothed |
 | | Margin to lethal ground and zones | How far short of lethal ground or a zone the vehicle stops. Two standard deviations of its position add to it |
 | | Position σ that slows, position σ that stops | In dead reckoning, the vehicle slows from the first deviation on, and stops at the second. Keep the second above the first |
+| | Brake reaction time | How long the vehicle takes to swing from the drive to the brakes. A stop short of a zone or of lethal ground starts earlier by the distance that it covers in that time |
 | Grip learning | Grip margin | The share of the learned grip that the controller uses, and the share of the map's grip that the planner lets the drive use. See below |
 | | Shortfall time constant τ | How quickly a cornering shortfall lowers the learned grip. A slide that a sensor confirms lowers it at once |
 | | Recovery rate after a slide | How quickly the learned grip rises again while no slide occurs |
 | | Caution rate, probe rate, probe fraction | How quickly the vehicle trusts ground that it did not feel yet: at the probe rate while it uses at least the probe fraction of the learned grip, at the caution rate below that |
 | Impasse evidence | Stall time, stall distance | Less progress than the stall distance in the stall time is evidence that the route cannot be made |
 | | Slide growth | The growth of the cross-track error, at the recovery speed floor, that counts as a slide off the path |
+| State estimator | Position gate (GNSS), wheel-speed gate | A fix or a wheel speed that is more than this many standard deviations from the estimate does not correct it. A narrow gate refuses good readings, a wide one lets multipath and wheelspin in. They act in direct drive with a sensor set other than `perfect` |
 | QP solver | Max ADMM iterations, tolerance | Accuracy against solve time |
 | Simulation | Time scale (session) | 0.1× to 5× real time |
 
@@ -71,6 +73,12 @@ not follow these knobs. The tip-over check of the planner uses the center of mas
 **What the impasse knobs change.** They set when the guidance reports evidence. Each report asks the planner for a
 verdict on the rest of the route. A vehicle that its plan holds in one place for the stall time also makes the planner
 search for a way around. Fewer reports do not mean a better drive.
+
+**What the estimator knobs change.** A change starts the state estimator again, which needs a vehicle at rest. Change them
+while the vehicle stands.
+
+The least grip (`ground_estimator.grip.least_grip`, 0.3 m/s²) is a safety floor and has no knob. A tuning run must leave
+it as it is.
 
 Things to try:
 

@@ -142,6 +142,8 @@ struct SimulationConfig
   // deflection out of the slope.
   control::SuspensionResponse suspension{};
   control::GrippingSlip slip{};// for the state estimator
+  estimation::NavigationFilterTuning filter_tuning{};// of the state estimator
+  control::EstimateSwitchParams estimate_switch{};// from the state estimator to the filter of the autopilot
   // [s] The tilt filter of the raw IMU adapter (see control::TiltFilter).
   double tilt_time_constant{ 3.0 };
   // [m/s²] The full drive of the plant, against which the compass's drive coupling scales.
@@ -404,6 +406,8 @@ public:
     if (profile_changed) { runtime_.guidance().set_speed_profile(config.speed_profile); }
     const bool sensors_changed =
       config.sensors != config_.sensors or not config.gnss_antenna.isApprox(config_.gnss_antenna);
+    const bool estimator_changed =
+      config.filter_tuning != config_.filter_tuning or config.estimate_switch != config_.estimate_switch;
     const auto previous_sensors = config_.sensors;
     const double previous_full_drive = config_.full_drive;
     const bool imu_changed = config.sensors != config_.sensors or not config.imu_mount.isApprox(config_.imu_mount)
@@ -415,7 +419,9 @@ public:
     if (sensors_changed) { start_receiver(); }
     if (imu_changed) { start_imu_unit(); }
     if (config.sensors != previous_sensors or config.full_drive != previous_full_drive) { start_scalar_sensors(); }
-    if (sensors_changed or imu_changed or config.full_drive != previous_full_drive) { start_estimator(); }
+    if (sensors_changed or imu_changed or estimator_changed or config.full_drive != previous_full_drive) {
+      start_estimator();
+    }
     if (physics_dt != physics_dt_) {
       time_at_step_change_ = time();
       step_at_step_change_ = step_count_;
@@ -1092,7 +1098,7 @@ private:
     estimator_cpu_ms_.reset();
     filter_estimate_.reset();
     filter_was_silent_ = false;
-    estimate_switch_.reset();
+    estimate_switch_ = control::EstimateSwitch{ config_.estimate_switch };
     autopilot_filter_.reset();
     runtime_.restart_estimate();
     if (not imu_unit_ or not gnss_ or not compass_) { return; }
@@ -1100,6 +1106,7 @@ private:
       estimation::state_estimator_params(
         config_.sensors, config_.imu_mount, config_.gnss_antenna, config_.suspension, config_.slip);
     params.turn_time_constant = config_.yaw_acceleration_time_constant;
+    params.filter.tuning = config_.filter_tuning;
     estimator_.emplace(params);
     constexpr std::uint32_t autopilot_seed_offset{ 6000 };
     autopilot_filter_.emplace(config_.sensors, config_.seed + autopilot_seed_offset);

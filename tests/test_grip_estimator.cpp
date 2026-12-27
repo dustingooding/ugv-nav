@@ -106,6 +106,19 @@ TEST_CASE("A slide the sensors confirm drops the grip estimate at once to what t
   CHECK(estimator.estimate() == Approx(1.0));
 }
 
+TEST_CASE("A slide on very slick ground leaves the grip estimate at the least grip", "[grip]")
+{
+  auto with_floor = params;
+  with_floor.least_grip = 0.5;
+  control::GripEstimator estimator{ with_floor };
+  auto slide = sliding(3.0, 0.1);
+  slide.saturated = true;
+
+  estimator.update(slide, dt);
+
+  CHECK(estimator.estimate() == Approx(0.5));
+}
+
 TEST_CASE("The grip estimate recovers slowly toward nominal once the vehicle grips again", "[grip]")
 {
   control::GripEstimator estimator{ params };

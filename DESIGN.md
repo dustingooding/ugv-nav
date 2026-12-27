@@ -350,7 +350,9 @@ the IMU reading of base_link, less the biases of the filter, with gravity from t
   error of the GNSS position, the bias of the compass, the scale and the slip of the wheels, and the scale of
   the gyro in a turn.
 - While fixes come, the wheel speed corrects only the scale and the slip of the wheels. After 1 s without a fix it corrects
-  the motion too, unless it is more than three standard deviations from the estimate.
+  the motion too, unless it is more than three standard deviations (`wheel_gate_deviations`) from the estimate.
+- `NavigationFilterTuning` holds the gates and the noise that the sensors do not state. It is the `filter` part of the
+  `state_estimator` section of a vehicle file. The `backup_switch` part is for the `EstimateSwitch`.
 - The heading is `initializing` while its standard deviation is above 0.1 rad, and `invalid` above 0.5 rad. The speed is
   `invalid` above 1 m/s.
 - Over a gap in the IMU readings of more than 0.1 s, the filter adds to its covariance how the vehicle can move in that
@@ -773,7 +775,7 @@ lower of two ceilings:
   its plan needs its brakes: the estimate then rises to the headroom at `regain_rate`.
 - **After a slide** (the F-150 and the Warthog): a slide that a sensor confirms sets the estimate to `slide_fraction`
   (0.5, Warthog 0.7) of what the tires delivered: spinning tires pass about 75% of the peak, and at a drive of that
-  size the wheels never stop spinning. It leaves at least 0.3 m/s², because a vehicle that believes in less can neither
+  size the wheels never stop spinning. It leaves at least `least_grip` (0.3 m/s²), because a vehicle that believes in less can neither
   steer nor brake. When the tires grip again, the estimate returns to the proven grip at `regain_rate` (1 m/s² per s).
 - **An urgent stop** looks for the limit: until the tires slide, the estimate is at least `urgent_headroom` (5) times
   the proven grip. Without this, a stop of the F-150 on dry ground from 6.8 m/s took 16 m in place of 8 m, because the
@@ -1160,7 +1162,7 @@ lower turn weights because its turn input is a yaw rate.
     planned braking, the vehicle makes an urgent stop (`urgent_stop`).
   - **Zones on a heading command:** each cycle, the guard follows the turn from the vehicle's heading onto the commanded
     heading, then the heading. The radius of the turn comes from the speed, the comfort limit and the learned grip. The
-    vehicle stops short of the first zone and holds its heading. The stop starts 0.7 s of travel early, for the swing from
+    vehicle stops short of the first zone and holds its heading. The stop starts 0.7 s of travel early (`brake_reaction_time`), for the swing from
     the drive to the brakes: on ice the plan uses all the grip, so a late start cannot be made good. On ice a vehicle at
     speed can also fail to make the turn. So it goes no faster than it can stop short of a zone on the heading that it has,
     but at least at a crawl (1 m/s), so that it can turn away.
@@ -1536,8 +1538,8 @@ These open items lower the mean or improve determinism:
   - `vehicle_config` links only the control library: a deployed vehicle reads its controller description with it.
 - **`app_settings.*`:**
   - `VehicleKind` (the dynamics type: ackermann or skid_steer), the per-vehicle
-    `VehicleSetup{controller_model, plant, mpc, ground_estimator, speed_profile, guidance, drive}`, a named
-    `Vehicle` (a label and the setup variant), and `AppSettings` (the vehicles by name, the terrain, surface and
+    `VehicleSetup{controller_model, plant, mpc, ground_estimator, state_estimator, speed_profile, guidance, drive}`,
+    a named `Vehicle` (a label and the setup variant), and `AppSettings` (the vehicles by name, the terrain, surface and
     scenario presets, the session).
     `drive` holds the parameters of the drive interface (`SideSpeedDriveParams` for the skid-steer,
     `AckermannDriveParams` with the autopilot overrides for the Ackermann).

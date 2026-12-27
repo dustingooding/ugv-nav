@@ -23,8 +23,6 @@ namespace {
   constexpr double pivot_cost = 1.0;
   constexpr std::size_t shot_interval = 10;
   constexpr std::size_t poses_between_cancel_checks = 1'000;
-  // The poses that lead into the goal, driven back from it: with more of them, the goal counts as open.
-  constexpr std::size_t open_goal_poses = 5'000;
   constexpr double infinite = std::numeric_limits<double>::infinity();
 
   auto wrapped(double angle) -> double { return std::remainder(angle, 2.0 * std::numbers::pi); }
@@ -285,7 +283,7 @@ namespace {
       }
       const auto start_key = key_of(start);
       for (std::size_t next = 0; next < leading.size(); ++next) {
-        if (leading.size() > open_goal_poses) { return false; }
+        if (leading.size() > params_.open_goal_poses) { return false; }
         const auto pose = leading[next];
         for (const double side : { -1.0, 0.0, 1.0 }) {
           if (const auto before = driven_back(pose, side)) { add(*before); }

@@ -12,6 +12,7 @@
 //   model             the controller's kinematic model
 //   mpc               the controller tuning and the controller's own copies of plant values
 //   ground_estimator  how the vehicle learns the grip, the road load and the turn response of the ground
+//   state_estimator   which readings the navigation filter trusts, and when the autopilot's filter takes over
 //   speed_profile     the planner's speed limits
 //   guidance          path following, arrival and impasse evidence
 //   drive             the drive interface

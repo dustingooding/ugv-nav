@@ -357,6 +357,25 @@ TEST_CASE("The simulated vehicle differs from the plant only in the values of ac
   CHECK(app::prediction_model(setup).body.mass == Approx(1000.0));
 }
 
+TEST_CASE("The state estimator section of a vehicle reaches the simulation, and is written back")
+{
+  const auto settings = app::load_settings({ .root = app::shipped_config_root(),
+    .overlays = {},
+    .assignments = { "vehicles.f150.state_estimator.filter.wheel_gate_deviations=4.5",
+      "vehicles.f150.state_estimator.filter.position_gate.most_deviations=7",
+      "vehicles.f150.state_estimator.backup_switch.silence=0.2" } });
+
+  const auto config =
+    app::simulation_config(settings, std::get<app::AckermannSetup>(settings.vehicles.at("f150").setup));
+
+  CHECK(config.filter_tuning.wheel_gate_deviations == Approx(4.5));
+  CHECK(config.filter_tuning.position_gate.most_deviations == Approx(7.0));
+  CHECK(config.estimate_switch.silence == Approx(0.2));
+  const auto written = app::settings_to_document(settings)["vehicles"]["f150"]["state_estimator"];
+  CHECK(written["filter"]["wheel_gate_deviations"] == 4.5);
+  CHECK(written["backup_switch"]["silence"] == 0.2);
+}
+
 TEST_CASE("The simulation drives the actual plant, also after a change of the settings")
 {
   auto settings = app::load_settings({ .root = app::shipped_config_root(),

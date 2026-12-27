@@ -181,6 +181,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::GripEstimato
   visitor.field("urgent_headroom", grip.urgent_headroom);
   visitor.field("regain_rate", grip.regain_rate);
   visitor.field("slide_fraction", grip.slide_fraction);
+  visitor.field("least_grip", grip.least_grip);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::TurnResponseParams& response)
@@ -252,6 +253,14 @@ template<typename Visitor> void describe(Visitor& visitor, control::ImpasseMonit
   visitor.field("slide_growth", impasse.slide_growth);
 }
 
+// The largest offset is not configuration: it is the recovery distance of the guidance.
+template<typename Visitor> void describe(Visitor& visitor, control::PoseSmootherParams& smoothing)
+{
+  visitor.field("acceleration", smoothing.acceleration);
+  visitor.field("turn_acceleration", smoothing.turn_acceleration);
+  visitor.field("largest_turn", smoothing.largest_turn);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, control::GuidanceParams& guidance)
 {
   visitor.field("waypoint_tolerance", guidance.waypoint_tolerance);
@@ -269,6 +278,11 @@ template<typename Visitor> void describe(Visitor& visitor, control::GuidancePara
   visitor.field("slowing_position_deviation", guidance.slowing_position_deviation);
   visitor.field("most_position_deviation", guidance.most_position_deviation);
   visitor.field("backup_speed_share", guidance.backup_speed_share);
+  visitor.field("brake_reaction_time", guidance.brake_reaction_time);
+  visitor.field("crawl_speed", guidance.crawl_speed);
+  visitor.field("least_look_ahead", guidance.least_look_ahead);
+  visitor.field("look_ahead_braking", guidance.look_ahead_braking);
+  visitor.field("smoothing", guidance.smoothing);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::SideSpeedDriveParams& drive)

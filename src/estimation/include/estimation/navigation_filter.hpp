@@ -31,6 +31,22 @@ struct PositionGateParams
   // [s] After a time with no fix, or when the fix is of a better kind than the last one used, the estimate is the less
   // certain of the two.
   double short_settle_time{ 0.3 };
+
+  auto operator==(const PositionGateParams&) const -> bool = default;
+};
+
+// Which readings the filter trusts, and how much. The sensors do not state these values.
+struct NavigationFilterTuning
+{
+  PositionGateParams position_gate{};
+  // A wheel speed more than this many standard deviations from the estimate shows wheels that spin or lock.
+  double wheel_gate_deviations{ 3.0 };
+  // The least noise of each fix, as a fraction of the deviation that it states. The rest is the correlated error.
+  double least_noise_fraction{ 0.1 };
+  // [s] The error of a scale factor of the IMU keeps its sign for about this time: one maneuver.
+  double maneuver_time{ 2.0 };
+
+  auto operator==(const NavigationFilterTuning&) const -> bool = default;
 };
 
 // How a vehicle can move while the IMU is silent. One reading does not show what happened in a gap, so the filter adds
@@ -61,7 +77,7 @@ struct NavigationFilterParams
   double wheel_slip_deviation{ 0.015 };
   double wheel_slip_time{ 5.0 };// [s] its correlation time
   double wheel_aid_after{ 1.0 };// [s] without a fix, the wheel speed corrects the motion too
-  PositionGateParams position_gate{};
+  NavigationFilterTuning tuning{};
   ImuGapParams imu_gap{};
   double least_position_step{ 0.1 };// [m] a fix that moves the position at least this far makes it step
   double aligned_yaw_deviation{ 0.1 };// [rad] with a larger deviation, the heading is not aligned yet

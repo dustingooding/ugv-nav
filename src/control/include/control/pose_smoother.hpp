@@ -14,6 +14,8 @@ struct PoseSmootherParams
   double turn_acceleration{ 0.5 };// [rad/s²] the most of the offset of the heading, which limits it at a low speed
   double largest_offset{ 5.0 };// [m] a larger offset does not run out: it ends at once
   double largest_turn{ 0.5 };// [rad] the same for the heading
+
+  auto operator==(const PoseSmootherParams&) const -> bool = default;
 };
 
 // From the pose of the estimate to the smooth pose.
@@ -44,7 +46,8 @@ public:
   // At the time of the estimate. Zero while no step runs out.
   auto update(const StateEstimate& estimate) -> PoseOffset;
   void reset();
-  void set_largest_offset(double offset) { params_.largest_offset = offset; }
+  // An offset that runs out now keeps its curve.
+  void set_params(const PoseSmootherParams& params) { params_ = params; }
 
 private:
   // Of east, north and the heading.

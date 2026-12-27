@@ -7,6 +7,7 @@
 
 #include "app/simulation_fields.hpp"
 #include "config/document.hpp"
+#include "config/estimation_fields.hpp"
 #include "config/sensor_fields.hpp"
 
 namespace app {
@@ -41,6 +42,12 @@ template<typename Visitor> void describe(Visitor& visitor, app::AckermannDrivePa
   visitor.field("kind", drive.kind);
   visitor.field("has_autopilot", drive.has_autopilot);
   visitor.field("autopilot", drive.autopilot);
+}
+
+template<typename Visitor> void describe(Visitor& visitor, app::StateEstimatorSettings& estimator)
+{
+  visitor.field("filter", estimator.filter);
+  visitor.field("backup_switch", estimator.backup_switch);
 }
 
 template<> struct EnumNames<costmap::ZoneKind>
@@ -332,6 +339,7 @@ namespace {
     setup.ground_estimator = derived_ground_estimator(setup.plant);
     read_member(document, "ground_estimator", setup.ground_estimator, path);
     refuse_other_layout<VehicleType>(setup, path);
+    read_member(document, "state_estimator", setup.state_estimator, path);
     read_member(document, "guidance", setup.guidance, path);
     setup.speed_profile = derived_speed_profile(setup.controller_model);
     setup.speed_profile.turn_tolerance = setup.guidance.waypoint_tolerance;
@@ -384,7 +392,7 @@ auto resolve_vehicle(const Json& document, const std::string& path) -> Vehicle
   require_object(document, path);
   refuse_other_keys(
     document,
-    { "type", "label", "description", "plant", "actual_plant", "model", "mpc", "ground_estimator", "speed_profile", "guidance", "drive" },
+    { "type", "label", "description", "plant", "actual_plant", "model", "mpc", "ground_estimator", "state_estimator", "speed_profile", "guidance", "drive" },
     path);
   if (not document.contains("type")) { throw ConfigError(member_path(path, "type") + ": missing (ackermann or skid_steer)"); }
   std::string type;
@@ -433,6 +441,7 @@ namespace {
       { "model", config::to_json(setup.controller_model) },
       { "mpc", config::to_json(setup.mpc) },
       { "ground_estimator", config::to_json(setup.ground_estimator) },
+      { "state_estimator", config::to_json(setup.state_estimator) },
       { "speed_profile", config::to_json(setup.speed_profile) },
       { "guidance", config::to_json(setup.guidance) },
       { "drive", config::to_json(setup.drive) } };

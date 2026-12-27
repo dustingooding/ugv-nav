@@ -22,6 +22,8 @@ struct SearchParams
   // the goal at the turning radius, and whether the cells leave a way to it. The check costs more than an easy search,
   // and it ends a search that would find nothing.
   std::size_t proof_after{ 50'000 };
+  // The goal is open when more poses than this lead into it. The check then ends, and the search goes on.
+  std::size_t open_goal_poses{ 5'000 };
   // Whether the caller no longer wants the path. The search asks now and then, and then ends with no path. Empty: it
   // runs to its end.
   std::function<bool()> cancelled{};

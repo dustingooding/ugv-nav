@@ -60,11 +60,10 @@ namespace {
     return square(error.random_walk) + markov;
   }
 
-  // [unit²/s] The noise that stands for a scale factor error while the vehicle does one maneuver of this duration: the
+  // [unit²/s] The noise that stands for a scale factor error while the vehicle does one maneuver of `maneuver` [s]: the
   // error keeps its sign over it, and the next one has another sign.
-  auto scale_noise(double scale, const Eigen::Vector3d& value) -> Eigen::Matrix3d
+  auto scale_noise(double scale, const Eigen::Vector3d& value, double maneuver) -> Eigen::Matrix3d
   {
-    constexpr double maneuver{ 2.0 };// [s]
     return (2.0 * maneuver * square(scale) * value.array().square()).matrix().asDiagonal();
   }
 
@@ -224,11 +223,11 @@ void NavigationFilter::predict(const control::RawImuReading& reading)
   add_variance(turn_at, square(params_.angular_rate.white * dt));
   const Eigen::Vector3d force_of_motion = middle_attitude.transpose() * acceleration;
   covariance_.block<3, 3>(velocity_at, velocity_at) +=
-    dt * middle_attitude * scale_noise(params_.acceleration.scale, force_of_motion) * middle_attitude.transpose();
+    dt * middle_attitude * scale_noise(params_.acceleration.scale, force_of_motion, params_.tuning.maneuver_time) * middle_attitude.transpose();
   // The scale about the vertical axis is a state.
   const Eigen::Vector3d tilt_rate{ angular_rate_.x(), angular_rate_.y(), 0.0 };
   covariance_.block<3, 3>(turn_at, turn_at) +=
-    dt * middle_attitude * scale_noise(params_.angular_rate.scale, tilt_rate) * middle_attitude.transpose();
+    dt * middle_attitude * scale_noise(params_.angular_rate.scale, tilt_rate, params_.tuning.maneuver_time) * middle_attitude.transpose();
   add_variance(gyro_bias_at, walk_rate(params_.angular_rate) * dt);
   add_variance(accelerometer_bias_at, walk_rate(params_.acceleration) * dt);
   add_variance(gnss_offset_at, offset_growth);
@@ -263,8 +262,7 @@ void NavigationFilter::correct(const control::GnssReading& fix)
   const double correlated = correlated_error(fix.fix).deviation;
   // The stated deviation includes the correlated error, which is a state. The rest is the noise of each fix.
   const auto position_variance = [&](double stated) {
-    constexpr double least_noise_fraction{ 0.1 };
-    return std::max(square(stated) - square(correlated), square(least_noise_fraction * stated));
+    return std::max(square(stated) - square(correlated), square(params_.tuning.least_noise_fraction * stated));
   };
   const auto correct_with = [&]<int Size>(const Eigen::Vector<double, 2 * Size>& read,
                               const Eigen::Vector<double, 2 * Size>& variance,
@@ -311,7 +309,7 @@ auto NavigationFilter::uses_position(const control::GnssReading& fix) -> bool
   const Eigen::Matrix2d expected = jacobian * covariance_ * jacobian.transpose()
                                    + square(fix.position_deviation) * Eigen::Matrix2d::Identity();
   const Eigen::Vector2d offset = Eigen::Vector2d{ fix.x, fix.y } - antenna.position.head<2>();
-  const auto& gate = params_.position_gate;
+  const auto& gate = params_.tuning.position_gate;
   if (offset.dot(expected.ldlt().solve(offset)) < square(gate.most_deviations)) {
     other_position_.reset();
     return true;
@@ -339,7 +337,7 @@ auto NavigationFilter::settle_time_of(control::GnssFix fix) const -> double
   const bool fixes_were_out = not last_fix_ or state_.time - *last_fix_ > params_.wheel_aid_after;
   const bool is_better =
     last_position_fix_ and correlated_error(fix).deviation < correlated_error(*last_position_fix_).deviation;
-  const auto& gate = params_.position_gate;
+  const auto& gate = params_.tuning.position_gate;
   return fixes_were_out or is_better ? gate.short_settle_time : gate.settle_time;
 }
 
@@ -398,9 +396,8 @@ void NavigationFilter::correct(const WheelSpeed& wheels)
   jacobian[wheel_slip_at] = along.speed;
   const double innovation = wheels.speed - read_per_speed * along.speed;
   const double variance = square(wheels.deviation);
-  constexpr double most_deviations{ 3.0 };
   const double innovation_variance = (jacobian * covariance_ * jacobian.transpose()).value() + variance;
-  if (square(innovation) > square(most_deviations) * innovation_variance) { return; }
+  if (square(innovation) > square(params_.tuning.wheel_gate_deviations) * innovation_variance) { return; }
 
   const bool fixes_come = last_fix_ and state_.time - *last_fix_ <= params_.wheel_aid_after;
   apply<1>(Eigen::Vector<double, 1>{ innovation },
