@@ -8,8 +8,14 @@ and cost weights. Each terrain and surface file has a `confidence` from 0 to 1 (
 knows that ground. Only ground known with at least `lethal_confidence` (default 0.9) can be lethal. Below it, ground
 that the vehicle cannot cross is very expensive, not lethal. A route is impassable where the vehicle outline covers
 ground that the map calls lethal, whatever its confidence, and the planner searches a way around. [DESIGN.md](../DESIGN.md) ("Confidence from source to cell")
-gives the rules from a source to a cell, with a worked example. The route
-preview and the headless report give the route cost (mean and highest). To set the confidence for one run:
+gives the rules from a source to a cell, with a worked example.
+
+A cell costs as the best estimate of its ground. Uncertainty does not make it more expensive by itself. Where no source
+knows the ground, the planner assumes level, wet ground (`costmap.ground.unknown`). With `costmap.ground.risk` above 0, a
+cell costs as ground that is that many standard deviations worse than the estimate, so route search prefers ground that is
+well known. Both are also [knobs](tuning.md).
+
+The route preview and the headless report give the route cost (mean and highest). To set the confidence for one run:
 
 ```sh
 vehicle_sim --headless --terrain cliffs --set terrains.cliffs.confidence=1 --set surfaces.dry.confidence=1

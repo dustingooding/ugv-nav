@@ -50,9 +50,6 @@
     "sensing": { "enabled": null, "range": 45, "confidence": null },
     // [m] The planner keeps the vehicle outline this far from the edge of each zone. The guidance uses the edge itself.
     "zone_margin": 1.0,
-    // The cost of a cell that no source knows (0 free to 252 most expensive). Each source moves a cell's cost from it
-    // in proportion to its confidence.
-    "unknown_cost": 64,
     // A cell is lethal when a source calls it lethal with at least this confidence, and no source of more confidence
     // disagrees. Below it, the cell is very expensive. The guidance stops a vehicle on its route only for lethal cells.
     // A route that the planner checks and a heading command are blocked where a source calls a cell lethal with any
@@ -68,7 +65,15 @@
       "weights": { "slope": 0.3, "capability": 0.4, "grip": 0.2, "resistance": 0.1 },
       "headings": 16,// that the passability check tries
       "crawl_speed": 0.5,// [m/s] of the passability check
-      "very_steep_angle": 0.7853981633974483// [rad] (45°) a slope this steep has the highest graded cost
+      "very_steep_angle": 0.7853981633974483,// [rad] (45°) a slope this steep has the highest graded cost
+      // Level ground that the vehicle assumes where no source knows the ground: the grip and the drag of the surface
+      // `wet`. It counts as a source of this confidence beside the others, so any real source outweighs it.
+      "unknown": { "grip": 0.55, "drag": 1.0, "confidence": 0.1 },
+      // Uncertainty costs nothing by itself. With a risk above 0, a cell costs as ground that is this many standard
+      // deviations worse than its estimate, in slope, grip and drag. The deviation comes from the confidence, as for
+      // the readings in `learned`: grade_spread [rise over run] is that of a grade of confidence 0.5.
+      "risk": 0.0,
+      "grade_spread": 0.05
     },
     // Route search (hybrid A*) on a leg of a route that is impassable as drawn. A step over ground of cost 252 counts
     // (1 + cost_penalty) times its length. [m] The searched leg has a waypoint about this often.

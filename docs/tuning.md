@@ -21,6 +21,8 @@ all vehicles.
 | True vehicle | Noise σ (session): position, heading, speed, IMU acceleration, gyro, wheel speed | Measurement noise of the sensor set `perfect`, and of the autopilot in guided drive. The other sensor sets state their own errors |
 | | Mass, rolling resistance, drag area, traction μ, max drive power | Body physics of the plant. See below for what the controller takes over |
 | Terrain | Height scale, surface grip scale (session) | Scale the selected terrain and the surface grip |
+| Traversability cost | Risk on uncertain ground (session) | 0: a cell of the map costs as its best estimate. Above 0, it costs as ground that is this many standard deviations worse in slope, grip and rolling resistance. A higher value keeps route search away from ground that is not well known |
+| | Grip, drag of unknown ground (session) | What the planner assumes where no map, sensor or drive tells of the ground, as multipliers. The default is wet ground |
 | Guidance | Cruise speed, max lateral accel, profile acceleration/deceleration, waypoint tolerance | The shape of the speed profile, and the distance that counts as "achieved" |
 | | Cross-track deadband, recovery distance, recovery speed floor | Within the deadband, the vehicle drives at the full profiled speed. Past it, the speed falls over the recovery distance to the floor, a fraction of the profiled speed. A correction of the position larger than the recovery distance is not smoothed |
 | | Margin to lethal ground and zones | How far short of lethal ground or a zone the vehicle stops. Two standard deviations of its position add to it |

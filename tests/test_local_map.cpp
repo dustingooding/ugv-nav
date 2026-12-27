@@ -15,6 +15,11 @@ using Catch::Approx;
 using control::LocalMap;
 
 namespace {
+auto default_vehicle() -> control::SpeedProfileParams
+{
+  return { .ground = control::GroundCapability{ .terrain = {}, .body = {}, .limits = {} } };
+}
+
 // A 4 m x 2 m outline about base_link.
 auto test_footprint() -> costmap::Footprint
 {
@@ -137,7 +142,7 @@ TEST_CASE("Local map: without a snapshot and without sensing, the ground is unkn
   const auto map = map_with_ice_in_range(std::nullopt);
 
   CHECK(grip_at(map, 1.0, 0.0).confidence == 0.0);
-  CHECK(cost_at(map, 1.0, 0.0) == Approx(costmap::CostmapParams{}.unknown_cost));
+  CHECK(cost_at(map, 1.0, 0.0) == Approx(control::unknown_ground_cost(default_vehicle(), {})));
 }
 
 TEST_CASE("Local map: without sensing, it holds the ground of the planner's snapshot", "[local_map]")

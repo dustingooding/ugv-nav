@@ -1049,8 +1049,8 @@ lower turn weights because its turn input is a yaw rate.
     sources are fields, sampled on demand. `terrain_source` and `surface_source` give the `Terrain` and the
     `SurfaceField`, each with its confidence.
   - **Costmap** (`Costmap`): a grid of square cells over `map`. Each cost layer gives a cost and a confidence for each
-    cell. The layers fuse by confidence. A cell that no layer knows has the unknown cost (64). Each layer moves the
-    cost from it in proportion to its confidence. A cell is lethal (254) when a layer says lethal with at least
+    cell. The layers fuse by confidence. The confidence of a cell does not change its cost. A cell that no layer
+    knows has the cost of unknown ground (see **Unknown ground and risk**). A cell is lethal (254) when a layer says lethal with at least
     `lethal_confidence` (default 0.9), and no layer of more confidence gives another cost. A lethal cost of less
     confidence makes the cell very expensive (at most 252), not lethal, but the map keeps that the cell is called lethal
     (`called_lethal`), for heading commands. `rebuild` samples the layers again in all cells
@@ -1074,20 +1074,29 @@ lower turn weights because its turn input is a yaw rate.
     - 1 − the grip multiplier,
     - the rolling resistance over the drive limit.
 
-    A slope of 45 degrees or more has the highest graded cost (252) for any vehicle. The confidence of the cell is the
-    least confidence of its ground properties.
+    A slope of 45 degrees or more has the highest graded cost (252) for any vehicle. The confidence of a passable
+    cell is that of its best known ground property, and the confidence of a lethal cell is the least of them.
+  - **Unknown ground and risk** (`UnknownGround`, `GroundCostParams::risk`): the cost is that of the best estimate of the
+    ground, and uncertainty costs nothing by itself. Where little is known, the vehicle assumes level ground with the
+    grip and drag of `wet` (`costmap.ground.unknown`: 0.55, 1.0). The assumption is one more source of each property,
+    with confidence 0.1, so any real source outweighs it. Ground that nobody knows costs 28 for the F-150, 31 for the
+    X-Maxx and 41 for the Warthog. That is more than dry ground and less than mud, a stream or ice. With `risk` k above 0
+    (default 0), the cell costs as ground that is k standard deviations worse in slope, grip and drag. The deviation is
+    σ = s · √(1 / c − 1) from the fused confidence c and the reference spread s of the property (`grade_spread` 0.05). Risk makes no cell
+    lethal. Only the cost has the assumption and the risk: lethal ground, the drive check and the
+    headings of search use the ground map as it is.
   - **Confidence from source to cell:** a confidence goes through four steps from a source to a cell of the costmap.
     1. *Source.* A preset file states one confidence for all its properties (`confidence`, default 0.6). A learned
        reading gets c = s² / (s² + σ²) from its standard deviation σ and the reference spread s of its property
        (`costmap.learned.grip_spread` 0.2, `drag_spread` 0.5), times the chance that the cell was under the outline.
     2. *Ground map.* The sources of one property fuse by their odds c / (1 − c) (`fuse`): value = Σ oᵢvᵢ / Σ oᵢ,
        confidence = 1 − Π(1 − cᵢ). With the odds of learned readings equal to s² / σ², this is inverse-variance fusion.
-    3. *Cost layer.* `assess_ground` turns the fused values into a cost (0 to 252, or lethal). The layer gives that
-       cost with the **least** confidence of the cell's four properties (grade east, grade north, grip, drag).
-    4. *Cell.* The layers fuse as in step 2, and the cell's value is pulled toward the unknown cost u
-       (`costmap.unknown_cost`, 64) by the fused confidence c: value = u + c · (cost − u). A layer that says lethal with
-       at least `lethal_confidence` (0.9), with no layer of more confidence against it, makes the cell lethal (254).
-       Below that, lethal is a cost of 254 that step 4 pulls to at most 252.
+    3. *Cost layer.* When no heading holds on the fused values, the cell is lethal, with the **least** confidence of its
+       four properties (grade east, grade north, grip, drag). Otherwise the assumption for unknown ground joins the
+       fusion of each property, `risk` makes the result worse, and `assess_ground` gives its cost (0 to 252). The
+       confidence is then the **highest** of the four.
+    4. *Cell.* The layers fuse as in step 2. A layer that says lethal with at least `lethal_confidence` (0.9), with no
+       layer of more confidence against it, makes the cell lethal (254). Below that, a lethal cell costs 252.
 
     Worked example: an F-150 on flat ground that the surface preset calls dry (grip 1.0, confidence 0.6) slides on ice.
     - Reading: the tires deliver 0.88 m/s² with the wheels spinning. σ = √(0.05² + (9.81 · 0.01)² + (0.15 · 0.88)²)
@@ -1097,18 +1106,17 @@ lower turn weights because its turn input is a yaw rate.
       inside the edge, with `position_tolerance` 0.05 m, the chance is Φ(0.5) = 0.69 and c = 0.68. A cell 10 cm
       outside has the chance Φ(−2) = 0.023, below `least_presence`, and gets nothing.
     - Ground map: grip = (1.5 · 1.0 + 105 · 0.100) / 106.5 = 0.113, confidence 1 − 0.4 · 0.010 = 0.996.
-    - Cost layer: the grip term adds 0.2 · (1 − 0.113) = 0.18 to the graded sum, and the capability term grows,
-      because the crawl load is a larger share of the low grip. The cost is 65.0, where dry ground costs 5.3. The
-      confidence is the least of grade 0.6, grip 0.996 and drag 0.6: 0.6.
-    - Cell: 64 + 0.6 · (65.0 − 64) = 64.6 on the ice, where the dry cell is 64 + 0.6 · (5.3 − 64) = 28.8. Known with
-      certainty, the two cells would be 65.0 and 5.3.
+    - Cost layer: the assumed 0.55 of confidence 0.1 moves the grip only to 0.114. The grip term adds
+      0.2 · (1 − 0.114) = 0.18 to the graded sum, and the capability term grows, because the crawl load is a larger
+      share of the low grip. The cost is 64.8, with the confidence of the grip, 0.996. The dry cell costs 6.9, where
+      dry ground that is certain costs 5.3.
+    - Cell: 64.8 on the ice and 6.9 on the dry ground.
 
     Properties of this design:
-    - *One property does not raise the confidence of a cell.* A precise grip reading changes the cost, but the cell
-      keeps the confidence of its least known property, so the cell moves only that share of the way to its cost.
-    - *Uncertainty pulls toward the unknown cost, both ways.* Cheap ground known with little confidence costs more than
-      it would at confidence 1, and expensive ground costs less. Uncertainty adds no cost relative to the unknown cost,
-      but it does relative to the cost of the ground.
+    - *A well known property counts fully.* A precise grip reading changes the cost also where the slope is poorly known.
+    - *Uncertainty is not a cost.* It acts only through `risk`. The research and the decision are of 2026-12-27: planners
+      that model uncertainty keep it apart from the value (CVaR of the traversability in STEP, arXiv 2303.01614), and
+      unfamiliar ground is better judged with a physical assumption than avoided (PIETRA, arXiv 2409.03005).
     - *The reference spreads set how a measurement weighs against a preset.* A preset's 0.6 has the odds of a reading
       of σ = s · √(0.4 / 0.6) = 0.82 s: 0.16 for grip and 0.41 for drag. A grip reading more precise than 0.16
       outweighs the preset.
@@ -1239,7 +1247,7 @@ lower turn weights because its turn input is a yaw rate.
       late or lost. The planner sends it when it first knows where the vehicle is, when the vehicle is more than 50 m
       from the middle of the last one, and when its map is built again. The square reaches 70 m past the local map on
       each side, so 20 m are left when the next one is due. A new world drops a snapshot that nobody took. Without a
-      snapshot the ground is unknown: it has the unknown cost and is not lethal. A new snapshot samples only the cells
+      snapshot the ground is unknown: it costs as unknown ground and is not lethal. A new snapshot samples only the cells
       that differ from the last one.
     - Sensed ground (`costmap.sensing`: `enabled`, `range`, `confidence`) replaces the prior for each property that it
       gives (`GroundSourceKind::sensed`). With no value for `enabled`, the sensor set states whether the vehicle senses

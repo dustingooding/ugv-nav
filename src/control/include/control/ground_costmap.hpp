@@ -10,6 +10,7 @@
 #include "control/terrain.hpp"
 #include "costmap/costmap.hpp"
 #include "costmap/ground_map.hpp"
+#include "costmap/learned_ground.hpp"
 
 namespace control {
 
@@ -34,6 +35,17 @@ struct GroundCostWeights
   auto operator==(const GroundCostWeights&) const -> bool = default;
 };
 
+// Level ground that a vehicle assumes where no source knows the ground. It joins the fusion of each property as a source
+// of low confidence, so any real source outweighs it.
+struct UnknownGround
+{
+  double grip{ 0.55 };// wet ground
+  double drag{ 1.0 };
+  double confidence{ 0.1 };
+
+  auto operator==(const UnknownGround&) const -> bool = default;
+};
+
 struct GroundCostParams
 {
   GroundCostWeights weights{};
@@ -41,6 +53,13 @@ struct GroundCostParams
   double crawl_speed{ 0.5 };// [m/s] the speed of the passability check, as in find_impasse
   // [rad] A slope at least this steep has the highest graded cost, for any vehicle.
   double very_steep_angle{ std::numbers::pi / 4.0 };
+  UnknownGround unknown{};
+  // How cautious the cost is on ground that is not certain. The cost is that of ground whose slope, grip and drag are
+  // each this many standard deviations worse than their estimates. Zero: the cost of the estimates themselves.
+  double risk{ 0.0 };
+  // [rise over run] The standard deviation of a grade that gives even odds (confidence 0.5). Those of the grip and the
+  // drag are in costmap::LearnedGroundParams.
+  double grade_spread{ 0.05 };
 
   auto operator==(const GroundCostParams&) const -> bool = default;
 };
@@ -59,12 +78,22 @@ struct GroundAssessment
 auto assess_ground(const SpeedProfileParams& vehicle, const costmap::GroundEstimate& ground, const GroundCostParams& params)
   -> GroundAssessment;
 
-// The cost layer of the ground for one vehicle. It reads `map` each time it is sampled. Its confidence at a cell is the
-// least confidence of the cell's ground properties. A cell is lethal only when the ground that the vehicle did not learn
-// makes it lethal (see costmap::GroundMap::for_passability), and then with the confidence of that ground. A cell that is
-// lethal from what the vehicle learned has the highest graded cost.
-auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map, SpeedProfileParams vehicle, GroundCostParams params)
-  -> costmap::CostLayer;
+// The cost layer of the ground for one vehicle. It reads `map` each time it is sampled.
+// - A cell is lethal only when the ground that the vehicle did not learn makes it lethal (see
+//   costmap::GroundMap::for_passability), with the least confidence of the properties of that ground. A cell that is
+//   lethal from what the vehicle learned has the highest graded cost.
+// - Each other cell has the cost of its estimated ground, with the assumption for unknown ground as a weak source, and
+//   as much worse as `params.risk` says. A property that is not well known does not hide the others. The confidence of
+//   the cell is that of its best known property.
+auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map,
+  SpeedProfileParams vehicle,
+  GroundCostParams params,
+  costmap::LearnedGroundParams spreads = {}) -> costmap::CostLayer;
+
+// The cost of a cell whose ground no source knows (see UnknownGround).
+auto unknown_ground_cost(const SpeedProfileParams& vehicle,
+  const GroundCostParams& params,
+  const costmap::LearnedGroundParams& spreads = {}) -> double;
 
 // Whether the vehicle of `vehicle.ground` holds a pose of base_link on its heading, on the ground there at a crawl: it
 // does not tip, and the climb, the descent and the side slope leave `margin` (0 to 1) of its grip, drive and brakes.

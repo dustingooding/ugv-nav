@@ -49,7 +49,7 @@ struct PathCost
 
 struct CostmapParams
 {
-  // The cost of a cell that no layer knows. Each layer moves the cell's cost from it in proportion to its confidence.
+  // The cost of a cell that no layer knows.
   double unknown_cost{ 64.0 };
   // [m] Inflation reaches this far past the footprint's circumscribed radius.
   double inflation_margin{ 0.5 };
@@ -63,10 +63,10 @@ struct CostmapParams
 };
 
 // A layered costmap over a grid, as nav2 costmap_2d, with a confidence for each cell.
-// - Each cell's layers fuse by confidence (see fuse). The cell's cost is unknown_cost + c · (fused − unknown_cost).
+// - Each cell's layers fuse by confidence (see fuse). The confidence of the cell does not change its cost.
 // - A cell is lethal when a layer gives it the lethal cost with at least lethal_confidence, and no layer of more
-//   confidence gives another cost. A lethal cost of less confidence pulls the cell only part of the way: it is very
-//   expensive (at most max_graded), not forbidden.
+//   confidence gives another cost. With a lethal cost of less confidence, the cell is very expensive (at most
+//   max_graded), not forbidden.
 // - For each cell, the map also knows whether it is called lethal: a layer gives the lethal cost with any confidence
 //   above zero, and no layer of more confidence gives another cost (see called_lethal).
 // - A cost floor raises the cells below it, with confidence 1. No layer of any confidence lowers them again.

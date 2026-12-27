@@ -1,8 +1,11 @@
 #include "control/ground_costmap.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
+#include <ranges>
 #include <stdexcept>
 #include <utility>
 
@@ -22,7 +25,11 @@ namespace {
     return vehicle;
   }
 
-  auto heading_point(double yaw) -> PathPoint { return { .yaw = yaw }; }
+  // The heading of the passability check with that number.
+  auto heading_point(int heading, const GroundCostParams& params) -> PathPoint
+  {
+    return { .yaw = 2.0 * std::numbers::pi * heading / params.headings };
+  }
 
   // Whether the vehicle holds `point` at the crawl speed: it does not tip, the drive within the drive grip margin
   // carries it up, and the brakes hold it down.
@@ -33,6 +40,12 @@ namespace {
       ground.tipping and tips_over(*ground.tipping, ground.terrain.gradient(point.x, point.y), point.yaw).has_value();
     return not tips and available_acceleration(vehicle, point, crawl_speed, ground.drive_grip_margin) >= 0.0
            and available_deceleration(vehicle, point, crawl_speed) >= 0.0;
+  }
+
+  auto any_heading_holds(const SpeedProfileParams& on_ground, const GroundCostParams& params) -> bool
+  {
+    return std::ranges::any_of(std::views::iota(0, params.headings),
+      [&](int heading) { return holds(on_ground, heading_point(heading, params), params.crawl_speed); });
   }
 
   // The body on the cell's surface, with the resistance that the vehicle learned.
@@ -81,6 +94,58 @@ namespace {
       ground.drag.confidence });
   }
 
+  auto highest_confidence(const costmap::GroundEstimate& ground) -> double
+  {
+    return std::max({ ground.grade_east.confidence, ground.grade_north.confidence, ground.grip.confidence,
+      ground.drag.confidence });
+  }
+
+  // The standard deviation that a confidence states (see costmap::LearnedGroundParams): `spread` at even odds.
+  auto standard_deviation(double confidence, double spread) -> double
+  {
+    return spread * std::sqrt(1.0 / confidence - 1.0);
+  }
+
+  // The ground that the cost of a cell stands for: the estimates with the assumption for unknown ground as one more
+  // source, each worse by `risk` standard deviations. The slope gets steeper in its own direction.
+  auto considered_ground(const costmap::GroundEstimate& ground,
+    const GroundCostParams& params,
+    const costmap::LearnedGroundParams& spreads) -> costmap::GroundEstimate
+  {
+    const auto with_assumed = [&](const costmap::Estimate& known, double assumed) {
+      const std::array sources{ known, costmap::Estimate{ .value = assumed, .confidence = params.unknown.confidence } };
+      return costmap::fuse(sources);
+    };
+    costmap::GroundEstimate considered{ .grade_east = with_assumed(ground.grade_east, 0.0),
+      .grade_north = with_assumed(ground.grade_north, 0.0),
+      .grip = with_assumed(ground.grip, params.unknown.grip),
+      .drag = with_assumed(ground.drag, params.unknown.drag) };
+    if (params.risk <= 0.0) { return considered; }
+
+    constexpr double least_grip = 0.01;// the cost of a cell needs some grip
+    considered.grip.value = std::max(
+      least_grip, considered.grip.value - params.risk * standard_deviation(considered.grip.confidence, spreads.grip_spread));
+    considered.drag.value += params.risk * standard_deviation(considered.drag.confidence, spreads.drag_spread);
+    const double slope = std::hypot(considered.grade_east.value, considered.grade_north.value);
+    const double grade_confidence = std::min(considered.grade_east.confidence, considered.grade_north.confidence);
+    const double steeper = slope + params.risk * standard_deviation(grade_confidence, params.grade_spread);
+    if (slope > 0.0) {
+      considered.grade_east.value *= steeper / slope;
+      considered.grade_north.value *= steeper / slope;
+    } else {
+      considered.grade_east.value = steeper;
+    }
+    return considered;
+  }
+
+  auto considered_cost(const SpeedProfileParams& vehicle,
+    const costmap::GroundEstimate& ground,
+    const GroundCostParams& params,
+    const costmap::LearnedGroundParams& spreads) -> double
+  {
+    return assess_ground(vehicle, considered_ground(ground, params, spreads), params).graded;
+  }
+
   auto passable_cost(double graded) -> double
   {
     if (graded <= 0.0) { return costmap::free_space; }
@@ -112,17 +177,14 @@ auto assess_ground(const SpeedProfileParams& vehicle, const costmap::GroundEstim
 {
   if (not vehicle.ground) { throw std::invalid_argument("assess_ground needs the vehicle's ground capability"); }
   const auto on_ground = on_cell(vehicle, ground);
-  bool any_heading_holds = false;
-  double best_share = std::numeric_limits<double>::infinity();
-  for (int heading = 0; heading < params.headings; ++heading) {
-    const auto point = heading_point(2.0 * std::numbers::pi * heading / params.headings);
-    any_heading_holds = any_heading_holds or holds(on_ground, point, params.crawl_speed);
-    best_share = std::min(best_share, capability_share(on_ground, point, params.crawl_speed));
-  }
-  if (not any_heading_holds) { return { .lethal = true, .graded = 1.0 }; }
+  if (not any_heading_holds(on_ground, params)) { return { .lethal = true, .graded = 1.0 }; }
 
   const double slope_angle = std::atan(std::hypot(ground.grade_east.value, ground.grade_north.value));
   if (slope_angle >= params.very_steep_angle) { return { .lethal = false, .graded = 1.0 }; }
+  double best_share = std::numeric_limits<double>::infinity();
+  for (int heading = 0; heading < params.headings; ++heading) {
+    best_share = std::min(best_share, capability_share(on_ground, heading_point(heading, params), params.crawl_speed));
+  }
   const auto& weights = params.weights;
   const double graded = weights.slope * slope_angle / params.very_steep_angle
                         + weights.capability * std::clamp(best_share, 0.0, 1.0)
@@ -131,21 +193,33 @@ auto assess_ground(const SpeedProfileParams& vehicle, const costmap::GroundEstim
   return { .lethal = false, .graded = std::min(1.0, graded) };
 }
 
-auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map, SpeedProfileParams vehicle, GroundCostParams params)
-  -> costmap::CostLayer
+auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map,
+  SpeedProfileParams vehicle,
+  GroundCostParams params,
+  costmap::LearnedGroundParams spreads) -> costmap::CostLayer
 {
-  return [map = std::move(map), vehicle = std::move(vehicle), params](costmap::Point center) {
+  return [map = std::move(map), vehicle = std::move(vehicle), params, spreads](costmap::Point center) {
     const auto ground = map->at(center.x, center.y);
-    const auto assessment = assess_ground(vehicle, ground, params);
-    if (assessment.lethal) {
+    const auto lethal_on = [&](const costmap::GroundEstimate& estimate) {
+      return not any_heading_holds(on_cell(vehicle, estimate), params);
+    };
+    if (lethal_on(ground)) {
       const auto passable = map->for_passability(center.x, center.y);
-      if (assess_ground(vehicle, passable, params).lethal) {
+      if (lethal_on(passable)) {
         return costmap::Estimate{ .value = costmap::lethal, .confidence = least_confidence(passable) };
       }
+      return costmap::Estimate{ .value = costmap::max_graded, .confidence = highest_confidence(ground) };
     }
-    return costmap::Estimate{ .value = passable_cost(assessment.graded),
-      .confidence = least_confidence(ground) };
+    return costmap::Estimate{ .value = passable_cost(considered_cost(vehicle, ground, params, spreads)),
+      .confidence = highest_confidence(ground) };
   };
+}
+
+auto unknown_ground_cost(const SpeedProfileParams& vehicle,
+  const GroundCostParams& params,
+  const costmap::LearnedGroundParams& spreads) -> double
+{
+  return passable_cost(considered_cost(vehicle, costmap::GroundEstimate{}, params, spreads));
 }
 
 auto heading_check(SpeedProfileParams vehicle, double margin) -> std::function<bool(const costmap::Pose&)>

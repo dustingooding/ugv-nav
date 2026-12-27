@@ -32,11 +32,9 @@ namespace {
     if (const auto confidence = deciding_lethal_confidence(estimates, params.lethal_confidence)) {
       return { .value = lethal, .confidence = *confidence };
     }
-    const double unknown_cost = params.unknown_cost;
     const auto fused = fuse(estimates);
-    if (fused.confidence <= 0.0) { return { .value = unknown_cost, .confidence = 0.0 }; }
-    const double pulled = unknown_cost + fused.confidence * (fused.value - unknown_cost);
-    return { .value = std::clamp(pulled, 0.0, static_cast<double>(max_graded)), .confidence = fused.confidence };
+    if (fused.confidence <= 0.0) { return { .value = params.unknown_cost, .confidence = 0.0 }; }
+    return { .value = std::clamp(fused.value, 0.0, static_cast<double>(max_graded)), .confidence = fused.confidence };
   }
 
   // The window grown by `cells` on each side, clipped to the grid.

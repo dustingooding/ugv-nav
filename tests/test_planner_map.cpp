@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "control/ground_costmap.hpp"
 #include "planning/planner_map.hpp"
 #include "shipped_vehicles.hpp"
 
@@ -225,14 +226,16 @@ TEST_CASE("Planner map: a planner without a ground map still keeps its routes ou
 
 TEST_CASE("Planner map: a widened map judges a route past the first area on the ground there", "[planner_map][area]")
 {
-  const auto map = planning::PlannerMap::build(app::planner_world(on_ground("flat", "dry")));
+  const auto world = app::planner_world(on_ground("flat", "dry"));
+  const auto map = planning::PlannerMap::build(world);
   const auto route = straight(300.0, 0.0, 400.0, 0.0);
-  REQUIRE(map->judge(route).cost.highest == 64.0);
+  const double unknown = control::unknown_ground_cost(world.vehicle, world.map.ground, world.learned);
+  REQUIRE(map->judge(route).cost.highest == unknown);
 
   const auto wider = map->widened_for({ { { 300.0, 0.0 }, { 400.0, 0.0 } } });
 
   REQUIRE(wider.has_value());
-  CHECK(wider->judge(route).cost.highest < 64.0);
+  CHECK(wider->judge(route).cost.highest < unknown);
 }
 
 TEST_CASE("Planner map: a widened map equals a map built over the wider area", "[planner_map][area]")

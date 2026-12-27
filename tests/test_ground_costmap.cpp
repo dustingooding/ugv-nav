@@ -130,13 +130,89 @@ TEST_CASE("Ground costmap: the layer gives a lethal cell the lethal cost with it
   CHECK(cost.confidence == Approx(1.0));
 }
 
-TEST_CASE("Ground costmap: the layer's confidence is the least of the properties it uses", "[ground_costmap]")
+namespace {
+// The cost of ground with a grade to the east, whose terrain and surface are known with a confidence each.
+auto cost_of(const control::Terrain& terrain,
+  double terrain_confidence,
+  const control::SurfaceField& surface,
+  double surface_confidence,
+  const GroundCostParams& params = {}) -> Estimate
 {
   auto map = std::make_shared<costmap::GroundMap>();
-  map->set_source("terrain", control::terrain_source(control::Terrain{}, 0.6));
-  map->set_source("surface", control::surface_source(control::SurfaceField{}, 0.9));
-  const auto cost = control::ground_cost_layer(map, default_vehicle(), GroundCostParams{})({ .x = 0.0, .y = 0.0 });
+  map->set_source("terrain", control::terrain_source(terrain, terrain_confidence));
+  map->set_source("surface", control::surface_source(surface, surface_confidence));
+  return control::ground_cost_layer(map, default_vehicle(), params)({ .x = 0.0, .y = 0.0 });
+}
+
+auto with_risk(double risk) -> GroundCostParams { return { .risk = risk }; }
+const control::SurfaceField dry{};
+const control::SurfaceField stream{ .grip = 0.35, .drag = 4.0 };
+}// namespace
+
+TEST_CASE("Ground costmap: a passable cell is as well known as its best known property", "[ground_costmap]")
+{
+  CHECK(cost_of({}, 0.6, dry, 0.9).confidence == Approx(0.9));
+  CHECK(cost_of({}, 0.0, dry, 0.9).confidence == Approx(0.9));
+}
+
+TEST_CASE("Ground costmap: a lethal cell is as well known as its least known property", "[ground_costmap]")
+{
+  const auto cost = cost_of({ .grade_east = 1.5 }, 1.0, dry, 0.6);
+
+  CHECK(cost.value == Approx(costmap::lethal));
   CHECK(cost.confidence == Approx(0.6));
+}
+
+TEST_CASE("Ground costmap: a moderate confidence hardly changes the cost of the ground", "[ground_costmap]")
+{
+  for (const auto& surface : { dry, stream }) {
+    const double certain = cost_of({}, 1.0, surface, 1.0).value;
+    CHECK(cost_of({}, 0.6, surface, 0.6).value == Approx(certain).margin(5.0));
+  }
+}
+
+TEST_CASE("Ground costmap: a poorly known slope does not hide a well known surface", "[ground_costmap]")
+{
+  const double dry_cost = cost_of({}, 0.1, dry, 0.99).value;
+  const double stream_cost = cost_of({}, 0.1, stream, 0.99).value;
+
+  CHECK(stream_cost - dry_cost
+        == Approx(cost_of({}, 1.0, stream, 1.0).value - cost_of({}, 1.0, dry, 1.0).value).margin(2.0));
+}
+
+TEST_CASE("Ground costmap: ground that nobody knows costs as level wet ground", "[ground_costmap]")
+{
+  const double unknown = control::unknown_ground_cost(default_vehicle(), GroundCostParams{});
+
+  CHECK(unknown == Approx(cost_of({}, 1.0, { .grip = 0.55, .drag = 1.0 }, 1.0).value));
+  CHECK(cost_of({}, 1e-6, stream, 1e-6).value == Approx(unknown).margin(0.1));
+}
+
+TEST_CASE("Ground costmap: ground that is known to be bad costs more than ground that nobody knows", "[ground_costmap]")
+{
+  CHECK(cost_of({}, 0.6, stream, 0.6).value > control::unknown_ground_cost(default_vehicle(), GroundCostParams{}));
+}
+
+TEST_CASE("Ground costmap: with risk, uncertain ground costs more, and certain ground costs the same", "[ground_costmap]")
+{
+  CHECK(cost_of({}, 0.6, dry, 0.6, with_risk(1.0)).value > cost_of({}, 0.6, dry, 0.6).value + 5.0);
+  CHECK(cost_of({}, 0.6, dry, 0.6, with_risk(2.0)).value > cost_of({}, 0.6, dry, 0.6, with_risk(1.0)).value);
+  CHECK(cost_of({}, 1.0, dry, 1.0, with_risk(1.0)).value == Approx(cost_of({}, 1.0, dry, 1.0).value));
+}
+
+TEST_CASE("Ground costmap: risk counts the doubt of each property", "[ground_costmap]")
+{
+  const double known = cost_of({ .grade_east = 0.1 }, 1.0, dry, 1.0, with_risk(1.0)).value;
+
+  CHECK(cost_of({ .grade_east = 0.1 }, 0.6, dry, 1.0, with_risk(1.0)).value > known);
+  CHECK(cost_of({ .grade_east = 0.1 }, 1.0, dry, 0.6, with_risk(1.0)).value > known);
+}
+
+TEST_CASE("Ground costmap: risk makes no passable ground lethal", "[ground_costmap]")
+{
+  const auto cost = cost_of({ .grade_east = 0.2 }, 0.2, { .grip = 0.4 }, 0.2, with_risk(3.0));
+
+  CHECK(cost.value <= costmap::max_graded);
 }
 
 TEST_CASE("Ground costmap: the layer reads the map as it is when sampled", "[ground_costmap]")

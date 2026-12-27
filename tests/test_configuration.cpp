@@ -467,14 +467,17 @@ TEST_CASE("The settings read the area, resolution and costs of the traversabilit
 {
   auto document = app::settings_to_document(
     app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} }));
-  document["costmap"] = Json::parse(R"({ "min_x": -10, "max_y": 40, "resolution": 1.0, "unknown_cost": 80,
-    "lethal_confidence": 0.8, "ground": { "headings": 8, "weights": { "slope": 0.5 } } })");
+  document["costmap"] = Json::parse(R"({ "min_x": -10, "max_y": 40, "resolution": 1.0,
+    "lethal_confidence": 0.8, "ground": { "headings": 8, "weights": { "slope": 0.5 }, "risk": 0.7,
+    "unknown": { "grip": 0.8 } } })");
   const auto settings = app::settings_from_document(document);
 
   CHECK(settings.costmap.planner.min_x == -10.0);
   CHECK(settings.costmap.planner.max_y == 40.0);
   CHECK(settings.costmap.planner.resolution == 1.0);
-  CHECK(settings.costmap.planner.params.unknown_cost == 80.0);
+  CHECK(settings.costmap.planner.ground.risk == 0.7);
+  CHECK(settings.costmap.planner.ground.unknown.grip == 0.8);
+  CHECK(settings.costmap.planner.ground.unknown.drag == 1.0);
   CHECK(settings.costmap.planner.params.lethal_confidence == 0.8);
   CHECK(settings.costmap.planner.ground.headings == 8);
   CHECK(settings.costmap.planner.ground.weights.slope == 0.5);

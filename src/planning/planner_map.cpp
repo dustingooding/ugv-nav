@@ -27,7 +27,7 @@ namespace {
     -> costmap::CostLayer
   {
     if (not world.vehicle.ground) { return {}; }
-    return control::ground_cost_layer(ground, world.vehicle, world.map.ground);
+    return control::ground_cost_layer(ground, world.vehicle, world.map.ground, world.learned);
   }
 
   // Moves two costmaps of the same cells to `area`. Their ground cost is the same and is most of the work, so the first
@@ -144,8 +144,12 @@ auto PlannerMap::build(const PlannerWorld& world, const std::optional<MapArea>& 
     .resolution = over.geometry.resolution,
     .columns = 0,
     .rows = 0 };
-  auto costmap = costmap_over(no_cells, world.map.params, world.footprint, ground_layer);
-  auto search_params = world.map.params;
+  auto params = world.map.params;
+  if (world.vehicle.ground) {
+    params.unknown_cost = control::unknown_ground_cost(world.vehicle, world.map.ground, world.learned);
+  }
+  auto costmap = costmap_over(no_cells, params, world.footprint, ground_layer);
+  auto search_params = params;
   search_params.lethal_confidence = 0.0;
   auto search_costmap = costmap_over(no_cells, search_params, world.footprint, ground_layer);
   if (not zones.empty()) {

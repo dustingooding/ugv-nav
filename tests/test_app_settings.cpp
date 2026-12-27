@@ -178,6 +178,20 @@ TEST_CASE("No knob lowers the least grip, which is a safety floor")
   CHECK(registry.find(VehicleKind::skid_steer, "least_grip") == nullptr);
 }
 
+TEST_CASE("The traversability knobs set the costs of the planner's map and of the local map")
+{
+  const KnobRegistry registry;
+  auto settings = shipped::settings();
+
+  CHECK(registry.apply(settings, "cost_risk", 1.5));
+  CHECK(registry.apply(settings, "unknown_ground_grip", 0.7));
+  CHECK(registry.apply(settings, "unknown_ground_drag", 2.0));
+
+  CHECK(settings.costmap.planner.ground.risk == 1.5);
+  CHECK(settings.costmap.planner.ground.unknown.grip == 0.7);
+  CHECK(settings.costmap.planner.ground.unknown.drag == 2.0);
+}
+
 TEST_CASE("The impasse knobs set the impasse evidence of a running simulation")
 {
   auto settings = settings_with("warthog");

@@ -39,6 +39,7 @@ namespace {
     const std::string solver = "QP solver (OSQP)";
     const std::string simulation = "Simulation";
     const std::string terrain = "Terrain";
+    const std::string traversability = "Traversability cost";
   }// namespace group
 
   // A coordinate of the position of a pose (0 = x, 1 = y, 2 = z), as a reference that a knob can bind to.
@@ -198,6 +199,18 @@ namespace {
         [](auto& s) -> auto& { return s.terrain_scale; }),
       bind({ "surface_grip_scale", group::terrain, "Surface grip scale", "x", 0.1, 1.5 },
         [](auto& s) -> auto& { return s.surface_grip_scale; }),
+    };
+  }
+
+  auto traversability_knobs() -> std::vector<Knob>
+  {
+    return {
+      bind({ "cost_risk", group::traversability, "Risk on uncertain ground", "σ", 0.0, 3.0 },
+        [](auto& s) -> auto& { return s.costmap.planner.ground.risk; }),
+      bind({ "unknown_ground_grip", group::traversability, "Grip of unknown ground", "x", 0.05, 1.0 },
+        [](auto& s) -> auto& { return s.costmap.planner.ground.unknown.grip; }),
+      bind({ "unknown_ground_drag", group::traversability, "Drag of unknown ground", "x", 0.3, 10.0 },
+        [](auto& s) -> auto& { return s.costmap.planner.ground.unknown.drag; }),
     };
   }
 
@@ -394,6 +407,7 @@ KnobRegistry::KnobRegistry()
       shared_noise_knobs(),
       shared_body_knobs(),
       terrain_knobs(),
+      traversability_knobs(),
       shared_guidance_knobs(),
       shared_grip_knobs(),
       shared_impasse_knobs(),
@@ -406,6 +420,7 @@ KnobRegistry::KnobRegistry()
       shared_noise_knobs(),
       shared_body_knobs(),
       terrain_knobs(),
+      traversability_knobs(),
       shared_guidance_knobs(),
       shared_grip_knobs(),
       shared_impasse_knobs(),

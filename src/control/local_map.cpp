@@ -10,6 +10,14 @@
 namespace control {
 
 namespace {
+  // The costmap parameters, with the cost of ground that is unknown to this vehicle.
+  auto cost_params(const SpeedProfileParams& vehicle, const LocalMapParams& params) -> costmap::CostmapParams
+  {
+    auto costs = params.costmap;
+    costs.unknown_cost = unknown_ground_cost(vehicle, params.ground, params.learned);
+    return costs;
+  }
+
   // Whether the sensors gave every property of the ground, so that the prior counts for none.
   auto replaces_prior(const costmap::GroundSample& sensed) -> bool
   {
@@ -49,7 +57,7 @@ LocalMap::LocalMap(std::optional<GroundSensing> sensing,
   costmap::Point place)
   : ground_{ std::make_shared<costmap::GroundMap>() },
     costmap_{ std::make_shared<costmap::Costmap>(
-      costmap::GridGeometry::around(place, params.size, params.resolution), params.costmap, footprint) },
+      costmap::GridGeometry::around(place, params.size, params.resolution), cost_params(vehicle, params), footprint) },
     learned_{ std::make_shared<costmap::LearnedGround>(
       costmap_->geometry().widened(costmap::lattice_range), footprint, params.learned) },
     trimmed_at_{ place }
@@ -59,7 +67,7 @@ LocalMap::LocalMap(std::optional<GroundSensing> sensing,
     sensed_ = std::make_shared<costmap::SensedGround>(std::move(sensing->sensor), sensing->range, learned_->geometry());
     ground_->set_source("sensed", costmap::sensed_source(sensed_), costmap::GroundSourceKind::sensed);
   }
-  costmap_->set_layer("ground", ground_cost_layer(ground_, vehicle, params.ground));
+  costmap_->set_layer("ground", ground_cost_layer(ground_, vehicle, params.ground, params.learned));
   costmap_->rebuild();
 }
 

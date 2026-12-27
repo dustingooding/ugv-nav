@@ -290,9 +290,9 @@ template<typename Visitor> void describe(Visitor& visitor, control::SideSpeedDri
   visitor.field("slip_lead", drive.slip_lead);
 }
 
+// The cost of unknown ground does not come from configuration (see control::unknown_ground_cost).
 template<typename Visitor> void describe(Visitor& visitor, costmap::CostmapParams& params)
 {
-  visitor.field("unknown_cost", params.unknown_cost);
   visitor.field("inflation_margin", params.inflation_margin);
   visitor.field("cost_scaling_factor", params.cost_scaling_factor);
   visitor.field("lethal_confidence", params.lethal_confidence);
@@ -306,12 +306,22 @@ template<typename Visitor> void describe(Visitor& visitor, control::GroundCostWe
   visitor.field("resistance", weights.resistance);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, control::UnknownGround& ground)
+{
+  visitor.field("grip", ground.grip);
+  visitor.field("drag", ground.drag);
+  visitor.field("confidence", ground.confidence);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, control::GroundCostParams& params)
 {
   visitor.field("weights", params.weights);
   visitor.field("headings", params.headings);
   visitor.field("crawl_speed", params.crawl_speed);
   visitor.field("very_steep_angle", params.very_steep_angle);
+  visitor.field("unknown", params.unknown);
+  visitor.field("risk", params.risk);
+  visitor.field("grade_spread", params.grade_spread);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::Hill& hill)
