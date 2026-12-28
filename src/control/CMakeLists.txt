@@ -22,6 +22,7 @@ add_library(
   ackermann_model.cpp
   skid_steer_model.cpp
   path.cpp
+  path_shift.cpp
   dubins.cpp
   speed_profile.cpp
   qp_solver.cpp

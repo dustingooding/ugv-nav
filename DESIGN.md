@@ -1241,6 +1241,8 @@ lower turn weights because its turn input is a yaw rate.
     The control runtime owns the map (`LocalMap`).
   - **Ground of the local map** (`LocalMap`, `GroundSnapshot`, `SensedGround`): the map knows only what a vehicle can
     know. The simulated ground reaches it only through the sensors.
+    - A vehicle can state its own cell size and size of the map (`local_map` in its file). The X-Maxx has 0.25 m cells on a
+      40 m square: about 1.7 ms more for each control cycle than 0.5 m on 60 m, where 0.25 m on 60 m takes 4 ms more.
     - The prior is a snapshot that the planner sends (`RoutePlanner::ground_due`): the stated ground, and apart from it
       what the vehicle learned on earlier drives (`PlannerWorld::earlier_drives`, empty until drives are saved). It has
       no reading of this drive. The local map holds those itself, so no reading counts twice, also when a message is

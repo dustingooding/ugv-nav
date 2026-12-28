@@ -25,7 +25,7 @@
     The planner's map starts with a fixed area (`costmap.min_x` to `max_y`) and grows to cover each route and the
     vehicle (`costmap.growth`). For a route in a box of more than 1 km², it covers a strip of 60 m on each side of the
     route, and the planner finds ways around on that strip only. A large map shows several cells as one square.
-  - The guidance's local map (`L` or the *local map* checkbox): the square around the vehicle (`costmap.local_size`)
+  - The guidance's local map (`L` or the *local map* checkbox): the square around the vehicle (`costmap.local_size`, or `local_map.size` of the vehicle)
     where the guidance checks its course for lethal ground, in the same colors, with a dashed magenta edge. It moves
     with the vehicle, and the view asks for it at most twice a second.
   - The zones: a keep-out zone is filled red, and a keep-in zone has a green edge.

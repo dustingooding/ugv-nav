@@ -74,6 +74,13 @@ struct StateEstimatorSettings
   control::EstimateSwitchParams backup_switch{};
 };
 
+// The local map of the guidance for this vehicle.
+struct LocalMapSettings
+{
+  std::optional<double> resolution{};// [m] the side of a cell. Empty: that of the planner's map.
+  std::optional<double> size{};// [m] the side of the square around the vehicle. Empty: CostmapSettings::local_size.
+};
+
 // All settings for one vehicle: the kinematic model of the controller (its model of the geometry), the true plant,
 // the MPC tuning, the ground estimator, the state estimator, the speed profile, the guidance settings and the drive interface for it. The
 // controller knows the body of the plant (mass, rolling resistance, drag).
@@ -89,6 +96,7 @@ template<typename Model, typename PlantParams, typename DriveParams> struct Vehi
   StateEstimatorSettings state_estimator;
   SpeedProfileParams speed_profile;
   GuidanceParams guidance;
+  LocalMapSettings local_map;
   DriveParams drive;
 };
 

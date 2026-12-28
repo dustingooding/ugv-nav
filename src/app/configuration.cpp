@@ -132,6 +132,12 @@ template<typename Visitor> void describe(Visitor& visitor, planning::MapAreaPara
   visitor.field("largest_box", growth.largest_box);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, app::LocalMapSettings& local_map)
+{
+  visitor.field("resolution", local_map.resolution);
+  visitor.field("size", local_map.size);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, app::SensingSettings& sensing)
 {
   visitor.field("enabled", sensing.enabled);
@@ -205,6 +211,11 @@ namespace {
   {
     const auto found = document.find(key);
     if (found != document.end()) { config::read_onto(*found, value, member_path(path, key)); }
+  }
+
+  void require_positive(const std::optional<double>& value, const std::string& path)
+  {
+    if (value and *value <= 0.0) { throw ConfigError(path + ": expected more than 0"); }
   }
 
   // The document of a terrain or surface preset without the members of the preset itself.
@@ -341,6 +352,9 @@ namespace {
     refuse_other_layout<VehicleType>(setup, path);
     read_member(document, "state_estimator", setup.state_estimator, path);
     read_member(document, "guidance", setup.guidance, path);
+    read_member(document, "local_map", setup.local_map, path);
+    require_positive(setup.local_map.resolution, member_path(member_path(path, "local_map"), "resolution"));
+    require_positive(setup.local_map.size, member_path(member_path(path, "local_map"), "size"));
     setup.speed_profile = derived_speed_profile(setup.controller_model);
     setup.speed_profile.turn_tolerance = setup.guidance.waypoint_tolerance;
     read_member(document, "speed_profile", setup.speed_profile, path);
@@ -392,7 +406,7 @@ auto resolve_vehicle(const Json& document, const std::string& path) -> Vehicle
   require_object(document, path);
   refuse_other_keys(
     document,
-    { "type", "label", "description", "plant", "actual_plant", "model", "mpc", "ground_estimator", "state_estimator", "speed_profile", "guidance", "drive" },
+    { "type", "label", "description", "plant", "actual_plant", "model", "mpc", "ground_estimator", "state_estimator", "speed_profile", "guidance", "local_map", "drive" },
     path);
   if (not document.contains("type")) { throw ConfigError(member_path(path, "type") + ": missing (ackermann or skid_steer)"); }
   std::string type;
@@ -444,6 +458,7 @@ namespace {
       { "state_estimator", config::to_json(setup.state_estimator) },
       { "speed_profile", config::to_json(setup.speed_profile) },
       { "guidance", config::to_json(setup.guidance) },
+      { "local_map", config::to_json(setup.local_map) },
       { "drive", config::to_json(setup.drive) } };
   }
 }// namespace

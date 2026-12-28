@@ -348,3 +348,24 @@ TEST_CASE("The lethal cells of the local map are at their places in map", "[plan
   CHECK(cells.front().x == Catch::Approx(9.75));
   CHECK(cells.front().y == Catch::Approx(22.25));
 }
+
+TEST_CASE("The local map of the X-Maxx has finer cells than the planner's map, on a smaller square", "[planner_map][local_map]")
+{
+  auto settings = on_ground("flat", "dry");
+  settings.vehicle = "x_maxx";
+
+  CHECK(local_map_at(settings, {}).costmap()->geometry().resolution == Catch::Approx(0.25));
+  CHECK(local_map_at(settings, {}).costmap()->geometry().columns == 160);
+  CHECK(planning::PlannerMap::build(app::planner_world(settings))->costmap().geometry().resolution == Catch::Approx(0.5));
+}
+
+TEST_CASE("The local map of a vehicle that states no cell size and no size has those of the settings",
+  "[planner_map][local_map]")
+{
+  auto settings = on_ground("flat", "dry");
+  settings.costmap.planner.resolution = 0.4;
+  settings.costmap.local_size = 20.0;
+
+  CHECK(local_map_at(settings, {}).costmap()->geometry().resolution == Catch::Approx(0.4));
+  CHECK(local_map_at(settings, {}).costmap()->geometry().columns == 50);
+}

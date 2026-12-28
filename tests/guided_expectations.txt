@@ -16,6 +16,10 @@
 #   measured grade to the controller as a load.
 # - mud (s_curve rolling_hills): the truck stops on a 7 to 9% climb near the limit of its grip and waits until the
 #   learned grip recovers. It completes the route in 96 to 144 s, and the run ends at 120 s.
+# - mud (figure_eight incline): the truck stops once on the climb, and its front wheels spin when it starts again. When
+#   the grip estimator reads that spin as low grip, the plan stops the truck a second time, and the run ends before the
+#   route does. This truck is close to that limit: with its properties varied by 0.5%, 3 of 60 drives stop twice, and
+#   varied by 3%, 1 of 100.
 x_maxx_guided circuit crater dry pass
 x_maxx_guided circuit crater ice marginal
 x_maxx_guided circuit crater ice_patches pass
@@ -67,7 +71,7 @@ x_maxx_guided figure_eight flat wet pass
 x_maxx_guided figure_eight incline dry pass
 x_maxx_guided figure_eight incline ice marginal
 x_maxx_guided figure_eight incline ice_patches pass
-x_maxx_guided figure_eight incline mud pass
+x_maxx_guided figure_eight incline mud marginal
 x_maxx_guided figure_eight incline mud_patches pass
 x_maxx_guided figure_eight incline wet pass
 x_maxx_guided figure_eight ridge dry pass

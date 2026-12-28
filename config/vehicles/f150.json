@@ -15,6 +15,7 @@
 //   state_estimator   which readings the navigation filter trusts, and when the autopilot's filter takes over
 //   speed_profile     the planner's speed limits
 //   guidance          path following, arrival and impasse evidence
+//   local_map         the cell size and the size of the local map of the guidance; without them, those of settings.json
 //   drive             the drive interface
 // A value that a section does not state keeps its library default, or is derived from the plant (see "model",
 // "mpc" and "ground_estimator"). `vehicle_sim --dump-config` prints every value.

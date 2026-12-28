@@ -55,7 +55,8 @@ vehicle_sim --headless --set zone_set=yard --mission tests/missions/zone_detour.
 ## Local map
 
 The guidance also checks its course on a local map that moves with the vehicle (`costmap.local_size`, default a 60 m
-square). Its ground comes from three sources:
+square, with the cells of the planner's map). A vehicle can have its own size and cells (`local_map` in the vehicle file):
+the X-Maxx has 0.25 m cells on a 40 m square, because a cell of 0.5 m is about as wide as the truck. Its ground comes from three sources:
 
 - **The planner's map:** the planner sends a snapshot of the ground around the vehicle at the start, each time the
   vehicle is 50 m from the middle of the last one, and when its map changes. The snapshot covers 70 m past the local map

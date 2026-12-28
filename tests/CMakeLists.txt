@@ -38,6 +38,7 @@ add_executable(
   test_autopilot_estimate.cpp
   test_skid_steer_plant.cpp
   test_path.cpp
+  test_path_shift.cpp
   test_dubins.cpp
   test_speed_profile.cpp
   test_qp_solver.cpp

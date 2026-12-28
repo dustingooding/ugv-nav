@@ -92,6 +92,11 @@
     "impasse": { "stall_distance": 0.25, "slide_growth": 0.25 }
   },
 
+  // [m] The cells of the guidance's local map: half of the outline's width, because a cell of the planner's map (0.5 m)
+  // is about as wide as the truck. [m] The map is a smaller square than for the larger vehicles: it reaches 20 m ahead,
+  // and the truck stops from its cruise speed in about 10 m on ice.
+  "local_map": { "resolution": 0.25, "size": 40 },
+
   // The autopilot can drive the vehicle in guided mode (--drive guided).
   "drive": { "kind": "direct", "has_autopilot": true }
 }

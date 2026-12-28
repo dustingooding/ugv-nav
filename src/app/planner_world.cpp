@@ -80,11 +80,12 @@ auto local_map_of(const AppSettings& settings,
 {
   if (not settings.terrain_aware_prediction) { return std::nullopt; }
   const auto& map = settings.costmap.planner;
+  const auto own = with_active_setup(settings, [](const auto& setup) { return setup.local_map; });
   return control::LocalMap{ sensing_of(settings, odom_on_ground),
     active_speed_profile(settings),
     active_footprint(settings),
-    { .size = settings.costmap.local_size,
-      .resolution = map.resolution,
+    { .size = own.size.value_or(settings.costmap.local_size),
+      .resolution = own.resolution.value_or(map.resolution),
       .costmap = map.params,
       .ground = map.ground,
       .learned = settings.costmap.learned.map },

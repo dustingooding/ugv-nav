@@ -633,3 +633,11 @@ TEST_CASE("Configuration: a sensor set can state that it senses the ground, and 
   CHECK(app::senses_ground(settings));
   CHECK(app::settings_to_document(settings)["sensor_sets"]["rtk"]["senses_ground"] == true);
 }
+
+TEST_CASE("A cell size of a local map that is not positive is refused with its path")
+{
+  auto document = minimal_car();
+  document["local_map"]["resolution"] = 0.0;
+
+  CHECK_THROWS_WITH(car_setup(document), ContainsSubstring("car.local_map.resolution"));
+}
