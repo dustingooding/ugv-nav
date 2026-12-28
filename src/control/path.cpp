@@ -254,6 +254,14 @@ auto Path::through_waypoints(std::span<const Waypoint> waypoints, PathClosure cl
   return Path{ annotate_geometry(uniform, uniform_spacing, loop), extract_knots(dense, loop, kinds), uniform_spacing, loop };
 }
 
+auto Path::through_points(std::vector<PathPoint> points, double spacing) -> Path
+{
+  if (points.size() < 2) { throw std::invalid_argument("a path needs at least two points"); }
+  for (std::size_t i = 0; i < points.size(); ++i) { points[i].distance = static_cast<double>(i) * spacing; }
+  add_curvature_rate(points, spacing, PathClosure::open);
+  return Path{ std::move(points), {}, spacing, PathClosure::open };
+}
+
 Path::Path(std::vector<PathPoint> points, std::vector<PathKnot> knots, double spacing, PathClosure closure)
   : points_{ std::move(points) }, knots_{ std::move(knots) }, spacing_{ spacing }, length_{ points_.back().distance },
     closure_{ closure }

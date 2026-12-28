@@ -29,6 +29,8 @@ public:
 
   // The kind of the zone that the outline breaks at the vehicle's pose.
   [[nodiscard]] auto breach(const VehicleState& vehicle) const -> std::optional<costmap::ZoneKind>;
+  // Whether the outline at `pose` comes closer than `margin` [m] to a zone.
+  [[nodiscard]] auto is_near_zone(const costmap::Pose& pose, double margin) const -> bool;
   // The first stretch of the course that breaks a zone, from `progress`. A vehicle that is `leaving` a zone may drive
   // the stretch that it is on to its end. When that stretch does not end, it breaks the zone at `progress`.
   [[nodiscard]] auto on_course(double progress, bool leaving) const -> std::optional<ZoneAhead>;

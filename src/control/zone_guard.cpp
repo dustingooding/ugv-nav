@@ -49,6 +49,11 @@ auto ZoneGuard::breach(const VehicleState& vehicle) const -> std::optional<costm
   return costmap::broken_zone(zones_, footprint_, { .x = vehicle.x, .y = vehicle.y, .yaw = vehicle.yaw });
 }
 
+auto ZoneGuard::is_near_zone(const costmap::Pose& pose, double margin) const -> bool
+{
+  return costmap::broken_zone(zones_, footprint_, pose, margin).has_value();
+}
+
 auto ZoneGuard::on_course(double progress, bool leaving) const -> std::optional<ZoneAhead>
 {
   const auto endless = [&](const Stretch& stretch) {

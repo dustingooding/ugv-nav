@@ -22,6 +22,8 @@ src/control/              library control::control (namespace control): guidance
   ground_estimator        GroundEstimator<MotionModel>: the grip, the load and the turn response in one GroundEstimate
   path                    centripetal Catmull-Rom spline through waypoints, arc-length sampled; projection
   dubins                  shortest forward path between two poses at a turning radius
+  path_shift              the cheapest way beside a path, within the most offset and the turns of the vehicle
+  shifted_path            the path that a vehicle drives with such a shift, and what keeps it from driving it
   motion_state            driving, stopping or holding: stop requests, their rank and the transition
   speed_profile           v(s) from cruise speed, lateral accel, grade, grip, drive swing; impasse check
   recovery_governor       lower speed for a vehicle that is far off its path

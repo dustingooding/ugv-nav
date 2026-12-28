@@ -23,6 +23,7 @@ add_library(
   skid_steer_model.cpp
   path.cpp
   path_shift.cpp
+  shifted_path.cpp
   dubins.cpp
   speed_profile.cpp
   qp_solver.cpp

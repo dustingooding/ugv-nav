@@ -59,6 +59,10 @@ class Path
 public:
   static auto through_waypoints(std::span<const Waypoint> waypoints, PathClosure closure, double spacing = 0.1) -> Path;
 
+  // An open path without knots through `points`, which are `spacing` [m] apart along it. Their position, heading and
+  // curvature stay. The change of curvature comes from the points.
+  static auto through_points(std::vector<PathPoint> points, double spacing) -> Path;
+
   [[nodiscard]] auto length() const -> double { return length_; }
   [[nodiscard]] auto is_closed() const -> bool { return control::is_closed(closure_); }
   [[nodiscard]] auto spacing() const -> double { return spacing_; }
