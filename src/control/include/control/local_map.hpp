@@ -72,6 +72,8 @@ public:
   // The window.
   [[nodiscard]] auto costmap() const -> const std::shared_ptr<costmap::Costmap>& { return costmap_; }
   [[nodiscard]] auto ground() const -> const costmap::GroundMap& { return *ground_; }
+  // The same ground for a reader that keeps it. It changes as the vehicle drives.
+  [[nodiscard]] auto shared_ground() const -> std::shared_ptr<const costmap::GroundMap> { return ground_; }
 
 private:
   // Puts the ground of `snapshot`, for `odom` at `odom_to_map`, in the place of the one before.

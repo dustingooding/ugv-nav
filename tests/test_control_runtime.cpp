@@ -490,6 +490,40 @@ TEST_CASE("Control runtime: a ground reading is on the local map in the cycle th
   CHECK(cost() == Approx(learned));
 }
 
+namespace {
+// The speed that a runtime plans on a turn 20 m ahead of a vehicle that senses ground of `grip` around it.
+auto planned_speed_at_turn(double grip, const control::FrameTransform& odom_to_map) -> double
+{
+  auto runtime = runtime_with();
+  const control::SpeedProfileParams vehicle{ .cruise_speed = 8.0,
+    .max_lateral_acceleration = 4.0,
+    .ground = control::GroundCapability{ .terrain = {}, .body = {}, .limits = {} } };
+  control::GroundSensing sensing;
+  sensing.sensor.set_source("surface",
+    [=](double x, double y) {
+      // Slick only around the turn, which is at (20, 0) in `map`.
+      const auto place = odom_to_map.apply({ x, y });
+      return control::surface_source({ .grip = place.x() > 10.0 ? grip : 1.0 }, 0.7)(x, y);
+    });
+  runtime.set_local_map(control::LocalMap{ sensing, vehicle, {}, {}, {} });
+  runtime.follow_waypoints({ { 0.0, 0.0 }, { 20.0, 0.0 }, { 20.0, 20.0 } }, control::PathClosure::open, vehicle);
+  auto input = cycle_at(0.0, { .x = 19.0, .speed = 8.0 });
+  input.estimate.odom_to_map = odom_to_map;
+  (void)runtime.cycle(input);
+  return runtime.reference().points.front().speed;
+}
+}// namespace
+
+TEST_CASE("Control runtime: the vehicle plans a turn on the ground that it senses, wherever odom lies in map",
+  "[control_runtime][local_map][found_ground]")
+{
+  const double dry = planned_speed_at_turn(1.0, {});
+  const double iced = planned_speed_at_turn(0.1, {});
+
+  CHECK(iced < 0.8 * dry);
+  CHECK(planned_speed_at_turn(0.1, { .translation = { 300.0, -40.0 }, .rotation = 0.5 }) == Approx(iced).epsilon(0.05));
+}
+
 TEST_CASE("Control runtime: a new route, appended waypoints and a reset each start a new pass of ground readings",
   "[control_runtime][ground_readings]")
 {

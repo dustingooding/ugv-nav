@@ -39,6 +39,7 @@ add_library(
   pose_smoother.cpp
   guidance_runner.cpp
   ground_costmap.cpp
+  found_ground.cpp
   local_map.cpp
   ground_in_frame.cpp
   estimate_switch.cpp

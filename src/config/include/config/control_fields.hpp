@@ -280,6 +280,9 @@ template<typename Visitor> void describe(Visitor& visitor, control::GuidancePara
   visitor.field("backup_speed_share", guidance.backup_speed_share);
   visitor.field("brake_reaction_time", guidance.brake_reaction_time);
   visitor.field("crawl_speed", guidance.crawl_speed);
+  visitor.field("better_ground_share", guidance.better_ground_share);
+  visitor.field("better_learned_share", guidance.better_learned_share);
+  visitor.field("worse_ground_share", guidance.worse_ground_share);
   visitor.field("least_look_ahead", guidance.least_look_ahead);
   visitor.field("look_ahead_braking", guidance.look_ahead_braking);
   visitor.field("smoothing", guidance.smoothing);

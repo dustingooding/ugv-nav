@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -77,6 +78,12 @@ struct GuidanceParams
   // look_ahead_braking [m/s²] stops it.
   double least_look_ahead{ 10.0 };
   double look_ahead_braking{ 0.5 };
+  // How much the ground that the vehicle sensed or learned moves the speed plan away from the ground of its map, where it
+  // is better and where it is worse (see FoundGround): 0 for the ground of the map, 1 for the ground that it found.
+  // Ground that it only learned to be better has its own share.
+  double better_ground_share{ 1.0 };
+  double better_learned_share{ 0.0 };
+  double worse_ground_share{ 1.0 };
   // How the vehicle eases a step of its position or heading (see PoseSmoother). Its largest_offset is not used: a step
   // of more than recovery_distance ends at once.
   PoseSmootherParams smoothing{};
@@ -213,6 +220,9 @@ public:
   // The local costmap (a rolling window) that guidance checks the course against while it drives. It is in the frame
   // `odom`. Each update moves it to the vehicle. Empty: no check. The controller never reads it.
   void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { local_costmap_ = std::move(costmap); }
+  // The ground of the local map, in the frame `odom`. The speed plan ahead goes by what the vehicle sensed or learned of
+  // it. Empty: it goes by the ground of the course alone.
+  void set_local_ground(std::shared_ptr<const costmap::GroundMap> ground) { local_ground_ = std::move(ground); }
   // The local costmap, or null without one.
   [[nodiscard]] auto local_costmap() const -> const costmap::Costmap* { return local_costmap_.get(); }
   // Where the frame of the local costmap lies in `map`, by the estimate of the last update.
@@ -359,6 +369,7 @@ private:
   void center_local_costmap(const VehicleState& measured);
 
   std::shared_ptr<costmap::Costmap> local_costmap_;
+  std::shared_ptr<const costmap::GroundMap> local_ground_;
   FrameTransform odom_to_map_{};
   ZoneGuard zones_;
   // Whether the vehicle drives its command (a route or a heading) out of the zone that it was in when it took the
@@ -379,6 +390,8 @@ private:
     double updated_at{};// [s]
   };
   void slow_on_backup(const StateEstimate& estimate);
+  [[nodiscard]] auto found_ground() const -> std::optional<FoundGround>;
+  [[nodiscard]] auto profile_on_found_ground() const -> SpeedProfileParams;
   std::optional<SlowingOnBackup> slowing_on_backup_;// while the estimate comes from the backup
   VehicleState tracked_;// the measured state at the smooth position
   double tracked_progress_{};// [m] of the smooth position along the path

@@ -347,6 +347,24 @@ void GuidanceRunner::set_zones(std::vector<costmap::Zone> zones, costmap::Footpr
   if (leaving_zone_) { leaving_zone_ = false; }
 }
 
+// What the local map holds of the ground that the vehicle sensed or learned, for the plans of this cycle.
+auto GuidanceRunner::found_ground() const -> std::optional<FoundGround>
+{
+  if (not local_ground_) { return std::nullopt; }
+  return FoundGround{ .ground = local_ground_,
+    .from_map = odom_to_map_.inverse(),
+    .better_share = params_.better_ground_share,
+    .better_learned_share = params_.better_learned_share,
+    .worse_share = params_.worse_ground_share };
+}
+
+auto GuidanceRunner::profile_on_found_ground() const -> SpeedProfileParams
+{
+  auto profile = profile_;
+  if (profile.ground) { profile.ground->found_ground = found_ground(); }
+  return profile;
+}
+
 auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, double dt) -> ReferenceTrajectory
 {
   last_measured_ = observation.estimate.state;
@@ -550,6 +568,7 @@ auto GuidanceRunner::plan_heading(const GuidanceObservation& observation, Headin
 {
   const auto& measured = observation.estimate.state;
   const auto& grip = observation.ground.grip;
+  const auto profile = profile_on_found_ground();
   center_local_costmap(measured);
   constexpr double exit_reach = 200.0;// [m] how far a command may lead before it is out of a zone
   const double reach = look_ahead_distance(params_, std::max(std::abs(measured.speed), command.speed));
@@ -563,14 +582,14 @@ auto GuidanceRunner::plan_heading(const GuidanceObservation& observation, Headin
     command.speed = std::min(command.speed, params_.nudge_speed);
   } else if (const auto ahead = straight_ahead(measured, reach)) {
     const double distance = ahead->distance - stop_margin_ - reaction_distance;
-    const double stoppable = stoppable_speed(measured, measured.yaw, profile_, grip, distance, command.speed);
+    const double stoppable = stoppable_speed(measured, measured.yaw, profile, grip, distance, command.speed);
     command.speed = std::min(command.speed, std::max(least_speed, stoppable));
   }
   constexpr double turned = std::numbers::pi / 36.0;// 5°
   if (pivots and not leaving and std::abs(std::remainder(command.heading - measured.yaw, 2.0 * std::numbers::pi)) > turned) {
     if (const auto room = zones_.room_to_pivot(measured, measured.yaw, reach)) {
       const double distance = *room - reaction_distance;
-      command.speed = stoppable_speed(measured, measured.yaw, profile_, grip, distance, command.speed);
+      command.speed = stoppable_speed(measured, measured.yaw, profile, grip, distance, command.speed);
     }
   }
   const auto block =
@@ -580,7 +599,7 @@ auto GuidanceRunner::plan_heading(const GuidanceObservation& observation, Headin
   const double stop_at = std::max(0.0, block->distance - stop_margin_);
   const bool at_stop = std::abs(measured.speed) < params_.stopped_speed and stop_at <= params_.waypoint_tolerance;
   if (not at_stop
-      and measured.speed > stoppable_speed(measured, command.heading, profile_, grip, block->distance, measured.speed)) {
+      and measured.speed > stoppable_speed(measured, command.heading, profile, grip, block->distance, measured.speed)) {
     return { .heading = command,
       .stop = StopRequest{ .cause = StopCause::near_block, .kind = StopKind::urgent, .way = StopWay::own_heading } };
   }
@@ -601,8 +620,9 @@ auto GuidanceRunner::heading_reference(const DrivePlan& plan,
   const double reaction_distance = std::abs(tracked_.speed) * params_.brake_reaction_time;
   const VehicleCondition condition{ .measured_speed = tracked_.speed,
     .learned_grip = observation.ground.grip,
+    .found_ground = found_ground(),
     .stop_at = *plan.stop->place - reaction_distance };
-  return make_heading_approach_reference(tracked_, *plan.heading, profile_, condition, steps, dt);
+  return make_heading_approach_reference(tracked_, *plan.heading, profile_on_found_ground(), condition, steps, dt);
 }
 
 void GuidanceRunner::watch_for_parked(const GuidanceObservation& observation)
@@ -633,6 +653,7 @@ auto GuidanceRunner::park_stop_ahead(const GuidanceObservation& observation) -> 
   const double start = mission()->progress();
   const VehicleCondition at_block{ .measured_speed = measured.speed,
     .learned_grip = observation.ground.grip,
+    .found_ground = found_ground(),
     .stop_at = block->distance };
   if (not mission()->course().stops_in_time(start, at_block)) {
     return StopRequest{ .cause = StopCause::near_block, .kind = StopKind::urgent, .way = StopWay::course };
@@ -648,9 +669,10 @@ auto GuidanceRunner::must_brake_hard_off_course(const GuidanceObservation& obser
 {
   const auto& measured = observation.estimate.state;
   const auto& grip = observation.ground.grip;
+  const auto profile = profile_on_found_ground();
   const auto needs_more = [&](double heading, double distance) {
     const double stop_at = distance - params_.lethal_margin;
-    return measured.speed > stoppable_speed(measured, heading, profile_, grip, stop_at, measured.speed);
+    return measured.speed > stoppable_speed(measured, heading, profile, grip, stop_at, measured.speed);
   };
   center_local_costmap(measured);
   const double reach = look_ahead_distance(params_, measured.speed);
@@ -680,13 +702,14 @@ auto GuidanceRunner::stop_reference(const StopRequest& stop,
 {
   VehicleCondition condition{ .measured_speed = tracked_.speed,
     .speed_scale = speed_scale,
-    .learned_grip = observation.ground.grip };
+    .learned_grip = observation.ground.grip,
+    .found_ground = found_ground() };
   if (stop.way == StopWay::course) {
     condition.stop_at = tracked_place(stop.place);
     return mission()->course().stopping_reference(tracked_progress_, steps, dt, condition, stop.kind);
   }
   const double heading = stop.way == StopWay::commanded_heading ? heading_command().heading : tracked_.yaw;
-  return make_heading_stop_reference(tracked_, heading, profile_, condition, stop.kind, steps, dt);
+  return make_heading_stop_reference(tracked_, heading, profile_on_found_ground(), condition, stop.kind, steps, dt);
 }
 
 auto GuidanceRunner::heading_command() const -> HeadingSpeedCommand
@@ -766,6 +789,7 @@ auto GuidanceRunner::plan_course(const GuidanceObservation& observation) -> Driv
     const VehicleCondition at_block{ .measured_speed = measured.speed,
       .speed_scale = plan.speed_scale,
       .learned_grip = observation.ground.grip,
+      .found_ground = found_ground(),
       .stop_at = std::min(*stop_at_ + stop_margin_, block_at_.value_or(std::numeric_limits<double>::infinity())) };
     if (not course.stops_in_time(start, at_block)) {
       plan.stop = StopRequest{ .cause = StopCause::near_block, .kind = StopKind::urgent, .way = StopWay::course };
@@ -792,6 +816,7 @@ auto GuidanceRunner::course_reference(const DrivePlan& plan,
   const VehicleCondition condition{ .measured_speed = tracked_.speed,
     .speed_scale = plan.speed_scale,
     .learned_grip = observation.ground.grip,
+    .found_ground = found_ground(),
     .stop_at = tracked_place(plan.stop ? plan.stop->place : std::nullopt) };
   const double turning_radius = course.profile().turning_radius;
   if (turning_radius > 0.0 and facing_away_from_path(tracked_, course.path().sample(start))) {
@@ -814,8 +839,9 @@ auto GuidanceRunner::way_back_to_course(const GuidanceObservation& observation, 
   const auto ahead = straight_ahead(measured, look_ahead_distance(params_, measured.speed));
   if (not ahead) { return std::nullopt; }
 
+  const auto profile = profile_on_found_ground();
   const auto stoppable_within = [&](double distance) {
-    return stoppable_speed(measured, measured.yaw, profile_, grip, distance, profile_.cruise_speed);
+    return stoppable_speed(measured, measured.yaw, profile, grip, distance, profile_.cruise_speed);
   };
   const double reaction_distance = std::abs(measured.speed) * params_.brake_reaction_time;
   WayBack way_back{ .speed = stoppable_within(ahead->distance - stop_margin_ - reaction_distance), .instead = {} };
@@ -951,7 +977,10 @@ auto GuidanceRunner::waiting_place() const -> std::optional<WaitingPlace>
   }
   constexpr double step = 0.5;// [m]
   const double end = std::min(stop_at_.value_or(progress + course.path().length()), progress + course.path().length());
-  VehicleCondition condition{ .measured_speed = measured.speed, .learned_grip = last_grip_, .stop_at = progress };
+  VehicleCondition condition{ .measured_speed = measured.speed,
+    .learned_grip = last_grip_,
+    .found_ground = found_ground(),
+    .stop_at = progress };
   while (*condition.stop_at < end and not course.stops_in_time(progress, condition)) { *condition.stop_at += step; }
   const double distance = std::min(end, *condition.stop_at + measured.speed * params_.brake_reaction_time);
   const auto place = course.path().sample(distance);

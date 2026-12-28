@@ -5,6 +5,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "costmap/estimate.hpp"
 
@@ -39,6 +40,17 @@ struct GroundEstimate
 // The properties of `ground` that are known: those of a confidence above zero.
 auto known_of(const GroundEstimate& ground) -> GroundSample;
 
+// The ground that a vehicle found at a point: only the properties that it knows by itself.
+// - sensed: what its sensors measured, without what it learned.
+// - with_learned: for each property that it learned, the estimate over all sources (see GroundMap::at).
+struct FoundSample
+{
+  GroundSample sensed{};
+  GroundSample with_learned{};
+
+  auto operator==(const FoundSample&) const -> bool = default;
+};
+
 // A source samples its field at a point in `map`: for example the terrain, the surface, or what the vehicle learned.
 using GroundSource = std::function<GroundSample(double x, double y)>;
 
@@ -62,6 +74,8 @@ public:
   [[nodiscard]] auto at(double x, double y) const -> GroundEstimate;
   // Each property fused over the stated and the sensed sources.
   [[nodiscard]] auto without_learned(double x, double y) const -> GroundEstimate { return fused(x, y, false); }
+  // The ground that the vehicle found, without the properties that only a map states.
+  [[nodiscard]] auto found_at(double x, double y) const -> FoundSample;
   // The ground on which to judge whether the vehicle can pass: each property as at() gives it where the learned sources
   // make it better, and as without_learned() gives it where they make it worse. The confidence is that of
   // without_learned(), because a judgment that the vehicle cannot pass stands on it alone.
@@ -74,6 +88,16 @@ private:
     GroundSourceKind kind{ GroundSourceKind::stated };
   };
 
+  struct SampleOfKind
+  {
+    GroundSample sample;
+    GroundSourceKind kind;
+  };
+
+  [[nodiscard]] auto samples_at(double x, double y, bool with_learned) const -> std::vector<SampleOfKind>;
+  [[nodiscard]] static auto fused_property(const std::vector<SampleOfKind>& samples,
+    std::optional<Estimate> GroundSample::* property,
+    Estimate neutral) -> Estimate;
   [[nodiscard]] auto fused(double x, double y, bool with_learned) const -> GroundEstimate;
 
   std::map<std::string, Source, std::less<>> sources_;

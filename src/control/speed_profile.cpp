@@ -5,6 +5,7 @@
 #include <numbers>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <vector>
 
 namespace control {
@@ -15,13 +16,81 @@ namespace {
     return ground.terrain.slope_along(point.x, point.y, point.yaw);
   }
 
-  auto surface_at(const GroundCapability& ground, const PathPoint& point) -> SurfaceCondition
+  auto mapped_surface_at(const GroundCapability& ground, const PathPoint& point) -> SurfaceCondition
   {
     if (not ground.ground_map) { return ground.surface.at(point.x, point.y); }
     const auto fused = ground.ground_map->at(point.x, point.y);
     return { .grip = fused.grip.value, .drag = fused.drag.value };
   }
 
+}// namespace
+
+namespace {
+  // Whether the vehicle can move on at `point` on a surface: the drive has some acceleration left, and the brakes hold it.
+  // It goes by the ground alone, without the grip ceiling, because that recovers with time.
+  class CanMoveOn
+  {
+  public:
+    CanMoveOn(const GroundCapability& ground, const PathPoint& point) : point_{ point }
+    {
+      params_.max_acceleration = std::numeric_limits<double>::infinity();
+      params_.max_deceleration = std::numeric_limits<double>::infinity();
+      params_.ground = ground;
+      params_.ground->ground_map.reset();
+      params_.ground->found_ground.reset();
+      params_.ground->grip_ceiling.reset();
+      params_.ground->surface = {};
+    }
+
+    auto operator()(const SurfaceCondition& surface) -> bool
+    {
+      constexpr double crawl_speed = 0.5;// [m/s]
+      constexpr double least_acceleration = 0.75;// [m/s²] less gives a speed command that an autopilot does not start on
+      params_.ground->surface.grip = surface.grip;
+      params_.ground->surface.drag = surface.drag;
+      return available_acceleration(params_, point_, crawl_speed, params_.ground->drive_grip_margin) >= least_acceleration
+             and available_deceleration(params_, point_, crawl_speed) >= least_acceleration;
+    }
+
+  private:
+    PathPoint point_;
+    SpeedProfileParams params_{};
+  };
+
+  // The surface that the vehicle learned at `point`, but not so bad that it alone holds the vehicle there: then it is
+  // the nearest surface toward the sensed one on which the vehicle moves on. A false slide could otherwise hold the
+  // vehicle for good, because at rest it learns nothing more of the ground.
+  // The sensed surface is that without what the vehicle learned. It can hold the vehicle.
+  auto learned_but_passable(const GroundCapability& ground, const PathPoint& point, const FoundGround::Surface& surface)
+    -> SurfaceCondition
+  {
+    const auto& [sensed, learned] = surface;
+    if (learned.grip >= sensed.grip and learned.drag <= sensed.drag) { return learned; }
+    CanMoveOn can_move_on{ ground, point };
+    if (can_move_on(learned)) { return learned; }
+    const auto toward_sensed = [&](double share) {
+      return SurfaceCondition{ .grip = std::lerp(learned.grip, sensed.grip, share),
+        .drag = std::lerp(learned.drag, sensed.drag, share) };
+    };
+    double too_little = 0.0;
+    double enough = 1.0;
+    constexpr int halvings = 6;
+    for (int i = 0; i < halvings; ++i) {
+      const double middle = std::midpoint(too_little, enough);
+      (can_move_on(toward_sensed(middle)) ? enough : too_little) = middle;
+    }
+    return toward_sensed(enough);
+  }
+}// namespace
+
+auto surface_at(const GroundCapability& ground, const PathPoint& point) -> SurfaceCondition
+{
+  const auto mapped = mapped_surface_at(ground, point);
+  if (not ground.found_ground) { return mapped; }
+  return learned_but_passable(ground, point, ground.found_ground->surface_at(point.x, point.y, mapped));
+}
+
+namespace {
   auto body_at(const GroundCapability& ground, const PathPoint& point) -> VehicleBody
   {
     auto body = with_surface(ground.body, surface_at(ground, point));
@@ -29,24 +98,29 @@ namespace {
     return body;
   }
 
-  // Total ground force per unit mass that the ground can take at `point`: μ·g·cos θ.
-  auto grip_at(const GroundCapability& ground, const PathPoint& point) -> double
-  {
-    const auto gradient = ground.terrain.gradient(point.x, point.y);
-    const double cos_pitch = 1.0 / std::sqrt(1.0 + gradient.east * gradient.east + gradient.north * gradient.north);
-    const double surface_grip = body_at(ground, point).traction_coefficient * standard_gravity * cos_pitch;
-    return std::min(surface_grip, ground.grip_ceiling.value_or(surface_grip));
-  }
-
-  // The part of `total` that is left on the friction circle after the vehicle uses `used` at right angles.
-  auto remaining_grip(double total, double used) -> double { return std::sqrt(std::max(0.0, total * total - used * used)); }
-
   // [m/s²] The pull of gravity across the path, toward its left: the part of the tire force that a side slope needs.
   auto side_slope_pull(const GroundCapability& ground, const PathPoint& point) -> double
   {
     const double rise_to_left = ground.terrain.slope_along(point.x, point.y, point.yaw + std::numbers::pi / 2.0);
     return -standard_gravity * std::sin(std::atan(rise_to_left));
   }
+
+  auto cos_pitch_at(const GroundCapability& ground, const PathPoint& point) -> double
+  {
+    const auto gradient = ground.terrain.gradient(point.x, point.y);
+    return 1.0 / std::sqrt(1.0 + gradient.east * gradient.east + gradient.north * gradient.north);
+  }
+
+  // Total ground force per unit mass that the ground can take at `point`: μ·g·cos θ.
+  auto grip_at(const GroundCapability& ground, const PathPoint& point) -> double
+  {
+    const double surface_grip =
+      body_at(ground, point).traction_coefficient * standard_gravity * cos_pitch_at(ground, point);
+    return std::min(surface_grip, ground.grip_ceiling.value_or(surface_grip));
+  }
+
+  // The part of `total` that is left on the friction circle after the vehicle uses `used` at right angles.
+  auto remaining_grip(double total, double used) -> double { return std::sqrt(std::max(0.0, total * total - used * used)); }
 
   // Tire force across the path that cornering at `speed` needs, minus the pull of the side slope.
   auto cornering_demand(const GroundCapability& ground, const PathPoint& point, double speed) -> double

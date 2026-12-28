@@ -278,6 +278,17 @@ foreach(vehicle f150 x_maxx warthog)
   set_tests_properties("mission: ${vehicle} stream" PROPERTIES PASS_REGULAR_EXPRESSION
     "ground readings on the planner's map: [0-9]+, least grip learned 0\\.3[0-9] .*-> PASS" LABELS mission)
 endforeach()
+# The planner's map has the wrong ground, and the vehicle senses the ground ahead. It plans its speed on that: it stays on its
+# path on ice that the map does not have, and does not drive as on ice where the map has ice and the ground is dry.
+add_test(NAME "mission: x_maxx slalom on ice that the map does not have"
+  COMMAND vehicle_sim --headless --vehicle x_maxx --scenario slalom --surface ice --set map_surface=dry --sensors rtk
+          --set costmap.sensing.enabled=true)
+set_tests_properties("mission: x_maxx slalom on ice that the map does not have" PROPERTIES
+  PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_test(NAME "mission: f150 slalom on dry ground where the map has ice"
+  COMMAND vehicle_sim --headless --vehicle f150 --scenario slalom --surface dry --set map_surface=ice --duration 85)
+set_tests_properties("mission: f150 slalom on dry ground where the map has ice" PROPERTIES
+  PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 # The navigation filter fails while the vehicle drives. It finishes its route on the autopilot's filter, and takes its own
 # filter back at rest.
 foreach(vehicle f150 x_maxx warthog)

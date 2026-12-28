@@ -36,6 +36,44 @@ namespace {
       .distance = distance };
   }
 
+  // The profile on the ground that the vehicle found, where it found any.
+  auto on_found_ground(SpeedProfileParams profile, const VehicleCondition& condition) -> SpeedProfileParams
+  {
+    if (condition.found_ground and profile.ground) { profile.ground->found_ground = condition.found_ground; }
+    return profile;
+  }
+
+  // A profile at one point of the path after another. The plan asks for the surface at a point many times, and the found
+  // ground is slow to read, so this reads it once for each point.
+  class ProfileAtPoint
+  {
+  public:
+    explicit ProfileAtPoint(const SpeedProfileParams& profile) : profile_{ profile }, at_point_{ profile }
+    {
+      if (not reads_found_ground()) { return; }
+      at_point_.ground->found_ground.reset();
+      at_point_.ground->ground_map.reset();
+      at_point_.ground->surface = {};
+    }
+
+    // The profile for the ground at `point`. It holds until the next call.
+    auto operator()(const PathPoint& point) -> const SpeedProfileParams&
+    {
+      if (reads_found_ground()) {
+        const auto surface = surface_at(*profile_.ground, point);
+        at_point_.ground->surface.grip = surface.grip;
+        at_point_.ground->surface.drag = surface.drag;
+      }
+      return at_point_;
+    }
+
+  private:
+    [[nodiscard]] auto reads_found_ground() const -> bool { return profile_.ground and profile_.ground->found_ground; }
+
+    const SpeedProfileParams& profile_;
+    SpeedProfileParams at_point_;
+  };
+
   // The braking limits of a stop of `kind`, within the learned grip.
   auto stop_limits(SpeedProfileParams profile, StopKind kind, std::optional<double> learned_grip) -> SpeedProfileParams
   {
@@ -65,15 +103,17 @@ namespace {
     double distance = 0.0;
     double previous_yaw = 0.0;
     double speed = std::max(0.0, start_speed);
+    ProfileAtPoint limits_at{ limits };
     for (int k = 0; k <= steps; ++k) {
       const auto point = point_at(distance);
       const double yaw = k == 0 ? point.yaw : unwrap_near(point.yaw, previous_yaw);
       previous_yaw = yaw;
-      if (available_deceleration(limits, point, speed) >= 0.0) { speed = std::min(speed, ceiling(distance)); }
+      const auto& here = limits_at(point);
+      if (available_deceleration(here, point, speed) >= 0.0) { speed = std::min(speed, ceiling(distance)); }
       reference.points.push_back(
         { .x = point.x, .y = point.y, .yaw = yaw, .speed = speed, .curvature = point.curvature });
       distance += speed * dt;
-      speed = std::max(0.0, speed - available_deceleration(limits, point, speed) * dt);
+      speed = std::max(0.0, speed - available_deceleration(here, point, speed) * dt);
     }
     return reference;
   }
@@ -108,11 +148,12 @@ namespace {
     double enough_speed) -> std::vector<double>
   {
     std::vector<double> envelope{ 0.0 };
+    ProfileAtPoint limits_at{ limits };
     for (double distance = stop_at - heading_envelope_spacing;
          distance > -heading_envelope_spacing and envelope.back() <= enough_speed;
          distance -= heading_envelope_spacing) {
-      envelope.push_back(brakeable_speed(
-        limits, point_on_heading(state, heading, distance), envelope.back(), heading_envelope_spacing));
+      const auto point = point_on_heading(state, heading, distance);
+      envelope.push_back(brakeable_speed(limits_at(point), point, envelope.back(), heading_envelope_spacing));
     }
     return envelope;
   }
@@ -210,9 +251,10 @@ auto Course::speed_at(double distance) const -> double
 }
 
 namespace {
-  // The profile on the ground that the vehicle learned: its grip at most the learned grip.
-  auto within_learned_grip(SpeedProfileParams profile, const VehicleCondition& condition) -> SpeedProfileParams
+  // The profile on the ground that the vehicle found, with the learned grip as the most grip anywhere.
+  auto profile_for(SpeedProfileParams profile, const VehicleCondition& condition) -> SpeedProfileParams
   {
+    profile = on_found_ground(std::move(profile), condition);
     if (condition.learned_grip and profile.ground) { profile.ground->grip_ceiling = *condition.learned_grip; }
     return profile;
   }
@@ -239,6 +281,8 @@ namespace {
     std::optional<double> slowest = ramp;// the lowest speed that the brakes can give at this point
     auto full_brakes = profile;// the full brake limit, without the plan's brake margin
     if (full_brakes.ground) { full_brakes.ground->brake_margin = 1.0; }
+    ProfileAtPoint full_brakes_at{ full_brakes };
+    ProfileAtPoint drive_at{ drive_profile };
     const double drive_grip_fraction = drive_profile.ground ? drive_profile.ground->drive_grip_margin : 1.0;
     for (int k = 0; k <= steps; ++k) {
       const auto point = point_at(distance);
@@ -247,9 +291,10 @@ namespace {
       double speed = planned_speed(distance);
       if (ramp) {
         speed = std::min(speed, *ramp);
-        if (available_deceleration(full_brakes, point, *slowest) < 0.0) { speed = std::max(speed, *slowest); }
-        ramp = std::max(0.0, speed + available_acceleration(drive_profile, point, speed, drive_grip_fraction) * dt);
-        slowest = std::max(0.0, speed - available_deceleration(full_brakes, point, speed) * dt);
+        const auto& brakes = full_brakes_at(point);
+        if (available_deceleration(brakes, point, *slowest) < 0.0) { speed = std::max(speed, *slowest); }
+        ramp = std::max(0.0, speed + available_acceleration(drive_at(point), point, speed, drive_grip_fraction) * dt);
+        slowest = std::max(0.0, speed - available_deceleration(brakes, point, speed) * dt);
       }
       reference.points.push_back(
         { .x = point.x, .y = point.y, .yaw = yaw, .speed = speed, .curvature = point.curvature });
@@ -267,9 +312,11 @@ auto Course::stop_envelope(double start_distance, double stop_at, const SpeedPro
 {
   const double spacing = path_.spacing();
   std::vector<double> envelope{ 0.0 };
+  ProfileAtPoint params_at{ params };
   for (double distance = stop_at - spacing; distance > start_distance - spacing and envelope.back() <= params.cruise_speed;
        distance -= spacing) {
-    envelope.push_back(brakeable_speed(params, path_.sample(distance), envelope.back(), spacing));
+    const auto point = path_.sample(distance);
+    envelope.push_back(brakeable_speed(params_at(point), point, envelope.back(), spacing));
   }
   return envelope;
 }
@@ -277,13 +324,12 @@ auto Course::stop_envelope(double start_distance, double stop_at, const SpeedPro
 auto Course::planned_speed_from(double start_distance, const VehicleCondition& condition) const
   -> std::function<double(double)>
 {
-  const bool replan = condition.learned_grip and profile_.ground;
+  const bool replan = (condition.learned_grip or condition.found_ground) and profile_.ground;
   // The replan uses the samples of the path, from the last one at or before the start.
   const double replanned_from = std::max(0.0, std::floor(start_distance / path_.spacing()) * path_.spacing());
-  auto replanned =
-    replan ? speeds_within_grip(replanned_from, *condition.learned_grip) : std::vector<double>{};
+  auto replanned = replan ? speeds_for(replanned_from, condition) : Replan{};
   auto envelope = condition.stop_at
-                    ? stop_envelope(start_distance, *condition.stop_at, within_learned_grip(profile_, condition))
+                    ? stop_envelope(start_distance, *condition.stop_at, profile_for(profile_, condition))
                     : std::vector<double>{};
   return [this,
            replanned_from,
@@ -292,11 +338,14 @@ auto Course::planned_speed_from(double start_distance, const VehicleCondition& c
            replanned = std::move(replanned),
            envelope = std::move(envelope)](double distance) {
     double speed = scale * speed_at(distance);
-    if (not replanned.empty()) {
+    if (const auto& speeds = replanned.speeds; not speeds.empty()) {
       const double ahead = std::max(0.0, distance - replanned_from) / path_.spacing();
-      const auto index = std::min(static_cast<std::size_t>(ahead), replanned.size() - 2);
+      const auto index = std::min(static_cast<std::size_t>(ahead), speeds.size() - 2);
       const double t = std::clamp(ahead - static_cast<double>(index), 0.0, 1.0);
-      speed = std::min(speed, replanned[index] + t * (replanned[index + 1] - replanned[index]));
+      const double planned = speeds[index] + t * (speeds[index + 1] - speeds[index]);
+      const bool within_replan = ahead <= static_cast<double>(speeds.size() - 1);
+      if (replanned.raised and within_replan) { speed = std::max(speed, scale * planned); }
+      speed = std::min(speed, planned);
     }
     if (stop_at) {
       const double before = (*stop_at - distance) / path_.spacing();
@@ -321,8 +370,8 @@ auto Course::reference_from(double start_distance, int steps, double dt, const V
   const auto planned_speed = planned_speed_from(start_distance, condition);
   return walk_reference([&](double traveled) { return path_.sample(along_path(traveled)); },
     [&](double traveled) { return planned_speed(along_path(traveled)); },
-    profile_,
-    within_learned_grip(profile_, condition),
+    on_found_ground(profile_, condition),
+    profile_for(profile_, condition),
     condition.measured_speed,
     steps,
     dt);
@@ -346,7 +395,7 @@ auto Course::rejoining_reference(const Pose& pose,
     const double distance = join_distance + traveled - rejoin.length();
     return path_.is_closed() ? distance : std::min(distance, path_.length());
   };
-  const auto params = within_learned_grip(profile_, condition);
+  const auto params = profile_for(profile_, condition);
   const auto planned_speed = planned_speed_from(join_distance, condition);
   return walk_reference(
     [&](double traveled) {
@@ -356,7 +405,7 @@ auto Course::rejoining_reference(const Pose& pose,
       if (traveled >= rejoin.length()) { return planned_speed(along_path(traveled)); }
       return std::min(planned_speed(join_distance), curvature_limited_speed(rejoin.sample(traveled), params));
     },
-    profile_,
+    on_found_ground(profile_, condition),
     params,
     condition.measured_speed,
     steps,
@@ -376,7 +425,7 @@ auto Course::stopping_reference(double start_distance,
   const auto planned_speed = planned_speed_from(start_distance, condition);
   return walk_stop([&](double traveled) { return path_.sample(along_path(traveled)); },
     [&](double traveled) { return planned_speed(along_path(traveled)); },
-    stop_limits(profile_, kind, condition.learned_grip),
+    stop_limits(on_found_ground(profile_, condition), kind, condition.learned_grip),
     condition.measured_speed.value_or(speed_at(start_distance)),
     TrackingMode::position,
     steps,
@@ -386,7 +435,7 @@ auto Course::stopping_reference(double start_distance,
 auto Course::stops_in_time(double start_distance, const VehicleCondition& condition) const -> bool
 {
   if (not condition.stop_at or not condition.measured_speed) { return true; }
-  const auto envelope = stop_envelope(start_distance, *condition.stop_at, within_learned_grip(profile_, condition));
+  const auto envelope = stop_envelope(start_distance, *condition.stop_at, profile_for(profile_, condition));
   return envelope.back() > profile_.cruise_speed or *condition.measured_speed <= envelope.back();
 }
 
@@ -417,19 +466,44 @@ auto Course::stopping_distance(const SpeedProfileParams& params, double start_di
   const double spacing = path_.spacing();
   double energy = 0.5 * params.cruise_speed * params.cruise_speed;
   double distance = 0.0;
+  ProfileAtPoint params_at{ params };
   while (energy > 0.0 and distance < path_.length()) {
     const auto point = path_.sample(start_distance + distance);
     const double speed = std::sqrt(2.0 * energy);
-    energy -= std::max(least_planned_braking, available_deceleration(params, point, speed)) * spacing;
+    energy -= std::max(least_planned_braking, available_deceleration(params_at(point), point, speed)) * spacing;
     distance += spacing;
   }
   return std::min(distance, path_.length());
 }
 
-auto Course::speeds_within_grip(double first_sample, double grip) const -> std::vector<double>
+auto Course::is_better_at(double distance, const GroundCapability& on_found_ground) const -> bool
 {
-  auto params = profile_;
-  params.ground->grip_ceiling = grip;
+  constexpr double least_gain = 0.05;// of the grip left on the ground of the map: less makes no clear difference
+  // What the tires can hold after the rolling resistance, as a multiple of the weight.
+  const auto grip_left = [&](const SurfaceCondition& surface) {
+    const auto body = with_surface(on_found_ground.body, surface);
+    return body.traction_coefficient - body.rolling_resistance;
+  };
+  const auto point = path_.sample(distance);
+  const double on_map = grip_left(profile_.ground->surface.at(point.x, point.y));
+  return grip_left(surface_at(on_found_ground, point)) > on_map + least_gain * std::abs(on_map);
+}
+
+auto Course::gains_speed_from_better(double distance, const GroundCapability& on_found_ground) const -> bool
+{
+  const double spacing = path_.spacing();
+  for (double back = spacing; back < path_.length(); back += spacing) {
+    const double before = distance - back;
+    if (not path_.is_closed() and before < 0.0) { return false; }
+    if (is_better_at(before, on_found_ground)) { return true; }
+    if (speed_at(before) >= speed_at(before + spacing)) { return false; }
+  }
+  return false;
+}
+
+auto Course::speeds_for(double first_sample, const VehicleCondition& condition) const -> Replan
+{
+  const auto params = profile_for(profile_, condition);
   const double spacing = path_.spacing();
   auto samples = static_cast<std::size_t>(std::ceil(stopping_distance(params, first_sample) / spacing)) + 2;
   if (not path_.is_closed()) {
@@ -438,19 +512,33 @@ auto Course::speeds_within_grip(double first_sample, double grip) const -> std::
     samples = std::clamp<std::size_t>(to_end, 2, samples);
   }
 
+  std::vector<double> distances;
+  for (std::size_t i = 0; i < samples; ++i) {
+    const double distance = first_sample + static_cast<double>(i) * spacing;
+    distances.push_back(path_.is_closed() ? distance : std::min(distance, path_.length()));
+  }
+  const auto is_better = [&](double distance) { return is_better_at(distance, *params.ground); };
+  const bool raised = condition.found_ground
+                      and (std::ranges::any_of(distances, is_better) or gains_speed_from_better(first_sample, *params.ground));
+
+  ProfileAtPoint params_at{ params };
   std::vector<PathPoint> points;
   std::vector<double> speeds;
+  std::ranges::transform(distances, std::back_inserter(points), [&](double distance) { return path_.sample(distance); });
+  std::ranges::transform(points, std::back_inserter(speeds), [&](const PathPoint& point) {
+    return curvature_limited_speed(point, params_at(point));
+  });
+  // The rest at the end of an open path is that of the profile, on any ground.
+  const double end_of_path = path_.is_closed() ? std::numeric_limits<double>::infinity() : path_.length() - 2.0 * spacing;
   for (std::size_t i = 0; i < samples; ++i) {
-    double distance = first_sample + static_cast<double>(i) * spacing;
-    if (not path_.is_closed()) { distance = std::min(distance, path_.length()); }
-    points.push_back(path_.sample(distance));
-    speeds.push_back(std::min(speed_at(distance), curvature_limited_speed(points.back(), params)));
+    const bool holds_profile = not raised or i == samples - 1 or distances[i] > end_of_path;
+    if (holds_profile) { speeds[i] = std::min(speeds[i], speed_at(distances[i])); }
   }
   for (std::size_t i = samples - 1; i-- > 0;) {
-    speeds[i] = std::min(speeds[i], brakeable_speed(params, points[i], speeds[i + 1], spacing));
+    speeds[i] = std::min(speeds[i], brakeable_speed(params_at(points[i]), points[i], speeds[i + 1], spacing));
   }
   allow_for_drive_swing(params, points, speeds, spacing, false);
-  return speeds;
+  return { .speeds = std::move(speeds), .raised = raised };
 }
 
 }// namespace control

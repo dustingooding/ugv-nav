@@ -3,8 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <numbers>
+#include <utility>
 #include <vector>
 
 #include "control/reference.hpp"
@@ -656,4 +658,308 @@ TEST_CASE("The plan takes the learned grip and resistance, and no resistance whe
   CHECK(heavy.grip == 3.5);
   CHECK(heavy.resistance == 0.4);
   CHECK(easy.resistance == 0.0);
+}
+
+namespace {
+// Ground of one surface wherever `covers` holds, as the vehicle found it by a source of `kind`.
+auto found_where(std::function<bool(double x, double y)> covers,
+  control::SurfaceCondition surface,
+  costmap::GroundSourceKind kind) -> control::FoundGround
+{
+  auto ground = std::make_shared<costmap::GroundMap>();
+  ground->set_source(
+    "found",
+    [covers = std::move(covers), surface](double x, double y) {
+      if (not covers(x, y)) { return costmap::GroundSample{}; }
+      return costmap::GroundSample{ .grip = costmap::Estimate{ .value = surface.grip, .confidence = 0.6 },
+        .drag = costmap::Estimate{ .value = surface.drag, .confidence = 0.6 } };
+    },
+    kind);
+  return { .ground = std::move(ground) };
+}
+
+auto sensed_where(std::function<bool(double x, double y)> covers, control::SurfaceCondition surface) -> control::FoundGround
+{
+  return found_where(std::move(covers), surface, costmap::GroundSourceKind::sensed);
+}
+
+auto learned_everywhere(control::SurfaceCondition surface) -> control::FoundGround
+{
+  return found_where([](double, double) { return true; }, surface, costmap::GroundSourceKind::learned);
+}
+
+auto sensed_everywhere(control::SurfaceCondition surface) -> control::FoundGround
+{
+  return sensed_where([](double, double) { return true; }, surface);
+}
+
+// The part of turning_course() around its turn.
+auto around_turn(double x, double y) -> bool { return x > 50.0 and y < 30.0; }
+
+auto straight_course_on_ground() -> control::Course
+{
+  return control::Course{ std::vector<control::Waypoint>{ { 0, 0 }, { 60, 0 } }, control::PathClosure::open, ground_profile() };
+}
+
+// A course that goes east for 60 m and turns north, on a map with `mapped_grip` around the turn.
+auto turning_course(double mapped_grip = 1.0) -> control::Course
+{
+  auto params = ground_profile();
+  params.ground->surface.strips.push_back(
+    { .points = { { 60.0, 0.0 }, { 60.0, 20.0 } }, .width = 20.0, .edge = 0.01, .grip = mapped_grip });
+  return control::Course{
+    std::vector<control::Waypoint>{ { 0, 0 }, { 30, 0 }, { 60, 0 }, { 60, 30 }, { 60, 60 } },
+    control::PathClosure::open,
+    params
+  };
+}
+
+auto distance_at_corner(const control::Course& course) -> double { return course.waypoint_distances().at(2); }
+
+auto same_speeds(const control::ReferenceTrajectory& a, const control::ReferenceTrajectory& b) -> bool
+{
+  return std::ranges::equal(a.points, b.points, {}, &control::ReferencePoint::speed, &control::ReferencePoint::speed);
+}
+}// namespace
+
+TEST_CASE("A course reference slows for a turn on ice that the vehicle sensed and its map does not have",
+  "[reference][found_ground]")
+{
+  const auto course = turning_course();
+  const auto iced = turning_course(0.1);
+  const double corner = distance_at_corner(course);
+  const auto ice = sensed_where(around_turn, { .grip = 0.1 });
+
+  for (const double before : { 0.0, 6.0, 12.0 }) {
+    CAPTURE(before);
+    const auto dry = course.reference_from(corner - before, 1, 0.1);
+    const auto careful = course.reference_from(corner - before, 1, 0.1, { .found_ground = ice });
+    const auto mapped = iced.reference_from(corner - before, 1, 0.1);
+    CHECK(careful.points.front().speed < 0.8 * dry.points.front().speed);
+    CHECK(careful.points.front().speed == Approx(mapped.points.front().speed).epsilon(0.1));
+  }
+}
+
+TEST_CASE("Ground that the vehicle found as its map has it gives the same course reference", "[reference][found_ground]")
+{
+  const auto course = turning_course();
+  const auto dry = sensed_everywhere({});
+
+  for (double start = 0.0; start < course.path().length(); start += 1.7) {
+    CAPTURE(start);
+    const auto before = course.reference_from(start, 20, 0.1, { .measured_speed = 4.0, .learned_grip = 9.0 });
+    const auto with_found =
+      course.reference_from(start, 20, 0.1, { .measured_speed = 4.0, .learned_grip = 9.0, .found_ground = dry });
+    CHECK(same_speeds(before, with_found));
+  }
+}
+
+TEST_CASE("A course reference is faster where the vehicle sensed better ground than its map has",
+  "[reference][found_ground]")
+{
+  const auto iced = turning_course(0.1);
+  const auto dry_course = turning_course();
+  const auto dry = sensed_everywhere({});
+  const double corner = distance_at_corner(iced);
+
+  // Also past the ice of the map, where the speeds of the course still grow from those on the ice.
+  for (const double along : { -10.0, 0.0, 20.0, 32.0 }) {
+    CAPTURE(along);
+    const auto cautious = iced.reference_from(corner + along, 1, 0.1);
+    const auto raised = iced.reference_from(corner + along, 1, 0.1, { .found_ground = dry });
+    const auto best = dry_course.reference_from(corner + along, 1, 0.1);
+    CHECK(raised.points.front().speed > 1.1 * cautious.points.front().speed);
+    CHECK(raised.points.front().speed >= Approx(best.points.front().speed).epsilon(0.02));
+  }
+}
+
+TEST_CASE("The learned grip limits a course reference on better ground that the vehicle sensed",
+  "[reference][found_ground]")
+{
+  const auto iced = turning_course(0.1);
+  const auto dry = sensed_everywhere({});
+  const double corner = distance_at_corner(iced);
+  constexpr double learned_grip = 2.0;
+
+  const auto reference =
+    iced.reference_from(corner, 1, 0.1, { .learned_grip = learned_grip, .found_ground = dry });
+
+  const auto& at_corner = reference.points.front();
+  CHECK(at_corner.speed * at_corner.speed * std::abs(at_corner.curvature)
+        <= Approx(iced.profile().ground->grip_margin * learned_grip).epsilon(0.01));
+}
+
+TEST_CASE("The speed scale also lowers a course reference that better ground raised", "[reference][found_ground]")
+{
+  const auto iced = turning_course(0.1);
+  const auto dry = sensed_everywhere({});
+  const double corner = distance_at_corner(iced);
+
+  const auto full = iced.reference_from(corner, 1, 0.1, { .found_ground = dry });
+  const auto scaled = iced.reference_from(corner, 1, 0.1, { .speed_scale = 0.5, .found_ground = dry });
+
+  CHECK(scaled.points.front().speed == Approx(0.5 * full.points.front().speed));
+}
+
+TEST_CASE("The shares of the found ground set how far it moves the plan to each side", "[reference][found_ground]")
+{
+  const auto course = turning_course();
+  const auto iced = turning_course(0.1);
+  const double corner = distance_at_corner(course);
+  auto worse = sensed_where(around_turn, { .grip = 0.1 });
+  auto better = sensed_everywhere({});
+  const auto speed = [&](const control::Course& on, const control::FoundGround& found) {
+    return on.reference_from(corner, 1, 0.1, { .learned_grip = 9.0, .found_ground = found }).points.front().speed;
+  };
+  const double dry_speed = course.reference_from(corner, 1, 0.1, { .learned_grip = 9.0 }).points.front().speed;
+  const double ice_speed = iced.reference_from(corner, 1, 0.1, { .learned_grip = 9.0 }).points.front().speed;
+
+  worse.worse_share = 0.0;
+  better.better_share = 0.0;
+  CHECK(speed(course, worse) == Approx(dry_speed));
+  CHECK(speed(iced, better) == Approx(ice_speed));
+
+  worse.worse_share = 0.5;
+  better.better_share = 0.5;
+  CHECK(speed(course, worse) < dry_speed);
+  CHECK(speed(course, worse) > ice_speed);
+  CHECK(speed(iced, better) < dry_speed);
+  CHECK(speed(iced, better) > ice_speed);
+}
+
+TEST_CASE("Found ground counts at its place in the frame that it is in", "[reference][found_ground]")
+{
+  const auto course = turning_course();
+  const double corner = distance_at_corner(course);
+  auto ice = sensed_where([](double x, double y) { return around_turn(x - 1000.0, y); }, { .grip = 0.1 });
+  const double dry = course.reference_from(corner, 1, 0.1).points.front().speed;
+  CHECK(course.reference_from(corner, 1, 0.1, { .found_ground = ice }).points.front().speed == Approx(dry));
+
+  ice.from_map = control::FrameTransform{ .translation = { 1000.0, 0.0 } };
+
+  CHECK(course.reference_from(corner, 1, 0.1, { .found_ground = ice }).points.front().speed < 0.8 * dry);
+}
+
+TEST_CASE("A vehicle that sensed ice before a stop needs to brake for it earlier", "[reference][found_ground]")
+{
+  const auto course = straight_course_on_ground();
+  const auto ice = sensed_everywhere({ .grip = 0.1 });
+  const control::VehicleCondition on_map{ .measured_speed = 8.0, .stop_at = 40.0 };
+  auto on_ice = on_map;
+  on_ice.found_ground = ice;
+
+  CHECK(course.stops_in_time(20.0, on_map));
+  CHECK_FALSE(course.stops_in_time(20.0, on_ice));
+}
+
+TEST_CASE("A slightly lower rolling resistance than that of the map does not raise a course reference",
+  "[reference][found_ground]")
+{
+  // The vehicle learns the rolling resistance with some noise. The course still limits the speed after a turn.
+  auto params = ground_profile();
+  params.ground->body.rolling_resistance = 0.015;
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 30, 0 }, { 30, 30 }, { 30, 90 } },
+    control::PathClosure::open,
+    params };
+  const auto easier = sensed_everywhere({ .drag = 0.85 });
+
+  for (double start = 30.0; start < 50.0; start += 2.0) {
+    CAPTURE(start);
+    const auto reference = course.reference_from(start, 1, 0.1, { .found_ground = easier });
+    CHECK(reference.points.front().speed <= course.speed_at(start) + 1e-9);
+  }
+}
+
+TEST_CASE("Ground found to roll much easier than the mud of the map raises a course reference", "[reference][found_ground]")
+{
+  auto params = ground_profile();
+  params.ground->body.rolling_resistance = 0.05;
+  params.ground->surface = { .grip = 0.5, .drag = 6.0, .patches = {} };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 30, 0 }, { 30, 30 }, { 30, 90 } },
+    control::PathClosure::open,
+    params };
+  const double corner = course.waypoint_distances().at(1);
+
+  const auto reference = course.reference_from(corner, 1, 0.1, { .found_ground = sensed_everywhere({ .grip = 0.5 }) });
+
+  CHECK(reference.points.front().speed > 1.05 * course.speed_at(corner));
+}
+
+TEST_CASE("A course reference on better ground than that of the map still comes to rest at the end of the path",
+  "[reference][found_ground]")
+{
+  auto params = ground_profile();
+  params.ground->surface = { .grip = 0.1, .drag = 1.0, .patches = {} };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 50, 0 } }, control::PathClosure::open, params };
+  const control::VehicleCondition on_dry{ .found_ground = sensed_everywhere({}) };
+  const double end = course.path().length();
+
+  for (const double left : { 0.0, 0.01, 0.1, 0.2 }) {
+    CAPTURE(left);
+    const auto reference = course.reference_from(end - left, 10, 0.1, on_dry);
+    CHECK(reference.points.front().speed <= std::sqrt(2.0 * 5.0 * left) + 1e-9);
+    CHECK(reference.points.back().speed <= reference.points.front().speed);
+  }
+  CHECK(course.reference_from(end, 1, 0.1, on_dry).points.front().speed == Approx(0.0).margin(1e-9));
+}
+
+TEST_CASE("Ground that the vehicle learned to be worse lowers a course reference", "[reference][found_ground]")
+{
+  const auto course = turning_course();
+  const double corner = distance_at_corner(course);
+  const double dry = course.reference_from(corner, 1, 0.1).points.front().speed;
+
+  const auto careful = course.reference_from(corner, 1, 0.1, { .found_ground = learned_everywhere({ .grip = 0.1 }) });
+
+  CHECK(careful.points.front().speed < 0.8 * dry);
+}
+
+TEST_CASE("Ground that the vehicle learned to be better raises a course reference only by its share",
+  "[reference][found_ground]")
+{
+  // The tires show the least grip of the ground, with noise, so on ice the learned grip can be more than there is.
+  const auto iced = turning_course(0.1);
+  const double corner = distance_at_corner(iced);
+  const double on_map = iced.reference_from(corner, 1, 0.1).points.front().speed;
+  auto better = learned_everywhere({ .grip = 0.5 });
+  CHECK(iced.reference_from(corner, 1, 0.1, { .found_ground = better }).points.front().speed == Approx(on_map));
+
+  better.better_learned_share = 1.0;
+
+  CHECK(iced.reference_from(corner, 1, 0.1, { .found_ground = better }).points.front().speed > 1.2 * on_map);
+}
+
+namespace {
+// The speed that a vehicle at rest on a slope of `grade` gets within 3 s.
+auto speed_from_rest_on_slope(double grade, const control::FoundGround& found) -> double
+{
+  auto params = ground_profile();
+  params.ground->terrain = control::Terrain{ .grade_east = grade };
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 60, 0 } }, control::PathClosure::open, params };
+  return course.reference_from(20.0, 30, 0.1, { .measured_speed = 0.0, .found_ground = found }).points.back().speed;
+}
+}// namespace
+
+TEST_CASE("Ground that the vehicle learned to be slick does not hold it at rest on a slope", "[reference][found_ground]")
+{
+  // One false slide on a climb must not hold the vehicle there for good: at rest, it learns nothing more.
+  CHECK(speed_from_rest_on_slope(0.1, learned_everywhere({ .grip = 0.05 })) > 0.5);
+  CHECK(speed_from_rest_on_slope(-0.1, learned_everywhere({ .grip = 0.05 })) > 0.5);
+}
+
+TEST_CASE("Ground that the vehicle learned to be very sticky does not hold it at rest", "[reference][found_ground]")
+{
+  auto params = ground_profile();
+  params.ground->body.rolling_resistance = 0.05;
+  const control::Course course{ std::vector<control::Waypoint>{ { 0, 0 }, { 60, 0 } }, control::PathClosure::open, params };
+
+  const auto reference = course.reference_from(
+    20.0, 30, 0.1, { .measured_speed = 0.0, .found_ground = learned_everywhere({ .drag = 30.0 }) });
+
+  CHECK(reference.points.back().speed > 0.5);
+}
+
+TEST_CASE("Ice that the vehicle senses on a climb holds it, because it cannot climb it", "[reference][found_ground]")
+{
+  CHECK(speed_from_rest_on_slope(0.1, sensed_everywhere({ .grip = 0.05 })) == Approx(0.0).margin(1e-6));
 }

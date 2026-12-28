@@ -153,19 +153,25 @@ TEST_CASE("The guidance knobs set the guidance of a running simulation")
   CHECK(guidance.most_position_deviation == Approx(3.5));
 }
 
-TEST_CASE("The brake reaction and filter gate knobs reach a running simulation")
+TEST_CASE("The brake reaction, found ground and filter gate knobs reach a running simulation")
 {
   auto settings = settings_with("warthog");
   auto simulation = make_simulation(settings, VehicleState{});
   const KnobRegistry registry;
 
   REQUIRE(registry.apply(settings, "brake_reaction_time", 1.1));
+  REQUIRE(registry.apply(settings, "better_ground_share", 0.4));
+  REQUIRE(registry.apply(settings, "better_learned_share", 0.2));
+  REQUIRE(registry.apply(settings, "worse_ground_share", 0.7));
   REQUIRE(registry.apply(settings, "filter_position_gate", 7.0));
   REQUIRE(registry.apply(settings, "filter_wheel_gate", 4.0));
   auto& skid_steer = std::get<SkidSteerSimulation>(simulation);
   apply_settings(skid_steer, settings);
 
   CHECK(skid_steer.guidance().params().brake_reaction_time == Approx(1.1));
+  CHECK(skid_steer.guidance().params().better_ground_share == Approx(0.4));
+  CHECK(skid_steer.guidance().params().better_learned_share == Approx(0.2));
+  CHECK(skid_steer.guidance().params().worse_ground_share == Approx(0.7));
   CHECK(skid_steer.config().filter_tuning.position_gate.most_deviations == Approx(7.0));
   CHECK(skid_steer.config().filter_tuning.wheel_gate_deviations == Approx(4.0));
 }

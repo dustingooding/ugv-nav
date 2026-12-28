@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "control/dubins.hpp"
+#include "control/found_ground.hpp"
 #include "control/ground_estimate.hpp"
 #include "control/path.hpp"
 #include "control/speed_profile.hpp"
@@ -47,6 +48,8 @@ struct VehicleCondition
   std::optional<double> measured_speed{};
   double speed_scale{ 1.0 };// fraction of the profiled speed to use (see recovery_speed_scale)
   std::optional<double> learned_grip{};// [m/s²] the grip that the controller felt the ground give
+  // What the vehicle sensed or learned of the ground ahead. The plan goes by it in the place of the ground of its map.
+  std::optional<FoundGround> found_ground{};
   // [m] Along the path: the vehicle must be at rest here, for example short of lethal ground. The plan brakes to rest
   // before it within the planned braking. A vehicle too fast for that gets a reference that brakes harder.
   std::optional<double> stop_at{};
@@ -135,6 +138,8 @@ public:
   //   target.
   // - With a learned grip, the profile ahead is replanned within that grip: corners and braking for them stay within
   //   the grip. A vehicle that did not feel the ground yet thus brakes early and gently.
+  // - With found ground, the profile ahead is replanned on it, within the learned grip. Worse ground than that of the map
+  //   lowers the profile, and better ground raises it.
   [[nodiscard]] auto reference_from(double start_distance, int steps, double dt, const VehicleCondition& condition = {}) const
     -> ReferenceTrajectory;
 
@@ -179,11 +184,23 @@ private:
   // The distance after `start_distance` that the vehicle can need to stop from cruise, with the braking that `params`
   // allow.
   [[nodiscard]] auto stopping_distance(const SpeedProfileParams& params, double start_distance) const -> double;
+  struct Replan
+  {
+    std::vector<double> speeds;
+    // Whether the vehicle found better ground than that of the map. The speeds can then be faster than the profile.
+    bool raised{ false };
+  };
+  // Whether the vehicle found clearly better ground at `distance` [m] along the path than its map has there.
+  [[nodiscard]] auto is_better_at(double distance, const GroundCapability& on_found_ground) const -> bool;
+  // Whether the profile at `distance` [m] still gains speed from a place where the vehicle found better ground. The
+  // profile is then too slow there also when the ground at `distance` is as on the map.
+  [[nodiscard]] auto gains_speed_from_better(double distance, const GroundCapability& on_found_ground) const -> bool;
   // Profiled speeds at the samples of the path from `first_sample`, far enough ahead to stop from cruise, replanned
-  // within `grip`. The speed scale does not apply here: on a descent that the brakes cannot hold, a scaled speed is
+  // for `condition`. The speed scale does not apply here: on a descent that the brakes cannot hold, a scaled speed is
   // lower than gravity takes the vehicle, and the braking pass would then stop the vehicle before that descent for
   // good. The caller caps the result at the scaled profile.
-  [[nodiscard]] auto speeds_within_grip(double first_sample, double grip) const -> std::vector<double>;
+  // The last sample has the speed of the profile, because the replan does not know what comes after it.
+  [[nodiscard]] auto speeds_for(double first_sample, const VehicleCondition& condition) const -> Replan;
 
   Path path_;
   std::vector<Waypoint> waypoints_;

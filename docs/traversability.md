@@ -77,6 +77,14 @@ Ground that no source knows is not lethal. When the vehicle outline would cover 
 brakes. It goes on when the ground clears or a new route comes. The visualizer badge shows STOPPING · LETHAL and then
 BLOCKED · LETHAL. The headless report gives a `blocked:` line. The route cost does not set the speed.
 
+The grip and the rolling resistance that the vehicle sensed or learned do set its speed, in the place of those of the
+planner's map: it slows for a turn or a stop on ice that the map does not have, and it drives faster where the map has ice
+and the ground is dry. The grip that the vehicle felt stays the limit. On a straight, ice alone does not slow the vehicle.
+Three settings of the guidance of a vehicle, from 0 to 1, set how much of the difference from the map counts:
+`worse_ground_share` (default 1) for worse ground, `better_ground_share` (default 1) for better ground that it sensed, and
+`better_learned_share` (default 0) for better ground that it only learned from its tires. Those readings can be too high,
+and on ice that is not safe.
+
 This holds on a route and on a heading command. The confidence that it needs differs:
 
 - **On a route:** the ground must be lethal on the local map, with a confidence of at least `lethal_confidence`
@@ -125,6 +133,12 @@ vehicle_sim --headless --vehicle f150 --terrain incline --surface ice_patches --
 ```
 
 With `--set costmap.sensing.enabled=false`, the local map starts dry too, and shows ice only where the vehicle drove.
+
+```sh
+# The map holds dry ground where all of the ground is ice. The vehicle senses it ahead, and keeps to its path.
+vehicle_sim --headless --vehicle x_maxx --scenario slalom --surface ice --set map_surface=dry --sensors rtk \
+  --set costmap.sensing.enabled=true
+```
 
 The surface `stream` has a narrow stream along a straight route, with dry ground beside it:
 

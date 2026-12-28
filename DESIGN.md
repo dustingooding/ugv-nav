@@ -1371,11 +1371,29 @@ lower turn weights because its turn input is a yaw rate.
     it longer. The braking pass of the replan uses the unscaled profile, and the recovery speed scale caps the result.
     A scaled speed after a descent that the brakes cannot hold is lower than gravity takes the vehicle. The braking
     pass would then plan zero speed up to that descent, and the vehicle would stop before it for good.
+  - **Replan on found ground** (`FoundGround`): the same replan reads the grip and the drag that the vehicle sensed or
+    learned from the ground of the local map (`GroundMap::found_at`), in the place of those of the course. The stops and
+    the stop envelopes read them too. The physics sets the speed, not the cost. The slope stays that of the course.
+    - Worse ground lowers the plan. Ground that the vehicle sensed to be better raises it, up to the learned grip: the
+      replan then ignores the profile of the course, except at the end of its window and of the path. The same holds past
+      that ground, where the profile still gains speed from it. Better means at least 5% more grip after the rolling
+      resistance.
+    - Ground that the vehicle only learned to be better does not raise the plan (`better_learned_share`, default 0). The
+      tires show only the least grip of the ground, and noise makes that too high: on ice of grip 0.15, the F-150 learned
+      0.21, drove too fast and missed a gate.
+    - Ground that the vehicle only learned to be worse does not hold it: the plan takes the nearest surface toward the
+      sensed one that leaves 0.75 m/s² to move on. One false slide on a climb held the X-Maxx for good, because at rest it
+      learns nothing more. The learned grip can still hold it, and recovers with time.
+    - `better_ground_share`, `better_learned_share` and `worse_ground_share` of the guidance set how much of the difference
+      counts. Zero for all gives the ground of the course.
+    - Ground that the vehicle did not sense or learn keeps the ground of the course. Low confidence alone makes no plan
+      slower.
+    - The local map changes between control cycles, so a plan reads it within one cycle only, and once for each point.
 
 ## 9. Controller inputs: local measurements only (a hard rule)
 
 **The MPC uses only local measurements. It holds no terrain map and no surface map.** The planner uses the map. The speed
-profile of the guidance uses the terrain and the surface under the course, and gives the MPC only the reference. This is
+profile of the guidance uses the terrain and the surface under the course and the ground of the local map, and gives the MPC only the reference. This is
 the usual split between planner and controller.
 
 Grade reaches the controller through the state estimate and `local_ground` (`local_ground.hpp`). Each control cycle,

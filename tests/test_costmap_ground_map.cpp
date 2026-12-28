@@ -140,3 +140,43 @@ TEST_CASE("GroundMap: learned ground fuses with sensed ground", "[costmap][groun
   CHECK(map.at(0.0, 0.0).grip.value == Approx(0.5));
   CHECK(map.without_learned(0.0, 0.0).grip.value == Approx(0.8));
 }
+
+TEST_CASE("GroundMap: the ground that the vehicle found has only the properties that it sensed or learned",
+  "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("prior", uniform_surface(0.9, 1.5, 0.6));
+  map.set_source("sensed", uniform_grip(0.1, 0.6), costmap::GroundSourceKind::sensed);
+
+  const auto found = map.found_at(0.0, 0.0);
+
+  REQUIRE(found.sensed.grip.has_value());
+  CHECK(found.sensed.grip->value == Approx(0.1));
+  CHECK_FALSE(found.sensed.drag.has_value());
+  CHECK_FALSE(found.sensed.grade_east.has_value());
+  CHECK(found.with_learned == GroundSample{});
+}
+
+TEST_CASE("GroundMap: ground that the vehicle learned a little counts together with what the map states",
+  "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("prior", uniform_grip(1.0, 0.6));
+  map.set_source("learned", uniform_grip(0.2, 0.1), costmap::GroundSourceKind::learned);
+
+  const auto found = map.found_at(0.0, 0.0);
+
+  REQUIRE(found.with_learned.grip.has_value());
+  CHECK(*found.with_learned.grip == map.at(0.0, 0.0).grip);
+  CHECK(found.with_learned.grip->value > 0.8);
+  CHECK(found.sensed == GroundSample{});
+}
+
+TEST_CASE("GroundMap: the vehicle found nothing where only a map states the ground", "[costmap][ground_map]")
+{
+  GroundMap map;
+  map.set_source("prior", uniform_surface(0.9, 1.5, 0.6));
+  map.set_source("learned", uniform_grip(0.2, 0.0), costmap::GroundSourceKind::learned);
+
+  CHECK(map.found_at(0.0, 0.0) == costmap::FoundSample{});
+}

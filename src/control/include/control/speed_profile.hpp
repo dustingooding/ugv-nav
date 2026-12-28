@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "control/axle_grip.hpp"
+#include "control/found_ground.hpp"
 #include "control/side_grip.hpp"
 #include "control/path.hpp"
 #include "control/surface.hpp"
@@ -32,6 +33,9 @@ struct GroundCapability
   // vehicle learned) and not from `surface`. The planner sets it, so that its route verdicts read the ground that its
   // costmap reads. The map must not change while the capability is in use.
   std::shared_ptr<const costmap::GroundMap> ground_map{};
+  // What the vehicle found of the ground. Where it knows the grip or the rolling resistance, it counts in the place of
+  // the surface above.
+  std::optional<FoundGround> found_ground{};
   double grip_margin{ 0.8 };// fraction of the grip left after holding speed and the side slope that cornering uses
   // Fraction of the brake limit that the plan brakes with. The rest lets the controller return to the plan when the
   // vehicle is faster than planned. On a descent that uses most of the brakes, the controller has no other way to slow.
@@ -83,6 +87,10 @@ struct SpeedProfileParams
 
   auto operator==(const SpeedProfileParams&) const -> bool = default;
 };
+
+// The surface under `point`: that of the map, or what the vehicle found there. Ground that the vehicle only learned to be
+// worse is never so bad that it alone holds the vehicle at rest there.
+auto surface_at(const GroundCapability& ground, const PathPoint& point) -> SurfaceCondition;
 
 // Net acceleration available at `point`, heading along the path at `speed`. The comfort limit applies. On known ground
 // the drive against the road load also limits it, and the drive uses at most `grip_fraction` of the grip. It is
