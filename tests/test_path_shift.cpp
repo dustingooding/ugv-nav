@@ -187,3 +187,10 @@ TEST_CASE("Path shift: with no way at all, there is no shift", "[path_shift]")
 
   CHECK_FALSE(control::choose_shift(no_shift(), ground, {}, 0.0, window).has_value());
 }
+
+TEST_CASE("Path shift: ground that goes on past the window makes an early start pay", "[path_shift]")
+{
+  const auto stream = stream_between(window - 3.0, 200.0);
+  CHECK(control::choose_shift(no_shift(), stream, {}, 0.0, window)->is_none());
+  CHECK_FALSE(control::choose_shift(no_shift(), stream, { .look_beyond = 10.0 }, 0.0, window)->is_none());
+}

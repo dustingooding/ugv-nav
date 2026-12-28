@@ -1391,6 +1391,20 @@ lower turn weights because its turn input is a yaw rate.
     - Ground that the vehicle did not sense or learn keeps the ground of the course. Low confidence alone makes no plan
       slower.
     - The local map changes between control cycles, so a plan reads it within one cycle only, and once for each point.
+  - **Shift beside the path** (`ShiftPlanner`, `guidance.shift`, off by default): a local planner for cheaper ground within
+    `most_offset` of the designated path. Every `interval`, `choose_shift` finds the cheapest way over the stretch ahead
+    that the local map covers, and `problem_of` checks it (a turn too tight, lethal ground at any confidence, a zone, a place
+    off the map, ground that would hold the vehicle, a turn that it cannot slow for).
+    - The guidance then follows a course on the shifted path (`FollowedCourse`). The reference, the stops, the blocks and the
+      recovery use it. The MPC sees only the reference. Progress, waypoints and laps stay on the designated path.
+    - The vehicle leaves its path only for ground that it found to be worse than its map says. Lethal ground or a zone on the
+      path is no reason for a shift: the vehicle stops, and the route planner finds a way around.
+    - Near a required waypoint the offset is within `waypoint_share` of the tolerance. The way back can be longer than the
+      local map, so the offset is also limited by the way back to waypoints past it.
+    - When the vehicle can no longer drive its shift, it goes back to its path if that is clear. If not, it keeps the shift
+      and stops short of what is on it. A present shift that is only too fast stays: to give it up made the F-150 weave.
+    - A new course or an appended route resets the shift.
+    - The cost is that of the local costmap. It judges a cell for the best heading, not for that of the path.
 
 ## 9. Controller inputs: local measurements only (a hard rule)
 

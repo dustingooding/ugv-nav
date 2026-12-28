@@ -119,6 +119,10 @@ public:
   // profile.min_turning_radius (see Path::within_turning_radius).
   Course(const std::vector<Waypoint>& waypoints, PathClosure closure, const SpeedProfileParams& profile);
 
+  // A course without waypoints along an open path, which the vehicle leaves at `end_speed` [m/s] at most. For a stretch
+  // of a longer way.
+  static auto along(Path path, const SpeedProfileParams& profile, double end_speed) -> Course;
+
   // A new min_turning_radius gives a new path through the same waypoints.
   void set_speed_profile(const SpeedProfileParams& profile);
 
@@ -173,6 +177,8 @@ public:
   [[nodiscard]] auto impasse_from(double start_distance, const LearnedGround& learned) const -> std::optional<Impasse>;
 
 private:
+  Course(Path path, const SpeedProfileParams& profile, double end_speed);
+
   // The fastest speed at each distance from which the planned braking brings the vehicle to rest at `stop_at` (see
   // VehicleCondition::stop_at).
   [[nodiscard]] auto stop_envelope(double start_distance, double stop_at, const SpeedProfileParams& params) const

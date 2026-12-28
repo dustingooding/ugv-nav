@@ -84,7 +84,7 @@ catch_discover_tests(controller_tests)
 add_executable(guidance_tests test_control_runtime.cpp test_ground_estimator.cpp
   test_motion_state.cpp test_pose_smoother.cpp test_guidance_estimate.cpp
   test_guidance_runner.cpp test_guidance_lethal.cpp test_guidance_zones.cpp test_ground_costmap.cpp test_local_map.cpp
-  test_tipping.cpp test_ground_recorder.cpp test_shifted_path.cpp)
+  test_tipping.cpp test_ground_recorder.cpp test_shifted_path.cpp test_shift_planner.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
 # Route planning runs on the vehicle: its tests link only the planning library, with no simulation.
@@ -279,6 +279,30 @@ foreach(vehicle f150 x_maxx warthog)
   set_tests_properties("mission: ${vehicle} stream" PROPERTIES PASS_REGULAR_EXPRESSION
     "ground readings on the planner's map: [0-9]+, least grip learned 0\\.3[0-9] .*-> PASS" LABELS mission)
 endforeach()
+# The same with the shift: the vehicle goes beside the stream, on the side where the stream does not come from.
+foreach(vehicle f150 x_maxx warthog)
+  add_test(NAME "mission: ${vehicle} beside the stream"
+    COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface stream --set map_surface=dry
+            --set vehicles.${vehicle}.guidance.shift.enabled=true
+            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
+  set_tests_properties("mission: ${vehicle} beside the stream" PROPERTIES PASS_REGULAR_EXPRESSION
+    "beside the route on cheaper ground: up to 0\\.0 m to the left, [12]\\.[0-9] m to the right.*-> PASS" LABELS mission)
+endforeach()
+# With six times the rolling resistance in the stream, the Warthog cannot drive through it.
+add_test(NAME "mission: warthog beside a stream that would hold it"
+  COMMAND vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry
+          --set "surfaces.stream.strips=[{\"points\":[[12,45],[22,10],[78,10],[88,45]],\"width\":1.2,\"edge\":0.15,\"grip\":0.35,\"drag\":6}]"
+          --set vehicles.warthog.guidance.shift.enabled=true
+          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
+set_tests_properties("mission: warthog beside a stream that would hold it" PROPERTIES
+  PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+# The way back to the path is longer than the vehicle sees ahead. It is back at each required waypoint in time.
+add_test(NAME "mission: f150 back from a shift at each required waypoint"
+  COMMAND vehicle_sim --headless --vehicle f150 --scenario circuit --terrain ridge --surface mud_patches
+          --set map_surface=dry --sensors rtk --set costmap.sensing.enabled=true --seed 2
+          --set vehicles.f150.guidance.shift.enabled=true)
+set_tests_properties("mission: f150 back from a shift at each required waypoint" PROPERTIES
+  PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 # The planner's map has the wrong ground, and the vehicle senses the ground ahead. It plans its speed on that: it stays on its
 # path on ice that the map does not have, and does not drive as on ice where the map has ice and the ground is dry.
 add_test(NAME "mission: x_maxx slalom on ice that the map does not have"

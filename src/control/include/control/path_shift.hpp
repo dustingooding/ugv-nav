@@ -76,6 +76,9 @@ struct ShiftChoiceParams
   // [cost · m] A new shift must be cheaper than the present one by this much over the window. A shift between
   // the present one and the path only has to be cheaper.
   double least_gain{ 200.0 };
+  // [m] The ground at the end of the window counts as if it went on this far. So a shift that only reaches better ground
+  // near the end of the window can pay.
+  double look_beyond{ 0.0 };
   double sample_spacing{ 1.0 };// [m] along the path between two places where the cost counts
 };
 

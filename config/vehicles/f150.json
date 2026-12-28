@@ -129,7 +129,13 @@
   },
 
   // Sized for a full-size vehicle: a 1 m deadband about the path and a 4 m recovery distance.
-  "guidance": { "waypoint_tolerance": 1.0, "cross_track_deadband": 1.0, "recovery_distance": 4.0 },
+  "guidance": {
+    "waypoint_tolerance": 1.0,
+    "cross_track_deadband": 1.0,
+    "recovery_distance": 4.0,
+    // About 2.5 widths of the outline to each side of the path.
+    "shift": { "most_offset": 5.1 }
+  },
 
   // direct: drive and steering. guided: speed and yaw-rate setpoints through an ArduRover autopilot, tuned to the
   // plant at the cruise speed; "autopilot" holds overrides of that tuning.

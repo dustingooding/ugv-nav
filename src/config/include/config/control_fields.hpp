@@ -261,6 +261,21 @@ template<typename Visitor> void describe(Visitor& visitor, control::PoseSmoother
   visitor.field("largest_turn", smoothing.largest_turn);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, control::ShiftParams& shift)
+{
+  visitor.field("enabled", shift.enabled);
+  visitor.field("most_offset", shift.most_offset);
+  visitor.field("waypoint_share", shift.waypoint_share);
+  visitor.field("worse_than_planned", shift.worse_than_planned);
+  visitor.field("least_confidence", shift.least_confidence);
+  visitor.field("least_gain", shift.least_gain);
+  visitor.field("offset_price", shift.offset_price);
+  visitor.field("look_beyond", shift.look_beyond);
+  visitor.field("bend_share", shift.bend_share);
+  visitor.field("steepest", shift.steepest);
+  visitor.field("interval", shift.interval);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, control::GuidanceParams& guidance)
 {
   visitor.field("waypoint_tolerance", guidance.waypoint_tolerance);
@@ -285,6 +300,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::GuidancePara
   visitor.field("worse_ground_share", guidance.worse_ground_share);
   visitor.field("least_look_ahead", guidance.least_look_ahead);
   visitor.field("look_ahead_braking", guidance.look_ahead_braking);
+  visitor.field("shift", guidance.shift);
   visitor.field("smoothing", guidance.smoothing);
 }
 

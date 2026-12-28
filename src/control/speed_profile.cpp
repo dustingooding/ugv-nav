@@ -346,7 +346,7 @@ auto available_deceleration(const SpeedProfileParams& params, const PathPoint& p
   return std::min(params.max_deceleration, planned);
 }
 
-auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -> std::vector<double>
+auto compute_speed_profile(const Path& path, const SpeedProfileParams& params, double end_speed) -> std::vector<double>
 {
   const auto points = path.points();
   const auto count = points.size();
@@ -356,7 +356,7 @@ auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -
   });
 
   if (not path.is_closed()) {
-    speeds.back() = 0.0;
+    speeds.back() = std::min(speeds.back(), end_speed);
     for (std::size_t i = count - 1; i-- > 0;) {
       const double ds = points[i + 1].distance - points[i].distance;
       speeds[i] = std::min(speeds[i], brakeable_speed(params, points[i], speeds[i + 1], ds));

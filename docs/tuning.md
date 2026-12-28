@@ -29,6 +29,9 @@ all vehicles.
 | | Position σ that slows, position σ that stops | In dead reckoning, the vehicle slows from the first deviation on, and stops at the second. Keep the second above the first |
 | | Brake reaction time | How long the vehicle takes to swing from the drive to the brakes. A stop short of a zone or of lethal ground starts earlier by the distance that it covers in that time |
 | | Better ground sensed, better ground learned, worse ground found: share for the speed | How much the ground that the vehicle found moves the planned speed away from the ground of the map. 0: the plan uses the map. 1: the plan uses what the vehicle found. Learned grip can read too high, so more than 0 for better learned ground is a risk on ice |
+| | Shift: most beside the path, share of the waypoint tolerance | How far a vehicle with `guidance.shift.enabled` goes beside its route for [cheaper ground](traversability.md#cheaper-ground-beside-the-route), in general and at a required waypoint. The shift knobs do nothing while the switch is off |
+| | Shift: how much worse the path must be, least confidence of the ground, least gain, price of 1 m beside the path | When a shift is worth it. Higher values keep the vehicle on its route more |
+| | Shift: ground assumed past the local map, share of the lateral limit | How far past the local map the vehicle counts on the ground to go on, and how sharply it goes to the side |
 | Grip learning | Grip margin | The share of the learned grip that the controller uses, and the share of the map's grip that the planner lets the drive use. See below |
 | | Shortfall time constant τ | How quickly a cornering shortfall lowers the learned grip. A slide that a sensor confirms lowers it at once |
 | | Recovery rate after a slide | How quickly the learned grip rises again while no slide occurs |

@@ -24,6 +24,7 @@ add_library(
   path.cpp
   path_shift.cpp
   shifted_path.cpp
+  shift_planner.cpp
   dubins.cpp
   speed_profile.cpp
   qp_solver.cpp

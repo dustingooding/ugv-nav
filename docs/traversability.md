@@ -98,6 +98,35 @@ This holds on a route and on a heading command. The confidence that it needs dif
 A heading command still drives over a cliff that no source knows. The headless report then says
 `drove over lethal ground` and fails.
 
+## Cheaper ground beside the route
+
+A vehicle can leave its route a little for cheaper ground beside it, for example when a stream runs along the route. The
+guidance chooses this shift on the local map every 0.5 s, and comes back to the route after it. The route stays the
+approved one: progress, waypoints and laps count along it. This is off by default. The section `guidance.shift` of a vehicle
+file sets it:
+
+- `enabled`: the switch, `false` by default.
+- `most_offset`: the most distance to each side of the route. It is 2.5 vehicle widths: 5.1 m for the F-150, 3.5 m for the
+  Warthog and 1.35 m for the X-Maxx.
+- `worse_than_planned` (default 0.15): the vehicle leaves its route only where it found less grip or more drag there than
+  its map says, by this share. The planner already judged the ground that its map holds.
+- `least_confidence` (default 0.5): how well the vehicle must know the ground beside the route.
+- `least_gain` and `offset_price`: how much cheaper the way must be, and the price of each meter beside the route.
+- `waypoint_share` (default 0.5): at a required waypoint, the shift is within this share of the waypoint tolerance.
+
+The vehicle does not take a shift onto lethal ground, into a zone, or through a turn that it cannot make. It also does not
+go around lethal ground or a zone on its route: it stops short of that, and the planner searches a way around. With no sensing, it knows only
+the ground that it drove on and the map of the planner, so it finds a stream only by driving into it.
+
+```sh
+# The map does not hold the stream. The vehicle sees it and drives beside it.
+vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry --mission tests/missions/stream.json \
+  --set vehicles.warthog.guidance.shift.enabled=true
+```
+
+The headless report gives the most distance to each side (`beside the route on cheaper ground`). The start of a shift is a
+turn, so on ice the vehicle can slide there.
+
 ## Route search
 
 A leg of a route that is impassable as drawn is searched around the impasse (a hybrid A* at the

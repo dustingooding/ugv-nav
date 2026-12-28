@@ -13,6 +13,7 @@
 #include "control/pose_smoother.hpp"
 #include "control/recovery_governor.hpp"
 #include "control/reference.hpp"
+#include "control/shift_planner.hpp"
 #include "control/state_estimate.hpp"
 #include "control/vehicle_state.hpp"
 #include "control/waypoint_mission.hpp"
@@ -84,6 +85,8 @@ struct GuidanceParams
   double better_ground_share{ 1.0 };
   double better_learned_share{ 0.0 };
   double worse_ground_share{ 1.0 };
+  // How the vehicle takes cheaper ground beside its path.
+  ShiftParams shift{};
   // How the vehicle eases a step of its position or heading (see PoseSmoother). Its largest_offset is not used: a step
   // of more than recovery_distance ends at once.
   PoseSmootherParams smoothing{};
@@ -126,7 +129,9 @@ struct GuidanceStatus
   // On a route of waypoints, from the measured position:
   double progress{};// [m] distance along the path of the projection of the vehicle, wrapped on a closed path
   double traveled{};// [m] distance along the path that the vehicle covered since the start, not wrapped
-  double lateral_error{};// [m] distance from the path, positive to the left of it
+  double lateral_error{};// [m] distance from the path that the vehicle follows, positive to the left of it
+  // [m] How far the vehicle follows its path to the side, on cheaper ground: positive to the left. Zero on the path.
+  double shift{};
   std::size_t next_waypoint{};
   int laps{};
   // On an open route: the progress reached the end of the path. The vehicle can still move.
@@ -167,7 +172,9 @@ class GuidanceRunner
 public:
   explicit GuidanceRunner(const GuidanceParams& params)
     : params_{ params }, recovery_{ recovery_params(params) }, impasse_{ params.impasse }
-  {}
+  {
+    shifts_.set_params(params.shift);
+  }
 
   void command_heading_speed(const HeadingSpeedCommand& command);
   // Drops the route or the heading command. The vehicle holds where it stands until the next command. Throws
@@ -248,6 +255,9 @@ public:
   // The reference for a controller with `steps` steps of `dt` [s].
   auto update(const GuidanceObservation& observation, int steps, double dt) -> ReferenceTrajectory;
 
+  // The course beside the route that the vehicle follows, or null while it follows the route itself.
+  [[nodiscard]] auto course_beside() const -> const FollowedCourse* { return route() ? shifts_.followed() : nullptr; }
+
   [[nodiscard]] auto params() const -> const GuidanceParams& { return params_; }
   [[nodiscard]] auto status() const -> const GuidanceStatus& { return status_; }
   // Whether the vehicle drives its command out of the zone that it was in when it took the command.
@@ -305,6 +315,14 @@ private:
   [[nodiscard]] auto plan_course(const GuidanceObservation& observation) -> DrivePlan;
   [[nodiscard]] auto plan_heading(const GuidanceObservation& observation, HeadingSpeedCommand command) -> DrivePlan;
   void report_motion();
+  // The vehicle follows its designated course, or a course beside it (see ShiftPlanner). Stops, blocks, the path error
+  // and the reference count along the followed course. The progress, the waypoints and what the guidance reports count
+  // along the designated one.
+  void choose_shift(const GuidanceObservation& observation);
+  [[nodiscard]] auto followed_course() const -> const Course&;
+  [[nodiscard]] auto followed_progress() const -> double;
+  [[nodiscard]] auto as_followed(double designated) const -> double;
+  [[nodiscard]] auto as_designated(double followed) const -> double;
   void track_from(const GuidanceObservation& observation);
   [[nodiscard]] auto tracked_place(const std::optional<double>& place) const -> std::optional<double>;
   [[nodiscard]] auto reference_for(const DrivePlan& plan, const GuidanceObservation& observation, int steps, double dt)
@@ -372,6 +390,8 @@ private:
   std::shared_ptr<const costmap::GroundMap> local_ground_;
   FrameTransform odom_to_map_{};
   ZoneGuard zones_;
+  ShiftPlanner shifts_;
+  double beside_progress_{};// [m] along the course beside the route, while there is one
   // Whether the vehicle drives its command (a route or a heading) out of the zone that it was in when it took the
   // command. Empty until the first measurement on the command.
   [[nodiscard]] auto position_lost(const StateEstimate& estimate) const -> bool;

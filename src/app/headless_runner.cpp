@@ -79,6 +79,9 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     int control_samples{ 0 };
     double max_abs_grade{ 0.0 };
     double max_speed_error{ 0.0 };
+    // [m] How far the guidance took the vehicle beside its route, onto cheaper ground.
+    double most_left_shift{ 0.0 };
+    double most_right_shift{ 0.0 };
     // Of an estimate that comes from sensors:
     std::optional<double> max_position_deviation;// [m]
     double max_position_error{ 0.0 };// [m] from the true position at the time of the estimate
@@ -165,6 +168,9 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
       max_abs_grade =
         std::max(max_abs_grade, std::abs(vehicle_of(simulation).terrain().slope_along(state.x, state.y, state.yaw)));
       max_speed_error = std::max(max_speed_error, std::abs(simulation.errors().speed));
+      const double shift = simulation.guidance().status().shift;
+      most_left_shift = std::max(most_left_shift, shift);
+      most_right_shift = std::max(most_right_shift, -shift);
       record_estimate(simulation);
     }
   };
@@ -616,6 +622,11 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
   out << std::format("max speed error {:.3f} m/s, steepest grade {:.1f}%\n",
     statistics.max_speed_error,
     100.0 * statistics.max_abs_grade);
+  if (statistics.most_left_shift > 0.0 or statistics.most_right_shift > 0.0) {
+    out << std::format("beside the route on cheaper ground: up to {:.1f} m to the left, {:.1f} m to the right\n",
+      statistics.most_left_shift,
+      statistics.most_right_shift);
+  }
   if (statistics.max_position_deviation) {
     out << std::format(
       "position estimate: error at most {:.3f} m, deviation at most {:.3f} m, dead reckoning {:.0f}% of the run, "

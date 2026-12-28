@@ -24,6 +24,7 @@ src/control/              library control::control (namespace control): guidance
   dubins                  shortest forward path between two poses at a turning radius
   path_shift              the cheapest way beside a path, within the most offset and the turns of the vehicle
   shifted_path            the path that a vehicle drives with such a shift, and what keeps it from driving it
+  shift_planner           ShiftPlanner: chooses the shift on the local map while the vehicle drives
   motion_state            driving, stopping or holding: stop requests, their rank and the transition
   speed_profile           v(s) from cruise speed, lateral accel, grade, grip, drive swing; impasse check
   recovery_governor       lower speed for a vehicle that is far off its path

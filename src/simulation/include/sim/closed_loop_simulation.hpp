@@ -1146,7 +1146,7 @@ private:
   {
     const auto& state = plant_.state();
     const auto& target = runtime_.reference().points.front();
-    errors_ = TrackingErrors{ .lateral = mission_ ? mission_->lateral_error() : 0.0,
+    errors_ = TrackingErrors{ .lateral = mission_ ? mission_->lateral_error() - guidance().status().shift : 0.0,
       .heading = wrap_angle(state.yaw - target.yaw),
       .speed = state.speed - target.speed };
   }

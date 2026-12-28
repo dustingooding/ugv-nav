@@ -231,6 +231,15 @@ Course::Course(const std::vector<Waypoint>& waypoints, PathClosure closure, cons
     speeds_{ compute_speed_profile(path_, profile) }, profile_{ profile }
 {}
 
+Course::Course(Path path, const SpeedProfileParams& profile, double end_speed)
+  : path_{ std::move(path) }, speeds_{ compute_speed_profile(path_, profile, end_speed) }, profile_{ profile }
+{}
+
+auto Course::along(Path path, const SpeedProfileParams& profile, double end_speed) -> Course
+{
+  return Course{ std::move(path), profile, end_speed };
+}
+
 void Course::set_speed_profile(const SpeedProfileParams& profile)
 {
   if (profile.min_turning_radius != profile_.min_turning_radius) {

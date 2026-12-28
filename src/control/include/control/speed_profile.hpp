@@ -151,7 +151,8 @@ auto find_impasse(const Path& path, const SpeedProfileParams& params, double sta
 // Speed at each path sample. The cruise speed and the lateral acceleration limit set the first values. A forward pass
 // (acceleration) and a backward pass (braking) then smooth them with the available acceleration and deceleration, over
 // the distance along the slope. An
-// open path ends at rest.
-auto compute_speed_profile(const Path& path, const SpeedProfileParams& params) -> std::vector<double>;
+// open path ends at `end_speed` [m/s] at most.
+auto compute_speed_profile(const Path& path, const SpeedProfileParams& params, double end_speed = 0.0)
+  -> std::vector<double>;
 
 }// namespace control

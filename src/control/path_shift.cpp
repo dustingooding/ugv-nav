@@ -49,6 +49,15 @@ namespace {
       return sum * lattice_.station / samples_;
     }
 
+    // Of the ground past the last station, for a vehicle that goes on straight from `at_end` there.
+    auto beyond(int station, const ShiftState& at_end) -> double
+    {
+      if (params_.look_beyond <= 0.0) { return 0.0; }
+      const double offset = at_end.offset * lattice_.offset_step;
+      const double cost = cost_at(station * samples_, station * lattice_.station, offset);
+      return params_.look_beyond * (cost + params_.offset_price * std::abs(offset));
+    }
+
   private:
     // The ground under the vehicle does not change much within half a step to the side, so each step is sampled once.
     auto cost_at(int sample, double distance, double offset) -> double
@@ -81,6 +90,7 @@ namespace {
       shift.price += price(station, shift.states.back(), next);
       shift.states.push_back(next);
     }
+    shift.price += price.beyond(last, shift.states.back());
     return shift;
   }
 
@@ -115,9 +125,12 @@ namespace {
     PricedShift shift;
     ShiftState state;
     for (const auto& [key, arrival] : stations.back()) {
-      if (key.second != 0 or arrival.price >= shift.price) { continue; }
-      shift.price = arrival.price;
-      state = { .offset = key.first, .slope = key.second };
+      if (key.second != 0) { continue; }
+      const ShiftState at_end{ .offset = key.first, .slope = 0 };
+      const double total = arrival.price + price.beyond(last, at_end);
+      if (total >= shift.price) { continue; }
+      shift.price = total;
+      state = at_end;
     }
     if (shift.price == forbidden) { return shift; }
     for (auto station = stations.size(); station-- > 0;) {
@@ -180,7 +193,8 @@ auto choose_shift(const PathShift& present,
   double end) -> std::optional<PathShift>
 {
   const auto& lattice = present.lattice;
-  const int first = lattice.station_after(start);
+  // A vehicle that slid back behind the present shift takes it up again at its first station.
+  const int first = std::max(lattice.station_after(start), present.states.empty() ? lattice.station_after(start) : present.first);
   const int last = std::max(first + 1, static_cast<int>(std::floor(end / lattice.station)));
   WayPrice price{ lattice, ground, params };
   auto as_it_is = kept(present, first, last, price);
