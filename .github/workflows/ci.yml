@@ -18,6 +18,9 @@ jobs:
     # This image has the GCC 13.3 of spack.yaml, with CMake and Ninja.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write # to delete old compiler caches
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
@@ -44,14 +47,34 @@ jobs:
       - name: Configure
         run: cmake --preset=gcc-release
 
+      # ccache notes each use of an object. The objects that this build did not use go out of the cache, so that the saved
+      # cache holds one build. The 60 s more cover the configuration.
       - name: Build
-        run: cmake --build --preset=gcc-release --parallel "$(nproc)"
+        run: |
+          ccache --zero-stats
+          cmake --build --preset=gcc-release --parallel "$(nproc)"
+          ccache --evict-older-than "$((SECONDS + 60))s"
+          ccache --show-stats
 
       - name: Save the compiler cache
         uses: actions/cache/save@v6
         with:
           path: .ccache
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+
+      # GitHub cannot change a saved cache, so each run saves a new one. A failed save gives only a warning: the old caches
+      # go only when the list has the new one. The token of a pull request from a fork cannot delete.
+      - name: Delete the old compiler caches of this ref
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEW_KEY: ${{ steps.compiler-cache.outputs.cache-primary-key }}
+        run: |
+          old_caches=$(gh cache list --ref "$GITHUB_REF" --key ccache-gcc-release- --limit 100 --json id,key --jq '
+            if any(.[]; .key == env.NEW_KEY) then .[] | select(.key != env.NEW_KEY) | .id else empty end')
+          for id in $old_caches; do
+            gh cache delete "$id"
+          done
 
       # A tar file keeps the executable bits, which an artifact drops. The tests need no object files or dependencies.
       - name: Pack the build
