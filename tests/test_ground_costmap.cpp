@@ -225,6 +225,55 @@ TEST_CASE("Ground costmap: the layer reads the map as it is when sampled", "[gro
   CHECK(layer({ .x = 0.0, .y = 0.0 }).value == Approx(costmap::lethal));
 }
 
+namespace {
+// The cost of a cell of `ground`, and how much a heading adds to it.
+struct HeadingCosts
+{
+  explicit HeadingCosts(const GroundEstimate& ground)
+  {
+    auto map = std::make_shared<costmap::GroundMap>();
+    map->set_source("prior", [ground](double, double) {
+      return costmap::GroundSample{
+        .grade_east = ground.grade_east, .grade_north = ground.grade_north, .grip = ground.grip, .drag = ground.drag
+      };
+    });
+    cell = control::ground_cost_layer(map, default_vehicle(), GroundCostParams{})({ .x = 0.0, .y = 0.0 }).value;
+    surcharge = control::heading_surcharge(map, default_vehicle(), GroundCostParams{});
+  }
+  [[nodiscard]] auto along(double yaw) const -> double { return cell + surcharge({ .x = 0.0, .y = 0.0, .yaw = yaw }); }
+
+  double cell{};
+  control::HeadingSurcharge surcharge;
+};
+}// namespace
+
+TEST_CASE("Ground costmap: on level ground no heading adds to the cost", "[ground_costmap]")
+{
+  const HeadingCosts mud{ certain_ground(0.0, 0.5, 6.0) };
+  CHECK(mud.along(0.0) == Approx(mud.cell));
+  CHECK(mud.along(2.0) == Approx(mud.cell));
+}
+
+TEST_CASE("Ground costmap: the way up a slope costs more than the way down", "[ground_costmap]")
+{
+  const HeadingCosts slope{ certain_ground(0.15) };
+  CHECK(slope.along(0.0) > slope.along(std::numbers::pi) + 5.0);
+  CHECK(slope.along(std::numbers::pi) >= slope.cell);
+}
+
+TEST_CASE("Ground costmap: up a slope, mud costs more than on the level", "[ground_costmap]")
+{
+  const HeadingCosts level{ certain_ground(0.0, 0.5, 6.0) };
+  const HeadingCosts slope{ certain_ground(0.15, 0.5, 6.0) };
+  CHECK(slope.along(0.0) > level.along(0.0) + 5.0);
+}
+
+TEST_CASE("Ground costmap: no heading makes passable ground cost more than the highest graded cost", "[ground_costmap]")
+{
+  const HeadingCosts steep{ certain_ground(0.3, 0.6, 4.0) };
+  CHECK(steep.along(0.0) <= costmap::max_graded);
+}
+
 TEST_CASE("Ground costmap: the footprint is the chassis outline", "[ground_costmap]")
 {
   const control::Chassis chassis;

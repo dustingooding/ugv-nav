@@ -240,6 +240,11 @@ auto Course::along(Path path, const SpeedProfileParams& profile, double end_spee
   return Course{ std::move(path), profile, end_speed };
 }
 
+auto narrower(std::optional<double> first, std::optional<double> second) -> std::optional<double>
+{
+  return first and second ? std::min(*first, *second) : (first ? first : second);
+}
+
 void Course::set_speed_profile(const SpeedProfileParams& profile)
 {
   if (profile.min_turning_radius != profile_.min_turning_radius) {

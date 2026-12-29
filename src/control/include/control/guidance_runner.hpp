@@ -230,6 +230,9 @@ public:
   // The ground of the local map, in the frame `odom`. The speed plan ahead goes by what the vehicle sensed or learned of
   // it. Empty: it goes by the ground of the course alone.
   void set_local_ground(std::shared_ptr<const costmap::GroundMap> ground) { local_ground_ = std::move(ground); }
+  // What the ground of the local map costs on a heading, more than its cells say. The choice of a shift counts it. Empty:
+  // the cells alone count.
+  void set_heading_surcharge(HeadingSurcharge surcharge) { heading_surcharge_ = std::move(surcharge); }
   // The local costmap, or null without one.
   [[nodiscard]] auto local_costmap() const -> const costmap::Costmap* { return local_costmap_.get(); }
   // Where the frame of the local costmap lies in `map`, by the estimate of the last update.
@@ -257,6 +260,11 @@ public:
 
   // The course beside the route that the vehicle follows, or null while it follows the route itself.
   [[nodiscard]] auto course_beside() const -> const FollowedCourse* { return route() ? shifts_.followed() : nullptr; }
+
+  // [m] How far to each side of `course` the vehicle can go on cheaper ground. Zero: it stays on it.
+  [[nodiscard]] auto corridor_of(const Course& course) const -> double;
+  // The place at `distance` along the route, on the course that the vehicle follows there.
+  [[nodiscard]] auto place_on_route(double distance) const -> PathPoint;
 
   [[nodiscard]] auto params() const -> const GuidanceParams& { return params_; }
   [[nodiscard]] auto status() const -> const GuidanceStatus& { return status_; }
@@ -293,7 +301,10 @@ private:
   void build_course(const std::vector<RoutePoint>& points,
     PathClosure closure,
     const SpeedProfileParams& profile,
+    std::optional<double> most_offset,
     int route);
+  // The limit of the shift that is left of the route, for a course that goes on from it.
+  [[nodiscard]] auto most_offset_left() const -> std::optional<double>;
   void start_course(Course course, Origins origins, int route);
   void log_passed_waypoints();
   [[nodiscard]] auto has_command() const -> bool { return not std::holds_alternative<std::monostate>(command_); }
@@ -388,6 +399,7 @@ private:
 
   std::shared_ptr<costmap::Costmap> local_costmap_;
   std::shared_ptr<const costmap::GroundMap> local_ground_;
+  HeadingSurcharge heading_surcharge_;
   FrameTransform odom_to_map_{};
   ZoneGuard zones_;
   ShiftPlanner shifts_;

@@ -184,6 +184,81 @@ TEST_CASE("Shift: the vehicle goes only onto ground that it knows well enough", 
   CHECK(drive.most_beside(0.0, 119.0) < 1e-6);
 }
 
+TEST_CASE("Shift: the vehicle counts what the ground costs on the heading of its path", "[shift]")
+{
+  // The cells say the same everywhere. Only the way east through the stream costs more.
+  const Stream stream{};
+  Drive drive{ params(), map_of({ .begin = 0.0, .end = -1.0 }), stream };
+  drive.runner.set_heading_surcharge([=](const costmap::Pose& pose) {
+    return stream.covers(pose.x, pose.y) and std::cos(pose.yaw) > 0.7 ? 70.0 : 0.0;
+  });
+  drive.to(60.0);
+  CHECK(std::abs(drive.state.y) > 1.0);
+}
+
+namespace {
+// A straight route east on which the vehicle goes at most `most` to the side.
+auto limited_course(double most, std::vector<control::Waypoint> waypoints = { { 0.0, 0.0 }, { 120.0, 0.0 } })
+  -> control::Course
+{
+  control::Course course{ waypoints, control::PathClosure::open, profile() };
+  course.set_most_offset(most);
+  return course;
+}
+}// namespace
+
+TEST_CASE("Shift: a route can set less than the vehicle allows", "[shift]")
+{
+  Drive free{ params(), map_of({}) };
+  free.to(100.0);
+  Drive limited{ params(), map_of({}) };
+  limited.runner.follow_course(limited_course(1.4));
+  limited.to(100.0);
+
+  CHECK(free.most_beside(0.0, 100.0) > 1.5);
+  CHECK(limited.most_beside(0.0, 100.0) <= 1.4 + 0.05);
+}
+
+TEST_CASE("Shift: a route with a limit of zero keeps the vehicle on it", "[shift]")
+{
+  Drive drive{ params(), map_of({}) };
+  drive.runner.follow_course(limited_course(0.0));
+  drive.to(100.0);
+  CHECK(drive.most_beside(0.0, 100.0) < 0.01);
+}
+
+TEST_CASE("Shift: a route cannot set more than the vehicle allows", "[shift]")
+{
+  const control::GuidanceRunner runner{ params() };
+  CHECK(runner.corridor_of(limited_course(50.0)) == Approx(most_offset));
+  CHECK(runner.corridor_of(limited_course(1.0)) == Approx(1.0));
+}
+
+TEST_CASE("Shift: without the switch a route has no corridor", "[shift]")
+{
+  const control::GuidanceRunner runner{ params(false) };
+  CHECK(runner.corridor_of(limited_course(1.0)) == Approx(0.0));
+}
+
+TEST_CASE("Shift: waypoints that come after a route with a limit keep the limit", "[shift]")
+{
+  Drive drive{ params(), map_of({}) };
+  drive.runner.follow_course(limited_course(0.5));
+  drive.to(10.0);
+  drive.runner.append_waypoints({ { 160.0, 0.0 } });
+  CHECK(drive.runner.mission()->course().most_offset() == 0.5);
+}
+
+TEST_CASE("Shift: a place on the route is on the course beside it", "[shift]")
+{
+  Drive drive{ params(), map_of({}) };
+  drive.to(55.0);
+  REQUIRE(drive.runner.course_beside() != nullptr);
+  const auto place = drive.runner.place_on_route(60.0);
+  CHECK(place.x == Approx(60.0).margin(0.1));
+  CHECK(std::abs(place.y) > 1.0);
+}
+
 TEST_CASE("Shift: the vehicle takes the side without lethal ground", "[shift]")
 {
   for (const double side : { 1.0, -1.0 }) {

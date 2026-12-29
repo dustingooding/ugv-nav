@@ -73,6 +73,16 @@ namespace {
     if (not body.contains("datum") or body.at("datum").is_null()) { return std::nullopt; }
     return parse_geodetic_position(body.at("datum")).transform([](GeodeticPosition datum) { return std::optional{ datum }; });
   }
+
+  auto parse_most_offset(const nlohmann::json& body) -> std::expected<std::optional<double>, std::string>
+  {
+    if (not body.contains("most_offset") or body.at("most_offset").is_null()) { return std::nullopt; }
+    const auto& value = body.at("most_offset");
+    if (not value.is_number() or value.get<double>() < 0.0) {
+      return std::unexpected("most_offset must be a number of metres, 0 or more");
+    }
+    return value.get<double>();
+  }
 }// namespace
 
 auto parse_waypoint_request(const nlohmann::json& body) -> std::expected<WaypointRequest, std::string>
@@ -88,6 +98,10 @@ auto parse_waypoint_request(const nlohmann::json& body) -> std::expected<Waypoin
           ? collect_points(body.at("points"), request.map_points, request.kinds, parse_map_point)
           : collect_points(body.at("points"), request.geodetic_points, request.kinds, parse_geodetic_position);
       if (not points) { return std::unexpected(points.error()); }
+
+      const auto most_offset = parse_most_offset(body);
+      if (not most_offset) { return std::unexpected(most_offset.error()); }
+      request.most_offset = *most_offset;
 
       return parse_optional_datum(body).transform([&](std::optional<GeodeticPosition> datum) {
         request.datum = datum;

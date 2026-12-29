@@ -30,6 +30,27 @@ TEST_CASE("parse_waypoint_request propagates an out-of-range geodetic point")
   CHECK(request.error().starts_with("latitude out of range"));
 }
 
+TEST_CASE("parse_waypoint_request takes how far the vehicle can go beside the route")
+{
+  const auto request = app::parse_waypoint_request({ { "points", { { 0.0, 0.0 }, { 10.0, 0.0 } } }, { "most_offset", 1.5 } });
+  REQUIRE(request.has_value());
+  CHECK(request->most_offset == 1.5);
+}
+
+TEST_CASE("parse_waypoint_request without an offset leaves it to the vehicle")
+{
+  const auto request = app::parse_waypoint_request({ { "points", { { 0.0, 0.0 }, { 10.0, 0.0 } } } });
+  REQUIRE(request.has_value());
+  CHECK_FALSE(request->most_offset.has_value());
+}
+
+TEST_CASE("parse_waypoint_request reports a negative offset as an error")
+{
+  const auto request = app::parse_waypoint_request({ { "points", { { 0.0, 0.0 }, { 10.0, 0.0 } } }, { "most_offset", -1.0 } });
+  REQUIRE_FALSE(request.has_value());
+  CHECK(request.error().find("most_offset") != std::string::npos);
+}
+
 TEST_CASE("parse_geodetic_position accepts a valid coordinate")
 {
   const auto position = parse_geodetic_position({ 35.0, -106.0 });

@@ -11,6 +11,7 @@ auto preview_route(RouteRequest request,
   const control::LearnedGround& learned,
   const std::optional<MapVerdict>& map) -> RoutePreview
 {
+  course.set_most_offset(request.most_offset);
   const bool ground_known = course.profile().ground.has_value();
   auto impasse = first_impasse(course.impasse_from(0.0, learned), map);
   const double length = course.path().length();

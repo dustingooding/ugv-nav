@@ -1404,7 +1404,10 @@ lower turn weights because its turn input is a yaw rate.
     - When the vehicle can no longer drive its shift, it goes back to its path if that is clear. If not, it keeps the shift
       and stops short of what is on it. A present shift that is only too fast stays: to give it up made the F-150 weave.
     - A new course or an appended route resets the shift.
-    - The cost is that of the local costmap. It judges a cell for the best heading, not for that of the path.
+    - The cost is that of the local costmap, with a surcharge for the heading of the path (`heading_surcharge`). A cell has
+      the capability term of its best heading, so mud on a slope is cheap there: downhill, gravity carries the resistance.
+    - A route can set less than the vehicle allows (`Course::most_offset`). The limit goes with the course through the
+      approval, a replan and an append. `GuidanceRunner::corridor_of` gives what the operator approves.
 
 ## 9. Controller inputs: local measurements only (a hard rule)
 

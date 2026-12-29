@@ -65,6 +65,8 @@
               <option value="replace">replace</option>
               <option value="append">append</option>
             </select>
+            <label title="How far the vehicle can go to each side of this route onto cheaper ground, in meters. Empty: as far as the vehicle allows. 0: it stays on the route.">most offset
+              <input type="number" id="edit-most-offset" min="0" step="0.1" placeholder="vehicle"> m</label>
             <button id="btn-drive" class="primary">Send</button>
             <button id="btn-cancel-edit">Cancel</button>
             <span class="hint">click to add · shift-click a point: suggested ⇄ required · right-click to undo</span>
@@ -91,6 +93,7 @@
         <label class="follow"><input type="checkbox" id="hud-toggle" checked> HUD (H)</label>
         <label class="follow"><input type="checkbox" id="costmap-toggle"> costmap (C)</label>
         <label class="follow" title="The guidance's local map: the square around the vehicle where it checks its course for lethal ground, on the ground of the planner's map, what it senses and what it learned"><input type="checkbox" id="local-costmap-toggle"> local map (L)</label>
+        <label class="follow" title="Lets the vehicle go beside its route onto cheaper ground that it finds there, within the corridor on the map"><input type="checkbox" id="shift-toggle"> cheaper ground</label>
         <button id="btn-zones" title="Show, draw and edit the keep-out and keep-in zones">Zones</button>
         <form id="teleport" class="teleport">
           <input id="teleport-position" type="text" spellcheck="false" autocomplete="off" placeholder="latitude, longitude" aria-label="latitude, longitude" title="A place in decimal degrees, as a map site gives it: 40.3748, -105.6198">
@@ -110,6 +113,7 @@
           <span><i class="swatch ring"></i>waypoint tolerance</span>
           <span><i class="swatch hollow"></i>suggested waypoint (not scored)</span>
           <span><i class="swatch dashed"></i>route waiting for approval</span>
+          <span id="corridor-legend" hidden><i class="swatch corridor"></i>corridor <i class="swatch line" style="--c: var(--corridor)"></i>path beside the route</span>
           <span id="zone-legend" hidden><i class="swatch keep-out"></i>keep-out zone <i class="swatch keep-in"></i>keep-in zone</span>
           <span id="terrain-legend" hidden><i class="swatch relief"></i>terrain relief, contours every <span id="contour-interval"></span></span>
           <span id="surface-legend" hidden><i class="swatch slick"></i>slick <i class="swatch sticky"></i>sticky</span>
@@ -177,6 +181,7 @@
           <div class="approval-head"><strong id="approval-title">Route waiting for approval</strong><span id="approval-mode" class="chip"></span></div>
           <div id="approval-verdict" class="approval-verdict"></div>
           <div id="approval-figures" class="hint"></div>
+          <div id="approval-corridor" class="hint" hidden></div>
           <div id="approval-search" class="hint" hidden></div>
           <div class="approval-actions">
             <button id="btn-approve" class="primary" title="A">Approve</button>

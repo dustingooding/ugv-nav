@@ -21,6 +21,7 @@ const COLORS = {
   good: color("--good"),
   critical: color("--critical"),
   warning: color("--warning"),
+  corridor: color("--corridor"),
   vehicle: color("--vehicle"),
 };
 // Sequential blue ramp (reference palette steps 650 -> 150) for planned speed along the path.
@@ -212,9 +213,16 @@ function updateStatus(frame) {
     rows.push(["speed setpoint / lead", `${v.speed_setpoint.toFixed(2)} / ${(v.speed_setpoint - v.speed).toFixed(2)} m/s`]);
   }
   if (frame.mode === "waypoints") rows.splice(4, 0, ["lateral error", `${frame.errors.lateral.toFixed(3)} m`]);
+  $("corridor-legend").hidden = !(frame.guidance.shift.corridor > 0);
+  if (frame.guidance.shift.corridor > 0) rows.splice(5, 0, ["beside the route", shiftText(frame.guidance.shift.offset)]);
   $("readout").innerHTML = rows.map(([k, val]) => `<div class="row"><span>${k}</span><span>${val}</span></div>`).join("");
 
   updateMission(frame.mission);
+}
+
+function shiftText(offset) {
+  if (Math.abs(offset) < 0.05) return "0.0 m";
+  return `${Math.abs(offset).toFixed(1)} m to the ${offset > 0 ? "left" : "right"}`;
 }
 
 function updateGuidance(frame) {
@@ -314,6 +322,9 @@ function updateApproval() {
   const drawnCount = preview.kinds.filter((kind) => kind !== "searched").length;
   $("approval-figures").textContent =
     `${drawnCount} waypoints · ${shape} · ${preview.length.toFixed(1)} m · from rest ${formatDuration(preview.time)}${cost}`;
+  $("approval-corridor").hidden = !(preview.corridor > 0);
+  $("approval-corridor").textContent =
+    `the vehicle can go up to ${preview.corridor.toFixed(1)} m beside this route onto cheaper ground`;
   $("approval-search").hidden = preview.shaped.length === 0;
   $("approval-search").textContent = searchText(preview.shaped);
 }
@@ -928,10 +939,43 @@ function speedColor(speed, maxSpeed) {
   return SPEED_RAMP[Math.round(fraction * (SPEED_RAMP.length - 1))];
 }
 
+// The corridor in which the vehicle can go beside a path, onto cheaper ground: `halfWidth` meters to each side.
+function drawCorridor(ctx, path, halfWidth) {
+  if (!(halfWidth > 0)) return;
+  ctx.save();
+  ctx.globalAlpha = 0.16;
+  ctx.strokeStyle = COLORS.corridor;
+  ctx.lineWidth = 2 * halfWidth * state.camera.scale;
+  ctx.lineCap = "butt";
+  ctx.lineJoin = "round";
+  strokePoints(ctx, path);
+  ctx.restore();
+}
+
+// The path that the vehicle follows beside its route, on cheaper ground.
+function drawShiftedPath(ctx, path) {
+  if (!path) return;
+  ctx.save();
+  ctx.strokeStyle = COLORS.corridor;
+  ctx.lineWidth = 3;
+  strokePoints(ctx, path);
+  ctx.restore();
+}
+
+function strokePoints(ctx, points) {
+  ctx.beginPath();
+  points.forEach(([x, y], i) => {
+    const [px, py] = worldToScreen(x, y);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+}
+
 function drawCourse(ctx) {
   const course = state.course;
   const frame = state.frame;
   if (!course.path || !frame || frame.mode !== "waypoints") return;
+  drawCorridor(ctx, course.path, frame.guidance.shift.corridor);
 
   const maxSpeed = Math.max(...course.path.map((p) => p[2]));
   ctx.lineWidth = 4;
@@ -942,6 +986,8 @@ function drawCourse(ctx) {
     ctx.strokeStyle = speedColor(course.path[i][2], maxSpeed);
     ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
   }
+
+  drawShiftedPath(ctx, frame.guidance.shift.path);
 
   const mission = frame.mission;
   const lastResult = new Map();
@@ -989,6 +1035,7 @@ function drawPending(ctx) {
   const preview = state.pending.preview;
   if (!preview) return;
   if (preview.shaped.length > 0) drawAsDrawn(ctx, preview.drawn, preview.closed);
+  drawCorridor(ctx, preview.path, preview.corridor);
   const maxSpeed = Math.max(...preview.path.map((p) => p[2]));
   ctx.lineWidth = 3;
   ctx.setLineDash([8, 6]);
@@ -1512,6 +1559,12 @@ function toggleNearestKind(x, y) {
 // A point goes to the server as a pair when required, and as { point, kind } when suggested.
 const pointToRequest = ([x, y, kind]) => kind === "suggested" ? { point: [x, y], kind } : [x, y];
 
+// How far the vehicle can go beside the drawn route, when the operator sets less than the vehicle allows.
+function mostOffset() {
+  const text = $("edit-most-offset").value.trim();
+  return text === "" ? {} : { most_offset: Number(text) };
+}
+
 // The planner answers later: the preview or the course comes with a new version in the frames.
 // Loads the elevation around the route first, so that the planner judges the route on the real ground.
 async function sendRoute(body) {
@@ -1554,7 +1607,7 @@ $("btn-drive").addEventListener("click", async () => {
   if (state.draft.length < 2) { alert("Add at least two waypoints."); return; }
   try {
     await sendRoute({ frame: "map", points: state.draft.map(pointToRequest), closed: $("edit-closed").checked,
-      mode: $("edit-mode").value });
+      mode: $("edit-mode").value, ...mostOffset() });
     setEditing(false);
   } catch (error) {
     alert(error.message);
@@ -1654,6 +1707,7 @@ async function rejectRoute(edit) {
     showMode("waypoints");
     $("edit-closed").checked = rejected.closed;
     $("edit-mode").value = rejected.mode;
+    $("edit-most-offset").value = rejected.most_offset ?? "";
     setEditing(true, rejected.waypoints.map(([x, y], index) => [x, y, rejected.kinds[index]]));
   } catch (error) {
     alert(error.message);
@@ -1743,7 +1797,23 @@ function queueKnob(key, value) {
   }, 120);
 }
 
+// The switch is a knob too, so that the panel and the checkbox show the same.
+function syncShiftSwitch(knobs) {
+  const knob = knobs.find(({ key }) => key === "shift_enabled");
+  if (knob) $("shift-toggle").checked = knob.value > 0.5;
+}
+$("shift-toggle").addEventListener("change", async (event) => {
+  try {
+    const result = await api("/api/knobs", { shift_enabled: event.target.checked ? 1 : 0 });
+    syncKnobs(result.knobs);
+    if (state.pending.preview) await refreshPending(state.pending.version);
+  } catch (error) {
+    alert(error.message);
+  }
+});
+
 function syncKnobs(knobs) {
+  syncShiftSwitch(knobs);
   for (const knob of knobs) {
     const entry = knobInputs.get(knob.key);
     if (!entry) continue;
@@ -1759,6 +1829,7 @@ function syncKnobs(knobs) {
 function buildKnobs(config) {
   state.vehicle = config.vehicle;
   $("vehicle").value = config.vehicle_choice;
+  syncShiftSwitch(config.knobs);
   $("terrain").value = config.terrain;
   $("surface").value = config.surface;
   if (!state.knobDefaults[config.vehicle]) {

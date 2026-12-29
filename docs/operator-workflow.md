@@ -55,7 +55,7 @@
   | Step | Value |
   |---|---|
   | `gear` | `"park"` or `"drive"` |
-  | `waypoints` | Points, with the other keys of a `/api/waypoints` body (`frame`, `closed`, `datum`) and `mode` (`"replace"` or `"append"`) |
+  | `waypoints` | Points, with the other keys of a `/api/waypoints` body (`frame`, `closed`, `datum`, `most_offset`) and `mode` (`"replace"` or `"append"`) |
   | `zones` | The zones of the session, as `/api/zones` takes them, with an optional `frame` |
   | `wait` | An event of the table below |
   | `wait_s` | A time in seconds |

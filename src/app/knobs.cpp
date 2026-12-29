@@ -243,6 +243,9 @@ namespace {
         [](auto& s) -> auto& { return s.guidance.better_learned_share; }),
       bind_active({ "worse_ground_share", group::guidance, "Worse ground found: share for the speed", "", 0.0, 1.0 },
         [](auto& s) -> auto& { return s.guidance.worse_ground_share; }),
+      bind_active(
+        { "shift_enabled", group::guidance, "Shift: cheaper ground beside the path (1 = on)", "", 0, 1, 1, false, true },
+        [](auto& s) -> auto& { return s.guidance.shift.enabled; }),
       bind_active({ "shift_most_offset", group::guidance, "Shift: most beside the path", "m", 0.0, 10.0 },
         [](auto& s) -> auto& { return s.guidance.shift.most_offset; }),
       bind_active({ "shift_worse_than_planned", group::guidance, "Shift: how much worse the path must be", "", 0.0, 1.0 },

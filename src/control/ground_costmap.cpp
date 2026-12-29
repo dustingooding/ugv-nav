@@ -48,27 +48,31 @@ namespace {
       [&](int heading) { return holds(on_ground, heading_point(heading, params), params.crawl_speed); });
   }
 
-  // The body on the cell's surface, with the resistance that the vehicle learned.
-  auto cell_body(const GroundCapability& capability) -> VehicleBody
+  // The body on `ground`, with the resistance that the vehicle learned.
+  auto cell_body(const GroundCapability& capability, const costmap::GroundEstimate& ground) -> VehicleBody
   {
-    auto body = with_surface(capability.body, capability.surface.at(0.0, 0.0));
+    auto body = with_surface(capability.body, { .grip = ground.grip.value, .drag = ground.drag.value });
     body.rolling_resistance += capability.learned_resistance / standard_gravity;
     return body;
   }
 
-  // The share of its capability that the vehicle needs to hold `point` at the crawl speed: the larger of the share of
-  // the drive grip margin of the grip (for the load along and the side slope across), and the share of the drive or the
-  // brakes (for the load along).
-  auto capability_share(const SpeedProfileParams& vehicle, const PathPoint& point, double crawl_speed) -> double
+  // The share of its capability that the vehicle needs to hold the heading `yaw` on `ground` at the crawl speed: the
+  // larger of the share of the drive grip margin of the grip (for the load along and the side slope across), and the
+  // share of the drive or the brakes (for the load along). `body` is the one on that ground.
+  auto capability_share(const GroundCapability& capability,
+    const VehicleBody& body,
+    const costmap::GroundEstimate& ground,
+    double yaw,
+    double crawl_speed) -> double
   {
-    const auto& capability = *vehicle.ground;
-    const auto body = cell_body(capability);
-    const double along = capability.terrain.slope_along(point.x, point.y, point.yaw);
-    const double across = capability.terrain.slope_along(point.x, point.y, point.yaw + std::numbers::pi / 2.0);
+    const double east = ground.grade_east.value;
+    const double north = ground.grade_north.value;
+    const auto slope_along = [&](double heading) { return east * std::cos(heading) + north * std::sin(heading); };
+    const double along = slope_along(yaw);
+    const double across = slope_along(yaw + std::numbers::pi / 2.0);
     const double load = road_load(body, crawl_speed, along);
     const double side_pull = standard_gravity * std::sin(std::atan(across));
-    const auto gradient = capability.terrain.gradient(point.x, point.y);
-    const double cos_pitch = 1.0 / std::sqrt(1.0 + gradient.east * gradient.east + gradient.north * gradient.north);
+    const double cos_pitch = 1.0 / std::sqrt(1.0 + east * east + north * north);
     const double surface_grip = body.traction_coefficient * standard_gravity * cos_pitch;
     const double grip = std::min(surface_grip, capability.grip_ceiling.value_or(surface_grip));
     const double grip_share = std::hypot(load, side_pull) / (capability.drive_grip_margin * grip);
@@ -79,11 +83,23 @@ namespace {
     return std::max(grip_share, drive_share);
   }
 
-  // The rolling resistance on the level over the drive limit there.
-  auto resistance_share(const SpeedProfileParams& vehicle, double crawl_speed) -> double
+  // The capability share of the heading that needs the least.
+  auto best_capability_share(const GroundCapability& capability,
+    const VehicleBody& body,
+    const costmap::GroundEstimate& ground,
+    const GroundCostParams& params) -> double
   {
-    const auto& capability = *vehicle.ground;
-    const auto body = cell_body(capability);
+    double best = std::numeric_limits<double>::infinity();
+    for (int heading = 0; heading < params.headings; ++heading) {
+      const double yaw = heading_point(heading, params).yaw;
+      best = std::min(best, capability_share(capability, body, ground, yaw, params.crawl_speed));
+    }
+    return best;
+  }
+
+  // The rolling resistance of `body` on the level over the drive limit there.
+  auto resistance_share(const GroundCapability& capability, const VehicleBody& body, double crawl_speed) -> double
+  {
     const double drive = std::min(drive_limits(body, crawl_speed, 0.0).max_drive, capability.limits.max_acceleration);
     return road_load(body, crawl_speed, 0.0) / drive;
   }
@@ -176,20 +192,17 @@ auto assess_ground(const SpeedProfileParams& vehicle, const costmap::GroundEstim
   -> GroundAssessment
 {
   if (not vehicle.ground) { throw std::invalid_argument("assess_ground needs the vehicle's ground capability"); }
-  const auto on_ground = on_cell(vehicle, ground);
-  if (not any_heading_holds(on_ground, params)) { return { .lethal = true, .graded = 1.0 }; }
+  if (not any_heading_holds(on_cell(vehicle, ground), params)) { return { .lethal = true, .graded = 1.0 }; }
 
   const double slope_angle = std::atan(std::hypot(ground.grade_east.value, ground.grade_north.value));
   if (slope_angle >= params.very_steep_angle) { return { .lethal = false, .graded = 1.0 }; }
-  double best_share = std::numeric_limits<double>::infinity();
-  for (int heading = 0; heading < params.headings; ++heading) {
-    best_share = std::min(best_share, capability_share(on_ground, heading_point(heading, params), params.crawl_speed));
-  }
+  const auto body = cell_body(*vehicle.ground, ground);
+  const double best_share = best_capability_share(*vehicle.ground, body, ground, params);
   const auto& weights = params.weights;
   const double graded = weights.slope * slope_angle / params.very_steep_angle
                         + weights.capability * std::clamp(best_share, 0.0, 1.0)
                         + weights.grip * std::clamp(1.0 - ground.grip.value, 0.0, 1.0)
-                        + weights.resistance * std::clamp(resistance_share(on_ground, params.crawl_speed), 0.0, 1.0);
+                        + weights.resistance * std::clamp(resistance_share(*vehicle.ground, body, params.crawl_speed), 0.0, 1.0);
   return { .lethal = false, .graded = std::min(1.0, graded) };
 }
 
@@ -212,6 +225,24 @@ auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map,
     }
     return costmap::Estimate{ .value = passable_cost(considered_cost(vehicle, ground, params, spreads)),
       .confidence = highest_confidence(ground) };
+  };
+}
+
+auto heading_surcharge(std::shared_ptr<const costmap::GroundMap> map,
+  SpeedProfileParams vehicle,
+  GroundCostParams params,
+  costmap::LearnedGroundParams spreads) -> HeadingSurcharge
+{
+  return [map = std::move(map), vehicle = std::move(vehicle), params, spreads](const costmap::Pose& pose) {
+    const auto ground = considered_ground(map->at(pose.x, pose.y), params, spreads);
+    constexpr double level = 0.01;// [m/m] on less slope, all headings cost about the same
+    if (std::hypot(ground.grade_east.value, ground.grade_north.value) < level) { return 0.0; }
+    const auto& capability = *vehicle.ground;
+    const auto body = cell_body(capability, ground);
+    const auto share_of_cost = [](double share) { return std::clamp(share, 0.0, 1.0); };
+    const double best = share_of_cost(best_capability_share(capability, body, ground, params));
+    const double along = share_of_cost(capability_share(capability, body, ground, pose.yaw, params.crawl_speed));
+    return costmap::max_graded * params.weights.capability * std::max(0.0, along - best);
   };
 }
 

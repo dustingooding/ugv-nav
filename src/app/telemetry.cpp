@@ -209,7 +209,7 @@ namespace {
     if (not blocked) { return nullptr; }
     json result{ { "kind", kind_name(blocked->kind) }, { "distance", blocked->distance } };
     if (mission) {
-      const auto place = mission->course().path().sample(blocked->distance);
+      const auto place = simulation.guidance().place_on_route(blocked->distance);
       result.update({ { "x", place.x }, { "y", place.y } });
     } else {
       const auto& vehicle = vehicle_of(simulation).state();
@@ -218,6 +218,16 @@ namespace {
         { "y", vehicle.y + blocked->distance * std::sin(heading) } });
     }
     return result;
+  }
+
+  // How far the vehicle can go beside its route, how far beside it is, and the path that it follows there with its speed.
+  template<typename Simulation> auto shift_to_json(const Simulation& simulation) -> json
+  {
+    const auto& guidance = simulation.guidance();
+    const auto* beside = guidance.course_beside();
+    return { { "offset", guidance.status().shift },
+      { "corridor", guidance.mission() ? guidance.corridor_of(guidance.mission()->course()) : 0.0 },
+      { "path", beside ? path_to_json(beside->course) : json(nullptr) } };
   }
 
   // Whether the vehicle stops or holds for `cause`.
@@ -253,6 +263,7 @@ namespace {
       { "arrived", status.arrived },
       { "blocked", blocked_to_json(simulation) },
       { "held_short", status.held_short },
+      { "shift", shift_to_json(simulation) },
       { "zone_breach", breach_to_json(status.zone_breach) },
       { "urgent_stop", status.urgent_stop },
       { "position_lost", stops_for(status.motion, control::StopCause::position_lost) },
@@ -419,7 +430,7 @@ namespace {
   }
 }// namespace
 
-auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> json
+auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame, double corridor) -> json
 {
   const auto& course = preview.course;
   json verdict = { { "traversable", preview.traversable() }, { "ground_known", preview.ground_known } };
@@ -442,6 +453,7 @@ auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> 
     { "length", preview.length },
     { "time", preview.time ? json(*preview.time) : json(nullptr) },
     { "cost", route_cost_to_json(preview.cost) },
+    { "corridor", corridor },
     { "drawn", drawn_to_json(preview.request.waypoints) },
     { "leaves_zone", preview.leaves_zone },
     { "shaped", shaped_legs_to_json(preview.shaped_legs) } });

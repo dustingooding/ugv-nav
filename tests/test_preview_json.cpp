@@ -107,6 +107,28 @@ TEST_CASE("The frame has a null blockage on an open course", "[preview_json]")
   CHECK(frame["guidance"]["held_short"] == false);
 }
 
+TEST_CASE("The frame gives the corridor of the route, and no path beside it while the vehicle is on the route", "[preview_json]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  std::get<app::AckermannSetup>(settings.vehicles.at("f150").setup).guidance.shift.enabled = true;
+  app::AnySimulation simulation = app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 });
+  auto& active = std::get<app::AckermannSimulation>(simulation);
+  active.follow_waypoints({ { 0, 0 }, { 60, 0 } }, control::PathClosure::open);
+
+  const auto frame = app::frame_to_json(simulation, map_frame, false, 0);
+
+  CHECK(frame["guidance"]["shift"]["corridor"].get<double>() == Approx(5.1));
+  CHECK(frame["guidance"]["shift"]["offset"].get<double>() == Approx(0.0));
+  CHECK(frame["guidance"]["shift"]["path"].is_null());
+}
+
+TEST_CASE("The preview message gives the corridor that the operator approves", "[preview_json]")
+{
+  const auto message = app::preview_to_json(preview(std::nullopt), map_frame, 2.5);
+  CHECK(message["corridor"].get<double>() == Approx(2.5));
+}
+
 TEST_CASE("The preview message gives the operator's waypoints and the legs that search changed", "[preview_json]")
 {
   auto shaped = preview(std::nullopt);

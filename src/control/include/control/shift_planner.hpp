@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "control/frame_transform.hpp"
+#include "control/ground_costmap.hpp"
 #include "control/path_shift.hpp"
 #include "control/reference.hpp"
 #include "control/shifted_path.hpp"
@@ -46,6 +47,7 @@ struct ShiftSituation
   // Whether the vehicle can take another shift now. Without it, it keeps the one that it has.
   bool may_change{};
   const costmap::Costmap* local_costmap{};// in `odom`, around the vehicle
+  const HeadingSurcharge* heading_surcharge{};// for poses in `odom`; null or empty: none
   FrameTransform map_to_odom{};
   const ZoneGuard& zones;// checked for the designated course
   double zone_margin{};// [m]

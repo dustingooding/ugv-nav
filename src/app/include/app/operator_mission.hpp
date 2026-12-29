@@ -303,7 +303,8 @@ private:
   {
     try {
       const bool taken = supervisor_.send(
-        simulation, RouteRequest{ .waypoints = resolve_waypoints(step.request, map_frame_), .closure = step.request.closure, .mode = step.mode });
+        simulation, RouteRequest{ .waypoints = resolve_waypoints(step.request, map_frame_), .closure = step.request.closure, .mode = step.mode,
+                      .most_offset = step.request.most_offset });
       return { true, std::string{ taken ? "taken" : "waits for approval" } + search_note() };
     } catch (const std::invalid_argument& error) {
       return { false, error.what() };

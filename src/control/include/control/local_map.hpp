@@ -72,6 +72,8 @@ public:
   // The window.
   [[nodiscard]] auto costmap() const -> const std::shared_ptr<costmap::Costmap>& { return costmap_; }
   [[nodiscard]] auto ground() const -> const costmap::GroundMap& { return *ground_; }
+  // What this ground costs the vehicle on a heading, more than the cells of the window say.
+  [[nodiscard]] auto heading_surcharge() const -> const HeadingSurcharge& { return heading_surcharge_; }
   // The same ground for a reader that keeps it. It changes as the vehicle drives.
   [[nodiscard]] auto shared_ground() const -> std::shared_ptr<const costmap::GroundMap> { return ground_; }
 
@@ -81,6 +83,7 @@ private:
 
   std::shared_ptr<costmap::GroundMap> ground_;
   std::shared_ptr<costmap::Costmap> costmap_;
+  HeadingSurcharge heading_surcharge_;
   std::shared_ptr<costmap::LearnedGround> learned_;// a source of ground_
   std::shared_ptr<costmap::SensedGround> sensed_;// a source of ground_, or null
   std::shared_ptr<const costmap::GroundSnapshot> snapshot_;// the last one of the planner, or null

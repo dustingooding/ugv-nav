@@ -105,7 +105,7 @@ void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
   const SpeedProfileParams& profile)
 {
   const int route = status_.route + 1;
-  build_course(route_points(waypoints, route), closure, profile, route);
+  build_course(route_points(waypoints, route), closure, profile, std::nullopt, route);
 }
 
 void GuidanceRunner::follow_course(Course course)
@@ -135,7 +135,7 @@ auto GuidanceRunner::route_points(const std::vector<Waypoint>& waypoints, int ro
 void GuidanceRunner::append_waypoints(const std::vector<Waypoint>& waypoints)
 {
   const int route = status_.route + 1;
-  build_course(append_points(waypoints, route), PathClosure::open, profile_, route);
+  build_course(append_points(waypoints, route), PathClosure::open, profile_, most_offset_left(), route);
 }
 
 auto GuidanceRunner::waypoints_after_append(const std::vector<Waypoint>& waypoints) const -> std::vector<Waypoint>
@@ -151,8 +151,9 @@ void GuidanceRunner::append_course(Course course, const std::vector<Waypoint>& w
   const int route = status_.route + 1;
   const auto points = append_points(waypoints, route);
   auto origins = origins_left_on(course, points);
+  course.set_most_offset(narrower(course.most_offset(), most_offset_left()));
   if (not origins) {
-    build_course(points, PathClosure::open, profile_, route);
+    build_course(points, PathClosure::open, profile_, course.most_offset(), route);
     return;
   }
   if (course.profile() != profile_) { course.set_speed_profile(profile_); }
@@ -217,13 +218,31 @@ auto GuidanceRunner::shape_of_leg(std::size_t index) const -> std::vector<RouteP
 void GuidanceRunner::build_course(const std::vector<RoutePoint>& points,
   PathClosure closure,
   const SpeedProfileParams& profile,
+  std::optional<double> most_offset,
   int route)
 {
   std::vector<Waypoint> waypoints;
   std::ranges::transform(points, std::back_inserter(waypoints), &RoutePoint::waypoint);
   Course course{ waypoints, closure, profile };
+  course.set_most_offset(most_offset);
   auto origins = origins_on(course, points);
   start_course(std::move(course), std::move(origins), route);
+}
+
+auto GuidanceRunner::most_offset_left() const -> std::optional<double>
+{
+  return mission() and not mission()->completed() ? mission()->course().most_offset() : std::nullopt;
+}
+
+auto GuidanceRunner::corridor_of(const Course& course) const -> double
+{
+  const auto& shift = params_.shift;
+  return shift.enabled ? std::min(shift.most_offset, course.most_offset().value_or(shift.most_offset)) : 0.0;
+}
+
+auto GuidanceRunner::place_on_route(double distance) const -> PathPoint
+{
+  return followed_course().path().sample(as_followed(ahead_on_course(distance)));
 }
 
 auto GuidanceRunner::RoutePoint::is_at(const Waypoint& place) const -> bool
@@ -455,6 +474,7 @@ void GuidanceRunner::choose_shift(const GuidanceObservation& observation)
     .may_change = is_on_followed and status_.gear == Gear::drive and not status_.emergency_stopped and not position_lost_
                   and not leaving_zone_.value_or(false),
     .local_costmap = local_costmap_.get(),
+    .heading_surcharge = &heading_surcharge_,
     .map_to_odom = odom_to_map_.inverse(),
     .zones = zones_,
     .zone_margin = params_.lethal_margin,

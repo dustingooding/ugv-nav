@@ -149,6 +149,7 @@ public:
     local_map_ = std::move(map);
     guidance_.set_local_costmap(local_map_ ? local_map_->costmap() : nullptr);
     guidance_.set_local_ground(local_map_ ? local_map_->shared_ground() : nullptr);
+    guidance_.set_heading_surcharge(local_map_ ? local_map_->heading_surcharge() : HeadingSurcharge{});
   }
 
   // What the planner knows of the ground around the vehicle, for the local map (see LocalMap::take).

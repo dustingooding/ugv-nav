@@ -138,6 +138,33 @@ TEST_CASE("An appended route waits at the gate, then joins the course", "[superv
   CHECK(simulation.guidance().status().route == 2);
 }
 
+TEST_CASE("A route brings its limit on the shift to the vehicle", "[supervisor]")
+{
+  auto simulation = f150_simulation();
+  planning::Supervisor supervisor{ true };
+  auto route = open_route(first_route);
+  route.most_offset = 1.5;
+  (void)supervisor.send(simulation, route);
+  CHECK(simulation.guidance().mission()->course().most_offset() == 1.5);
+}
+
+TEST_CASE("The preview of an append has the lower limit of the two routes", "[supervisor]")
+{
+  auto simulation = f150_simulation();
+  planning::Supervisor supervisor{ true };
+  auto route = open_route(first_route);
+  route.most_offset = 1.5;
+  (void)supervisor.send(simulation, route);
+  supervisor.set_auto_approve(false);
+
+  auto added = open_route({ { 90, 0 } }, planning::RouteMode::append);
+  added.most_offset = 3.0;
+  (void)supervisor.send(simulation, added);
+
+  REQUIRE(supervisor.gate().pending().has_value());
+  CHECK(supervisor.gate().pending()->course.most_offset() == 1.5);
+}
+
 TEST_CASE("The preview of a route that the vehicle cannot turn names the impasse before approval", "[supervisor]")
 {
   auto simulation = f150_simulation();
@@ -400,6 +427,31 @@ TEST_CASE("When the guidance finds sensed lethal ground on its course, the super
   CHECK(simulation.guidance().status().arrived);
   CHECK(simulation.guidance().status().route == 2);
   CHECK(simulation.guidance().mission()->course().waypoints().back().x == Approx(65.0));
+}
+
+TEST_CASE("The rest of a route that is searched around a block keeps the limit on the shift", "[supervisor]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  settings.terrain = "cliffs";
+  forget_terrain(settings);
+  settings.costmap.sensing.confidence = 1.0;
+  auto simulation =
+    std::get<app::AckermannSimulation>(app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 }));
+  planning::Supervisor supervisor{ true };
+  supervisor.set_map(planning::PlannerMap::build(app::planner_world(settings)));
+  auto route = open_route({ { 0, 0 }, { 30, -12 }, { 36, -22 }, { 65, -22 } });
+  route.most_offset = 1.5;
+  (void)supervisor.send(simulation, route);
+  simulation.set_gear(control::Gear::drive);
+
+  bool replanned = false;
+  while (not replanned and simulation.time() < 40.0) {
+    simulation.step();
+    replanned = supervisor.replan(simulation);
+  }
+  REQUIRE(replanned);
+  CHECK(supervisor.last_preview()->course.most_offset() == 1.5);
 }
 
 TEST_CASE("On the shipped cliffs, a route over the cliff sent to a vehicle at rest is searched around it, and the "

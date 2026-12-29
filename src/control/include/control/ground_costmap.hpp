@@ -90,6 +90,15 @@ auto ground_cost_layer(std::shared_ptr<const costmap::GroundMap> map,
   GroundCostParams params,
   costmap::LearnedGroundParams spreads = {}) -> costmap::CostLayer;
 
+// How much more the ground at a pose of base_link costs on its heading than its cell says, in units of the costmap. A cell
+// has the capability term of the best heading there: on a slope with mud that is the way down, where gravity carries the
+// resistance. The ground of the pose is that of the cost layer.
+using HeadingSurcharge = std::function<double(const costmap::Pose&)>;
+auto heading_surcharge(std::shared_ptr<const costmap::GroundMap> map,
+  SpeedProfileParams vehicle,
+  GroundCostParams params,
+  costmap::LearnedGroundParams spreads = {}) -> HeadingSurcharge;
+
 // The cost of a cell whose ground no source knows (see UnknownGround).
 auto unknown_ground_cost(const SpeedProfileParams& vehicle,
   const GroundCostParams& params,

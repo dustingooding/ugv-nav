@@ -53,6 +53,6 @@ auto course_to_json(const AnySimulation& simulation, const MapFrame& map_frame, 
 auto waypoints_to_json(const std::vector<control::Waypoint>& waypoints, const MapFrame& map_frame) -> nlohmann::json;
 // The preview of a route that waits for approval: the path with its planned speeds, the waypoints with their kinds,
 // the planner's verdict with the place of the impasse, the length and the time.
-auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame) -> nlohmann::json;
+auto preview_to_json(const RoutePreview& preview, const MapFrame& map_frame, double corridor = 0.0) -> nlohmann::json;
 
 }// namespace app

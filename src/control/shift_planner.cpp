@@ -54,6 +54,12 @@ namespace {
       { .lattice = shift.lattice, .first = next - 1, .states = { shift.state_at(next - 1), shift.state_at(next) } });
   }
 
+  // How far to each side the vehicle can go on `course`.
+  auto most_offset_on(const Course& course, const ShiftParams& params) -> double
+  {
+    return std::min(params.most_offset, course.most_offset().value_or(params.most_offset));
+  }
+
   // The local map and the zones along a designated path, over the stretch ahead of the vehicle.
   class GroundBeside
   {
@@ -74,10 +80,11 @@ namespace {
       const auto pose = pose_at(distance, offset);
       const auto in_odom = transformed(pose, situation_.map_to_odom);
       const auto ground = map().footprint_cost(in_odom);
-      if (std::abs(offset) < on_path) { return ground.value; }
+      const double value = on_heading(ground.value, in_odom);
+      if (std::abs(offset) < on_path) { return value; }
       const bool closed = map().called_lethal(in_odom) or ground.confidence < params_.least_confidence
                           or situation_.zones.is_near_zone(pose, situation_.zone_margin);
-      return closed ? std::nullopt : std::optional{ ground.value };
+      return closed ? std::nullopt : std::optional{ value };
     }
 
     // At a required waypoint, the vehicle must be near the path, and at the end of the route on it. Before one past the
@@ -85,7 +92,7 @@ namespace {
     [[nodiscard]] auto most_offset(double distance) const -> double
     {
       constexpr double near = 1.0;// [m]
-      double most = params_.most_offset;
+      double most = most_offset_on(situation_.course, params_);
       for (const auto& [place, allowed] : narrow_places_) {
         if (std::abs(distance - place) <= near) { most = std::min(most, allowed); }
         if (place > end_) { most = std::min(most, allowed + way_back_within(place - near - distance)); }
@@ -120,6 +127,14 @@ namespace {
 
   private:
     [[nodiscard]] auto map() const -> const costmap::Costmap& { return *situation_.local_costmap; }
+
+    // `cost` of the cells under the vehicle at `pose`, with what the heading adds.
+    [[nodiscard]] auto on_heading(double cost, const costmap::Pose& pose) const -> double
+    {
+      const auto* surcharge = situation_.heading_surcharge;
+      if (surcharge == nullptr or not *surcharge or cost >= costmap::max_graded) { return cost; }
+      return std::min<double>(costmap::max_graded, cost + (*surcharge)(pose));
+    }
 
     [[nodiscard]] auto pose_at(double distance, double offset) const -> costmap::Pose
     {
@@ -160,7 +175,7 @@ namespace {
     {
       const auto& course = situation_.course;
       const auto& path = course.path();
-      const double at_waypoint = std::min(params_.most_offset, params_.waypoint_share * course.profile().turn_tolerance);
+      const double at_waypoint = std::min(most_offset_on(course, params_), params_.waypoint_share * course.profile().turn_tolerance);
       std::vector<NarrowPlace> places;
       if (not path.is_closed()) { places.push_back({ .distance = path.length(), .most_offset = 0.0 }); }
       for (std::size_t i = 0; i < course.waypoints().size(); ++i) {
@@ -228,7 +243,7 @@ void ShiftPlanner::advance(const ShiftSituation& situation)
 void ShiftPlanner::update(const ShiftSituation& situation)
 {
   advance(situation);
-  const bool shifts = params_.enabled and params_.most_offset > 0.0 and situation.local_costmap;
+  const bool shifts = params_.enabled and most_offset_on(situation.course, params_) > 0.0 and situation.local_costmap;
   if (not followed_ and not shifts) { return; }
   const bool due = not chosen_at_ or situation.time - *chosen_at_ >= params_.interval - 1e-9;
   if (not due) { return; }

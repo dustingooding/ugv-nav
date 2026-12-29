@@ -19,6 +19,7 @@ struct Scenario
   std::string description;
   std::vector<Waypoint> waypoints;
   PathClosure closure{ PathClosure::open };
+  std::optional<double> most_offset{};// [m] see control::Course::set_most_offset
 };
 
 // The scenario of that name, or null.

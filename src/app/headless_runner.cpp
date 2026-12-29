@@ -600,7 +600,8 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     return Scenario{ .name = path,
       .description = std::format("{} waypoints from file, {}", frame, is_closed(request->closure) ? "closed" : "open"),
       .waypoints = points,
-      .closure = request->closure };
+      .closure = request->closure,
+      .most_offset = request->most_offset };
   }
 
   template<typename Simulation> void report_timing(std::ostream& out, const Simulation& simulation)
@@ -695,7 +696,9 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
         throw std::invalid_argument(message);
       }
       simulation.reset(start_pose(*scenario));
-      simulation.follow_waypoints(scenario->waypoints, scenario->closure);
+      control::Course route{ scenario->waypoints, scenario->closure, simulation.speed_profile() };
+      route.set_most_offset(scenario->most_offset);
+      simulation.follow_course(std::move(route));
       out << std::format("scenario: {} ({})\n", scenario->name, scenario->description);
       const auto& course = simulation.mission()->course();
       auto map = PlannerMap::build(planner_world(settings));

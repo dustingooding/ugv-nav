@@ -73,6 +73,7 @@ namespace {
     HeadingSpeedCommand heading;
     std::vector<Waypoint> waypoints;
     PathClosure closure;
+    std::optional<double> most_offset;
   };
 }// namespace
 
@@ -244,7 +245,8 @@ void SimulationServer::switch_vehicle(const std::string& choice)
       return Guidance{ .mode = simulation.mode(),
         .heading = simulation.heading_command(),
         .waypoints = mission ? mission->course().waypoints() : std::vector<Waypoint>{},
-        .closure = path_closure(mission and mission->course().path().is_closed()) };
+        .closure = path_closure(mission and mission->course().path().is_closed()),
+        .most_offset = mission ? mission->course().most_offset() : std::nullopt };
     },
     simulation_);
 
@@ -255,7 +257,9 @@ void SimulationServer::switch_vehicle(const std::string& choice)
   std::visit(
     [&](auto& simulation) {
       if (guidance.mode == GuidanceMode::waypoints and guidance.waypoints.size() >= 2) {
-        simulation.follow_waypoints(guidance.waypoints, guidance.closure);
+        control::Course course{ guidance.waypoints, guidance.closure, simulation.speed_profile() };
+        course.set_most_offset(guidance.most_offset);
+        simulation.follow_course(std::move(course));
       } else if (guidance.mode == GuidanceMode::heading_speed) {
         guidance.heading.speed = std::min(guidance.heading.speed,
           setup_for<std::decay_t<decltype(simulation)>>(settings_).plant.longitudinal.max_speed);
@@ -375,7 +379,10 @@ void SimulationServer::after_route_applied()
 void SimulationServer::send_route(const WaypointRequest& request, RouteMode mode)
 {
   const RouteRequest route{
-    .waypoints = resolve_waypoints(request, map_frame_), .closure = request.closure, .mode = mode
+    .waypoints = resolve_waypoints(request, map_frame_),
+    .closure = request.closure,
+    .mode = mode,
+    .most_offset = request.most_offset
   };
   planner_error_.clear();
   planner_.submit(
@@ -488,7 +495,10 @@ void SimulationServer::register_routes()
   http_.Get("/api/pending", [this](const httplib::Request&, httplib::Response& response) {
     const std::scoped_lock lock{ simulation_mutex_ };
     const auto& pending = supervisor_.gate().pending();
-    respond_json(response, pending ? preview_to_json(*pending, map_frame_) : json{ { "pending", false } });
+    if (not pending) { return respond_json(response, { { "pending", false } }); }
+    const double corridor = std::visit(
+      [&](const auto& simulation) { return simulation.guidance().corridor_of(pending->course); }, simulation_);
+    respond_json(response, preview_to_json(*pending, map_frame_, corridor));
   });
 
   http_.Post("/api/approve", json_endpoint([this](const json&, httplib::Response& response) {
@@ -510,6 +520,7 @@ void SimulationServer::register_routes()
     ++pending_version_;
     json result = waypoints_to_json(rejected->waypoints, map_frame_);
     result.update({ { "closed", is_closed(rejected->closure) },
+      { "most_offset", rejected->most_offset ? json(*rejected->most_offset) : json(nullptr) },
       { "mode", rejected->mode == RouteMode::append ? "append" : "replace" } });
     respond_json(response, result);
   }));

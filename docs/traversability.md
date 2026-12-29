@@ -108,6 +108,8 @@ file sets it:
 - `enabled`: the switch, `false` by default.
 - `most_offset`: the most distance to each side of the route. It is 2.5 vehicle widths: 5.1 m for the F-150, 3.5 m for the
   Warthog and 1.35 m for the X-Maxx.
+  A route can set less, with `most_offset` in its [request](http-api.md#routes-and-zones), in a waypoint file or in a mission
+  step. A replanned route keeps the limit, and an appended one takes the lower of the two.
 - `worse_than_planned` (default 0.15): the vehicle leaves its route only where it found less grip or more drag there than
   its map says, by this share. The planner already judged the ground that its map holds.
 - `least_confidence` (default 0.5): how well the vehicle must know the ground beside the route.
@@ -124,7 +126,11 @@ vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry 
   --set vehicles.warthog.guidance.shift.enabled=true
 ```
 
-The headless report gives the most distance to each side (`beside the route on cheaper ground`). The start of a shift is a
+The cost of the ground counts on the heading of the route: up a slope, mud costs more than on the level, although gravity
+carries the vehicle through it on the way down.
+
+An approved route approves its corridor: `most_offset` to each side, with less room at a required waypoint. The
+[visualizer](visualizer.md) shows the corridor before the approval. The headless report gives the most distance to each side (`beside the route on cheaper ground`). The start of a shift is a
 turn, so on ice the vehicle can slide there.
 
 ## Route search

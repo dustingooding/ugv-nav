@@ -20,6 +20,7 @@ struct RouteRequest
   std::vector<control::Waypoint> waypoints;
   control::PathClosure closure{ control::PathClosure::open };
   RouteMode mode{ RouteMode::replace };
+  std::optional<double> most_offset{};// [m] see control::Course::set_most_offset
 };
 
 // What the operator sees before approving a route: the course that the vehicle will drive and the planner's verdict

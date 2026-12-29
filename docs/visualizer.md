@@ -28,6 +28,9 @@
   - The guidance's local map (`L` or the *local map* checkbox): the square around the vehicle (`costmap.local_size`, or `local_map.size` of the vehicle)
     where the guidance checks its course for lethal ground, in the same colors, with a dashed magenta edge. It moves
     with the vehicle, and the view asks for it at most twice a second.
+  - The corridor of [cheaper ground beside the route](traversability.md#cheaper-ground-beside-the-route), as a lime band
+    around the course and around a route that waits for approval, while the switch *cheaper ground* is on. The lime line
+    is the path that the vehicle follows beside its route. The readout gives the distance to the side.
   - The zones: a keep-out zone is filled red, and a keep-in zone has a green edge.
 - **Zones** (the *Zones* button): a panel with the list of the zones. *Draw keep-out zone* and *Draw keep-in zone* start a
   new one: click the map for each corner. *Edit* opens a zone again. A click on an edge adds a corner there, a drag moves a
@@ -54,14 +57,16 @@
 - **Waypoint objectives** table: each passed waypoint by route and index, its closest approach, and whether it was
   within tolerance. Suggested waypoints show grey as *near* or *wide*, not scored.
 - **Approval panel** (top right, while a route waits): replace or append, the verdict, the number of waypoints, the
-  length and the time from rest. *Approve* (key `A`) sends it to the vehicle, *Edit* drops it and opens its points for
+  length, the time from rest, and how far the vehicle can go beside the route. *Approve* (key `A`) sends it to the vehicle, *Edit* drops it and opens its points for
   editing, *Reject* drops it.
 - **Controls**:
   - *Waypoints* tab: select a preset, or use *Draw waypoints*. Click to add a point, shift-click a point to change it
-    between required and suggested, right-click to undo, choose *replace* or *append*, and click *Send*. The
+    between required and suggested, right-click to undo, choose *replace* or *append*, and click *Send*. *Most offset*
+    sets less room beside this route than the vehicle allows. The
     *auto-approve* checkbox sends each route to the vehicle with no approval. In *Enter coordinates*, add `suggested`
     after a point to make it a breadcrumb. *Clear waypoints* drops the route, the route that waits and the trail, and
     opens an empty draft on the clean view. It is available when the vehicle is at rest; Park stops it.
+  - *cheaper ground* checkbox: lets the vehicle go beside its route. It is the knob `shift_enabled` of the vehicle.
   - *Heading & speed* tab: sliders or arrow keys.
   - Buttons: *Pause*/*Step*, *Reset*, and *Disturb* (moves the vehicle 1.5 m sideways and 14° off heading).
   - Mouse: scroll to zoom, drag to pan. A pan turns off follow mode, and `F` turns it on again.

@@ -58,6 +58,7 @@ LocalMap::LocalMap(std::optional<GroundSensing> sensing,
   : ground_{ std::make_shared<costmap::GroundMap>() },
     costmap_{ std::make_shared<costmap::Costmap>(
       costmap::GridGeometry::around(place, params.size, params.resolution), cost_params(vehicle, params), footprint) },
+    heading_surcharge_{ control::heading_surcharge(ground_, vehicle, params.ground, params.learned) },
     learned_{ std::make_shared<costmap::LearnedGround>(
       costmap_->geometry().widened(costmap::lattice_range), footprint, params.learned) },
     trimmed_at_{ place }

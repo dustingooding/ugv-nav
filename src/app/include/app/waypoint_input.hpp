@@ -22,6 +22,8 @@ enum class WaypointFrame { map, wgs84 };
 // A waypoint list as a client sends it, in either REP-105 frame:
 //   { "frame": "map",   "points": [[x_east_m, y_north_m], ...], "closed": false, "datum": [lat_deg, lon_deg] }
 //   { "frame": "wgs84", "points": [[lat_deg, lon_deg], ...],    "closed": false }
+// "most_offset" is optional: how far to each side of the route the vehicle can go on cheaper ground, in metres, when that
+// is less than the vehicle allows. 0 keeps it on the route.
 // "frame" is map by default. "datum" is optional: the origin that map points are measured from. It does not change where
 // wgs84 points are.
 struct WaypointRequest
@@ -32,6 +34,7 @@ struct WaypointRequest
   std::vector<control::WaypointKind> kinds;// one per point, in either frame
   PathClosure closure{ PathClosure::open };
   std::optional<GeodeticPosition> datum;
+  std::optional<double> most_offset;// [m] see control::Course::set_most_offset
 };
 
 // Returns the parsed request, or a message for a person when the values are invalid (unknown frame or out-of-range

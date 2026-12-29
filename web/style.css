@@ -11,6 +11,7 @@
   --series-1: #338ced;
   --series-2: #e76624;
   --series-3: #00a888;
+  --corridor: #b9d94a;
   --limit: #6f6f6f;
   --good: #0aac23;
   --warning: #fbb315;
@@ -139,6 +140,9 @@ button.active { border-color: var(--series-1); }
 .swatch.local-edge { background: none; border: 1.5px dashed rgba(170, 20, 170, 0.8); border-radius: 2px; }
 .swatch.ring { width: 10px; height: 10px; border: 1.5px dashed var(--text-secondary); border-radius: 50%; }
 .swatch.hollow { width: 7px; height: 7px; border: 1.5px solid var(--text-secondary); border-radius: 50%; }
+#edit-controls { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+input#edit-most-offset { width: 72px; }
+.swatch.corridor { width: 18px; height: 10px; background: var(--corridor); opacity: 0.3; }
 .swatch.dashed { width: 18px; height: 0; border-top: 2px dashed var(--warning); }
 
 .attribution {

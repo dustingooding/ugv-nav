@@ -311,6 +311,11 @@ private:
                                                     : replacement_waypoints(route.waypoints, closure, vehicle),
       closure);
     if (drawn.size() < 2) { throw std::invalid_argument("a route needs at least two distinct waypoints"); }
+    // The course of an append goes on from the present route, within the limit of both.
+    const auto* mission = side.guidance().mission();
+    if (append and mission and not mission->completed()) {
+      route.most_offset = control::narrower(route.most_offset, mission->course().most_offset());
+    }
     const auto appended_from = append ? drawn.size() - std::min(drawn.size(), route.waypoints.size()) : 0;
     return ask({ .id = 0,
       .reason = PlanReason::operator_route,
@@ -366,7 +371,10 @@ private:
     if (replacement_waypoints(rest, control::path_closure(closed), place->vehicle).size() < 2) { return std::nullopt; }
     const auto count_left = rest.size();
     auto request = this->request(side,
-      { .waypoints = std::move(rest), .closure = control::path_closure(closed), .mode = RouteMode::replace },
+      { .waypoints = std::move(rest),
+        .closure = control::path_closure(closed),
+        .mode = RouteMode::replace,
+        .most_offset = course.most_offset() },
       place->vehicle);
     request.reason = reason;
     const auto* local = guidance.local_costmap();

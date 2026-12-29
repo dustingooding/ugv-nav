@@ -18,7 +18,7 @@ Both have `{"error": "..."}`. [Operator workflow](operator-workflow.md) explains
 
 | Endpoint | Body | Effect |
 |---|---|---|
-| `POST /api/waypoints` | `{"frame", "closed", "points", "datum", "mode": "replace" \| "append"}` | Asks the planner for a route (see below) |
+| `POST /api/waypoints` | `{"frame", "closed", "points", "datum", "most_offset", "mode": "replace" \| "append"}` | Asks the planner for a route (see below) |
 | `GET /api/pending` | | The preview of the route that waits, or `{"pending": false}` |
 | `POST /api/approve` | none | Gives the pending route to the vehicle. 409 when no route waits |
 | `POST /api/reject` | none | Drops the pending route and gives it back for editing. 409 when no route waits |
@@ -31,7 +31,11 @@ Both have `{"error": "..."}`. [Operator workflow](operator-workflow.md) explains
 `POST /api/waypoints` answers before the route is planned. The frames of the stream then give `planning`, and after that
 `pending`, a new course or `planner_error`. [Coordinate frames](coordinate-frames.md) gives the format of the points. With
 the frame `wgs84`, points and corners are latitude and longitude in degrees. A route never
-moves the datum: each point keeps its place on the earth.
+moves the datum: each point keeps its place on the earth. `most_offset` [m] is optional: how far the vehicle can go beside
+this route onto cheaper ground, when that is less than the vehicle allows. 0 keeps it on the route.
+
+In the frames, `guidance.shift` gives the `corridor` of the route [m], the present `offset` [m, positive to the left] and
+the `path` that the vehicle follows beside its route, or null. The preview of a route has its `corridor`.
 
 ## The world
 

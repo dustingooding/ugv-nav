@@ -110,6 +110,9 @@ auto learned_ground(const GroundEstimate& estimate) -> LearnedGround;
 // The profile on the ground that the vehicle learned. A profile without a ground capability stays as it is.
 auto within_learned(SpeedProfileParams profile, const LearnedGround& learned) -> SpeedProfileParams;
 
+// The limit of a route that joins two others: the lower one, where a route has one.
+auto narrower(std::optional<double> first, std::optional<double> second) -> std::optional<double>;
+
 // A path through waypoints and the speed profile for it.
 class Course
 {
@@ -125,6 +128,11 @@ public:
 
   // A new min_turning_radius gives a new path through the same waypoints.
   void set_speed_profile(const SpeedProfileParams& profile);
+
+  // [m] The most that a vehicle can go to each side of the path, on cheaper ground (see ShiftParams::most_offset), when
+  // the route sets less than the vehicle allows. Empty: the vehicle alone sets it.
+  void set_most_offset(std::optional<double> most_offset) { most_offset_ = most_offset; }
+  [[nodiscard]] auto most_offset() const -> std::optional<double> { return most_offset_; }
 
   [[nodiscard]] auto path() const -> const Path& { return path_; }
   [[nodiscard]] auto waypoints() const -> const std::vector<Waypoint>& { return waypoints_; }
@@ -213,6 +221,7 @@ private:
   std::vector<double> waypoint_distances_;
   std::vector<double> speeds_;
   SpeedProfileParams profile_;
+  std::optional<double> most_offset_;
 };
 
 }// namespace control
