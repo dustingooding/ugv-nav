@@ -1,0 +1,27 @@
+name: Ada tools
+description: Installs GNAT, gprbuild and GNATprove with Alire in ~/.alire, where CMake looks for them.
+
+runs:
+  using: composite
+  steps:
+    - name: Restore the Ada tools
+      id: ada-tools
+      uses: actions/cache@v6
+      with:
+        path: ~/.alire
+        key: ada-tools-gnat-16.1.0-gprbuild-26.0.1-gnatprove-16.1.0
+
+    # Alire checks the SHA-256 of each tool that it downloads.
+    - name: Install the Ada tools
+      if: steps.ada-tools.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        ALIRE_VERSION: 2.1.1
+        ALIRE_SHA256: 09c66bcd8c35dd4b97b72c3d9b76e44caa6964a2db35aba069f396f00f1f64c7
+      run: |
+        archive="$RUNNER_TEMP/alr.zip"
+        curl --fail --location --silent --show-error --output "$archive" \
+          "https://github.com/alire-project/alire/releases/download/v$ALIRE_VERSION/alr-$ALIRE_VERSION-bin-x86_64-linux.zip"
+        echo "$ALIRE_SHA256  $archive" | sha256sum --check
+        unzip -q "$archive" -d "$RUNNER_TEMP/alr"
+        "$RUNNER_TEMP/alr/bin/alr" --non-interactive install gnat_native=16.1.0 gprbuild=26.0.1 gnatprove=16.1.0

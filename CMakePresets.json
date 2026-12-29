@@ -105,7 +105,7 @@
       },
       "filter": {
         "exclude": {
-          "label": "sweep|timing|guided|mission"
+          "label": "sweep|timing|guided|mission|proof"
         }
       }
     },
@@ -118,6 +118,18 @@
       "filter": {
         "include": {
           "label": "mission"
+        }
+      }
+    },
+    {
+      "name": "gcc-release-proof",
+      "configurePreset": "gcc-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "filter": {
+        "include": {
+          "label": "proof"
         }
       }
     },
