@@ -230,6 +230,8 @@ plant. The QP code stays the same.
     the estimate again only after the release of the emergency stop. The ground estimator then forgets its last cycle
     (`forget_last_cycle`): the speed that changed in the gap would read as a load of 10 m/s². When only
     the position is invalid, the runtime carries on the position and the guidance stops in comfort (§8).
+  - A position, heading or speed with a value that is not finite counts as invalid, and so do all three without a finite
+    time.
 - **`StateEstimate`** is the state of the vehicle as the control side knows it: the pose and the speed with their
   covariance, a status for the position, the heading and the speed, the source of the position, and the ground slope
   (the gradient in the map frame, with its covariance) and its trend, when the producer gives them. A navigation filter,

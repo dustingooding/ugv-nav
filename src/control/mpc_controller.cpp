@@ -575,6 +575,9 @@ namespace {
     return inputs;
   }
 
+  // A command with a value that is not finite is unknown: the plan then starts from no drive and no turn.
+  auto known_command(const ControlInput& command) -> ControlInput { return is_finite(command) ? command : ControlInput{}; }
+
   template<MotionModel Model>
   auto rollout(const Model& model, const VehicleState& start, const std::vector<ControlInput>& inputs, double dt)
     -> std::vector<VehicleState>
@@ -655,7 +658,7 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
   const double response_squared = ground.turn_response * ground.turn_response;
   weights.turn *= response_squared;
   weights.turn_rate *= response_squared;
-  const auto previous_command = clamp_to_limits(request.previous_command);
+  const auto previous_command = clamp_to_limits(known_command(request.previous_command));
   const auto reference = prepare_reference(request, predictor, config_);
   const double first_dt = request.elapsed > 0.0 ? std::min(request.elapsed, config_.step_dt) : config_.step_dt;
 
@@ -717,11 +720,13 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
     forget_plan();
     const ControlInput fallback{ .acceleration = -0.5 * config_.longitudinal.max_deceleration,
       .turn = model_.fallback_turn(previous_command.turn) };
-    return ControllerOutput{ .command = fallback,
-      .predicted_states =
-        rollout(predictor, measured, std::vector<ControlInput>(static_cast<std::size_t>(layout.steps), fallback), config_.step_dt),
-      .predicted_inputs = {},
-      .diagnostics = diagnostics };
+    auto states =
+      rollout(predictor, measured, std::vector<ControlInput>(static_cast<std::size_t>(layout.steps), fallback), config_.step_dt);
+    // The input that failed the solve can also spoil the prediction. The drive then gets the command with no plan.
+    if (not std::ranges::all_of(states, [](const VehicleState& state) { return is_finite(state); })) { states.clear(); }
+    return ControllerOutput{
+      .command = fallback, .predicted_states = std::move(states), .predicted_inputs = {}, .diagnostics = diagnostics
+    };
   }
 
   previous_inputs_ = nominal_inputs;
@@ -740,7 +745,7 @@ auto MpcController<Model>::hold(const VehicleState& measured, const ControlReque
 {
   forget_plan();
   const ControlInput brake{ .acceleration = -config_.longitudinal.max_deceleration,
-    .turn = model_.fallback_turn(clamp_to_limits(request.previous_command).turn) };
+    .turn = model_.fallback_turn(clamp_to_limits(known_command(request.previous_command)).turn) };
   const SolverDiagnostics diagnostics{ .status = QpStatus::solved,
     .assembly_time_ms = thread_cpu_ms() - compute_start_ms };
   // The plan: the vehicle stands where it is, and its speed falls to rest at the full brake.

@@ -102,6 +102,9 @@ struct CoupledLimit
   double upper{};
 };
 
+auto is_finite(const VehicleState& state) -> bool;
+auto is_finite(const ControlInput& input) -> bool;
+
 // The state with its speed from zero to the highest speed.
 auto within_limits(VehicleState state, const LongitudinalLimits& limits) -> VehicleState;
 

@@ -48,8 +48,10 @@ public:
   // - without the position, by a comfortable stop that ends when the position is back,
   // - without the speed, the heading or a newer estimate, by the emergency stop. Until its release, the runtime does not
   //   use the estimate, also when it is back: a wrong speed could drive the vehicle.
-  auto cycle(const ControlCycleInput& input) -> std::expected<Command, NoCommand>
+  // A quantity with a value that is not finite is lost.
+  auto cycle(ControlCycleInput input) -> std::expected<Command, NoCommand>
   {
+    input.estimate.status = statuses_of_finite_values(input.estimate);
     const auto unusable_part = unusable(input.estimate);
     if (unusable_part and not driven_by_) { return std::unexpected{ *unusable_part }; }
     last_estimate_ = input.estimate;

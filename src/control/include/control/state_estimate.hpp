@@ -105,6 +105,10 @@ struct StateEstimate
   [[nodiscard]] auto position_standard_deviation() const -> double;
 };
 
+// The statuses of the estimate, where a quantity with a value that is not finite is invalid. Without a finite time, all of
+// them are.
+auto statuses_of_finite_values(const StateEstimate& estimate) -> EstimateStatuses;
+
 // An estimate that states the state exactly: no covariance, every quantity aligned, from the ground truth. It has no
 // slope.
 auto exact_estimate(const VehicleState& state, double valid_at) -> StateEstimate;

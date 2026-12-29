@@ -21,6 +21,10 @@ auto to_input(const InputVector& vector) -> ControlInput
   return ControlInput{ .acceleration = vector[0], .turn = vector[1] };
 }
 
+auto is_finite(const VehicleState& state) -> bool { return to_vector(state).allFinite(); }
+
+auto is_finite(const ControlInput& input) -> bool { return to_vector(input).allFinite(); }
+
 auto within_limits(VehicleState state, const LongitudinalLimits& limits) -> VehicleState
 {
   state.speed = std::clamp(state.speed, 0.0, limits.max_speed);

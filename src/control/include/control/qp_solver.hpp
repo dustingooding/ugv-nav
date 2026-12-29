@@ -71,12 +71,16 @@ public:
   QpSolver(const QpSolver&) = delete;
   auto operator=(const QpSolver&) -> QpSolver& = delete;
 
+  // A usable result has a finite solution. The status is `failed` for a problem with a value that is not finite, and when
+  // OSQP reports an error. The next solve then does a full setup, so nothing of the failed one reaches it.
   auto solve(const QpProblem& problem, const QpSettings& settings, const std::optional<Eigen::VectorXd>& warm_start)
     -> QpResult;
   // Clears the factorization, so the next solve does a full setup (for example after a structural change).
   void reset();
 
 private:
+  auto fail() -> QpResult;
+
   struct State;
   std::unique_ptr<State> state_;
 };

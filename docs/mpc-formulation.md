@@ -69,7 +69,8 @@ At each control period:
 5. **SQP iterations > 1** linearize again around the new solution and solve again. This helps with large heading
    changes.
 6. Apply `u_0` (zero-order hold) and warm-start the next solve. If OSQP gives no usable solution, the controller
-   applies the fallback turn command of the model, brakes gently, and drops the warm start.
+   applies the fallback turn command of the model, brakes gently, and drops the warm start. A QP with a value that is not
+   finite, a solution that is not finite and an error of OSQP all count as no usable solution.
 
 The cost penalizes jerk, and no constraint limits it. A hard jerk limit together with `v ≥ 0` can be infeasible near a
 stop. In this form, the QP is feasible from any measured state.

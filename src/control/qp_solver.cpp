@@ -50,6 +50,12 @@ namespace {
     OSQPCscMatrix view_{};
   };
 
+  auto is_finite(const QpProblem& problem) -> bool
+  {
+    return problem.hessian.coeffs().allFinite() and problem.constraints.coeffs().allFinite()
+           and problem.gradient.allFinite() and problem.lower.allFinite() and problem.upper.allFinite();
+  }
+
   struct SolverDeleter
   {
     void operator()(OSQPSolver* solver) const { osqp_cleanup(solver); }
@@ -137,6 +143,12 @@ void QpSolver::reset()
   state_->ready = false;
 }
 
+auto QpSolver::fail() -> QpResult
+{
+  reset();
+  return QpResult{};
+}
+
 auto QpSolver::solve(const QpProblem& problem, const QpSettings& settings, const std::optional<Eigen::VectorXd>& warm_start)
   -> QpResult
 {
@@ -145,6 +157,8 @@ auto QpSolver::solve(const QpProblem& problem, const QpSettings& settings, const
   CscMatrix constraints{ problem.constraints };
   const auto variables = static_cast<OSQPInt>(problem.gradient.size());
   const auto rows = static_cast<OSQPInt>(problem.lower.size());
+
+  if (not is_finite(problem)) { return fail(); }
 
   const bool structure_changed =
     not state_->ready or variables != state_->variables or rows != state_->rows
@@ -165,10 +179,7 @@ auto QpSolver::solve(const QpProblem& problem, const QpSettings& settings, const
       variables,
       &osqp_settings);
     state_->solver.reset(raw_solver);
-    if (setup_error != 0) {
-      state_->ready = false;
-      return QpResult{};
-    }
+    if (setup_error != 0) { return fail(); }
     state_->hessian_inner = hessian.inner();
     state_->hessian_outer = hessian.outer();
     state_->constraint_inner = constraints.inner();
@@ -180,16 +191,24 @@ auto QpSolver::solve(const QpProblem& problem, const QpSettings& settings, const
   } else {
     // Same structure: write the new values into the existing factorization workspace. This needs no allocation and no
     // symbolic re-ordering.
-    osqp_update_data_mat(
-      state_->solver.get(), hessian.values(), nullptr, hessian.nnz(), constraints.values(), nullptr, constraints.nnz());
-    osqp_update_data_vec(state_->solver.get(), problem.gradient.data(), problem.lower.data(), problem.upper.data());
+    const OSQPInt matrix_error = osqp_update_data_mat(state_->solver.get(),
+      hessian.values(),
+      nullptr,
+      hessian.nnz(),
+      constraints.values(),
+      nullptr,
+      constraints.nnz());
+    if (matrix_error != 0) { return fail(); }
+    const OSQPInt vector_error =
+      osqp_update_data_vec(state_->solver.get(), problem.gradient.data(), problem.lower.data(), problem.upper.data());
+    if (vector_error != 0) { return fail(); }
   }
 
   OSQPSolver* solver = state_->solver.get();
   if (warm_start and warm_start->size() == problem.gradient.size()) {
     osqp_warm_start(solver, warm_start->data(), nullptr);
   }
-  osqp_solve(solver);
+  if (osqp_solve(solver) != 0) { return fail(); }
 
   const auto* info = solver->info;
   QpResult result;
@@ -200,6 +219,7 @@ auto QpSolver::solve(const QpProblem& problem, const QpSettings& settings, const
   result.solve_time_ms = info->solve_time * 1000.0;
   result.objective = info->obj_val;
   result.solution = Eigen::Map<const Eigen::VectorXd>(solver->solution->x, problem.gradient.size());
+  if (is_usable(result.status) and not result.solution.allFinite()) { return fail(); }
   return result;
 }
 

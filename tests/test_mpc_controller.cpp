@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <numbers>
 #include <utility>
+#include <vector>
 
 #include "control/ground_estimator.hpp"
 #include "control/mpc_controller.hpp"
@@ -494,4 +496,79 @@ TEST_CASE("MPC answers a hold reference for a skid-steer with the full service b
 
   CHECK(output.command.acceleration == Approx(-controller.config().longitudinal.max_deceleration));
   CHECK(output.command.turn == Approx(0.0));
+}
+
+namespace {
+constexpr double not_a_number = std::numeric_limits<double>::quiet_NaN();
+
+auto healthy_request(const AckermannMpc& controller) -> control::ControlRequest
+{
+  return request_for({ .y = 0.5, .speed = 5.0 }, straight_reference(5.0, controller.horizon_steps(), controller.step_dt()));
+}
+
+// One request for each input that can lose its value.
+auto requests_with_a_lost_value(const control::ControlRequest& healthy) -> std::vector<control::ControlRequest>
+{
+  std::vector<control::ControlRequest> requests(8, healthy);
+  requests[0].estimate.state.x = not_a_number;
+  requests[1].estimate.state.y = not_a_number;
+  requests[2].estimate.state.yaw = not_a_number;
+  requests[3].estimate.state.speed = not_a_number;
+  requests[4].reference.points[5].curvature = not_a_number;
+  requests[5].reference.points[5].speed = not_a_number;
+  requests[6].ground.resistance = not_a_number;
+  requests[7].ground.turn_response = not_a_number;
+  return requests;
+}
+}// namespace
+
+TEST_CASE("MPC brakes when an input is not a number, and reports that it has no solution", "[mpc][non_finite]")
+{
+  for (const auto& request : requests_with_a_lost_value(healthy_request(make_ackermann_mpc()))) {
+    auto controller = make_ackermann_mpc();
+    REQUIRE(control::is_usable(controller.compute(healthy_request(controller)).diagnostics.status));
+
+    const auto output = controller.compute(request);
+
+    CHECK_FALSE(control::is_usable(output.diagnostics.status));
+    CHECK(output.command.acceleration < 0.0);
+    CHECK(control::is_finite(output.command));
+  }
+}
+
+TEST_CASE("MPC gives the drive no plan with a state that is not a number", "[mpc][non_finite]")
+{
+  for (const auto& request : requests_with_a_lost_value(healthy_request(make_ackermann_mpc()))) {
+    auto controller = make_ackermann_mpc();
+
+    const auto output = controller.compute(request);
+
+    CHECK(std::ranges::all_of(output.predicted_states, [](const auto& state) { return control::is_finite(state); }));
+  }
+}
+
+TEST_CASE("MPC solves the cycle after an input that is not a number", "[mpc][non_finite]")
+{
+  for (const auto& request : requests_with_a_lost_value(healthy_request(make_ackermann_mpc()))) {
+    auto controller = make_ackermann_mpc();
+    auto next = healthy_request(controller);
+    next.previous_command = controller.compute(request).command;
+
+    const auto output = controller.compute(next);
+
+    CHECK(control::is_usable(output.diagnostics.status));
+    CHECK(control::is_finite(output.command));
+  }
+}
+
+TEST_CASE("MPC does not carry on a previous command that is not a number", "[mpc][non_finite]")
+{
+  auto controller = make_ackermann_mpc();
+  auto drive = healthy_request(controller);
+  drive.previous_command = { .acceleration = not_a_number, .turn = not_a_number };
+  auto hold = drive;
+  hold.reference = hold_reference(controller.horizon_steps());
+
+  CHECK(control::is_finite(controller.compute(drive).command));
+  CHECK(control::is_finite(controller.compute(hold).command));
 }

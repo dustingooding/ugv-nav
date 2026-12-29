@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -318,6 +319,59 @@ TEST_CASE("Control runtime: an estimate with no heading or no speed gives no com
   CHECK(without_heading.error() == control::NoCommand::heading_invalid);
   REQUIRE_FALSE(without_speed.has_value());
   CHECK(without_speed.error() == control::NoCommand::speed_invalid);
+  CHECK(runtime.controller().requests.empty());
+}
+
+TEST_CASE("Control runtime: a speed, heading or time that is not a number counts as lost", "[control_runtime][non_finite]")
+{
+  const double not_a_number = std::numeric_limits<double>::quiet_NaN();
+  auto no_speed = cycle_at(0.05, { .x = 500.0, .speed = not_a_number });
+  auto no_heading = cycle_at(0.05, { .x = 500.0, .yaw = not_a_number, .speed = 90.0 });
+  auto no_time = cycle_at(0.05, { .x = 500.0, .speed = 90.0 });
+  no_time.estimate.valid_at = not_a_number;
+
+  for (const auto& input : { no_speed, no_heading, no_time }) {
+    auto runtime = runtime_with();
+    REQUIRE(runtime.cycle(cycle_at(0.0, { .x = 10.0, .speed = 4.0 })).has_value());
+
+    REQUIRE(runtime.cycle(input).has_value());
+
+    const auto& status = std::as_const(runtime).guidance().status();
+    CHECK(status.emergency_stop_cause == control::EmergencyStopCause::state_lost);
+    CHECK(runtime.controller().requests.back().estimate.state.x == Approx(10.2));
+    CHECK(runtime.controller().requests.back().estimate.state.speed == Approx(4.0));
+  }
+}
+
+TEST_CASE("Control runtime: a position that is not a number counts as lost", "[control_runtime][non_finite]")
+{
+  const double not_a_number = std::numeric_limits<double>::quiet_NaN();
+  auto no_position = cycle_at(0.05, { .y = not_a_number, .speed = 3.9 });
+  auto no_frame = cycle_at(0.05, { .x = 500.0, .speed = 3.9 });
+  no_frame.estimate.odom_to_map.rotation = not_a_number;
+
+  for (const auto& input : { no_position, no_frame }) {
+    auto runtime = runtime_with();
+    REQUIRE(runtime.cycle(cycle_at(0.0, { .x = 10.0, .speed = 4.0 })).has_value());
+
+    REQUIRE(runtime.cycle(input).has_value());
+
+    const auto& status = std::as_const(runtime).guidance().status();
+    REQUIRE(std::holds_alternative<control::Stopping>(status.motion));
+    CHECK(std::get<control::Stopping>(status.motion).stop.cause == control::StopCause::position_lost);
+    CHECK(runtime.controller().requests.back().estimate.state.x == Approx(10.2));
+    CHECK(runtime.controller().requests.back().estimate.state.y == Approx(0.0));
+  }
+}
+
+TEST_CASE("Control runtime: a first estimate that is not a number gives no command", "[control_runtime][non_finite]")
+{
+  auto runtime = runtime_with();
+
+  const auto command = runtime.cycle(cycle_at(0.0, { .x = std::numeric_limits<double>::quiet_NaN() }));
+
+  REQUIRE_FALSE(command.has_value());
+  CHECK(command.error() == control::NoCommand::position_invalid);
   CHECK(runtime.controller().requests.empty());
 }
 
