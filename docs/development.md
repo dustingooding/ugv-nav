@@ -58,6 +58,9 @@ the test presets `gcc-release-unit`, `gcc-release-missions`, `gcc-release-proof`
 are the three parts of `gcc-release`.
 The full, guided and timing sweeps run only locally.
 
+Each CI run saves a compiler cache with the objects of its build only (about 230 MB), and then deletes the older compiler
+caches of the same branch or pull request. The Ada tools have their own cache, which changes only with their versions.
+
 ## Ada tools
 
 `src/assured/` holds the parts of the vehicle software that are proven, in SPARK, the provable subset of Ada. CMake calls
