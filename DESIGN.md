@@ -1391,7 +1391,7 @@ lower turn weights because its turn input is a yaw rate.
     - Ground that the vehicle did not sense or learn keeps the ground of the course. Low confidence alone makes no plan
       slower.
     - The local map changes between control cycles, so a plan reads it within one cycle only, and once for each point.
-  - **Shift beside the path** (`ShiftPlanner`, `guidance.shift`, off by default): a local planner for cheaper ground within
+  - **Shift beside the path** (`ShiftPlanner`, `guidance.shift`, on for each vehicle): a local planner for cheaper ground within
     `most_offset` of the designated path. Every `interval`, `choose_shift` finds the cheapest way over the stretch ahead
     that the local map covers, and `problem_of` checks it (a turn too tight, lethal ground at any confidence, a zone, a place
     off the map, ground that would hold the vehicle, a turn that it cannot slow for).

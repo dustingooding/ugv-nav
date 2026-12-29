@@ -271,19 +271,20 @@ foreach(vehicle f150 x_maxx warthog)
   set_tests_properties("mission: ${vehicle} learned_ice without sensing" PROPERTIES
     PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 endforeach()
-# A stream runs along the straight route, and the planner's map holds dry ground there. The vehicle drives through it.
+# A stream runs along the straight route, and the planner's map holds dry ground there. The vehicle must stay on its route,
+# so it drives through the stream.
 foreach(vehicle f150 x_maxx warthog)
   add_test(NAME "mission: ${vehicle} stream"
     COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface stream --set map_surface=dry
+            --set vehicles.${vehicle}.guidance.shift.enabled=false
             --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
   set_tests_properties("mission: ${vehicle} stream" PROPERTIES PASS_REGULAR_EXPRESSION
     "ground readings on the planner's map: [0-9]+, least grip learned 0\\.3[0-9] .*-> PASS" LABELS mission)
 endforeach()
-# The same with the shift: the vehicle goes beside the stream, on the side where the stream does not come from.
+# As the vehicles ship, they go beside the stream, on the side where the stream does not come from.
 foreach(vehicle f150 x_maxx warthog)
   add_test(NAME "mission: ${vehicle} beside the stream"
     COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface stream --set map_surface=dry
-            --set vehicles.${vehicle}.guidance.shift.enabled=true
             --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
   set_tests_properties("mission: ${vehicle} beside the stream" PROPERTIES PASS_REGULAR_EXPRESSION
     "beside the route on cheaper ground: up to 0\\.0 m to the left, [12]\\.[0-9] m to the right.*-> PASS" LABELS mission)
@@ -292,15 +293,13 @@ endforeach()
 add_test(NAME "mission: warthog beside a stream that would hold it"
   COMMAND vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry
           --set "surfaces.stream.strips=[{\"points\":[[12,45],[22,10],[78,10],[88,45]],\"width\":1.2,\"edge\":0.15,\"grip\":0.35,\"drag\":6}]"
-          --set vehicles.warthog.guidance.shift.enabled=true
           --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
 set_tests_properties("mission: warthog beside a stream that would hold it" PROPERTIES
   PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 # The way back to the path is longer than the vehicle sees ahead. It is back at each required waypoint in time.
 add_test(NAME "mission: f150 back from a shift at each required waypoint"
   COMMAND vehicle_sim --headless --vehicle f150 --scenario circuit --terrain ridge --surface mud_patches
-          --set map_surface=dry --sensors rtk --set costmap.sensing.enabled=true --seed 2
-          --set vehicles.f150.guidance.shift.enabled=true)
+          --set map_surface=dry --sensors rtk --set costmap.sensing.enabled=true --seed 2)
 set_tests_properties("mission: f150 back from a shift at each required waypoint" PROPERTIES
   PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
 # The planner's map has the wrong ground, and the vehicle senses the ground ahead. It plans its speed on that: it stays on its

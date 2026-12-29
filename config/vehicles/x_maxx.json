@@ -91,7 +91,7 @@
     "stopped_speed": 0.1,
     "impasse": { "stall_distance": 0.25, "slide_growth": 0.25 },
     // About 2.5 widths of the outline to each side of the path.
-    "shift": { "most_offset": 1.35 }
+    "shift": { "enabled": true, "most_offset": 1.35 }
   },
 
   // [m] The cells of the guidance's local map: half of the outline's width, because a cell of the planner's map (0.5 m)

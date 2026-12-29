@@ -102,10 +102,10 @@ A heading command still drives over a cliff that no source knows. The headless r
 
 A vehicle can leave its route a little for cheaper ground beside it, for example when a stream runs along the route. The
 guidance chooses this shift on the local map every 0.5 s, and comes back to the route after it. The route stays the
-approved one: progress, waypoints and laps count along it. This is off by default. The section `guidance.shift` of a vehicle
+approved one: progress, waypoints and laps count along it. This is on for each vehicle. The section `guidance.shift` of a vehicle
 file sets it:
 
-- `enabled`: the switch, `false` by default.
+- `enabled`: the switch, `true` in the shipped vehicle files.
 - `most_offset`: the most distance to each side of the route. It is 2.5 vehicle widths: 5.1 m for the F-150, 3.5 m for the
   Warthog and 1.35 m for the X-Maxx.
   A route can set less, with `most_offset` in its [request](http-api.md#routes-and-zones), in a waypoint file or in a mission
@@ -122,8 +122,7 @@ the ground that it drove on and the map of the planner, so it finds a stream onl
 
 ```sh
 # The map does not hold the stream. The vehicle sees it and drives beside it.
-vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry --mission tests/missions/stream.json \
-  --set vehicles.warthog.guidance.shift.enabled=true
+vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry --mission tests/missions/stream.json
 ```
 
 The cost of the ground counts on the heading of the route: up a slope, mud costs more than on the level, although gravity
@@ -179,8 +178,9 @@ vehicle_sim --headless --vehicle x_maxx --scenario slalom --surface ice --set ma
 The surface `stream` has a narrow stream along a straight route, with dry ground beside it:
 
 ```sh
-# The map does not hold the stream. The vehicle drives through it.
-vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry --mission tests/missions/stream.json
+# The map does not hold the stream. The vehicle must stay on its route, so it drives through the stream.
+vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry --mission tests/missions/stream.json \
+  --set vehicles.warthog.guidance.shift.enabled=false
 ```
 
 ## Cliff missions
