@@ -6,11 +6,14 @@ The build needs GCC 13, CMake and Ninja. On the development machine, they come f
 [`spack.yaml`](../spack.yaml)). `.envrc` activates it from the Spack installation in `/data/spack`. On another machine,
 change that path, or put the three tools on the `PATH` and skip the first command.
 
+The proven parts of the vehicle software in `src/assured/` also need the Ada tools: see [Ada tools](#ada-tools).
+
 ```sh
 direnv allow                       # or: source .envrc (it also sets CTEST_PARALLEL_LEVEL to the core count)
 cmake --preset=gcc-release
 cmake --build --preset=gcc-release
 ctest --preset=gcc-release           # unit and closed-loop tests, and the operator missions in tests/missions/
+ctest --preset=gcc-release-proof   # only the proof of the Ada library (it is also a part of gcc-release)
 ctest --preset=gcc-release-quick   # a sample of the two sweeps below (60 runs), for checks between slices
 ctest --preset=gcc-release-sweep   # the runs of tests/sweep_expectations.txt, and nine runs with noisy sensors
 ctest --preset=gcc-release-guided  # the runs of tests/guided_expectations.txt: the X-Maxx behind an autopilot
@@ -50,6 +53,49 @@ the cache. The debug information of a cached object can name the checkout that c
 first. To debug with the correct source paths, build with `CCACHE_DISABLE=1`.
 
 GitHub Actions (`.github/workflows/ci.yml`) builds `gcc-release` on each push to `main` and on each pull request. It
-uses the GCC 13, CMake and Ninja of the `ubuntu-24.04` image, not Spack. Three jobs then run the test presets
-`gcc-release-unit`, `gcc-release-missions` and `gcc-release-quick`. The first two are the two parts of `gcc-release`.
+uses the GCC 13, CMake and Ninja of the `ubuntu-24.04` image, not Spack, and the Ada tools from Alire. Four jobs then run
+the test presets `gcc-release-unit`, `gcc-release-missions`, `gcc-release-proof` and `gcc-release-quick`. The first three
+are the three parts of `gcc-release`.
 The full, guided and timing sweeps run only locally.
+
+## Ada tools
+
+`src/assured/` holds the parts of the vehicle software that are proven, in SPARK, the provable subset of Ada. CMake calls
+`gprbuild`, which makes the static library `libassured.a`. A C++ header in `src/assured/include/` wraps its C interface.
+
+The tools come from [Alire](https://alire.ada.dev), the package manager of Ada. All other tools come from Spack. The
+installation needs no root rights and about 1.3 GB in `~/.alire`:
+
+```sh
+mkdir /tmp/alire && cd /tmp/alire
+curl -LO https://github.com/alire-project/alire/releases/download/v2.1.1/alr-2.1.1-bin-x86_64-linux.zip
+echo "09c66bcd8c35dd4b97b72c3d9b76e44caa6964a2db35aba069f396f00f1f64c7  alr-2.1.1-bin-x86_64-linux.zip" | sha256sum -c
+unzip alr-2.1.1-bin-x86_64-linux.zip && install bin/alr ~/.local/bin/
+alr install gnat_native=16.1.0 gprbuild=26.0.1 gnatprove=16.1.0   # Alire checks the SHA-256 of each download
+```
+
+Do not put `~/.alire/bin` on the `PATH`. It also holds a `gcc` and a `g++` 16, which would replace the compiler of the C++
+code. CMake looks in `~/.alire/bin` first, then on the `PATH`.
+
+- **Without gprbuild,** the configuration stops with a message. `-D UGV_NAV_BUILD_ASSURED=OFF` builds without the proven
+  parts and their tests.
+- **Without GNATprove,** the library builds, and CTest has no proof test.
+
+`ctest --preset=gcc-release-proof` runs the proof. It fails on each check that GNATprove cannot prove. To see all checks,
+also the proven ones, or to use more effort, call GNATprove directly:
+
+```sh
+~/.alire/bin/gnatprove -P src/assured/assured.gpr -XASSURED_BUILD_DIR=$PWD/out/build/gcc-release/src/assured \
+  -j0 --report=all --level=4
+```
+
+A new Ada file must be in the `DEPENDS` list of `src/assured/CMakeLists.txt`, so that a change to it builds the library
+again.
+
+These rules keep the library independent of the Ada run-time library:
+
+- `assured.adc` forbids exceptions, the heap, the secondary stack and elaboration code. The compiler refuses a unit that
+  breaks a rule.
+- A test makes sure that the library uses no symbol from outside.
+- A `double` crosses the interface as its 64 raw bits. The Ada code makes a number of them only after a check with
+  `'Valid`, because SPARK assumes that each floating-point number is finite.

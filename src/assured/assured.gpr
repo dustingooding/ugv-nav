@@ -1,0 +1,30 @@
+--  Builds the static library libassured.a, and is the project of the proof.
+--  CMake calls gprbuild and gnatprove with ASSURED_BUILD_DIR.
+
+library project Assured is
+
+   Build_Dir := external ("ASSURED_BUILD_DIR");
+
+   for Languages use ("Ada");
+   for Source_Dirs use (".");
+   for Object_Dir use Build_Dir & "/obj";
+   for Library_Dir use Build_Dir & "/lib";
+   for Library_Name use "assured";
+   for Library_Kind use "static";
+   for Create_Missing_Dirs use "True";
+
+   package Builder is
+      for Global_Configuration_Pragmas use "assured.adc";
+   end Builder;
+
+   --  All presets compile the proven code with the same switches. With -gnatn, the compiler puts the code of 'Valid in line:
+   --  without it, the library calls the Ada run-time library.
+   package Compiler is
+      for Default_Switches ("Ada") use ("-O2", "-gnatn", "-g", "-gnat2022", "-gnatwa", "-gnatwe");
+   end Compiler;
+
+   package Prove is
+      for Proof_Switches ("Ada") use ("--level=2", "--timeout=30", "--checks-as-errors=on", "--warnings=error");
+   end Prove;
+
+end Assured;

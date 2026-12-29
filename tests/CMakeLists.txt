@@ -119,6 +119,27 @@ catch_discover_tests(costmap_tests)
 add_executable(config_tests test_config_fields.cpp)
 target_link_libraries(config_tests PRIVATE control::control config::config Catch2::Catch2WithMain)
 catch_discover_tests(config_tests)
+# The proven parts in Ada, called from C++: their tests link only the assured library.
+if(UGV_NAV_BUILD_ASSURED)
+  add_executable(assured_tests test_assured_bounded_value.cpp)
+  target_link_libraries(assured_tests PRIVATE assured::assured Catch2::Catch2WithMain)
+  catch_discover_tests(assured_tests)
+
+  add_test(NAME "build: the assured library does not use the Ada run-time library"
+    COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:assured::assured>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_external_symbols.cmake)
+
+  find_program(GNATPROVE_EXECUTABLE gnatprove HINTS $ENV{HOME}/.alire/bin)
+  if(GNATPROVE_EXECUTABLE)
+    # It fails on each check that GNATprove cannot prove (the switches are in assured.gpr).
+    add_test(NAME "proof: the assured library"
+      COMMAND ${GNATPROVE_EXECUTABLE} -j0 -P ${PROJECT_SOURCE_DIR}/src/assured/assured.gpr
+              -XASSURED_BUILD_DIR=${PROJECT_BINARY_DIR}/src/assured)
+    set_tests_properties("proof: the assured library" PROPERTIES LABELS proof)
+  else()
+    message(STATUS "gnatprove is not in $ENV{HOME}/.alire/bin or on the PATH: CTest does not run the proof")
+  endif()
+endif()
 
 add_test(NAME "build: the configuration library has no simulation symbols"
   COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_config>

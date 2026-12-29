@@ -30,6 +30,9 @@ jobs:
       - name: Install ccache
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ccache
 
+      - name: Install the Ada tools
+        uses: ./.github/actions/ada-tools
+
       - name: Restore the compiler cache
         id: compiler-cache
         uses: actions/cache/restore@v6
@@ -79,6 +82,8 @@ jobs:
             preset: gcc-release-missions
           - name: Quick sweep sample
             preset: gcc-release-quick
+          - name: Proof
+            preset: gcc-release-proof
 
     steps:
       - uses: actions/checkout@v7
@@ -87,6 +92,10 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: build
+
+      - name: Install the Ada tools
+        if: matrix.preset == 'gcc-release-proof'
+        uses: ./.github/actions/ada-tools
 
       # The test files hold absolute paths: the workspace has the same path in each job.
       - name: Unpack the build
