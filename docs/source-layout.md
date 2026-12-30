@@ -53,7 +53,9 @@ src/control/              library control::control (namespace control): guidance
   sensor_spec             SensorSet: the sensors of a vehicle, their timing and their errors
   frame_transform, ground_in_frame   where one frame lies in another, and a ground source seen from another frame
   pose_smoother           spreads a correction of the position over time
-  estimate_switch         takes the autopilot's estimate when the vehicle's own filter fails
+  estimate_switch         takes the autopilot's estimate when the vehicle's own filter fails: it calls the proven step
+  estimate_monitor        whether a cycle can drive on its estimate, and when the position is lost: proven steps
+  emergency_stop          the gear and the latch of the emergency stop: proven steps
   state_estimate          StateEstimate: the state with its covariance, status and age, and the ground slope
   local_ground            the estimated slope and its trend for the prediction models, and no map
   control_cycle_input     ControlCycleInput: the estimate and the sensor readings of one cycle
@@ -116,6 +118,11 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
                           physics rate; a direct link or MAVLink
   ground_truth_slope      the truth provider's slope and slope trend under the vehicle, for the state estimate
 src/assured/              library assured::assured (namespace assured): the proven parts in Ada/SPARK, behind a C interface
+  assured-bounded_value, assured-clock, assured-flags   numbers, times and flags from their raw bits
+  assured-command_gate    the limits and the stop of the setpoints for the autopilot
+  assured-estimates       when an estimate is usable, and when it is a new one
+  assured-estimate_switch, assured-estimate_monitor, assured-emergency_stop   the safety decisions
+  include/assured/        the C++ headers that wrap the C interface
 src/config/               library config::config (namespace config): strict JSON documents for the control-side parameters
   document, fields        reads and merges documents; maps the fields of a structure to JSON
   control_fields, sensor_fields   the JSON fields of the control parameters and the sensor sets

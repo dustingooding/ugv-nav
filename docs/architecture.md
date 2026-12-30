@@ -548,7 +548,7 @@ flowchart TB
   estimation["<b>estimation::estimation</b><br/>[library, src/estimation]<br/>navigation filter, slope"]:::vehicle
   mavlink["<b>mavlink_link::link</b><br/>[library, src/mavlink]<br/>guided-mode messages"]:::vehicle
   control["<b>control::control</b><br/>[library, src/control]<br/>guidance, MPC, ground estimator, runtime"]:::vehicle
-  assured["<b>assured::assured</b><br/>[library in Ada/SPARK, src/assured]<br/>command gate, proven"]:::vehicle
+  assured["<b>assured::assured</b><br/>[library in Ada/SPARK, src/assured]<br/>command gate, safety decisions, proven"]:::vehicle
   costmap["<b>costmap::costmap</b><br/>[library, src/costmap]<br/>ground map, costmap, zones, search"]:::vehicle
 
   httplib["cpp-httplib"]:::ext

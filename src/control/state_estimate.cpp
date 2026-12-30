@@ -35,20 +35,6 @@ auto StateEstimate::position_standard_deviation() const -> double
   return std::sqrt(std::max(0.0, largest));
 }
 
-auto statuses_of_finite_values(const StateEstimate& estimate) -> EstimateStatuses
-{
-  const auto& state = estimate.state;
-  const auto& odom_to_map = estimate.odom_to_map;
-  const bool timed = std::isfinite(estimate.valid_at);
-  const bool placed = std::isfinite(state.x) and std::isfinite(state.y) and odom_to_map.translation.allFinite()
-                      and std::isfinite(odom_to_map.rotation);
-  auto statuses = estimate.status;
-  if (not timed or not placed) { statuses.position = EstimateStatus::invalid; }
-  if (not timed or not std::isfinite(state.yaw)) { statuses.heading = EstimateStatus::invalid; }
-  if (not timed or not std::isfinite(state.speed)) { statuses.speed = EstimateStatus::invalid; }
-  return statuses;
-}
-
 auto exact_estimate(const VehicleState& state, double valid_at) -> StateEstimate
 {
   return { .valid_at = valid_at,

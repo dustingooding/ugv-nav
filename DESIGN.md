@@ -109,8 +109,8 @@ headers in `include/<namespace>/`:
 - `src/control/` (`control::control`, namespace `control`): guidance and control. It runs on the vehicle, so it has
   no I/O and no plant.
 - `src/assured/` (`assured::assured`, namespace `assured`): the proven parts, in Ada/SPARK, behind a C interface. It runs
-  on the vehicle and depends on nothing. `control` uses its command gate (§6). [Ada tools](docs/development.md#ada-tools)
-  describes the build and the proof.
+  on the vehicle and depends on nothing. `control` uses its command gate (§6) and its safety decisions (§4).
+  [Ada tools](docs/development.md#ada-tools) describes the build and the proof.
 - `src/estimation/` (`estimation::estimation`, namespace `estimation`): the parts of the state estimator (§4a). It runs on
   the vehicle and depends on `control`, never the reverse.
 - `src/config/` (`config::config`, namespace `config`): strict JSON documents for the control-side parameters (§13). It
@@ -235,7 +235,28 @@ plant. The QP code stays the same.
     (`forget_last_cycle`): the speed that changed in the gap would read as a load of 10 m/s². When only
     the position is invalid, the runtime carries on the position and the guidance stops in comfort (§8).
   - A position, heading or speed with a value that is not finite counts as invalid, and so do all three without a finite
-    time.
+    time. A position whose covariance is not finite is invalid too: nothing says how certain it is. When the clock of the
+    runtime is not finite or goes back, the state is lost, because nothing can time the estimate.
+  - `EstimateMonitor` (`control/estimate_monitor.hpp`) makes these decisions. It is one of the proven safety decisions.
+- **The safety decisions** are in Ada (`src/assured/`), and GNATprove proves their contracts for any input bits. Each is a
+  function with no memory: the state before and the inputs give the next state. The C++ class around it keeps the state.
+  - **`EstimateSwitch`** (`assured-estimate_switch.*`): the backup takes over exactly when the filter fails and the backup
+    works. The filter takes over again exactly when it works and says that the vehicle stands, and the backup does not
+    say that it moves. A switch never goes to an estimate that is not usable.
+  - **`EstimateMonitor`** (`assured-estimate_monitor.*`): the control side uses an estimate only when its speed and its
+    heading are usable numbers and its time moved forward within 0.3 s. After the first command, each cycle gives one.
+    After a loss, the estimate counts again only from the release of the emergency stop. `is_position_lost` is here too
+    (§8).
+  - **`EmergencyStopLatch`** (`control/emergency_stop.hpp`, `assured-emergency_stop.*`): while the emergency stop is
+    latched, the gear is Park, and only the release ends it (§8).
+  - `assured-estimates.ads` states when an estimate is usable. A position that initializes is not. Only a later time
+    makes an estimate new: after a time that jumped ahead by mistake, the estimates are not new until the estimator
+    restarts. The switch and the monitor share these rules, so a value that stops the vehicle also makes the filter
+    fail, and the backup takes over first.
+  - **What the proof does not cover:** an estimate that is wrong but has usable numbers and statuses. The C++ code that
+    keeps the states, calls the steps in each cycle and brakes. The tools, as for the command gate (§6).
+    `tests/safety_decisions_reference.cpp` has the same decisions in C++, and the tests compare the two on random
+    sequences.
 - **`StateEstimate`** is the state of the vehicle as the control side knows it: the pose and the speed with their
   covariance, a status for the position, the heading and the speed, the source of the position, and the ground slope
   (the gradient in the map frame, with its covariance) and its trend, when the producer gives them. A navigation filter,
@@ -270,11 +291,13 @@ plant. The QP code stays the same.
 - **`EstimateSwitch`** (`control/estimate_switch.hpp`) gives the control side one estimate from two producers: the
   `StateEstimator` drives, and the filter of the autopilot (EKF3) runs beside it as its backup.
   - The estimator fails when it gives no newer estimate for 0.1 s (`silence`, shorter than the 0.3 s after which the
-    runtime stops the vehicle), or no usable position, heading or speed. The backup then takes over, if its position,
-    heading and speed are aligned. A GNSS outage makes no switch: the estimator carries the position on, and the backup
-    is not aligned. When both fail, the vehicle stops as it does without a backup.
-  - The backup stays in use until the vehicle stands and the estimator works again. An estimator that starts again needs a
-    vehicle at rest anyway.
+    runtime stops the vehicle), or no usable position, heading or speed. A value that is not finite is not usable,
+    whatever its status says. The backup then takes over, if its position, heading and speed are aligned. A GNSS outage
+    makes no switch: the estimator carries the position on, and the backup is not aligned. When both fail, the vehicle
+    stops as it does without a backup.
+  - The backup stays in use until the vehicle stands and the estimator works again. A backup that is silent or has no
+    usable speed does not have to say that the vehicle stands: its last speed would keep the estimator out for good. An
+    estimator that starts again needs a vehicle at rest anyway.
   - `odom` goes on through a switch. The pose in it moves on from the last estimate, and the difference between the two
     producers changes `odom_to_map`. So the pose smoother spreads it, heading included, and the ground on the local map
     stays beside the vehicle.
@@ -966,7 +989,7 @@ lower turn weights because its turn input is a yaw rate.
     - In dead reckoning, the vehicle drives on, slower from a standard deviation of `slowing_position_deviation` (2.5 m)
       to a third of the speed at `most_position_deviation` (5 m). Past it, the position is lost: the vehicle stops in
       comfort along its path and holds. The hold is not latched. It ends when a fix corrects the position again, or
-      when the deviation is below 2.5 m.
+      when the deviation is not above 2.5 m. A deviation that is not finite counts as a lost position.
     - On an estimate of the backup (`StateEstimate::from_backup`), the vehicle drives on at `backup_speed_share` (0.5) of
       the speed, because the next failure has no backup. It slows with 0.5 m/s² of
       braking at most, with what the brakes need to hold the speed on a descent. On a steep descent it keeps its speed
@@ -996,9 +1019,9 @@ lower turn weights because its turn input is a yaw rate.
       dry ground the F-150 stops in about 9 m, against 25 m in Park.
     - The operator engages it, or the controller's solves do (`emergency_stop_cause`): the runtime tells the guidance
       after each solve whether the command was usable (`report_solve`), and solves that fail without a usable one
-      between them for `solver_failure_time` (0.5 s) engage it. While they fail, each cycle's fallback command already
-      brakes at half the deceleration limit. Once at rest, the hold needs no solve. In the sweeps no solve fails, so
-      the trigger changes no run.
+      between them for `solver_failure_time` (0.5 s) engage it. Failures at a time that is not finite engage it at once.
+      While they fail, each cycle's fallback command already brakes at half the deceleration limit. Once at rest, the
+      hold needs no solve. In the sweeps no solve fails, so the trigger changes no run.
     - Below `stopped_speed` the reference becomes the hold (`make_hold_reference`, `TrackingMode::hold`): the pose and
       yaw where the vehicle stopped, at zero speed. The MPC answers it with the full service brake (§7).
     - Drive resumes the route from the vehicle's projection. In Drive, before any command and after an open route
@@ -1957,6 +1980,11 @@ This section records why the design is as it is, and which approaches it replace
   the gyro still carry the vehicle well: in 45 s without GNSS on `rtk` the error stayed below 1 m. Without the speed or
   the heading, nothing shows where the vehicle goes in the next second. The first stop ends when fixes come back. The
   second is latched, because an operator must see why the estimate failed.
+- **A fault in an input of a safety decision counts as the worse case.** The decisions were in C++ first, and a
+  comparison with a NaN is false there. So a filter with a NaN and the status `aligned` was no failure, and the vehicle
+  stopped although its backup worked. A NaN of the clock stopped the count of the 0.3 s, and a NaN in the covariance
+  read as a deviation of zero. The contracts state each of these as a failure. In the sweeps, the decisions are the same
+  as before.
 - **The vehicle learns the ground beside the controller, not in it.** The guidance, the controller and the planner's map
   all use what the vehicle learned. One `GroundEstimator` thus gives one `GroundEstimate` to all of them, and another
   controller can use it. The limits and the axle layout have one place in the configuration, the `mpc` section,

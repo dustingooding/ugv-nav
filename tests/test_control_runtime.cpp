@@ -349,8 +349,10 @@ TEST_CASE("Control runtime: a position that is not a number counts as lost", "[c
   auto no_position = cycle_at(0.05, { .y = not_a_number, .speed = 3.9 });
   auto no_frame = cycle_at(0.05, { .x = 500.0, .speed = 3.9 });
   no_frame.estimate.odom_to_map.rotation = not_a_number;
+  auto no_covariance = cycle_at(0.05, { .x = 500.0, .speed = 3.9 });
+  no_covariance.estimate.pose_covariance(0, 0) = not_a_number;
 
-  for (const auto& input : { no_position, no_frame }) {
+  for (const auto& input : { no_position, no_frame, no_covariance }) {
     auto runtime = runtime_with();
     REQUIRE(runtime.cycle(cycle_at(0.0, { .x = 10.0, .speed = 4.0 })).has_value());
 
@@ -361,6 +363,22 @@ TEST_CASE("Control runtime: a position that is not a number counts as lost", "[c
     CHECK(std::get<control::Stopping>(status.motion).stop.cause == control::StopCause::position_lost);
     CHECK(runtime.controller().requests.back().estimate.state.x == Approx(10.2));
     CHECK(runtime.controller().requests.back().estimate.state.y == Approx(0.0));
+  }
+}
+
+TEST_CASE("Control runtime: a clock that is not a number, or that goes back, engages the emergency stop",
+  "[control_runtime][non_finite]")
+{
+  for (const double time : { std::numeric_limits<double>::quiet_NaN(), 0.9 }) {
+    auto runtime = runtime_with();
+    REQUIRE(runtime.cycle(cycle_at(1.0, { .speed = 4.0 })).has_value());
+    auto input = cycle_at(1.05, { .speed = 4.0 });
+    input.time = time;
+
+    REQUIRE(runtime.cycle(input).has_value());
+
+    const auto& status = std::as_const(runtime).guidance().status();
+    CHECK(status.emergency_stop_cause == control::EmergencyStopCause::state_lost);
   }
 }
 

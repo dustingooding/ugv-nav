@@ -9,6 +9,7 @@
 
 #include "control/control_cycle_input.hpp"
 #include "control/drive_interface.hpp"
+#include "control/estimate_monitor.hpp"
 #include "control/ground_estimate.hpp"
 #include "control/ground_estimator.hpp"
 #include "control/ground_in_frame.hpp"
@@ -43,32 +44,34 @@ public:
   {}
 
   // Before the first usable estimate, a cycle gives no command and changes nothing: the caller decides what the drive
-  // does without one. After it, each cycle gives a command. When the estimate loses a quantity, or its time stands
-  // still for estimate_timeout, the vehicle stops on the state that it carries on from its last one:
+  // does without one. After it, each cycle gives a command. When the estimate loses a quantity, or its time does
+  // not move forward for 0.3 s, the vehicle stops on the state that it carries on from its last one:
   // - without the position, by a comfortable stop that ends when the position is back,
   // - without the speed, the heading or a newer estimate, by the emergency stop. Until its release, the runtime does not
   //   use the estimate, also when it is back: a wrong speed could drive the vehicle.
-  // A quantity with a value that is not finite is lost.
+  // A quantity with a value that is not finite is lost. EstimateMonitor decides this.
   auto cycle(ControlCycleInput input) -> std::expected<Command, NoCommand>
   {
-    input.estimate.status = statuses_of_finite_values(input.estimate);
-    const auto unusable_part = unusable(input.estimate);
-    if (unusable_part and not driven_by_) { return std::unexpected{ *unusable_part }; }
+    const bool was_blind = monitor_.is_blind();
+    const auto [action, statuses] = monitor_.check(input.estimate, input.time, guidance_.status().emergency_stopped);
+    input.estimate.status = statuses;
+    if (const auto reason = reason_to_wait(action)) { return std::unexpected{ *reason }; }
     last_estimate_ = input.estimate;
-    const bool state_lost = stands_still_in_time(input)
-                            or input.estimate.status.heading == EstimateStatus::invalid
-                            or input.estimate.status.speed == EstimateStatus::invalid;
-    if (state_lost) { guidance_.emergency_stop(EmergencyStopCause::state_lost); }
-    const bool was_blind = std::exchange(blind_, state_lost or (blind_ and guidance_.status().emergency_stopped));
-    if (was_blind and not blind_) { smoother_.reset(); }
+    if (monitor_.is_blind()) {
+      guidance_.emergency_stop(EmergencyStopCause::state_lost);
+    } else if (was_blind) {
+      smoother_.reset();
+    }
     ground_.set_braking_need(braking_need(input.estimate.state.speed));
-    if (blind_) {
+    if (monitor_.is_blind()) {
       ground_.forget_last_cycle();
       return drive_by(carried_estimate(input.elapsed), std::nullopt, input);
     }
     predict_on_local_ground(input.estimate);
     ground_.update(input, command_);
-    if (unusable_part) { return drive_by(with_carried_position(input), input.imu, input); }
+    if (action == EstimateAction::use_without_position) {
+      return drive_by(with_carried_position(input), input.imu, input);
+    }
     record_ground(input.estimate, ground_.estimate().readings);
     return drive_by(input.estimate, input.imu, input);
   }
@@ -95,8 +98,7 @@ public:
     guidance_.restart_estimate();
     if (local_map_) { local_map_->start_odom(); }
     driven_by_.reset();
-    newest_.reset();
-    blind_ = false;
+    monitor_.reset();
     ground_.forget_last_cycle();
     smoother_.reset();
   }
@@ -195,13 +197,12 @@ private:
   {
     constexpr double most_over_plan{ 0.5 };// [m/s]
     const auto* stopping = std::get_if<Stopping>(&guidance_.status().motion);
-    if (blind_ or (stopping != nullptr and stopping->stop.kind == StopKind::urgent)) { return BrakingNeed::urgent; }
+    const bool stops_urgently = stopping != nullptr and stopping->stop.kind == StopKind::urgent;
+    if (monitor_.is_blind() or stops_urgently) { return BrakingNeed::urgent; }
     const bool outruns_plan =
       not reference_.points.empty() and speed > reference_.points.front().speed + most_over_plan;
     return outruns_plan ? BrakingNeed::more : BrakingNeed::planned;
   }
-
-  static constexpr double estimate_timeout = 0.3;// [s]
 
   static auto smoothing_params(const GuidanceParams& guidance) -> PoseSmootherParams
   {
@@ -242,15 +243,6 @@ private:
       .period = input.elapsed });
   }
 
-  // Whether the time of the estimate did not move for estimate_timeout, for example because the IMU is silent.
-  auto stands_still_in_time(const ControlCycleInput& input) -> bool
-  {
-    if (not newest_ or input.estimate.valid_at != newest_->valid_at) {
-      newest_ = { .valid_at = input.estimate.valid_at, .seen_at = input.time };
-    }
-    return input.time - newest_->seen_at >= estimate_timeout;
-  }
-
   // The estimate of the last command, moved on by `elapsed` [s] with that command. Its speed falls at least as fast as
   // the stop plans: on an upward slope the command of a slow stop pushes the vehicle, and nothing shows its speed.
   [[nodiscard]] auto carried_estimate(double elapsed) const -> StateEstimate
@@ -285,11 +277,16 @@ private:
     return estimate;
   }
 
-  [[nodiscard]] static auto unusable(const StateEstimate& estimate) -> std::optional<NoCommand>
+  [[nodiscard]] static auto reason_to_wait(EstimateAction action) -> std::optional<NoCommand>
   {
-    if (estimate.status.position == EstimateStatus::invalid) { return NoCommand::position_invalid; }
-    if (estimate.status.heading == EstimateStatus::invalid) { return NoCommand::heading_invalid; }
-    if (estimate.status.speed == EstimateStatus::invalid) { return NoCommand::speed_invalid; }
+    switch (action) {
+    case EstimateAction::wait_for_position: return NoCommand::position_invalid;
+    case EstimateAction::wait_for_heading: return NoCommand::heading_invalid;
+    case EstimateAction::wait_for_speed: return NoCommand::speed_invalid;
+    case EstimateAction::use:
+    case EstimateAction::use_without_position:
+    case EstimateAction::carry_on: break;
+    }
     return std::nullopt;
   }
 
@@ -347,13 +344,7 @@ private:
   ControllerOutput last_output_;
   std::optional<StateEstimate> last_estimate_;
   std::optional<StateEstimate> driven_by_;// what the last command came from: the estimate, or a state carried on
-  struct NewestEstimate
-  {
-    double valid_at{};// [s]
-    double seen_at{};// [s] the time of the first cycle that had it
-  };
-  std::optional<NewestEstimate> newest_;
-  bool blind_{ false };// from the loss of the state until the release of the emergency stop
+  EstimateMonitor monitor_;
 };
 
 }// namespace control
