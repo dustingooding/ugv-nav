@@ -37,6 +37,11 @@ struct PeakSlip
 
 auto peak_slip(const TractionCurve& traction, double mu) -> PeakSlip;
 
+// The fraction of the grip that a sliding tire passes at `slip` (a fraction of the peak slip). A slide starts only when
+// the demand is more than the grip. Thus the force stays at the peak until the slip passes the peak slip (below that,
+// the brush curve of a gripping tire applies). Then it falls toward the sliding grip.
+auto sliding_fraction_at(double slip, const TractionCurve& traction) -> double;
+
 // The speed that slip is measured against: the faster of the ground and the wheel, and at least 1 m/s, so slip ratios
 // and angles stay finite at rest.
 auto slip_reference(double ground_speed, double wheel_speed) -> double;

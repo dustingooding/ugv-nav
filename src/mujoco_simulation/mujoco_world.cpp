@@ -16,15 +16,6 @@ namespace {
     static std::once_flag silenced;
     std::call_once(silenced, [] { mju_user_warning = [](const char*) {}; });
   }
-
-  void throw_on_warning(const mjData& state)
-  {
-    const auto* found = std::ranges::find_if(state.warning, [](const mjWarningStat& warning) { return warning.number > 0; });
-    if (found == std::end(state.warning)) { return; }
-    const auto type = static_cast<int>(std::distance(std::begin(state.warning), found));
-    throw std::runtime_error{ "MuJoCo at " + std::to_string(state.time)
-                              + " s: " + mju_warningText(type, static_cast<std::size_t>(found->lastinfo)) };
-  }
 }// namespace
 
 MujocoWorld::MujocoWorld(mjSpec& specification)
@@ -43,7 +34,17 @@ MujocoWorld::MujocoWorld(mjSpec& specification)
 void MujocoWorld::step()
 {
   mj_step(model_.get(), state_.get());
-  throw_on_warning(*state_);
+  throw_on_warning();
+}
+
+void MujocoWorld::throw_on_warning() const
+{
+  const auto& warnings = state_->warning;
+  const auto* found = std::ranges::find_if(warnings, [](const mjWarningStat& warning) { return warning.number > 0; });
+  if (found == std::end(warnings)) { return; }
+  const auto type = static_cast<int>(std::distance(std::begin(warnings), found));
+  throw std::runtime_error{ "MuJoCo at " + std::to_string(state_->time)
+                            + " s: " + mju_warningText(type, static_cast<std::size_t>(found->lastinfo)) };
 }
 
 }// namespace sim
