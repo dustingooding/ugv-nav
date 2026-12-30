@@ -151,6 +151,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
       std::move(plant),
       std::move(controller),
       AckermannVehicle::GroundEstimator{ prediction_model(setup), ground_estimator_config<AckermannVehicle>(setup) } };
+    simulation.set_command_gate(direct_gate_limits(setup, simulation.config().control_period));
     install_local_ground(simulation, settings);
     install_local_map(simulation, settings);
     install_zones(simulation, settings);

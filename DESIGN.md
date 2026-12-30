@@ -109,7 +109,7 @@ headers in `include/<namespace>/`:
 - `src/control/` (`control::control`, namespace `control`): guidance and control. It runs on the vehicle, so it has
   no I/O and no plant.
 - `src/assured/` (`assured::assured`, namespace `assured`): the proven parts, in Ada/SPARK, behind a C interface. It runs
-  on the vehicle and depends on nothing. `control` uses its command gate (§6) and its safety decisions (§4).
+  on the vehicle and depends on nothing. `control` uses its two gates (§6) and its safety decisions (§4).
   [Ada tools](docs/development.md#ada-tools) describes the build and the proof.
 - `src/estimation/` (`estimation::estimation`, namespace `estimation`): the parts of the state estimator (§4a). It runs on
   the vehicle and depends on `control`, never the reverse.
@@ -657,6 +657,43 @@ C++, for the comparison in the tests only. Both are compiled with `-ffp-contract
 - The tools: GNAT, `'Valid`, the provers, and that the raw bits give the right number. Tests compare the step with the
   reference on random sequences and on random bits.
 - The time that the step takes.
+
+**Direct gate** (`direct_gate.*`, `src/assured/assured-direct_gate.*`): the last step before the actuators of the F-150
+and the X-Maxx in direct drive. It guards the acceleration and the steering angle, with a contract that GNATprove proves for
+any input bits. No speed loop is below it, so it makes the stop itself. The simulation has it by default in direct drive
+(`set_command_gate`). The Warthog has no gate yet: its command is the speeds of its sides.
+
+- **Ranges.** The acceleration stays within the full brakes and the full drive of the vehicle, and the turn within its
+  steering angle. The turn changes at most by `turn_rate_margin` (1.5) times the most steering rate. The acceleration has no
+  rate limit, so an urgent stop passes at once.
+- **Unchanged.** A valid command within all limits passes unchanged.
+- **Start of the stop.** The causes are those of the command gate: a command that is not finite, is too old or is from the
+  future, and a clock that does not move forward.
+- **Braking.** The acceleration is a force per mass, and gravity comes on top: a constant 1.4 m/s² lets the F-150 gain
+  speed on an 18% descent. So the stop has a plan, a speed that falls with the `max_deceleration` of the speed profile, and
+  the gate brakes with that value.
+  - A measured speed more than `speed_allowance` above the plan adds `speed_gain` times the excess.
+  - A stop that starts while the vehicle brakes harder keeps at least that braking, so a hold on a slope does not ease.
+  - A valid command that brakes harder counts.
+  - When the plan is at zero, the full brakes stop what is left and hold the vehicle.
+- **The measured speed** only makes the braking harder. The plan starts at the last usable one, and falls by itself. During
+  the stop, a speed that is wrongly zero changes nothing. Without a usable speed, the plan runs alone. A speed is usable as
+  in `assured-estimates.ads`, and for `timeout` (0.3 s) after its time.
+- **Turn.** The wheels turn to straight at the rate limit.
+- **Release.** The stop is latched, and the gear goes to Park. The gate passes commands again only after an explicit Drive,
+  when the plan is at zero, a usable speed shows that the vehicle stands (`stopped_speed`) and the command is valid.
+- **Limits or a state that are not usable** give the full brakes and straight wheels at once, latched. Without limits, the
+  braking is 5 m/s². The configuration refuses such limits at the start.
+
+`tests/direct_gate_reference.cpp` is the same step in C++, for the tests only. What the proof of the command gate does not
+cover, this one does not cover either. Also:
+
+- That the vehicle stops. The proof is about the command. The grip and the brakes decide the rest: on ice the brakes can lock
+  the wheels.
+- The path. The wheels turn to straight, so the vehicle leaves its curve.
+- A speed that is wrong but usable. One that is wrongly zero just before the stop starts the plan at zero, so the full brakes
+  come at once. One that is wrongly high brakes harder than necessary.
+- Its own process. When the program stops, no autopilot is there to time out: the actuators need a watchdog of their own.
 
 In guided mode the controller talks to the autopilot over **MAVLink** (`src/mavlink`, `sim::MavlinkGuidedLink`), with
 the real messages of ArduRover and no transport. The companion computer encodes the setpoint each control cycle, as
@@ -1968,6 +2005,11 @@ This section records why the design is as it is, and which approaches it replace
 - **The command gate latches its stop, and does not use the measured speed.** An invalid or old command comes from a fault
   of the software, so the vehicle must not start again by itself. A measured speed that is wrongly zero would make the
   gate brake hard. The limit of the change of the yaw rate (15 rad/s²) is above the largest of the guided sweep (12.3).
+- **The direct gate uses the measured speed, but only to brake harder.** Without it, a truck on a steep descent gains speed
+  until the time of the planned stop is over. If the stop followed the measured speed in both directions, a speed that is wrongly zero
+  would end it or apply the full brakes at speed.
+- **The wheels turn to straight in the stop of the direct gate.** That leaves more of the grip to the brakes. The price is
+  that the vehicle leaves its curve, and the gate does not know what is beside the path.
 - **A sensing delay and an actuation delay, not one loop delay.** A real vehicle has both: its sensors and their filters
   give a measurement that is old when the controller reads it, and its command reaches the drive later. Without delay
   compensation the tracking depends only on their sum. Delay compensation must know which part is which: it predicts

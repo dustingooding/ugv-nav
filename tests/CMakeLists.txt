@@ -82,6 +82,7 @@ catch_discover_tests(controller_tests)
 
 # The control runtime and the guidance run on the vehicle: their tests link only the control library, with no simulation.
 add_executable(guidance_tests test_control_runtime.cpp test_command_gate.cpp command_gate_reference.cpp
+  test_direct_gate.cpp direct_gate_reference.cpp
   test_safety_decisions.cpp safety_decisions_reference.cpp
   test_ground_estimator.cpp
   test_motion_state.cpp test_pose_smoother.cpp test_guidance_estimate.cpp
@@ -90,7 +91,8 @@ add_executable(guidance_tests test_control_runtime.cpp test_command_gate.cpp com
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
 # The references round as the steps in Ada do (see assured.gpr).
-set_source_files_properties(command_gate_reference.cpp safety_decisions_reference.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+set_source_files_properties(command_gate_reference.cpp direct_gate_reference.cpp safety_decisions_reference.cpp
+  PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 # Route planning runs on the vehicle: its tests link only the planning library, with no simulation.
 add_executable(planning_tests test_map_area.cpp test_route_gate.cpp test_vehicle_planning.cpp)
 target_link_libraries(planning_tests PRIVATE planning::planning Catch2::Catch2WithMain)

@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 
@@ -280,6 +281,37 @@ TEST_CASE("A guided X-Maxx has the command gate by default, and its knobs reach 
   app::apply_settings(guided, settings);
   CHECK(guided.command_gate()->limits().command_timeout == 0.5);
   CHECK(guided.command_gate()->limits().most_yaw_acceleration == 20.0);
+}
+
+TEST_CASE("An F-150 and an X-Maxx in direct drive have the direct gate by default, and its knobs reach the running gate")
+{
+  const std::string name = GENERATE("f150", "x_maxx");
+  auto settings = settings_with(name);
+  const auto& setup = ackermann_of(settings, name);
+  auto simulation = make_simulation(settings, VehicleState{});
+  auto& direct = std::get<app::AckermannSimulation>(simulation);
+
+  REQUIRE(direct.command_gate().has_value());
+  const auto limits = direct.command_gate()->limits();
+  CHECK(limits.most_drive == setup.plant.longitudinal.max_acceleration);
+  CHECK(limits.most_braking == setup.plant.longitudinal.max_deceleration);
+  CHECK(limits.most_turn == setup.plant.steering.max_steering_angle);
+  CHECK(limits.most_turn_rate >= setup.plant.steering.max_steering_rate);
+  CHECK(limits.stop_deceleration == setup.speed_profile.max_deceleration);
+  CHECK(limits.rest_speed == setup.guidance.stopped_speed);
+  CHECK(limits.period == direct.config().control_period);
+
+  const KnobRegistry registry;
+  REQUIRE(registry.apply(settings, "direct_gate_timeout", 0.5));
+  REQUIRE(registry.apply(settings, "direct_gate_speed_allowance", 0.6));
+  REQUIRE(registry.apply(settings, "direct_gate_speed_gain", 3.0));
+  REQUIRE(registry.apply(settings, "direct_gate_turn_rate_margin", 2.0));
+  app::apply_settings(direct, settings);
+  const auto changed = direct.command_gate()->limits();
+  CHECK(changed.timeout == 0.5);
+  CHECK(changed.speed_allowance == 0.6);
+  CHECK(changed.speed_gain == 3.0);
+  CHECK(changed.most_turn_rate == 2.0 * setup.plant.steering.max_steering_rate);
 }
 
 TEST_CASE("Only a vehicle with an autopilot is offered in a direct and a guided form")

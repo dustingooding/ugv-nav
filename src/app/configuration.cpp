@@ -43,12 +43,21 @@ template<typename Visitor> void describe(Visitor& visitor, app::CommandGateTunin
   visitor.field("command_timeout", gate.command_timeout);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, app::DirectGateTuning& gate)
+{
+  visitor.field("turn_rate_margin", gate.turn_rate_margin);
+  visitor.field("speed_allowance", gate.speed_allowance);
+  visitor.field("speed_gain", gate.speed_gain);
+  visitor.field("timeout", gate.timeout);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, app::AckermannDriveParams& drive)
 {
   visitor.field("kind", drive.kind);
   visitor.field("has_autopilot", drive.has_autopilot);
   visitor.field("autopilot", drive.autopilot);
   visitor.field("command_gate", drive.command_gate);
+  visitor.field("direct_gate", drive.direct_gate);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, app::StateEstimatorSettings& estimator)
@@ -378,6 +387,12 @@ namespace {
         throw ConfigError(member_path(member_path(path, "drive"), "command_gate")
                           + ": the limits of the command gate are not usable. They come from this section, from "
                             "cruise_speed and max_deceleration of speed_profile, and from turn_rate_max of the autopilot");
+      }
+      if (not control::are_usable(direct_gate_limits(setup, any_period))) {
+        throw ConfigError(member_path(member_path(path, "drive"), "direct_gate")
+                          + ": the limits of the direct gate are not usable. They come from this section, from steering "
+                            "and longitudinal of the plant, from max_deceleration of speed_profile, and from "
+                            "stopped_speed of guidance");
       }
     }
     return setup;

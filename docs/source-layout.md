@@ -42,6 +42,7 @@ src/control/              library control::control (namespace control): guidance
   side_speed_drive        side speed setpoints of a skid-steer
   guided_drive            speed and yaw-rate setpoints of an autopilot in guided mode
   command_gate            the last check of those setpoints: it calls the proven step in Ada
+  direct_gate             the last check of the acceleration and the turn in direct drive, also proven in Ada
   axle_grip, side_grip    how axles or sides share the load, the drive and the grip
   turn_response           how much of the commanded turn the vehicle makes
   ground_estimate         GroundEstimate: what the vehicle learned of the ground
@@ -119,7 +120,9 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   ground_truth_slope      the truth provider's slope and slope trend under the vehicle, for the state estimate
 src/assured/              library assured::assured (namespace assured): the proven parts in Ada/SPARK, behind a C interface
   assured-bounded_value, assured-clock, assured-flags   numbers, times and flags from their raw bits
+  assured-magnitudes      the numbers that the gates calculate with, and how they limit them
   assured-command_gate    the limits and the stop of the setpoints for the autopilot
+  assured-direct_gate     the limits and the stop of the commands for the actuators
   assured-estimates       when an estimate is usable, and when it is a new one
   assured-estimate_switch, assured-estimate_monitor, assured-emergency_stop   the safety decisions
   include/assured/        the C++ headers that wrap the C interface

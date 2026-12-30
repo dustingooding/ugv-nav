@@ -1,16 +1,5 @@
 package body Assured.Command_Gate with SPARK_Mode is
 
-   --  Bounded_To twice: to a window around Last, then to a range around zero. Its contract has numbers only, which makes
-   --  the proof quick.
-   function Bounded_Twice (Wanted, Last, Low, High : Long_Float; Most : Magnitude) return Long_Float
-   is (Bounded_To (Bounded_To (Wanted, Low, High), -Most, Most))
-   with
-     Pre  => Low <= Last and then Last <= High,
-     Post =>
-       Bounded_Twice'Result in -Most .. Most
-       and then (if Last in -Most .. Most then Bounded_Twice'Result in Low .. High)
-       and then (if Wanted in Low .. High and then Wanted in -Most .. Most then Bounded_Twice'Result = Wanted);
-
    function Limited_Yaw_Rate
      (Wanted : Long_Float; Last : Raw_State; Input : Raw_Input; Limits : Raw_Limits) return Long_Float
    is

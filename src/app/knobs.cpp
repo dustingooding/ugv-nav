@@ -37,6 +37,7 @@ namespace {
     const std::string impasse = "Impasse evidence";
     const std::string estimator = "State estimator";
     const std::string gate = "Command gate (guided)";
+    const std::string direct_gate = "Direct gate";
     const std::string solver = "QP solver (OSQP)";
     const std::string simulation = "Simulation";
     const std::string terrain = "Terrain";
@@ -361,6 +362,14 @@ namespace {
         [](auto& s) -> auto& { return active_ackermann_setup(s).drive.command_gate.most_yaw_acceleration; }),
       bind({ "gate_command_timeout", group::gate, "Command timeout", "s", 0.1, 1.0 },
         [](auto& s) -> auto& { return active_ackermann_setup(s).drive.command_gate.command_timeout; }),
+      bind({ "direct_gate_turn_rate_margin", group::direct_gate, "Turn rate margin of a command", "×", 1.0, 5.0 },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).drive.direct_gate.turn_rate_margin; }),
+      bind({ "direct_gate_speed_allowance", group::direct_gate, "Speed allowance of the stop", "m/s", 0.0, 2.0 },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).drive.direct_gate.speed_allowance; }),
+      bind({ "direct_gate_speed_gain", group::direct_gate, "Speed gain of the stop", "1/s", 0.0, 10.0 },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).drive.direct_gate.speed_gain; }),
+      bind({ "direct_gate_timeout", group::direct_gate, "Command and speed timeout", "s", 0.1, 1.0 },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).drive.direct_gate.timeout; }),
     };
   }
 

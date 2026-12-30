@@ -70,6 +70,8 @@ struct ControlInput
 {
   double acceleration{};
   double turn{};
+
+  auto operator==(const ControlInput&) const -> bool = default;
 };
 
 auto to_vector(const VehicleState& state) -> StateVector;
