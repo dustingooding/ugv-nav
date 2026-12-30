@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 
 #include <Eigen/Dense>
@@ -9,12 +10,12 @@
 
 namespace control {
 
-// How well an estimator knows one quantity.
-enum class EstimateStatus {
-  initializing,// no usable value yet, for example the heading at rest before the first movement
-  aligned,// the aiding sources keep the value within its covariance
-  dead_reckoning,// no aiding source: the value comes from integration, and its covariance grows
-  invalid,// the value must not be used
+// How well an estimator knows one quantity. The proven rules use the same numbers (assured-estimates.ads).
+enum class EstimateStatus : std::uint64_t {
+  initializing = 0,// not known well yet, for example the heading at rest before the first movement. A position is then not usable
+  aligned = 1,// the aiding sources keep the value within its covariance
+  dead_reckoning = 2,// no aiding source: the value comes from integration, and its covariance grows
+  invalid = 3,// the value must not be used
 };
 
 // Where the position comes from.
@@ -104,10 +105,6 @@ struct StateEstimate
   // [m] The standard deviation of the position in its least certain direction.
   [[nodiscard]] auto position_standard_deviation() const -> double;
 };
-
-// The statuses of the estimate, where a quantity with a value that is not finite is invalid. Without a finite time, all of
-// them are.
-auto statuses_of_finite_values(const StateEstimate& estimate) -> EstimateStatuses;
 
 // An estimate that states the state exactly: no covariance, every quantity aligned, from the ground truth. It has no
 // slope.

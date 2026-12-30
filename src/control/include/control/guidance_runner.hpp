@@ -7,6 +7,8 @@
 #include <variant>
 #include <vector>
 
+#include "control/emergency_stop.hpp"
+#include "control/estimate_monitor.hpp"
 #include "control/ground_estimate.hpp"
 #include "control/impasse_monitor.hpp"
 #include "control/motion_state.hpp"
@@ -23,17 +25,6 @@
 namespace control {
 
 enum class GuidanceMode { heading_speed, waypoints };
-
-// Whether the vehicle may move. The mode tells what the vehicle follows. The gear tells whether it follows it.
-// - park: the vehicle stops as a comfortable stop brakes (see StopKind), and holds where it stopped. The command stays.
-//   It brakes harder when a zone or lethal ground ahead needs it. During an emergency stop, it stops as an urgent stop
-//   brakes.
-// - drive: the vehicle follows the command.
-enum class Gear { park, drive };
-
-// What engaged the emergency stop: the operator, solves of the controller that failed for the solver failure time, or
-// an estimate that lost the speed or the heading of the vehicle.
-enum class EmergencyStopCause { operator_command, solver_failures, state_lost };
 
 // Settings of the guidance. A vehicle profile sets them for the size and the speed of its vehicle.
 struct GuidanceParams
@@ -404,11 +395,10 @@ private:
   ZoneGuard zones_;
   ShiftPlanner shifts_;
   double beside_progress_{};// [m] along the course beside the route, while there is one
-  // Whether the vehicle drives its command (a route or a heading) out of the zone that it was in when it took the
-  // command. Empty until the first measurement on the command.
-  [[nodiscard]] auto position_lost(const StateEstimate& estimate) const -> bool;
   [[nodiscard]] auto careful_speed(const StateEstimate& estimate, double speed) const -> double;
 
+  // Whether the vehicle drives its command (a route or a heading) out of the zone that it was in when it took the
+  // command. Empty until the first measurement on the command.
   std::optional<bool> leaving_zone_;
   std::optional<double> stop_at_;// [m] along the path: the stop short of the block, or where the vehicle waits
   std::optional<double> wait_at_;// [m] along the path
@@ -422,13 +412,14 @@ private:
     double updated_at{};// [s]
   };
   void slow_on_backup(const StateEstimate& estimate);
+  void report_stop_latch();
   [[nodiscard]] auto found_ground() const -> std::optional<FoundGround>;
   [[nodiscard]] auto profile_on_found_ground() const -> SpeedProfileParams;
   std::optional<SlowingOnBackup> slowing_on_backup_;// while the estimate comes from the backup
   VehicleState tracked_;// the measured state at the smooth position
   double tracked_progress_{};// [m] of the smooth position along the path
   std::optional<double> last_grip_;// the learned grip in the last update
-  std::optional<double> failing_since_;// [s] the measurement time of the first failed solve without a usable one since
+  EmergencyStopLatch stop_latch_;
 };
 
 }// namespace control

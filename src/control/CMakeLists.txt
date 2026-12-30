@@ -47,9 +47,11 @@ add_library(
   local_map.cpp
   ground_in_frame.cpp
   estimate_switch.cpp
+  estimate_monitor.cpp
+  emergency_stop.cpp
   tipping.cpp
   ground_recorder.cpp)
 add_library(control::control ALIAS vehicle_control)
 target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap PRIVATE osqpstatic assured::assured)
+target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap assured::assured PRIVATE osqpstatic)
 target_compile_options(vehicle_control PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)

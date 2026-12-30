@@ -1,4 +1,5 @@
 with Assured.Bounded_Value; use Assured.Bounded_Value;
+with Assured.Clock;         use Assured.Clock;
 with Interfaces;            use Interfaces;
 
 --  The last step before the drive. It guards the speed and the yaw rate that go to an autopilot in guided mode.
@@ -34,11 +35,9 @@ package Assured.Command_Gate with Pure, SPARK_Mode is
    with Convention => C;
 
    Largest_Magnitude : constant := 1.0E6;
-   Largest_Time      : constant := 1.0E12;  --  [s]
 
    subtype Magnitude is Long_Float range 0.0 .. Largest_Magnitude;
    subtype Signed_Magnitude is Long_Float range -Largest_Magnitude .. Largest_Magnitude;
-   subtype Seconds is Long_Float range -Largest_Time .. Largest_Time;
 
    function Is_Magnitude (Bits : Unsigned_64) return Boolean
    is (Is_Finite (Bits) and then To_Number (Bits) in Magnitude);
@@ -48,9 +47,6 @@ package Assured.Command_Gate with Pure, SPARK_Mode is
 
    function Is_Signed_Magnitude (Bits : Unsigned_64) return Boolean
    is (Is_Finite (Bits) and then To_Number (Bits) in Signed_Magnitude);
-
-   function Is_Time (Bits : Unsigned_64) return Boolean
-   is (Is_Finite (Bits) and then To_Number (Bits) in Seconds);
 
    function Are_Usable (Limits : Raw_Limits) return Boolean
    is (Is_Magnitude (Limits.Most_Speed)

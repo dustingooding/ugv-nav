@@ -2,21 +2,14 @@
 
 #include <cmath>
 
+#include "assured_estimate.hpp"
+
 namespace control {
 
 namespace {
-  // Whether the control side can drive on the estimate.
-  auto is_usable(const StateEstimate& estimate) -> bool
+  auto to_assured(const std::optional<StateEstimate>& estimate) -> assured::Estimate
   {
-    const auto& [position, heading, speed] = estimate.status;
-    return position != EstimateStatus::invalid and heading != EstimateStatus::invalid
-           and speed != EstimateStatus::invalid;
-  }
-
-  auto is_aligned(const StateEstimate& estimate) -> bool
-  {
-    return estimate.status.position == EstimateStatus::aligned and estimate.status.heading == EstimateStatus::aligned
-           and estimate.status.speed == EstimateStatus::aligned;
+    return estimate ? to_assured(*estimate) : assured::Estimate{};
   }
 
   // The pose of the vehicle in the `odom` of the estimate.
@@ -41,60 +34,27 @@ auto EstimateSwitch::choose(const std::optional<StateEstimate>& filter,
   const std::optional<StateEstimate>& backup,
   double time) -> std::optional<StateEstimate>
 {
-  watch(filter_, filter, time);
-  watch(backup_, backup, time);
-  const bool filter_speaks = filter and speaks(filter_, time);
-  const bool filter_works = filter_speaks and is_usable(*filter);
-  // The estimates of the backup can arrive later. When both fall silent together, the last ones still come in.
-  const bool outlasts_filter =
-    backup and (filter_speaks or not filter or backup->valid_at > filter->valid_at + 0.5 * params_.silence);
-  const bool backup_works = outlasts_filter and speaks(backup_, time) and is_aligned(*backup);
-  // Before the first usable estimate the filter starts. That is no failure.
-  if (not uses_backup_ and last_ and not filter_works and backup_works) {
-    uses_backup_ = true;
-    join_odom(*backup);
-  } else if (uses_backup_ and filter_works and stands(*filter) and backup and stands(*backup)) {
-    uses_backup_ = false;
-    join_odom(*filter);
-  }
+  const bool used_backup = uses_backup();
+  state_ = assured::estimate_switch_step(state_,
+    to_assured(filter),
+    to_assured(backup),
+    time,
+    { .silence = params_.silence, .rest_speed = params_.rest_speed });
 
-  auto chosen = uses_backup_ ? backup : filter;
+  auto chosen = uses_backup() ? backup : filter;
   if (not chosen) { return chosen; }
-  chosen->from_backup = uses_backup_;
+  if (uses_backup() != used_backup) { join_odom(*chosen); }
+  chosen->from_backup = uses_backup();
   chosen->odom_to_map = chosen->odom_to_map.after(producer_odom_.inverse());
-  if (is_usable(*chosen)) { last_ = chosen; }
+  if (state_.gives == 1) { last_ = chosen; }
   return chosen;
 }
 
 void EstimateSwitch::reset()
 {
-  filter_.reset();
-  backup_.reset();
+  state_ = {};
   last_.reset();
   producer_odom_ = {};
-  uses_backup_ = false;
-}
-
-void EstimateSwitch::watch(std::optional<Freshness>& freshness,
-  const std::optional<StateEstimate>& estimate,
-  double time) const
-{
-  if (not estimate) {
-    freshness.reset();
-  } else if (not freshness or estimate->valid_at != freshness->valid_at) {
-    freshness = Freshness{ .valid_at = estimate->valid_at, .seen_at = time };
-  }
-}
-
-auto EstimateSwitch::speaks(const std::optional<Freshness>& freshness, double time) const -> bool
-{
-  constexpr double tolerance{ 1e-9 };
-  return freshness and time - freshness->seen_at < params_.silence - tolerance;
-}
-
-auto EstimateSwitch::stands(const StateEstimate& estimate) const -> bool
-{
-  return std::abs(estimate.state.speed) < params_.rest_speed;
 }
 
 void EstimateSwitch::join_odom(const StateEstimate& estimate)

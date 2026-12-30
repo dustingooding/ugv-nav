@@ -63,41 +63,42 @@ void GuidanceRunner::clear_command()
 
 void GuidanceRunner::set_gear(Gear gear)
 {
-  if (status_.emergency_stopped and gear == Gear::drive) {
+  stop_latch_.request(gear);
+  report_stop_latch();
+  if (stop_latch_.gear() != gear) {
     throw std::logic_error("the emergency stop is latched: release it before Drive");
   }
-  if (gear == status_.gear) { return; }
-  status_.gear = gear;
-  status_.parked = false;
-  status_.motion = Driving{};
-  parked_since_.reset();
-  recovery_.reset();
 }
 
 void GuidanceRunner::emergency_stop(EmergencyStopCause cause)
 {
-  set_gear(Gear::park);
-  if (not status_.emergency_stopped) { status_.emergency_stop_cause = cause; }
-  status_.emergency_stopped = true;
+  stop_latch_.engage(cause);
+  report_stop_latch();
 }
 
 void GuidanceRunner::release_emergency_stop()
 {
-  status_.emergency_stopped = false;
-  status_.emergency_stop_cause.reset();
-  failing_since_.reset();
+  stop_latch_.release();
+  report_stop_latch();
 }
 
 void GuidanceRunner::report_solve(double measured_at, bool usable)
 {
-  if (usable) {
-    failing_since_.reset();
-    return;
-  }
-  if (not failing_since_) { failing_since_ = measured_at; }
-  if (not status_.emergency_stopped and measured_at - *failing_since_ >= params_.solver_failure_time - 1e-9) {
-    emergency_stop(EmergencyStopCause::solver_failures);
-  }
+  stop_latch_.report_solve(measured_at, usable, params_.solver_failure_time);
+  report_stop_latch();
+}
+
+// Takes the gear and the emergency stop into the status. A change of the gear starts the motion state again.
+void GuidanceRunner::report_stop_latch()
+{
+  status_.emergency_stopped = stop_latch_.is_latched();
+  status_.emergency_stop_cause = stop_latch_.cause();
+  if (stop_latch_.gear() == status_.gear) { return; }
+  status_.gear = stop_latch_.gear();
+  status_.parked = false;
+  status_.motion = Driving{};
+  parked_since_.reset();
+  recovery_.reset();
 }
 
 void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
@@ -403,7 +404,10 @@ auto GuidanceRunner::update(const GuidanceObservation& observation, int steps, d
   block_at_.reset();
   stop_margin_ = params_.lethal_margin + 2.0 * observation.estimate.position_standard_deviation();
   heading_aligned_ = heading_aligned_ or observation.estimate.status.heading == EstimateStatus::aligned;
-  position_lost_ = position_lost(observation.estimate);
+  position_lost_ = is_position_lost(position_lost_,
+    observation.estimate.status.position,
+    observation.estimate.position_standard_deviation(),
+    { .slowing = params_.slowing_position_deviation, .most = params_.most_position_deviation });
   slow_on_backup(observation.estimate);
   watch_for_breach(observation.estimate.state);
   if (route()) {
@@ -533,17 +537,6 @@ auto GuidanceRunner::standing_stops(const StateEstimate& estimate) const -> std:
   if (route() and status_.arrived) { stops.push_back({ .cause = StopCause::arrival, .way = way }); }
   if (not has_command()) { stops.push_back({ .cause = StopCause::no_command, .way = way }); }
   return stops;
-}
-
-// The estimate gives no position, or no fix corrects it and it is too uncertain. A position that fixes correct is never
-// lost: its standard deviation is what the receiver can do. At rest the deviation still changes by a little. So without
-// a fix, a lost position is back only when it is certain enough for the full speed.
-auto GuidanceRunner::position_lost(const StateEstimate& estimate) const -> bool
-{
-  const auto status = estimate.status.position;
-  const double most = position_lost_ ? params_.slowing_position_deviation : params_.most_position_deviation;
-  return status == EstimateStatus::invalid
-         or (status == EstimateStatus::dead_reckoning and estimate.position_standard_deviation() > most);
 }
 
 // [m/s] The most of `speed` that the vehicle drives at with this estimate.
