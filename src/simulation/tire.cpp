@@ -8,16 +8,13 @@ namespace sim {
 namespace {
   // Below this speed, slip is measured against this speed, so slip ratios and angles stay finite at rest.
   constexpr double slip_reference_speed = 1.0;
-
-  // The fraction of the grip that a sliding tire passes at `slip` (a fraction of the peak slip). A slide starts only
-  // when the demand is more than the grip. Thus the force stays at the peak until the slip passes the peak slip (below
-  // that, the brush curve of a gripping tire applies). Then it falls toward the sliding grip.
-  auto sliding_fraction_at(double slip, const TractionCurve& traction) -> double
-  {
-    if (slip <= 1.0) { return 1.0; }
-    return traction.sliding_fraction + (1.0 - traction.sliding_fraction) / slip;
-  }
 }// namespace
+
+auto sliding_fraction_at(double slip, const TractionCurve& traction) -> double
+{
+  if (slip <= 1.0) { return 1.0; }
+  return traction.sliding_fraction + (1.0 - traction.sliding_fraction) / slip;
+}
 
 auto slip_reference(double ground_speed, double wheel_speed) -> double
 {

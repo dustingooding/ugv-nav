@@ -120,6 +120,8 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   ground_truth_slope      the truth provider's slope and slope trend under the vehicle, for the state estimate
 src/mujoco_simulation/    library sim::mujoco (namespace sim), only with UGV_NAV_BUILD_MUJOCO: bodies on the MuJoCo physics engine
   mujoco_world            MujocoWorld: a compiled model and its state; a warning of MuJoCo is an error
+  elastic_tire            ElasticTire: the traction curve with a deflection, so the tire also holds at rest
+  mujoco_tire             MujocoTire: an ElasticTire on a wheel in a MujocoWorld, with the load from MuJoCo
 src/assured/              library assured::assured (namespace assured): the proven parts in Ada/SPARK, behind a C interface
   assured-bounded_value, assured-clock, assured-flags   numbers, times and flags from their raw bits
   assured-magnitudes      the numbers that the gates calculate with, and how they limit them

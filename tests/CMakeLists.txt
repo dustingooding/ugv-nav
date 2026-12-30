@@ -127,7 +127,7 @@ target_link_libraries(config_tests PRIVATE control::control config::config Catch
 catch_discover_tests(config_tests)
 # The bodies on MuJoCo: their tests link only that library.
 if(UGV_NAV_BUILD_MUJOCO)
-  add_executable(mujoco_tests test_mujoco_world.cpp)
+  add_executable(mujoco_tests test_elastic_tire.cpp test_mujoco_tire.cpp test_mujoco_world.cpp)
   target_link_libraries(mujoco_tests PRIVATE sim::mujoco Catch2::Catch2WithMain)
   catch_discover_tests(mujoco_tests)
 endif()

@@ -119,8 +119,10 @@ headers in `include/<namespace>/`:
   and for the simulated autopilot (§6). It depends on `control`.
 - `src/simulation/` (`sim::simulation`, namespace `sim`): the simulated vehicles and the closed-loop harness. It
   depends on `control`, `estimation` and `mavlink_link`.
-- `src/mujoco_simulation/` (`sim::mujoco`, namespace `sim`): rigid bodies on the MuJoCo physics engine. It depends only on
-  MuJoCo. A trial: only the option `UGV_NAV_BUILD_MUJOCO` builds it, and no program uses it yet.
+- `src/mujoco_simulation/` (`sim::mujoco`, namespace `sim`): rigid bodies on the MuJoCo physics engine, with the
+  tires of this repo: the friction of MuJoCo reaches the full grip at a slip of about 1%, and the grip estimator learns
+  from the gradual part of the traction curve. It depends on `sim::simulation` and MuJoCo. A
+  trial: only the option `UGV_NAV_BUILD_MUJOCO` builds it, and no program uses it yet.
 - `src/planning/` (`planning::planning`, namespace `planning`): the route supervisor, the approval gate, and the planner
   with its map (§13). It runs on the vehicle and depends only on `control`.
 - `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner and
