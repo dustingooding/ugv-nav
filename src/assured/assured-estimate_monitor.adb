@@ -12,7 +12,7 @@ package body Assured.Estimate_Monitor with SPARK_Mode is
       Decision := (State => Last, Statuses => Statuses, Action => Wait_For_Position);
 
       if Last.Has_Driven = Yes then
-         Decision.State.Newest := Watched (Last.Newest, Estimate, Now);
+         Decision.State.Newest := Newest_After (Last, Estimate, Now);
          if Is_Lost (Last, Estimate, Now) or else Stays_Blind (Last, Stopped) then
             Decision.Action := Carry_On;
          elsif Is_Usable (Statuses.Position) then
@@ -30,7 +30,7 @@ package body Assured.Estimate_Monitor with SPARK_Mode is
       else
          Decision.Action := Use_Estimate;
          Decision.State :=
-           (Newest => Watched (Nothing_Seen, Estimate, Now), Has_Driven => Yes, Is_Blind => No);
+           (Newest => Watched (Nothing_Seen, Estimate, Now, Restarts => False), Has_Driven => Yes, Is_Blind => No);
       end if;
    end Step;
 

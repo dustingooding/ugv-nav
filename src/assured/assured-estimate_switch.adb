@@ -8,8 +8,8 @@ package body Assured.Estimate_Switch with SPARK_Mode is
       Next           : out Raw_State) is
    begin
       Next :=
-        (Filter      => Watched (Last.Filter, Filter, Now),
-         Backup      => Watched (Last.Backup, Backup, Now),
+        (Filter      => Watched (Last.Filter, Filter, Now, Restarts => Last.Uses_Backup = Yes),
+         Backup      => Watched (Last.Backup, Backup, Now, Restarts => Last.Uses_Backup /= Yes),
          Uses_Backup => To_Flag (Last.Uses_Backup = Yes),
          Has_Given   => Last.Has_Given,
          Gives       => No);
@@ -23,7 +23,7 @@ package body Assured.Estimate_Switch with SPARK_Mode is
          end if;
       elsif Last.Has_Given = Yes
         and then not Filter_Works (Next, Filter, Now, Limits)
-        and then Backup_Works (Next, Backup, Now, Limits)
+        and then Backup_Works (Next, Filter, Backup, Now, Limits)
       then
          Next.Uses_Backup := Yes;
       end if;

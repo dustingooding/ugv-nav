@@ -27,6 +27,7 @@ struct EstimateSwitchParams
 //   GNSS outage, so an outage makes no switch. A backup that falls silent together with the filter is not healthy.
 // - The backup stays in use until the vehicle stands and the navigation filter works again. A backup that is silent or has
 //   no usable speed does not have to say that the vehicle stands.
+// - The time of the producer that is not in use can restart, so it works again after a time that was too far ahead.
 // - `odom` goes on through a switch: the pose in it does not step, and the difference between the two producers goes into
 //   odom_to_map.
 // The choice is in Ada. assured-estimate_switch.ads states its rules as a contract, which GNATprove proves.

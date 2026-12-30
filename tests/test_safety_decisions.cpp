@@ -157,6 +157,39 @@ TEST_CASE("Estimate switch: a filter whose time jumps between two values falls s
   CHECK(state.uses_backup == 1);
 }
 
+TEST_CASE("Estimate switch: after one time that is too far ahead, the backup takes over and the filter comes back at rest",
+  "[estimate_switch]")
+{
+  const auto choice = each_switch();
+  CAPTURE(choice.name);
+  auto state = choice.step({}, estimate_at(1000.0), estimate_at(1.0), 1.0, limits);
+  const auto drive = [&](int from, int to, double speed) {
+    for (int cycle = from; cycle < to; ++cycle) {
+      const double now = 1.0 + cycle * period;
+      state = choice.step(state, estimate_at(now, speed), estimate_at(now, speed), now, limits);
+    }
+  };
+
+  drive(1, 10, 5.0);
+  CHECK(state.uses_backup == 1);
+  drive(10, 12, 0.0);
+  CHECK(state.uses_backup == 0);
+}
+
+TEST_CASE("Estimate switch: after one time that is too far ahead, a backup that is not in use works again",
+  "[estimate_switch]")
+{
+  const auto choice = each_switch();
+  CAPTURE(choice.name);
+  auto state = choice.step({}, estimate_at(1.0), estimate_at(1000.0), 1.0, limits);
+  auto filter = estimate_at(1.0 + period);
+  filter.statuses.position = 3;
+
+  state = choice.step(state, filter, estimate_at(1.0 + period), 1.0 + period, limits);
+
+  CHECK(state.uses_backup == 1);
+}
+
 TEST_CASE("Estimate switch: with a clock or limits that are not usable, the estimate in use stays", "[estimate_switch]")
 {
   const auto choice = each_switch();
@@ -273,6 +306,34 @@ TEST_CASE("Estimate monitor: an estimate whose time goes back is not newer, and 
 
   CHECK(action_of(back) == EstimateAction::use);
   CHECK(action_of(monitor.step(back.state, estimate_at(0.9), 0.3, 0)) == EstimateAction::carry_on);
+}
+
+TEST_CASE("Estimate monitor: after one time that is too far ahead, the release of the emergency stop ends the loss",
+  "[estimate_monitor]")
+{
+  const auto monitor = each_monitor();
+  CAPTURE(monitor.name);
+  auto state = monitor.step({}, estimate_at(1000.0), 1.0, 0).state;
+  state = monitor.step(state, estimate_at(1.3), 1.3, 0).state;
+  REQUIRE(state.is_blind == 1);
+
+  const auto stopped = monitor.step(state, estimate_at(1.35), 1.35, 1);
+  CHECK(action_of(stopped) == EstimateAction::carry_on);
+  const auto released = monitor.step(stopped.state, estimate_at(1.4), 1.4, 0);
+  CHECK(action_of(released) == EstimateAction::use);
+  CHECK(action_of(monitor.step(released.state, estimate_at(1.45), 1.45, 0)) == EstimateAction::use);
+}
+
+TEST_CASE("Estimate monitor: the release does not end the loss of an estimate that still stands still",
+  "[estimate_monitor]")
+{
+  const auto monitor = each_monitor();
+  CAPTURE(monitor.name);
+  auto state = monitor.step({}, estimate_at(1.0), 1.0, 0).state;
+  state = monitor.step(state, estimate_at(1.0), 1.3, 0).state;
+  REQUIRE(state.is_blind == 1);
+
+  CHECK(action_of(monitor.step(state, estimate_at(1.0), 1.35, 0)) == EstimateAction::carry_on);
 }
 
 TEST_CASE("Estimate monitor: a position that initializes is not usable, and a heading that does is",
@@ -455,8 +516,9 @@ TEST_CASE("Estimate switch: the reference and the step in Ada agree on random se
       if (random.chance(0.03)) { speed = random.chance(0.5) ? random.between(-0.09, 0.09) : 5.0; }
       if (not filter_silent) { filter_time = time; }
       if (not backup_silent) { backup_time = time - 0.02; }
-      const auto filter = random.estimate(filter_time, speed, strange);
-      const auto backup = random.estimate(backup_time, speed, strange);
+      const auto jump = [&] { return random.chance(0.002) ? random.between(-1.0, 50.0) : 0.0; };
+      const auto filter = random.estimate(filter_time + jump(), speed, strange);
+      const auto backup = random.estimate(backup_time + jump(), speed, strange);
       const double now = random.or_strange(time, strange);
       if (random.chance(strange)) { state.has_given = random.any_bits(); }
       if (random.chance(strange)) { state.filter.seen_at = random.any_bits(); }
@@ -493,7 +555,8 @@ TEST_CASE("Estimate monitor: the reference and the step in Ada agree on random s
       if (random.chance(0.05)) { silent = not silent; }
       if (random.chance(0.1)) { stopped = 0; }
       if (not silent) { valid_at = time; }
-      const auto estimate = random.estimate(valid_at, 5.0, strange);
+      const double jump = random.chance(0.002) ? random.between(-1.0, 50.0) : 0.0;
+      const auto estimate = random.estimate(valid_at + jump, 5.0, strange);
       const double now = random.or_strange(time, strange);
       if (random.chance(strange)) { state.newest.seen_at = random.any_bits(); }
 

@@ -67,12 +67,14 @@ auto seen(const Freshness& freshness) -> std::optional<Seen>
   return times;
 }
 
-auto watch(const Freshness& last, const Estimate& estimate, double now) -> Freshness
+auto watch(const Freshness& last, const Estimate& estimate, double now, bool restarts) -> Freshness
 {
   if (estimate.present != 1) { return {}; }
   if (not is_time(now) or not is_time(estimate.valid_at)) { return last; }
   const auto before = seen(last);
-  if (before and estimate.valid_at <= before->valid_at) { return last; }
+  if (before and (estimate.valid_at == before->valid_at or (estimate.valid_at < before->valid_at and not restarts))) {
+    return last;
+  }
   return { .seen = 1, .valid_at = bits(estimate.valid_at), .seen_at = bits(now) };
 }
 
@@ -94,8 +96,8 @@ auto reference_switch_step(const SwitchState& last,
   double now,
   const SwitchLimits& limits) -> SwitchState
 {
-  SwitchState next{ .filter = watch(last.filter, filter, now),
-    .backup = watch(last.backup, backup, now),
+  SwitchState next{ .filter = watch(last.filter, filter, now, last.uses_backup == 1),
+    .backup = watch(last.backup, backup, now, last.uses_backup != 1),
     .uses_backup = last.uses_backup == 1 ? std::uint64_t{ 1 } : std::uint64_t{ 0 } };
   const auto filter_seen = seen(next.filter);
   const auto backup_seen = seen(next.backup);
@@ -109,9 +111,11 @@ auto reference_switch_step(const SwitchState& last,
   };
   const bool filter_speaks = speaks(filter_seen);
   const bool filter_works = filter_speaks and all_usable(checked(filter));
+  const bool filter_goes_back = filter_seen and filter.present == 1 and is_time(filter.valid_at)
+                                and filter.valid_at < filter_seen->valid_at;
   const bool outlasts_filter =
     backup_seen
-    and (filter_speaks or not filter_seen or backup_seen->valid_at > filter_seen->valid_at + 0.5 * limits.silence);
+    and (filter_speaks or not filter_seen or filter_goes_back or backup_seen->valid_at > filter_seen->valid_at + 0.5 * limits.silence);
   const bool backup_works = outlasts_filter and speaks(backup_seen)
                             and checked(backup)
                                   == EstimateStatuses{ .position = aligned, .heading = aligned, .speed = aligned };
@@ -146,7 +150,7 @@ auto reference_monitor_step(const MonitorState& last, const Estimate& estimate, 
     return decision;
   }
 
-  decision.state.newest = watch(last.newest, estimate, now);
+  decision.state.newest = watch(last.newest, estimate, now, last.is_blind != 0);
   bool lost = not is_time(now) or statuses.heading == invalid or statuses.speed == invalid;
   if (not lost) {
     const auto before = seen(last.newest);
