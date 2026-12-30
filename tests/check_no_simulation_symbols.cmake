@@ -1,18 +1,31 @@
 # Fails when a library of the vehicle defines a symbol of the simulation: a plant, the wheeled body, the surface contact
-# or the tire. These libraries run on the vehicle, so they must link without the simulation.
+# or the tire. Fails also when it defines or uses a symbol of the physics engine MuJoCo. These libraries run on the
+# vehicle, so they must link without the simulation.
 # Inputs: NM (the nm tool), LIBRARY (the library archive).
-execute_process(
-  COMMAND ${NM} -C --defined-only ${LIBRARY}
-  OUTPUT_VARIABLE symbols
-  RESULT_VARIABLE result)
-if(NOT result EQUAL 0)
-  message(FATAL_ERROR "nm failed on ${LIBRARY}")
-endif()
+function(read_symbols result)
+  execute_process(
+    COMMAND ${NM} -C ${ARGN} ${LIBRARY}
+    OUTPUT_VARIABLE symbols
+    RESULT_VARIABLE status)
+  if(NOT status EQUAL 0)
+    message(FATAL_ERROR "nm failed on ${LIBRARY}")
+  endif()
+  set(${result} "${symbols}" PARENT_SCOPE)
+endfunction()
 
+read_symbols(defined --defined-only)
 string(REGEX MATCHALL "[^\n]*(AckermannPlant|SkidSteerPlant|WheeledBody|step_wheeled_body|contact_frame|TractionCurve)[^\n]*"
-       found "${symbols}")
+       found "${defined}")
 list(LENGTH found count)
 if(count GREATER 0)
   list(GET found 0 first)
   message(FATAL_ERROR "${LIBRARY} defines ${count} simulation symbols, for example:\n${first}")
+endif()
+
+read_symbols(all)
+string(REGEX MATCHALL "[^\n]* mj[a-zA-Z]*_[^\n]*" found "${all}")
+list(LENGTH found count)
+if(count GREATER 0)
+  list(GET found 0 first)
+  message(FATAL_ERROR "${LIBRARY} uses ${count} symbols of MuJoCo, for example:\n${first}")
 endif()
