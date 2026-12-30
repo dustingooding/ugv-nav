@@ -5,8 +5,7 @@ find_program(GPRBUILD_EXECUTABLE gprbuild HINTS ${ada_tools_hint})
 if(NOT GPRBUILD_EXECUTABLE)
   message(FATAL_ERROR
     "gprbuild is not in ${ada_tools_hint} or on the PATH. It builds the proven parts of the vehicle software.\n"
-    "Install the Ada tools (docs/development.md, \"Ada tools\"), or set -D UGV_NAV_BUILD_ASSURED=OFF to build without "
-    "these parts.")
+    "Install the Ada tools (docs/development.md, \"Ada tools\").")
 endif()
 
 # gprbuild takes the GNAT compiler from the PATH. The installation also has a gcc and a g++, so only this command gets it.
@@ -20,6 +19,7 @@ add_custom_command(
   COMMAND ${with_ada_tools} ${GPRBUILD_EXECUTABLE} -q -p -P ${CMAKE_CURRENT_SOURCE_DIR}/assured.gpr
           -XASSURED_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
   DEPENDS assured.gpr assured.adc assured.ads assured-bounded_value.ads assured-bounded_value.adb
+          assured-command_gate.ads assured-command_gate.adb
   COMMENT "Building the Ada library assured"
   VERBATIM)
 add_custom_target(assured_library DEPENDS ${library_file})

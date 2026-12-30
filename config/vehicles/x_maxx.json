@@ -100,5 +100,11 @@
   "local_map": { "resolution": 0.25, "size": 40 },
 
   // The autopilot can drive the vehicle in guided mode (--drive guided).
-  "drive": { "kind": "direct", "has_autopilot": true }
+  "drive": {
+    "kind": "direct",
+    "has_autopilot": true,
+    // The last check of the setpoints for the autopilot. [rad/s²] The setpoints of the guided sweep change by at most
+    // 12.3, and the steering can change the yaw rate by 33 at the cruise speed. [s] An older command stops the truck.
+    "command_gate": { "most_yaw_acceleration": 15.0, "command_timeout": 0.3 }
+  }
 }

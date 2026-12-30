@@ -289,6 +289,59 @@ auto make_mavlink_guided_simulation(sim::TelemetryRates rates = {}, control::Clo
 }
 }// namespace
 
+TEST_CASE("X-Maxx closed loop: when the controller hangs, the command gate stops the truck and it waits for Drive",
+  "[closed_loop][x_maxx][mavlink][command_gate]")
+{
+  auto simulation = make_mavlink_guided_simulation();
+  const auto& profile = shipped::x_maxx().speed_profile;
+  const control::CommandGateLimits limits{ .most_speed = profile.cruise_speed,
+    .stop_deceleration = profile.max_deceleration };
+  simulation.set_command_gate(limits);
+  simulation.follow_waypoints({ { 0.0, 0.0 }, { 60.0, 0.0 } }, control::PathClosure::open);
+  const auto speed = [&] { return simulation.plant().state().speed; };
+  const auto drive_for = [&](double duration) { run_for(simulation, duration, [](const auto&) {}); };
+  drive_for(8.0);
+  REQUIRE(speed() > 3.5);
+
+  simulation.silence_controller(true);
+  const double hung_at = simulation.plant().state().x;
+  drive_for(4.0);
+
+  // 1.2 m in the command timeout, 3.2 m on the ramp, and the lag of the speed loop.
+  CHECK(speed() < 0.05);
+  CHECK(simulation.plant().state().x - hung_at < 7.0);
+  CHECK(simulation.command_gate()->is_stopping());
+  CHECK(simulation.guidance().status().gear == control::Gear::park);
+
+  simulation.silence_controller(false);
+  drive_for(2.0);
+  CHECK(speed() < 0.05);
+
+  simulation.set_gear(control::Gear::drive);
+  drive_for(4.0);
+  CHECK(speed() > 2.0);
+  CHECK_FALSE(simulation.command_gate()->is_stopping());
+}
+
+TEST_CASE("X-Maxx closed loop: Drive does not take the truck out of the stop of the command gate before it is at rest",
+  "[closed_loop][x_maxx][mavlink][command_gate]")
+{
+  auto simulation = make_mavlink_guided_simulation();
+  simulation.set_command_gate({});
+  simulation.follow_waypoints({ { 0.0, 0.0 }, { 60.0, 0.0 } }, control::PathClosure::open);
+  const auto drive_for = [&](double duration) { run_for(simulation, duration, [](const auto&) {}); };
+  drive_for(8.0);
+  simulation.silence_controller(true);
+  drive_for(0.6);
+  simulation.silence_controller(false);
+
+  simulation.set_gear(control::Gear::drive);
+  drive_for(0.2);
+
+  CHECK(simulation.command_gate()->is_stopping());
+  CHECK(simulation.guidance().status().gear == control::Gear::park);
+}
+
 TEST_CASE("X-Maxx closed loop: over MAVLink, the estimate is on the clock of the companion and states its quality",
   "[closed_loop][x_maxx][mavlink][estimate]")
 {

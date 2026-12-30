@@ -107,12 +107,20 @@ enum class AckermannDrive { direct, guided };
 auto to_string(AckermannDrive drive) -> const char*;
 auto parse_ackermann_drive(std::string_view text) -> std::optional<AckermannDrive>;
 
+// The values of the command gate that the vehicle file sets. command_gate_limits derives the rest.
+struct CommandGateTuning
+{
+  double most_yaw_acceleration{ 15.0 };// [rad/s²]
+  double command_timeout{ 0.3 };// [s]
+};
+
 struct AckermannDriveParams
 {
   AckermannDrive kind{ AckermannDrive::direct };
   bool has_autopilot{ false };// the vehicle carries an ArduRover autopilot, so it can drive guided
   // Overrides of the autopilot tuning that autopilot_params derives (an AutopilotParams document). Empty: no override.
   config::Json autopilot = config::Json::object();
+  CommandGateTuning command_gate{};
 };
 
 using AckermannSetup = VehicleSetup<AckermannModel, AckermannPlantParams, AckermannDriveParams>;
@@ -419,6 +427,21 @@ inline auto guided_drive_params(const AckermannSetup& setup) -> control::GuidedD
     .yaw_rate_lead = setup.plant.steering_time_constant };
 }
 
+// The limits of the command gate before the autopilot, which has its steps `period` [s] apart: the cruise speed and the
+// stop of the speed profile, and the most yaw rate of the autopilot. So a command that the autopilot takes in full passes
+// unchanged.
+inline auto command_gate_limits(const AckermannSetup& setup, double period) -> control::CommandGateLimits
+{
+  const double autopilot_yaw_rate = autopilot_params(setup).turn_rate_max;
+  // Zero turns the limit of the autopilot off, and then its default counts.
+  return { .most_speed = setup.speed_profile.cruise_speed,
+    .most_yaw_rate = autopilot_yaw_rate > 0.0 ? autopilot_yaw_rate : sim::AutopilotParams{}.turn_rate_max,
+    .most_yaw_acceleration = setup.drive.command_gate.most_yaw_acceleration,
+    .stop_deceleration = setup.speed_profile.max_deceleration,
+    .command_timeout = setup.drive.command_gate.command_timeout,
+    .period = period };
+}
+
 // What the planner builds its map from, for the active vehicle on the ground of the session: the active terrain and the
 // mapped surface (see mapped_surface), with the confidence of their presets, and the active zones. Without terrain-aware
 // prediction, no ground is known.
@@ -482,6 +505,7 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   if constexpr (std::is_same_v<VehicleType, GuidedAckermannVehicle>) {
     simulation.plant().set_params(autopilot_params(setup));
     simulation.drive().set_params(guided_drive_params(setup));
+    simulation.set_command_gate(command_gate_limits(setup, simulation.config().control_period));
   }
   if constexpr (std::is_same_v<VehicleType, SkidSteerVehicle>) { simulation.drive().set_params(setup.drive); }
   simulation.plant().set_terrain(active_terrain(settings));

@@ -37,6 +37,7 @@ all vehicles.
 | | Shortfall time constant τ | How quickly a cornering shortfall lowers the learned grip. A slide that a sensor confirms lowers it at once |
 | | Recovery rate after a slide | How quickly the learned grip rises again while no slide occurs |
 | | Caution rate, probe rate, probe fraction | How quickly the vehicle trusts ground that it did not feel yet: at the probe rate while it uses at least the probe fraction of the learned grip, at the caution rate below that |
+| Command gate (guided) | Most yaw accel of a command, command timeout | How fast the yaw rate of the setpoints can change, and how old a command can be before the gate stops the vehicle. They work only behind an autopilot. Lower values than the shipped ones can change drives |
 | Impasse evidence | Stall time, stall distance | Less progress than the stall distance in the stall time is evidence that the route cannot be made |
 | | Slide growth | The growth of the cross-track error, at the recovery speed floor, that counts as a slide off the path |
 | State estimator | Position gate (GNSS), wheel-speed gate | A fix or a wheel speed that is more than this many standard deviations from the estimate does not correct it. A narrow gate refuses good readings, a wide one lets multipath and wheelspin in. They act in direct drive with a sensor set other than `perfect` |

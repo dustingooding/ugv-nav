@@ -16,6 +16,7 @@ add_library(
   axle_grip.cpp
   side_grip.cpp
   guided_drive.cpp
+  command_gate.cpp
   side_speed_drive.cpp
   chassis.cpp
   imu_mount.cpp
@@ -50,5 +51,5 @@ add_library(
   ground_recorder.cpp)
 add_library(control::control ALIAS vehicle_control)
 target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap PRIVATE osqpstatic)
+target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap PRIVATE osqpstatic assured::assured)
 target_compile_options(vehicle_control PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)

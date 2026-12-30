@@ -6,7 +6,7 @@ The build needs GCC 13, CMake and Ninja. On the development machine, they come f
 [`spack.yaml`](../spack.yaml)). `.envrc` activates it from the Spack installation in `/data/spack`. On another machine,
 change that path, or put the three tools on the `PATH` and skip the first command.
 
-The proven parts of the vehicle software in `src/assured/` also need the Ada tools: see [Ada tools](#ada-tools).
+Each build also needs the Ada tools: see [Ada tools](#ada-tools).
 
 ```sh
 direnv allow                       # or: source .envrc (it also sets CTEST_PARALLEL_LEVEL to the core count)
@@ -80,8 +80,7 @@ alr install gnat_native=16.1.0 gprbuild=26.0.1 gnatprove=16.1.0   # Alire checks
 Do not put `~/.alire/bin` on the `PATH`. It also holds a `gcc` and a `g++` 16, which would replace the compiler of the C++
 code. CMake looks in `~/.alire/bin` first, then on the `PATH`.
 
-- **Without gprbuild,** the configuration stops with a message. `-D UGV_NAV_BUILD_ASSURED=OFF` builds without the proven
-  parts and their tests.
+- **Without gprbuild,** the configuration stops with a message: each build needs the proven parts.
 - **Without GNATprove,** the library builds, and CTest has no proof test.
 
 `ctest --preset=gcc-release-proof` runs the proof. It fails on each check that GNATprove cannot prove. To see all checks,
@@ -100,5 +99,6 @@ These rules keep the library independent of the Ada run-time library:
 - `assured.adc` forbids exceptions, the heap, the secondary stack and elaboration code. The compiler refuses a unit that
   breaks a rule.
 - A test makes sure that the library uses no symbol from outside.
+- `-ffp-contract=off` makes each floating-point operation round as SPARK assumes, on all processors.
 - A `double` crosses the interface as its 64 raw bits. The Ada code makes a number of them only after a check with
   `'Valid`, because SPARK assumes that each floating-point number is finite.

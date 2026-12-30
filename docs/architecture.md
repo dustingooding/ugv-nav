@@ -271,7 +271,8 @@ flowchart LR
   classDef data fill:#ffffff,stroke:#1168bd,color:#1a1a1a
 ```
 
-In guided drive, the setpoint goes back to the autopilot plant as a MAVLink frame (`MavlinkGuidedLink`).
+In guided drive, the setpoint goes through the command gate (`control::CommandGate`) and back to the autopilot plant as a
+MAVLink frame (`MavlinkGuidedLink`).
 
 ### 3e. The headless mode
 
@@ -547,6 +548,7 @@ flowchart TB
   estimation["<b>estimation::estimation</b><br/>[library, src/estimation]<br/>navigation filter, slope"]:::vehicle
   mavlink["<b>mavlink_link::link</b><br/>[library, src/mavlink]<br/>guided-mode messages"]:::vehicle
   control["<b>control::control</b><br/>[library, src/control]<br/>guidance, MPC, ground estimator, runtime"]:::vehicle
+  assured["<b>assured::assured</b><br/>[library in Ada/SPARK, src/assured]<br/>command gate, proven"]:::vehicle
   costmap["<b>costmap::costmap</b><br/>[library, src/costmap]<br/>ground map, costmap, zones, search"]:::vehicle
 
   httplib["cpp-httplib"]:::ext
@@ -569,6 +571,7 @@ flowchart TB
   mavlink --> control
   mavlink --> mavheaders
   control --> costmap
+  control --> assured
   control --> osqp
   control --> eigen
 
@@ -578,7 +581,7 @@ flowchart TB
   classDef ext fill:#8a8a8a,stroke:#5f5f5f,color:#ffffff
 ```
 
-- The six libraries in blue do not link to the simulation. CTest cases check that `control`, `estimation`, `config` and
+- The seven libraries in blue do not link to the simulation. CTest cases check that `control`, `estimation`, `config` and
   `planning` define no simulation symbols.
 - **`planning` takes any vehicle and any site.** `RouteSupervisor` works with a type that satisfies the `ControlSide`
   concept, as `ControlRuntime` does. `PlannerMap::build` takes a `PlannerWorld`: ground sources, zones and the vehicle.
