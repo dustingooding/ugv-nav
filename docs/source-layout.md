@@ -41,6 +41,7 @@ src/control/              library control::control (namespace control): guidance
   drive_interface         DriveInterface concept and DirectDrive: from the controller output to the drive command
   side_speed_drive        side speed setpoints of a skid-steer
   guided_drive            speed and yaw-rate setpoints of an autopilot in guided mode
+  command_gate            the last check of those setpoints: it calls the proven step in Ada
   axle_grip, side_grip    how axles or sides share the load, the drive and the grip
   turn_response           how much of the commanded turn the vehicle makes
   ground_estimate         GroundEstimate: what the vehicle learned of the ground
@@ -114,6 +115,7 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   closed_loop_simulation  ClosedLoopSimulation<Plant, Controller, Ground, Drive, Link>: ZOH control, plant at
                           physics rate; a direct link or MAVLink
   ground_truth_slope      the truth provider's slope and slope trend under the vehicle, for the state estimate
+src/assured/              library assured::assured (namespace assured): the proven parts in Ada/SPARK, behind a C interface
 src/config/               library config::config (namespace config): strict JSON documents for the control-side parameters
   document, fields        reads and merges documents; maps the fields of a structure to JSON
   control_fields, sensor_fields   the JSON fields of the control parameters and the sensor sets

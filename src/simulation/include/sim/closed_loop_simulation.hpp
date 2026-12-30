@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "control/angles.hpp"
+#include "control/command_gate.hpp"
 #include "control/control_runtime.hpp"
 #include "control/drive_interface.hpp"
 #include "control/estimate_switch.hpp"
@@ -214,6 +215,7 @@ template<typename Plant,
 class ClosedLoopSimulation
 {
   static constexpr bool over_mavlink = std::same_as<Link, MavlinkGuidedLink>;
+  static constexpr bool takes_gate = std::same_as<typename Drive::Command, control::GuidedCommand>;
 
 public:
   ClosedLoopSimulation(SimulationConfig config,
@@ -263,6 +265,7 @@ public:
       link_.reset();
       autopilot_health_.reset();
     }
+    if (gate_) { gate_->reset(); }
     wheel_distance_ = 0.0;
     step_count_ = 0;
     step_at_step_change_ = 0;
@@ -287,7 +290,29 @@ public:
   }
 
   // Park stops the vehicle and holds it. Drive follows the command again (see GuidanceRunner::set_gear).
-  void set_gear(control::Gear gear) { runtime_.guidance().set_gear(gear); }
+  // Drive also asks the command gate to end its stop.
+  void set_gear(control::Gear gear)
+  {
+    runtime_.guidance().set_gear(gear);
+    if (gate_ and gear == control::Gear::drive) { gate_->release(); }
+  }
+
+  // Guards the commands on their way to the link with a command gate, or changes the limits of the present gate. When
+  // the gate stops the vehicle, the gear goes to Park. Without this call, there is no gate.
+  void set_command_gate(const control::CommandGateLimits& limits)
+    requires takes_gate
+  {
+    if (gate_) {
+      gate_->set_limits(limits);
+    } else {
+      gate_.emplace(limits);
+    }
+  }
+  [[nodiscard]] auto command_gate() const -> const std::optional<control::CommandGate>& { return gate_; }
+
+  // A silent controller gives no new commands, as when its program hangs. The link and the gate go on.
+  void silence_controller(bool silent) { controller_silent_ = silent; }
+
   // See GuidanceRunner::wait_at.
   void wait_at(std::optional<double> distance) { runtime_.guidance().wait_at(distance); }
   // See ControlRuntime::set_local_map.
@@ -625,19 +650,46 @@ private:
   void run_controller()
   {
     if constexpr (over_mavlink) { request_time(); }
+    const auto command = controller_silent_ ? std::nullopt : next_command();
+    if (const auto guarded = pass_gate(command)) { send(*guarded); }
+    if (command) { update_errors(); }
+  }
+
+  // The command of this control cycle. Empty before the first usable estimate.
+  auto next_command() -> std::optional<typename Drive::Command>
+  {
     auto input = read_cycle_input();
     input.time = time();
     input.elapsed = time_since_last_control();
     place_odom_on_ground(input.estimate);
     const auto command = runtime_.cycle(input);
-    if (not command) { return; }
+    if (not command) { return std::nullopt; }
     last_control_step_ = step_count_;
     last_control_time_ = time();
+    return *command;
+  }
 
-    CommandInFlight in_flight{ .arrival_step = step_count_ + actuation_delay_steps(), .command = *command };
+  // What the command gate gives for this control cycle, also without a new command. Without a gate, the command.
+  auto pass_gate(const std::optional<typename Drive::Command>& command) -> std::optional<typename Drive::Command>
+  {
+    if constexpr (takes_gate) {
+      if (gate_) {
+        if (command) { gate_->take(*command, time()); }
+        const auto guarded = gate_->update(time());
+        if (gate_->is_stopping() and guidance().status().gear != control::Gear::park) {
+          runtime_.guidance().set_gear(control::Gear::park);
+        }
+        return guarded;
+      }
+    }
+    return command;
+  }
+
+  void send(const typename Drive::Command& command)
+  {
+    CommandInFlight in_flight{ .arrival_step = step_count_ + actuation_delay_steps(), .command = command };
     if constexpr (over_mavlink) { in_flight.frame = link_.transmit(in_flight.command, time()); }
     commands_in_flight_.push_back(std::move(in_flight));
-    update_errors();
   }
 
   // Compares the estimate with the true pose at its time. The record of the sensors has the true pose near that time.
@@ -1156,6 +1208,8 @@ private:
   Plant plant_;
   ControlRuntime<Controller, Ground, Drive> runtime_;
   Link link_;
+  std::optional<control::CommandGate> gate_;
+  bool controller_silent_{ false };
   AutopilotFilterHealth autopilot_health_;// over MAVLink
   double wheel_distance_{};
   std::mt19937 random_;

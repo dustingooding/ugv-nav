@@ -81,12 +81,15 @@ target_link_libraries(controller_tests PRIVATE control::control sim::simulation 
 catch_discover_tests(controller_tests)
 
 # The control runtime and the guidance run on the vehicle: their tests link only the control library, with no simulation.
-add_executable(guidance_tests test_control_runtime.cpp test_ground_estimator.cpp
+add_executable(guidance_tests test_control_runtime.cpp test_command_gate.cpp command_gate_reference.cpp
+  test_ground_estimator.cpp
   test_motion_state.cpp test_pose_smoother.cpp test_guidance_estimate.cpp
   test_guidance_runner.cpp test_guidance_lethal.cpp test_guidance_zones.cpp test_ground_costmap.cpp test_local_map.cpp
   test_tipping.cpp test_ground_recorder.cpp test_shifted_path.cpp test_shift_planner.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
+# The reference of the command gate rounds as the step in Ada does (see assured.gpr).
+set_source_files_properties(command_gate_reference.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 # Route planning runs on the vehicle: its tests link only the planning library, with no simulation.
 add_executable(planning_tests test_map_area.cpp test_route_gate.cpp test_vehicle_planning.cpp)
 target_link_libraries(planning_tests PRIVATE planning::planning Catch2::Catch2WithMain)
@@ -120,25 +123,23 @@ add_executable(config_tests test_config_fields.cpp)
 target_link_libraries(config_tests PRIVATE control::control config::config Catch2::Catch2WithMain)
 catch_discover_tests(config_tests)
 # The proven parts in Ada, called from C++: their tests link only the assured library.
-if(UGV_NAV_BUILD_ASSURED)
-  add_executable(assured_tests test_assured_bounded_value.cpp)
-  target_link_libraries(assured_tests PRIVATE assured::assured Catch2::Catch2WithMain)
-  catch_discover_tests(assured_tests)
+add_executable(assured_tests test_assured_bounded_value.cpp)
+target_link_libraries(assured_tests PRIVATE assured::assured Catch2::Catch2WithMain)
+catch_discover_tests(assured_tests)
 
-  add_test(NAME "build: the assured library does not use the Ada run-time library"
-    COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:assured::assured>
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_external_symbols.cmake)
+add_test(NAME "build: the assured library does not use the Ada run-time library"
+  COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:assured::assured>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_external_symbols.cmake)
 
-  find_program(GNATPROVE_EXECUTABLE gnatprove HINTS $ENV{HOME}/.alire/bin)
-  if(GNATPROVE_EXECUTABLE)
-    # It fails on each check that GNATprove cannot prove (the switches are in assured.gpr).
-    add_test(NAME "proof: the assured library"
-      COMMAND ${GNATPROVE_EXECUTABLE} -j0 -P ${PROJECT_SOURCE_DIR}/src/assured/assured.gpr
-              -XASSURED_BUILD_DIR=${PROJECT_BINARY_DIR}/src/assured)
-    set_tests_properties("proof: the assured library" PROPERTIES LABELS proof)
-  else()
-    message(STATUS "gnatprove is not in $ENV{HOME}/.alire/bin or on the PATH: CTest does not run the proof")
-  endif()
+find_program(GNATPROVE_EXECUTABLE gnatprove HINTS $ENV{HOME}/.alire/bin)
+if(GNATPROVE_EXECUTABLE)
+  # It fails on each check that GNATprove cannot prove (the switches are in assured.gpr).
+  add_test(NAME "proof: the assured library"
+    COMMAND ${GNATPROVE_EXECUTABLE} -j0 -P ${PROJECT_SOURCE_DIR}/src/assured/assured.gpr
+            -XASSURED_BUILD_DIR=${PROJECT_BINARY_DIR}/src/assured)
+  set_tests_properties("proof: the assured library" PROPERTIES LABELS proof)
+else()
+  message(STATUS "gnatprove is not in $ENV{HOME}/.alire/bin or on the PATH: CTest does not run the proof")
 endif()
 
 add_test(NAME "build: the configuration library has no simulation symbols"

@@ -37,11 +37,18 @@ template<> struct EnumNames<app::AckermannDrive>
     std::pair{ app::AckermannDrive::guided, std::string_view{ "guided" } } };
 };
 
+template<typename Visitor> void describe(Visitor& visitor, app::CommandGateTuning& gate)
+{
+  visitor.field("most_yaw_acceleration", gate.most_yaw_acceleration);
+  visitor.field("command_timeout", gate.command_timeout);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, app::AckermannDriveParams& drive)
 {
   visitor.field("kind", drive.kind);
   visitor.field("has_autopilot", drive.has_autopilot);
   visitor.field("autopilot", drive.autopilot);
+  visitor.field("command_gate", drive.command_gate);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, app::StateEstimatorSettings& estimator)
@@ -366,6 +373,12 @@ namespace {
       // Refuses a bad override now, not when the vehicle first drives guided.
       sim::AutopilotParams autopilot;
       config::read_onto(setup.drive.autopilot, autopilot, member_path(member_path(path, "drive"), "autopilot"));
+      constexpr double any_period{ 0.05 };// [s] the vehicle file does not state it
+      if (setup.drive.has_autopilot and not control::are_usable(command_gate_limits(setup, any_period))) {
+        throw ConfigError(member_path(member_path(path, "drive"), "command_gate")
+                          + ": the limits of the command gate are not usable. They come from this section, from "
+                            "cruise_speed and max_deceleration of speed_profile, and from turn_rate_max of the autopilot");
+      }
     }
     return setup;
   }

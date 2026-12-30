@@ -108,6 +108,9 @@ headers in `include/<namespace>/`:
 
 - `src/control/` (`control::control`, namespace `control`): guidance and control. It runs on the vehicle, so it has
   no I/O and no plant.
+- `src/assured/` (`assured::assured`, namespace `assured`): the proven parts, in Ada/SPARK, behind a C interface. It runs
+  on the vehicle and depends on nothing. `control` uses its command gate (§6). [Ada tools](docs/development.md#ada-tools)
+  describes the build and the proof.
 - `src/estimation/` (`estimation::estimation`, namespace `estimation`): the parts of the state estimator (§4a). It runs on
   the vehicle and depends on `control`, never the reverse.
 - `src/config/` (`config::config`, namespace `config`): strict JSON documents for the control-side parameters (§13). It
@@ -193,7 +196,8 @@ plant. The QP code stays the same.
   control rate, on the controller side. `DirectDrive` passes the command as it is (Ackermann: drive torque and
   steering). `SideSpeedDrive` gives the speed loop of a skid-steer (§7). `GuidedDrive` gives the speed and yaw-rate
   setpoints of an autopilot in guided mode: the speed that the plan reaches at the end of its first step and the mean
-  yaw rate of that step. The autopilot closes its own loops on the throttle and the steering.
+  yaw rate of that step. The speed setpoint is never below zero, because an autopilot takes a negative speed as a command
+  to drive backward. The autopilot closes its own loops on the throttle and the steering.
 - **`TrackingController`** (`tracking_controller.hpp`) turns a `ControlRequest` into a `ControllerOutput`. It requires
   `compute(request)`, `reset()`, `horizon_steps()` and `step_dt()`. The request carries the time of the control cycle
   (`time`) and the state estimate (`StateEstimate`, `state_estimate.hpp`), with the time that it is for (`valid_at`).
@@ -590,6 +594,44 @@ it, the disturbance estimator learns the gap between its own acceleration comman
 crawls: 1 of 6 waypoints of the S-curve in 60 s. With it, the S-curve of the closed-loop test completes. On the flat dry
 scenarios the largest lateral error behind the tuned autopilot is 0.07 to 1.8 m, against 0.12 to 1.4 m with direct
 drive; the largest speed error is about 1.5 m/s, against 0.2 to 0.8 m/s.
+
+**Command gate** (`command_gate.*`, `src/assured/assured-command_gate.*`): the last step before the encoder of the
+setpoint. It guards the speed and the yaw rate with a contract that GNATprove proves for any input bits. The sender calls
+it each control cycle, also without a new command, with the newest command, the time of that command and the time now.
+The simulation has the gate by default in guided mode (`set_command_gate`).
+
+- **Ranges.** The speed stays from zero to `cruise_speed`, and the yaw rate within the `ATC_STR_RAT_MAX` of the autopilot. A
+  finite command outside becomes the nearest within.
+- **Change of the yaw rate.** At most `most_yaw_acceleration` (15 rad/s²) times the time since the last step. Each bound is
+  the sum of two doubles, so it has the rounding error of that sum. The speed has no rate limit, so an urgent stop of the
+  guidance passes at once. The first command has no such limit, because there is no command before it.
+- **Unchanged.** A valid command within all limits passes unchanged.
+- **Stop.** A command that is not finite, is older than `command_timeout` (0.3 s) or is from the future starts the stop. So
+  does a clock that does not move forward. The speed falls from the last commanded speed with the `max_deceleration` of the
+  speed profile, as in Park. A valid command that is slower counts, so the guidance can brake harder. The yaw rate falls
+  with the speed, so the curvature stays. The gate does not use the measured speed.
+- **Release.** The stop is latched, and the gear goes to Park. The gate drives on only after an explicit Drive, when it
+  commands no speed and the command is valid.
+- **Limits or a state that are not usable** give no speed and no yaw rate at once, latched. The configuration refuses such
+  limits at the start.
+
+The step is a function with no memory: the state before, the command and the limits give the next state. The step in Ada
+gets its numbers as raw bits. There is no second version on the vehicle: `tests/command_gate_reference.cpp` is the same in
+C++, for the comparison in the tests only. Both are compiled with `-ffp-contract=off`, so that each operation rounds as SPARK assumes.
+
+**What the proof does not cover:**
+
+- Whether a command is right for the place. The gate has no map, no path and no grip, and it cannot see that a command
+  within the limits is wrong. Its stop does not brake harder near a zone, and on ice it can ask for more than the grip.
+- The vehicle. The proof is about the setpoint. The autopilot follows it with a lag: a truck that speeds up can go on
+  for about 0.2 s. When commands fail during an urgent stop, the gate goes on at the comfortable deceleration.
+- Its own process. When the sender stops, only the `GUID_TIMEOUT` of the autopilot is left. A clock that is wrong but moves
+  forward makes the age wrong.
+- The code around it: the C++ wrapper and class, which keep the state, make the limits and time the calls; and the encoder,
+  which rounds to 32 bits after the gate. Tests cover these.
+- The tools: GNAT, `'Valid`, the provers, and that the raw bits give the right number. Tests compare the step with the
+  reference on random sequences and on random bits.
+- The time that the step takes.
 
 In guided mode the controller talks to the autopilot over **MAVLink** (`src/mavlink`, `sim::MavlinkGuidedLink`), with
 the real messages of ArduRover and no transport. The companion computer encodes the setpoint each control cycle, as
@@ -1895,6 +1937,12 @@ This section records why the design is as it is, and which approaches it replace
   bend with about a fifth of the planned deceleration. With the default gains it cannot turn at a crawl, because a
   yaw-rate setpoint asks for little there and the steering loop has no speed scaling. Default gains: 59 of 180 guided
   runs pass. Tuned gains and leads: 163 of 180; with either one alone, slalom and hairpins on flat dry ground fail.
+- **The speed setpoint in guided mode is never below zero.** The prediction of a truck that waits on a climb rolls back,
+  and 2214 of 233 212 setpoints of the guided sweep were below zero, by up to 0.3 m/s. The simulated truck only braked
+  harder. A real rover would drive backward. With the limit, 40 of the 180 guided drives change. No expectation changes.
+- **The command gate latches its stop, and does not use the measured speed.** An invalid or old command comes from a fault
+  of the software, so the vehicle must not start again by itself. A measured speed that is wrongly zero would make the
+  gate brake hard. The limit of the change of the yaw rate (15 rad/s²) is above the largest of the guided sweep (12.3).
 - **A sensing delay and an actuation delay, not one loop delay.** A real vehicle has both: its sensors and their filters
   give a measurement that is old when the controller reads it, and its command reaches the drive later. Without delay
   compensation the tracking depends only on their sum. Delay compensation must know which part is which: it predicts

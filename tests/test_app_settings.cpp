@@ -259,6 +259,29 @@ TEST_CASE("A guided X-Maxx drives behind the autopilot and has its own label")
   CHECK(app::vehicle_label(settings) == "x_maxx_guided");
 }
 
+TEST_CASE("A guided X-Maxx has the command gate by default, and its knobs reach the running gate")
+{
+  auto settings = settings_with("x_maxx");
+  auto& setup = ackermann_of(settings, "x_maxx");
+  setup.drive.kind = app::AckermannDrive::guided;
+  auto simulation = make_simulation(settings, VehicleState{});
+  auto& guided = std::get<app::GuidedAckermannSimulation>(simulation);
+
+  REQUIRE(guided.command_gate().has_value());
+  const auto limits = guided.command_gate()->limits();
+  CHECK(limits.most_speed == setup.speed_profile.cruise_speed);
+  CHECK(limits.stop_deceleration == setup.speed_profile.max_deceleration);
+  CHECK(limits.most_yaw_rate == app::autopilot_params(setup).turn_rate_max);
+  CHECK(limits.period == guided.config().control_period);
+
+  const KnobRegistry registry;
+  REQUIRE(registry.apply(settings, "gate_command_timeout", 0.5));
+  REQUIRE(registry.apply(settings, "gate_most_yaw_acceleration", 20.0));
+  app::apply_settings(guided, settings);
+  CHECK(guided.command_gate()->limits().command_timeout == 0.5);
+  CHECK(guided.command_gate()->limits().most_yaw_acceleration == 20.0);
+}
+
 TEST_CASE("Only a vehicle with an autopilot is offered in a direct and a guided form")
 {
   std::vector<std::string> names;

@@ -18,13 +18,15 @@ library project Assured is
    end Builder;
 
    --  All presets compile the proven code with the same switches. With -gnatn, the compiler puts the code of 'Valid in line:
-   --  without it, the library calls the Ada run-time library.
+   --  without it, the library calls the Ada run-time library. With -ffp-contract=off, each operation rounds as SPARK
+   --  assumes: GCC else joins a product and a sum into one operation on a processor that has one, for example on ARM.
    package Compiler is
-      for Default_Switches ("Ada") use ("-O2", "-gnatn", "-g", "-gnat2022", "-gnatwa", "-gnatwe");
+      for Default_Switches ("Ada") use ("-O2", "-gnatn", "-ffp-contract=off", "-g", "-gnat2022", "-gnatwa", "-gnatwe");
    end Compiler;
 
+   --  The proof of the command gate needs up to 8 s for one check. The timeout leaves room for a busy computer.
    package Prove is
-      for Proof_Switches ("Ada") use ("--level=2", "--timeout=30", "--checks-as-errors=on", "--warnings=error");
+      for Proof_Switches ("Ada") use ("--level=2", "--timeout=120", "--checks-as-errors=on", "--warnings=error");
    end Prove;
 
 end Assured;

@@ -36,6 +36,7 @@ namespace {
     const std::string grip = "Grip learning";
     const std::string impasse = "Impasse evidence";
     const std::string estimator = "State estimator";
+    const std::string gate = "Command gate (guided)";
     const std::string solver = "QP solver (OSQP)";
     const std::string simulation = "Simulation";
     const std::string terrain = "Terrain";
@@ -356,6 +357,10 @@ namespace {
         [](auto& s) -> auto& { return active_ackermann_setup(s).plant.steering_time_constant; }),
       bind({ "acceleration_lag", group::plant, "Drive/brake lag τ", "s", 0.0, 1.0 },
         [](auto& s) -> auto& { return active_ackermann_setup(s).plant.acceleration_time_constant; }),
+      bind({ "gate_most_yaw_acceleration", group::gate, "Most yaw accel of a command", "deg/s²", 2.0, 60.0, degrees },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).drive.command_gate.most_yaw_acceleration; }),
+      bind({ "gate_command_timeout", group::gate, "Command timeout", "s", 0.1, 1.0 },
+        [](auto& s) -> auto& { return active_ackermann_setup(s).drive.command_gate.command_timeout; }),
     };
   }
 

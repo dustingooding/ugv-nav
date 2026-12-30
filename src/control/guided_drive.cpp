@@ -34,10 +34,11 @@ auto GuidedDrive::command(const DriveRequest& request) const -> GuidedCommand
 {
   const auto& states = request.output.predicted_states;
   if (states.size() < 2 or request.plan_step <= 0.0) {
-    return { .speed = request.measured.speed + request.output.command.acceleration * request.period, .yaw_rate = 0.0 };
+    const double speed = request.measured.speed + request.output.command.acceleration * request.period;
+    return { .speed = std::max(0.0, speed), .yaw_rate = 0.0 };
   }
   const double speed_lead = std::max(params_.speed_lead, request.plan_step);
-  return { .speed = planned_speed_at(states, request.plan_step, speed_lead),
+  return { .speed = std::max(0.0, planned_speed_at(states, request.plan_step, speed_lead)),
     .yaw_rate = planned_yaw_rate_at(states, request.plan_step, params_.yaw_rate_lead) };
 }
 

@@ -115,3 +115,20 @@ TEST_CASE("Guided drive: with a yaw-rate lead, it asks for the yaw rate of the s
 
   CHECK(command.yaw_rate == Approx(1.0));
 }
+
+TEST_CASE("Guided drive: a plan that rolls backward asks for no speed", "[guided_drive]")
+{
+  control::GuidedDrive drive;
+  const auto output = plan({ .speed = 0.0 }, { .speed = -0.3 });
+
+  CHECK(drive.command(request(output, 0.0)).speed == 0.0);
+}
+
+TEST_CASE("Guided drive: without a plan, braking past rest asks for no speed", "[guided_drive]")
+{
+  control::GuidedDrive drive;
+  control::ControllerOutput output;
+  output.command = { .acceleration = -6.0, .turn = 0.0 };
+
+  CHECK(drive.command(request(output, 0.1)).speed == 0.0);
+}

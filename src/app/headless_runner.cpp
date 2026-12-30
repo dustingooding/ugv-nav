@@ -94,6 +94,7 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     int dead_reckoning_samples{ 0 };
     int rejected_fixes{ 0 };
     int position_resets{ 0 };
+    std::optional<double> gate_stopped_at;// [s] when the command gate first stopped the vehicle
     std::optional<double> backup_since;// [s] when the backup of the navigation filter first took over
 
     void remember_true_position(double time, const Eigen::Vector2d& position)
@@ -138,6 +139,8 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
 
     template<typename Simulation> void record(const Simulation& simulation, double budget_ms)
     {
+      const auto& gate = simulation.command_gate();
+      if (gate and gate->is_stopping() and not gate_stopped_at) { gate_stopped_at = simulation.time(); }
       const double lateral = std::abs(simulation.errors().lateral);
       const auto& diagnostics = simulation.last_output().diagnostics;
       max_lateral = std::max(max_lateral, lateral);
@@ -637,6 +640,10 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
       100.0 * statistics.dead_reckoning_samples / samples,
       statistics.rejected_fixes,
       statistics.position_resets);
+  }
+  if (statistics.gate_stopped_at) {
+    out << std::format("warning: the command gate stopped the vehicle at {:.1f} s: a command was not valid or too old\n",
+      *statistics.gate_stopped_at);
   }
   if (statistics.backup_since) {
     out << std::format("warning: the navigation filter failed at {:.1f} s: the vehicle drove on slower, on the "

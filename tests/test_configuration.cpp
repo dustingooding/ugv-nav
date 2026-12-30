@@ -195,6 +195,15 @@ TEST_CASE("A bad autopilot override is refused when the vehicle loads")
   CHECK_THROWS_WITH(app::resolve_vehicle(document, "car"), ContainsSubstring("car.drive.autopilot.speed.q"));
 }
 
+TEST_CASE("Limits of the command gate that are not usable are refused when the vehicle loads")
+{
+  auto document = minimal_car();
+  document["drive"] = Json::parse(R"({ "kind": "guided", "has_autopilot": true })");
+  CHECK_NOTHROW(app::resolve_vehicle(document, "car"));
+  document["drive"]["command_gate"]["command_timeout"] = 0.0;
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "car"), ContainsSubstring("car.drive.command_gate"));
+}
+
 TEST_CASE("An autopilot override applies over the derived autopilot tuning")
 {
   auto document = minimal_car();
@@ -597,7 +606,7 @@ TEST_CASE("A chassis states the mount of the GNSS antenna")
 {
   auto car = minimal_car();
   car["plant"]["chassis"] = Json::parse(R"({ "gnss_antenna": { "xyz": [1.5, 0.0, 1.9] } })");
-  const auto antenna = car_setup(car).plant.chassis.gnss_antenna.translation();
+  const Eigen::Vector3d antenna = car_setup(car).plant.chassis.gnss_antenna.translation();
   CHECK(antenna.x() == 1.5);
   CHECK(antenna.z() == 1.9);
 }
