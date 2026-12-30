@@ -12,6 +12,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(UGV_NAV_BUILD_TESTS "Build unit and closed-loop tests" ON)
+option(UGV_NAV_BUILD_MUJOCO "Build the simulated bodies on the MuJoCo physics engine" OFF)
 
 include(cmake/Dependencies.cmake)
 

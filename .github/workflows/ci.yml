@@ -45,7 +45,7 @@ jobs:
           restore-keys: ccache-gcc-release-
 
       - name: Configure
-        run: cmake --preset=gcc-release
+        run: cmake --preset=gcc-release -DUGV_NAV_BUILD_MUJOCO=ON
 
       # ccache notes each use of an object. The objects that this build did not use go out of the cache, so that the saved
       # cache holds one build. The 60 s more cover the configuration.

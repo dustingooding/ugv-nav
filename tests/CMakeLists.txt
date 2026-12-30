@@ -125,6 +125,12 @@ catch_discover_tests(costmap_tests)
 add_executable(config_tests test_config_fields.cpp)
 target_link_libraries(config_tests PRIVATE control::control config::config Catch2::Catch2WithMain)
 catch_discover_tests(config_tests)
+# The bodies on MuJoCo: their tests link only that library.
+if(UGV_NAV_BUILD_MUJOCO)
+  add_executable(mujoco_tests test_mujoco_world.cpp)
+  target_link_libraries(mujoco_tests PRIVATE sim::mujoco Catch2::Catch2WithMain)
+  catch_discover_tests(mujoco_tests)
+endif()
 # The proven parts in Ada, called from C++: their tests link only the assured library.
 add_executable(assured_tests test_assured_bounded_value.cpp)
 target_link_libraries(assured_tests PRIVATE assured::assured Catch2::Catch2WithMain)
@@ -157,6 +163,13 @@ add_test(NAME "build: the control library has no simulation symbols"
 add_test(NAME "build: the planning library has no simulation symbols"
   COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_planning>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
+if(UGV_NAV_BUILD_MUJOCO)
+  add_test(NAME "build: the check for simulation symbols finds MuJoCo"
+    COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_mujoco_simulation>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
+  set_tests_properties("build: the check for simulation symbols finds MuJoCo" PROPERTIES
+    PASS_REGULAR_EXPRESSION "uses [0-9]+ symbols of MuJoCo")
+endif()
 
 # Headless command line: the timing flags set the control rate and the two delays, and the report states the timing
 # that ran.

@@ -61,6 +61,20 @@ The full, guided and timing sweeps run only locally.
 Each CI run saves a compiler cache with the objects of its build only (about 230 MB), and then deletes the older compiler
 caches of the same branch or pull request. The Ada tools have their own cache, which changes only with their versions.
 
+## MuJoCo
+
+`src/mujoco_simulation/` holds the simulated bodies on the physics engine [MuJoCo](https://mujoco.org) 4.2.0. It is a
+trial, so the option `UGV_NAV_BUILD_MUJOCO` is off by default. CI turns it on.
+
+```sh
+cmake --preset=gcc-release -DUGV_NAV_BUILD_MUJOCO=ON   # stays on in this build directory
+```
+
+- CMake downloads the released binary for Linux on x86_64 (29 MB) and checks its SHA-256. It needs no GPU.
+- The build copies the library (8 MB) to `lib/` in the build directory. Programs load it from there.
+- Results are the same bits only on one processor architecture and one version of MuJoCo. Change the version in a commit
+  of its own, with its hash, in `cmake/Dependencies.cmake`.
+
 ## Ada tools
 
 `src/assured/` holds the parts of the vehicle software that are proven, in SPARK, the provable subset of Ada. CMake calls

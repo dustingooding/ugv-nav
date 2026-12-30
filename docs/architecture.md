@@ -583,7 +583,7 @@ flowchart TB
 ```
 
 - The seven libraries in blue do not link to the simulation. CTest cases check that `control`, `estimation`, `config` and
-  `planning` define no simulation symbols.
+  `planning` define no simulation symbols and use none of MuJoCo.
 - **`planning` takes any vehicle and any site.** `RouteSupervisor` works with a type that satisfies the `ControlSide`
   concept, as `ControlRuntime` does. `PlannerMap::build` takes a `PlannerWorld`: ground sources, zones and the vehicle.
 - [Source layout](source-layout.md) lists the files of each library.
