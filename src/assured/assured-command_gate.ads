@@ -1,5 +1,6 @@
 with Assured.Bounded_Value; use Assured.Bounded_Value;
 with Assured.Clock;         use Assured.Clock;
+with Assured.Magnitudes;    use Assured.Magnitudes;
 with Interfaces;            use Interfaces;
 
 --  The last step before the drive. It guards the speed and the yaw rate that go to an autopilot in guided mode.
@@ -34,20 +35,6 @@ package Assured.Command_Gate with Pure, SPARK_Mode is
    end record
    with Convention => C;
 
-   Largest_Magnitude : constant := 1.0E6;
-
-   subtype Magnitude is Long_Float range 0.0 .. Largest_Magnitude;
-   subtype Signed_Magnitude is Long_Float range -Largest_Magnitude .. Largest_Magnitude;
-
-   function Is_Magnitude (Bits : Unsigned_64) return Boolean
-   is (Is_Finite (Bits) and then To_Number (Bits) in Magnitude);
-
-   function Is_Above_Zero (Bits : Unsigned_64) return Boolean
-   is (Is_Magnitude (Bits) and then To_Number (Bits) > 0.0);
-
-   function Is_Signed_Magnitude (Bits : Unsigned_64) return Boolean
-   is (Is_Finite (Bits) and then To_Number (Bits) in Signed_Magnitude);
-
    function Are_Usable (Limits : Raw_Limits) return Boolean
    is (Is_Magnitude (Limits.Most_Speed)
        and then Is_Magnitude (Limits.Most_Yaw_Rate)
@@ -66,20 +53,15 @@ package Assured.Command_Gate with Pure, SPARK_Mode is
    function Is_Valid (Input : Raw_Input; Limits : Raw_Limits) return Boolean
    is (Is_Finite (Input.Speed)
        and then Is_Finite (Input.Yaw_Rate)
-       and then Is_Time (Input.Now)
-       and then Is_Time (Input.Command_Time)
-       and then To_Number (Input.Now) - To_Number (Input.Command_Time)
-                in 0.0 .. To_Number (Limits.Command_Timeout))
+       and then Is_Recent (Input.Command_Time, Input.Now, Limits.Command_Timeout))
    with Pre => Are_Usable (Limits);
 
    function Clock_Moves (Last : Raw_State; Input : Raw_Input) return Boolean
-   is (Is_Time (Input.Now) and then Is_Time (Last.Time) and then To_Number (Input.Now) > To_Number (Last.Time));
+   is (Moves_Forward (Last.Time, Input.Now));
 
    --  [s] Since the last step, at most the command timeout. Without a usable clock, the stated period.
    function Elapsed (Last : Raw_State; Input : Raw_Input; Limits : Raw_Limits) return Magnitude
-   is (if Clock_Moves (Last, Input)
-       then Long_Float'Min (To_Number (Input.Now) - To_Number (Last.Time), To_Number (Limits.Command_Timeout))
-       else To_Number (Limits.Period))
+   is (Elapsed_Since (Last.Time, Input.Now, Limits.Command_Timeout, Limits.Period))
    with Pre => Are_Usable (Limits);
 
    --  [rad/s] The most that the yaw rate changes in this step.
@@ -108,13 +90,6 @@ package Assured.Command_Gate with Pure, SPARK_Mode is
        in To_Number (Last.Yaw_Rate) - Most_Turn_Change (Last, Input, Limits)
         .. To_Number (Last.Yaw_Rate) + Most_Turn_Change (Last, Input, Limits))
    with Pre => Are_Usable (Limits) and then Is_Signed_Magnitude (Last.Yaw_Rate);
-
-   function Bounded_To (Value, Low, High : Long_Float) return Long_Float
-   is (Long_Float'Min (Long_Float'Max (Value, Low), High))
-   with
-     Pre  => Low <= High,
-     Post =>
-       Bounded_To'Result in Low .. High and then (if Value in Low .. High then Bounded_To'Result = Value);
 
    --  The nearest yaw rate to Wanted that the limits allow.
    function Limited_Yaw_Rate

@@ -38,6 +38,9 @@ all vehicles.
 | | Recovery rate after a slide | How quickly the learned grip rises again while no slide occurs |
 | | Caution rate, probe rate, probe fraction | How quickly the vehicle trusts ground that it did not feel yet: at the probe rate while it uses at least the probe fraction of the learned grip, at the caution rate below that |
 | Command gate (guided) | Most yaw accel of a command, command timeout | How fast the yaw rate of the setpoints can change, and how old a command can be before the gate stops the vehicle. They work only behind an autopilot. Lower values than the shipped ones can change drives |
+| Direct gate | Turn rate margin of a command | The most change of the commanded turn, as a multiple of the most steering rate. The F-150 and the X-Maxx have this gate in direct drive. At 1.0, the gate also cuts normal steering of the F-150 on dry ground |
+| | Speed allowance, speed gain of the stop | How far the measured speed can be above the plan of the stop, and the braking that each m/s above that adds. They act only while the gate stops the vehicle |
+| | Command and speed timeout | How old a command can be before the gate stops the vehicle, and how long a measured speed counts |
 | Impasse evidence | Stall time, stall distance | Less progress than the stall distance in the stall time is evidence that the route cannot be made |
 | | Slide growth | The growth of the cross-track error, at the recovery speed floor, that counts as a slide off the path |
 | State estimator | Position gate (GNSS), wheel-speed gate | A fix or a wheel speed that is more than this many standard deviations from the estimate does not correct it. A narrow gate refuses good readings, a wide one lets multipath and wheelspin in. They act in direct drive with a sensor set other than `perfect` |

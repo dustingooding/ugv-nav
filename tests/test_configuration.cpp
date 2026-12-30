@@ -204,6 +204,15 @@ TEST_CASE("Limits of the command gate that are not usable are refused when the v
   CHECK_THROWS_WITH(app::resolve_vehicle(document, "car"), ContainsSubstring("car.drive.command_gate"));
 }
 
+TEST_CASE("Limits of the direct gate that are not usable are refused when the vehicle loads")
+{
+  auto document = minimal_car();
+  document["drive"] = Json::parse(R"({ "direct_gate": { "speed_gain": 1.0 } })");
+  CHECK_NOTHROW(app::resolve_vehicle(document, "car"));
+  document["drive"]["direct_gate"]["timeout"] = 0.0;
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "car"), ContainsSubstring("car.drive.direct_gate"));
+}
+
 TEST_CASE("An autopilot override applies over the derived autopilot tuning")
 {
   auto document = minimal_car();

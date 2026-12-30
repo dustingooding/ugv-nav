@@ -114,13 +114,23 @@ struct CommandGateTuning
   double command_timeout{ 0.3 };// [s]
 };
 
+// The values of the direct gate that the vehicle file sets. direct_gate_limits derives the rest.
+struct DirectGateTuning
+{
+  double turn_rate_margin{ 1.5 };// the most change of the commanded turn, as a multiple of the most steering rate
+  double speed_allowance{ 0.3 };// [m/s]
+  double speed_gain{ 2.0 };// [1/s]
+  double timeout{ 0.3 };// [s]
+};
+
 struct AckermannDriveParams
 {
   AckermannDrive kind{ AckermannDrive::direct };
   bool has_autopilot{ false };// the vehicle carries an ArduRover autopilot, so it can drive guided
   // Overrides of the autopilot tuning that autopilot_params derives (an AutopilotParams document). Empty: no override.
   config::Json autopilot = config::Json::object();
-  CommandGateTuning command_gate{};
+  CommandGateTuning command_gate{};// before the autopilot
+  DirectGateTuning direct_gate{};// before the actuators in direct drive
 };
 
 using AckermannSetup = VehicleSetup<AckermannModel, AckermannPlantParams, AckermannDriveParams>;
@@ -442,6 +452,23 @@ inline auto command_gate_limits(const AckermannSetup& setup, double period) -> c
     .period = period };
 }
 
+// The limits of the direct gate before the actuators, which has its steps `period` [s] apart: what the drive, the brakes and
+// the steering of the vehicle can do, and the stop of the speed profile.
+inline auto direct_gate_limits(const AckermannSetup& setup, double period) -> control::DirectGateLimits
+{
+  const auto& tuning = setup.drive.direct_gate;
+  return { .most_drive = setup.plant.longitudinal.max_acceleration,
+    .most_braking = setup.plant.longitudinal.max_deceleration,
+    .most_turn = setup.plant.steering.max_steering_angle,
+    .most_turn_rate = tuning.turn_rate_margin * setup.plant.steering.max_steering_rate,
+    .stop_deceleration = setup.speed_profile.max_deceleration,
+    .speed_allowance = tuning.speed_allowance,
+    .speed_gain = tuning.speed_gain,
+    .rest_speed = setup.guidance.stopped_speed,
+    .timeout = tuning.timeout,
+    .period = period };
+}
+
 // What the planner builds its map from, for the active vehicle on the ground of the session: the active terrain and the
 // mapped surface (see mapped_surface), with the confidence of their presets, and the active zones. Without terrain-aware
 // prediction, no ground is known.
@@ -506,6 +533,9 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
     simulation.plant().set_params(autopilot_params(setup));
     simulation.drive().set_params(guided_drive_params(setup));
     simulation.set_command_gate(command_gate_limits(setup, simulation.config().control_period));
+  }
+  if constexpr (std::is_same_v<VehicleType, AckermannVehicle>) {
+    simulation.set_command_gate(direct_gate_limits(setup, simulation.config().control_period));
   }
   if constexpr (std::is_same_v<VehicleType, SkidSteerVehicle>) { simulation.drive().set_params(setup.drive); }
   simulation.plant().set_terrain(active_terrain(settings));

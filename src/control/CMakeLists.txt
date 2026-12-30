@@ -17,6 +17,7 @@ add_library(
   side_grip.cpp
   guided_drive.cpp
   command_gate.cpp
+  direct_gate.cpp
   side_speed_drive.cpp
   chassis.cpp
   imu_mount.cpp

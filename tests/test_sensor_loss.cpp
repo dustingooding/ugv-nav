@@ -76,6 +76,31 @@ TEST_CASE("With its IMU silent on a slope, each vehicle brakes to a stop and hol
     simulation);
 }
 
+TEST_CASE("On the speed of the state estimator, the direct gate stops a hung vehicle on a slope, and Drive releases it",
+  "[sensor_loss][direct_gate]")
+{
+  const auto vehicle = GENERATE(as<std::string>{}, "f150", "x_maxx");
+  const auto& course = GENERATE_REF(uphill, downhill, across);
+  CAPTURE(vehicle, course.back().x);
+  auto simulation = vehicle_on_incline(vehicle, course);
+  auto& active = std::get<app::AckermannSimulation>(simulation);
+  drive_until(active, 12.0);
+  REQUIRE(active.plant().state().speed > 2.0);
+  REQUIRE_FALSE(active.command_gate()->is_stopping());
+
+  active.silence_controller(true);
+  drive_until(active, 25.0);
+  CHECK(active.command_gate()->is_stopping());
+  CHECK(std::abs(active.plant().state().speed) < 0.01);
+
+  active.silence_controller(false);
+  drive_until(active, 26.0);
+  active.set_gear(control::Gear::drive);
+  drive_until(active, 30.0);
+  CHECK_FALSE(active.command_gate()->is_stopping());
+  CHECK(active.plant().state().speed > 1.0);
+}
+
 TEST_CASE("Without fixes, each vehicle that holds on a slope keeps its position", "[sensor_loss]")
 {
   const auto vehicle = GENERATE(as<std::string>{}, "f150", "warthog", "x_maxx");

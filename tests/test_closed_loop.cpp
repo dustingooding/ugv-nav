@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -340,6 +341,91 @@ TEST_CASE("X-Maxx closed loop: Drive does not take the truck out of the stop of 
 
   CHECK(simulation.command_gate()->is_stopping());
   CHECK(simulation.guidance().status().gear == control::Gear::park);
+}
+
+namespace {
+// A vehicle in direct drive behind the direct gate, on a straight route to the east, at its cruise speed.
+auto make_gated_simulation(const app::AckermannSetup& setup, const control::Terrain& terrain) -> AckermannSimulation
+{
+  auto simulation = make_ackermann_simulation(setup);
+  simulation.plant().set_terrain(terrain);
+  simulation.set_command_gate(app::direct_gate_limits(setup, simulation.config().control_period));
+  simulation.follow_waypoints({ { 0.0, 0.0 }, { 300.0, 0.0 } }, control::PathClosure::open);
+  return simulation;
+}
+
+void drive_for(AckermannSimulation& simulation, double duration)
+{
+  run_for(simulation, duration, [](const auto&) {});
+}
+}// namespace
+
+TEST_CASE("Closed loop: when the controller hangs in direct drive, the direct gate stops the vehicle until Drive",
+  "[closed_loop][direct_gate]")
+{
+  const auto setup = GENERATE(shipped::f150(), shipped::x_maxx());
+  auto simulation = make_gated_simulation(setup, control::Terrain{});
+  const auto& state = simulation.plant().state();
+  drive_for(simulation, 12.0);
+  const double cruise = setup.speed_profile.cruise_speed;
+  REQUIRE(state.speed > 0.85 * cruise);
+  REQUIRE_FALSE(simulation.command_gate()->is_stopping());
+
+  simulation.silence_controller(true);
+  const double hung_at = state.x;
+  const double planned_time = cruise / setup.speed_profile.max_deceleration;
+  drive_for(simulation, planned_time + 1.0);
+
+  CHECK(state.speed < 0.01);
+  CHECK(state.x - hung_at < 0.5 * cruise * planned_time + 0.8 * cruise);// the timeout and the lag of the brakes
+  CHECK(simulation.guidance().status().gear == control::Gear::park);
+
+  simulation.silence_controller(false);
+  drive_for(simulation, 2.0);
+  CHECK(state.speed < 0.01);
+
+  simulation.set_gear(control::Gear::drive);
+  drive_for(simulation, 4.0);
+  CHECK(state.speed > 1.0);
+  CHECK_FALSE(simulation.command_gate()->is_stopping());
+}
+
+TEST_CASE("F-150 closed loop: the direct gate stops the truck on an 18% descent and holds it there",
+  "[closed_loop][direct_gate]")
+{
+  const auto setup = shipped::f150();
+  auto simulation = make_gated_simulation(setup, control::Terrain{ .grade_east = -0.18 });
+  const auto& state = simulation.plant().state();
+  drive_for(simulation, 10.0);
+  REQUIRE(state.speed > 4.0);
+
+  simulation.silence_controller(true);
+  double top_speed = state.speed;
+  run_for(simulation, 9.0, [&](const auto& running) {
+    top_speed = std::max(top_speed, running.plant().state().speed);
+  });
+
+  CHECK(top_speed < setup.speed_profile.cruise_speed + 1.0);
+  CHECK(state.speed < 0.01);
+  const double stopped_at = state.x;
+  drive_for(simulation, 5.0);
+  CHECK(std::abs(state.x - stopped_at) < 0.05);
+}
+
+TEST_CASE("F-150 closed loop: without a speed, the direct gate still stops the truck on an 18% descent",
+  "[closed_loop][direct_gate]")
+{
+  const auto setup = shipped::f150();
+  auto simulation = make_gated_simulation(setup, control::Terrain{ .grade_east = -0.18 });
+  auto limits = app::direct_gate_limits(setup, simulation.config().control_period);
+  limits.speed_gain = 0.0;// as if the estimate gave no speed
+  simulation.set_command_gate(limits);
+  drive_for(simulation, 10.0);
+
+  simulation.silence_controller(true);
+  drive_for(simulation, 10.0);
+
+  CHECK(simulation.plant().state().speed < 0.01);
 }
 
 TEST_CASE("X-Maxx closed loop: over MAVLink, the estimate is on the clock of the companion and states its quality",

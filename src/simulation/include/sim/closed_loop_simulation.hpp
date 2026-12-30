@@ -13,12 +13,14 @@
 #include <random>
 #include <set>
 #include <stdexcept>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "control/angles.hpp"
 #include "control/command_gate.hpp"
 #include "control/control_runtime.hpp"
+#include "control/direct_gate.hpp"
 #include "control/drive_interface.hpp"
 #include "control/estimate_switch.hpp"
 #include "control/frame_transform.hpp"
@@ -215,9 +217,14 @@ template<typename Plant,
 class ClosedLoopSimulation
 {
   static constexpr bool over_mavlink = std::same_as<Link, MavlinkGuidedLink>;
-  static constexpr bool takes_gate = std::same_as<typename Drive::Command, control::GuidedCommand>;
+  static constexpr bool drives_actuators = std::same_as<typename Drive::Command, ControlInput>;
+  static constexpr bool takes_gate = drives_actuators or std::same_as<typename Drive::Command, control::GuidedCommand>;
 
 public:
+  // The proven last check of the commands for the actuators, or for an autopilot.
+  using Gate = std::conditional_t<drives_actuators, control::DirectGate, control::CommandGate>;
+  using GateLimits = std::conditional_t<drives_actuators, control::DirectGateLimits, control::CommandGateLimits>;
+
   ClosedLoopSimulation(SimulationConfig config,
     Plant plant,
     Controller controller,
@@ -297,9 +304,9 @@ public:
     if (gate_ and gear == control::Gear::drive) { gate_->release(); }
   }
 
-  // Guards the commands on their way to the link with a command gate, or changes the limits of the present gate. When
+  // Guards the commands on their way to the link with a gate, or changes the limits of the present gate. When
   // the gate stops the vehicle, the gear goes to Park. Without this call, there is no gate.
-  void set_command_gate(const control::CommandGateLimits& limits)
+  void set_command_gate(const GateLimits& limits)
     requires takes_gate
   {
     if (gate_) {
@@ -308,9 +315,10 @@ public:
       gate_.emplace(limits);
     }
   }
-  [[nodiscard]] auto command_gate() const -> const std::optional<control::CommandGate>& { return gate_; }
+  [[nodiscard]] auto command_gate() const -> const std::optional<Gate>& { return gate_; }
 
-  // A silent controller gives no new commands, as when its program hangs. The link and the gate go on.
+  // A silent controller gives no new commands, as when its program hangs. The sensors, the estimate, the link and the gate
+  // go on.
   void silence_controller(bool silent) { controller_silent_ = silent; }
 
   // See GuidanceRunner::wait_at.
@@ -650,15 +658,18 @@ private:
   void run_controller()
   {
     if constexpr (over_mavlink) { request_time(); }
-    const auto command = controller_silent_ ? std::nullopt : next_command();
+    const auto input = read_cycle_input();
+    if constexpr (drives_actuators) {
+      if (gate_) { gate_->take(control::speed_of(input.estimate)); }
+    }
+    const auto command = controller_silent_ ? std::nullopt : next_command(input);
     if (const auto guarded = pass_gate(command)) { send(*guarded); }
     if (command) { update_errors(); }
   }
 
   // The command of this control cycle. Empty before the first usable estimate.
-  auto next_command() -> std::optional<typename Drive::Command>
+  auto next_command(ControlCycleInput input) -> std::optional<typename Drive::Command>
   {
-    auto input = read_cycle_input();
     input.time = time();
     input.elapsed = time_since_last_control();
     place_odom_on_ground(input.estimate);
@@ -1153,6 +1164,10 @@ private:
     estimate_switch_ = control::EstimateSwitch{ config_.estimate_switch };
     autopilot_filter_.reset();
     runtime_.restart_estimate();
+    // The runtime gives no command until it has an estimate again, and that is no fault.
+    if constexpr (drives_actuators) {
+      if (gate_) { gate_->reset(); }
+    }
     if (not imu_unit_ or not gnss_ or not compass_) { return; }
     auto params =
       estimation::state_estimator_params(
@@ -1208,7 +1223,7 @@ private:
   Plant plant_;
   ControlRuntime<Controller, Ground, Drive> runtime_;
   Link link_;
-  std::optional<control::CommandGate> gate_;
+  std::optional<Gate> gate_;
   bool controller_silent_{ false };
   AutopilotFilterHealth autopilot_health_;// over MAVLink
   double wheel_distance_{};

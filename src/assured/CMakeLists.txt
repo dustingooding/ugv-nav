@@ -20,7 +20,8 @@ add_custom_command(
           -XASSURED_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}
   DEPENDS assured.gpr assured.adc assured.ads assured-bounded_value.ads assured-bounded_value.adb
           assured-command_gate.ads assured-command_gate.adb
-          assured-clock.ads assured-flags.ads assured-estimates.ads
+          assured-direct_gate.ads assured-direct_gate.adb
+          assured-magnitudes.ads assured-clock.ads assured-flags.ads assured-estimates.ads
           assured-estimate_switch.ads assured-estimate_switch.adb
           assured-estimate_monitor.ads assured-estimate_monitor.adb
           assured-emergency_stop.ads assured-emergency_stop.adb
