@@ -27,7 +27,8 @@ struct EstimateDecision
 // - Before the first usable estimate, it waits.
 // - After it, each cycle gives a command. Without a usable speed or heading, with an estimate whose time does not move forward
 //   for 0.3 s, or with a clock that is not usable or goes back, it carries the state on.
-// - It then does not use an estimate again before the release of the emergency stop.
+// - It then does not use an estimate again before the release of the emergency stop. Until then, the time of the estimate
+//   can restart: after one time that was too far ahead, the release works.
 // - Without a usable position alone, it uses the rest of the estimate.
 // The rules are in Ada. assured-estimate_monitor.ads states them as a contract, which GNATprove proves.
 class EstimateMonitor

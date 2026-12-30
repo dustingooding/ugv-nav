@@ -44,11 +44,15 @@ package Assured.Estimate_Monitor with Pure, SPARK_Mode is
    is (Has_Seen (Last) and then Age (Last, Now) < 0.0)
    with Pre => Is_Time (Now);
 
+   --  When the control side last got a newer estimate. While it is blind, the time of the estimate can restart.
+   function Newest_After (Last : Raw_State; Estimate : Raw_Estimate; Now : Unsigned_64) return Raw_Freshness
+   is (Watched (Last.Newest, Estimate, Now, Restarts => Last.Is_Blind /= No));
+
    --  Nothing shows how the vehicle moves.
    function Is_Lost (Last : Raw_State; Estimate : Raw_Estimate; Now : Unsigned_64) return Boolean
    is (not Is_Time (Now)
        or else Runs_Back (Last.Newest, Now)
-       or else Stands_Still (Watched (Last.Newest, Estimate, Now), Now)
+       or else Stands_Still (Newest_After (Last, Estimate, Now), Now)
        or else not Is_Usable (Checked (Estimate).Heading)
        or else not Is_Usable (Checked (Estimate).Speed));
 
@@ -92,7 +96,7 @@ package Assured.Estimate_Monitor with Pure, SPARK_Mode is
        and then (if Last.Has_Driven = Yes
                  then
                    Decision.State.Has_Driven = Yes
-                   and then Decision.State.Newest = Watched (Last.Newest, Estimate, Now)
+                   and then Decision.State.Newest = Newest_After (Last, Estimate, Now)
                    and then (if Is_Lost (Last, Estimate, Now) or else Stays_Blind (Last, Stopped)
                              then Decision.Action = Carry_On
                              elsif Is_Usable (Checked (Estimate).Position)
@@ -100,7 +104,21 @@ package Assured.Estimate_Monitor with Pure, SPARK_Mode is
                              else Decision.Action = Use_Without_Position)
                    and then Decision.State.Is_Blind = To_Flag (Decision.Action = Carry_On))
 
-       --  3. Before it, the control side waits for a usable estimate, and says what is missing.
+       --  3. The release of the emergency stop ends the blind time for each usable estimate whose time is not that of the
+       --  newest one, also when it is before it.
+       and then (if Last.Has_Driven = Yes
+                   and then Last.Is_Blind /= No
+                   and then Stopped = No
+                   and then Is_Time (Now)
+                   and then Has_Seen (Last.Newest)
+                   and then To_Number (Now) >= To_Number (Last.Newest.Seen_At)
+                   and then Is_Timed (Estimate)
+                   and then To_Number (Estimate.Valid_At) /= To_Number (Last.Newest.Valid_At)
+                   and then Is_Usable (Checked (Estimate).Heading)
+                   and then Is_Usable (Checked (Estimate).Speed)
+                 then Uses_Speed_And_Heading (Decision.Action))
+
+       --  4. Before the first command, the control side waits for a usable estimate, and says what is missing.
        and then (if Last.Has_Driven /= Yes
                  then
                    (if Is_Time (Now) and then Are_Usable (Checked (Estimate))
@@ -108,7 +126,7 @@ package Assured.Estimate_Monitor with Pure, SPARK_Mode is
                       Decision.Action = Use_Estimate
                       and then Decision.State.Has_Driven = Yes
                       and then Decision.State.Is_Blind = No
-                      and then Decision.State.Newest = Watched (Nothing_Seen, Estimate, Now)
+                      and then Decision.State.Newest = Watched (Nothing_Seen, Estimate, Now, Restarts => False)
                     else
                       Decision.State = Last
                       and then Decision.Action

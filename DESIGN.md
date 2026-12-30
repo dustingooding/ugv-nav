@@ -250,9 +250,11 @@ plant. The QP code stays the same.
   - **`EmergencyStopLatch`** (`control/emergency_stop.hpp`, `assured-emergency_stop.*`): while the emergency stop is
     latched, the gear is Park, and only the release ends it (§8).
   - `assured-estimates.ads` states when an estimate is usable. A position that initializes is not. Only a later time
-    makes an estimate new: after a time that jumped ahead by mistake, the estimates are not new until the estimator
-    restarts. The switch and the monitor share these rules, so a value that stops the vehicle also makes the filter
-    fail, and the backup takes over first.
+    makes an estimate new. After one time that was too far ahead by mistake, the producer in use counts as silent. The
+    backup takes over, and the monitor engages the emergency stop. A producer that is not in use, and an estimate that
+    the monitor lost, can restart their time: so the release of the emergency stop works, and the filter comes back at
+    rest. The switch and the monitor share these rules, so a value that stops the vehicle also makes the filter fail,
+    and the backup takes over first.
   - **What the proof does not cover:** an estimate that is wrong but has usable numbers and statuses. The C++ code that
     keeps the states, calls the steps in each cycle and brakes. The tools, as for the command gate (§6).
     `tests/safety_decisions_reference.cpp` has the same decisions in C++, and the tests compare the two on random

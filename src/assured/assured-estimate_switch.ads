@@ -42,20 +42,22 @@ package Assured.Estimate_Switch with Pure, SPARK_Mode is
    is (Speaks (Watch.Filter, Now, Limits) and then Are_Usable (Checked (Filter)));
 
    --  The estimates of the backup can arrive later. When both fall silent together, its last ones still come in, and they
-   --  do not show that it works.
-   function Backup_Outlasts_Filter (Watch : Raw_State; Now : Unsigned_64; Limits : Raw_Limits) return Boolean
+   --  do not show that it works. A filter whose time went back is not silent: it fails alone.
+   function Backup_Outlasts_Filter
+     (Watch : Raw_State; Filter : Raw_Estimate; Now : Unsigned_64; Limits : Raw_Limits) return Boolean
    is (Speaks (Watch.Filter, Now, Limits)
        or else not Has_Seen (Watch.Filter)
+       or else Goes_Back (Watch.Filter, Filter)
        or else (Has_Seen (Watch.Backup)
                 and then To_Number (Watch.Backup.Valid_At)
                          > To_Number (Watch.Filter.Valid_At) + 0.5 * To_Number (Limits.Silence)))
    with Pre => Are_Usable (Limits);
 
    function Backup_Works
-     (Watch : Raw_State; Backup : Raw_Estimate; Now : Unsigned_64; Limits : Raw_Limits) return Boolean
+     (Watch : Raw_State; Filter, Backup : Raw_Estimate; Now : Unsigned_64; Limits : Raw_Limits) return Boolean
    is (Speaks (Watch.Backup, Now, Limits)
        and then Are_Aligned (Checked (Backup))
-       and then Backup_Outlasts_Filter (Watch, Now, Limits));
+       and then Backup_Outlasts_Filter (Watch, Filter, Now, Limits));
 
    --  The estimate says that the vehicle stands.
    function Stands (Estimate : Raw_Estimate; Limits : Raw_Limits) return Boolean
@@ -84,8 +86,9 @@ package Assured.Estimate_Switch with Pure, SPARK_Mode is
    with
      Global        => null,
      Post          =>
-       Next.Filter = Watched (Last.Filter, Filter, Now)
-       and then Next.Backup = Watched (Last.Backup, Backup, Now)
+       --  The producer that is not in use can restart its time.
+       Next.Filter = Watched (Last.Filter, Filter, Now, Restarts => Last.Uses_Backup = Yes)
+       and then Next.Backup = Watched (Last.Backup, Backup, Now, Restarts => Last.Uses_Backup /= Yes)
        and then (Next.Uses_Backup = No or else Next.Uses_Backup = Yes)
 
        --  1. The backup takes over exactly when the filter fails and the backup works. Before the first usable estimate the
@@ -95,7 +98,7 @@ package Assured.Estimate_Switch with Pure, SPARK_Mode is
                    (Next.Uses_Backup = Yes)
                    = (Last.Has_Given = Yes
                       and then not Filter_Works (Next, Filter, Now, Limits)
-                      and then Backup_Works (Next, Backup, Now, Limits)))
+                      and then Backup_Works (Next, Filter, Backup, Now, Limits)))
 
        --  2. The filter takes over again exactly when it works and says that the vehicle stands, and the backup does not say
        --  that it moves.

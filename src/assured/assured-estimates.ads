@@ -82,15 +82,24 @@ package Assured.Estimates with Pure, SPARK_Mode is
    function Has_Seen (Freshness : Raw_Freshness) return Boolean
    is (Freshness.Seen = Yes and then Is_Time (Freshness.Valid_At) and then Is_Time (Freshness.Seen_At));
 
-   --  The estimate has a later time than the newest one. A time that goes back shows nothing new.
-   function Is_New (Last : Raw_Freshness; Estimate : Raw_Estimate) return Boolean
+   --  The time of the estimate is before that of the newest one: one of the two is wrong.
+   function Goes_Back (Last : Raw_Freshness; Estimate : Raw_Estimate) return Boolean
    is (Is_Timed (Estimate)
-       and then (not Has_Seen (Last) or else To_Number (Estimate.Valid_At) > To_Number (Last.Valid_At)));
+       and then Has_Seen (Last)
+       and then To_Number (Estimate.Valid_At) < To_Number (Last.Valid_At));
+
+   --  The estimate has a later time than the newest one. A time that goes back shows nothing new while the vehicle drives
+   --  on the producer. Else (Restarts) it does, so that a producer comes back after a time that was too far ahead.
+   function Is_New (Last : Raw_Freshness; Estimate : Raw_Estimate; Restarts : Boolean) return Boolean
+   is (Is_Timed (Estimate)
+       and then (not Has_Seen (Last) or else To_Number (Estimate.Valid_At) > To_Number (Last.Valid_At)
+                or else (Restarts and then Goes_Back (Last, Estimate))));
 
    --  The freshness after the cycle at Now. An estimate or a cycle without a usable time shows nothing new.
-   function Watched (Last : Raw_Freshness; Estimate : Raw_Estimate; Now : Unsigned_64) return Raw_Freshness
+   function Watched
+     (Last : Raw_Freshness; Estimate : Raw_Estimate; Now : Unsigned_64; Restarts : Boolean) return Raw_Freshness
    is (if Estimate.Present /= Yes then Nothing_Seen
-       elsif Is_Time (Now) and then Is_New (Last, Estimate)
+       elsif Is_Time (Now) and then Is_New (Last, Estimate, Restarts)
        then (Seen => Yes, Valid_At => Estimate.Valid_At, Seen_At => Now)
        else Last);
 
