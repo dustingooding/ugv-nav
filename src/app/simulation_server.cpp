@@ -125,10 +125,12 @@ void SimulationServer::simulation_loop(const std::stop_token& stop)
         std::visit(
           [&](auto& simulation) {
             const double dt = simulation.physics_dt();
-            while (pending_time >= dt) {
+            // A vehicle that rolled over lies there until a reset.
+            while (pending_time >= dt and not rolled_over(simulation)) {
               simulation.step();
               pending_time -= dt;
             }
+            if (rolled_over(simulation)) { pending_time = 0.0; }
           },
           simulation_);
       } else {

@@ -3,7 +3,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
-
+#include <stdexcept>
 #include <variant>
 
 #include "app/app_settings.hpp"
@@ -331,14 +331,16 @@ TEST_CASE("An F-150 and an X-Maxx in direct drive have the direct gate by defaul
   CHECK(changed.most_turn_rate == 2.0 * setup.plant.steering.max_steering_rate);
 }
 
-TEST_CASE("Only a vehicle with an autopilot is offered in a direct and a guided form")
+TEST_CASE("A vehicle is offered with each of its drives and on each plant that it states")
 {
   std::vector<std::string> names;
   for (const auto& choice : app::vehicle_choices(shipped::settings())) { names.push_back(choice.name); }
-  CHECK(names == std::vector<std::string>{ "f150", "warthog", "x_maxx", "x_maxx_guided" });
+  CHECK(names
+        == std::vector<std::string>{
+          "f150", "warthog", "x_maxx", "x_maxx_guided", "x_maxx_mujoco", "x_maxx_guided_mujoco" });
 }
 
-TEST_CASE("The choice of a vehicle sets the vehicle and its drive")
+TEST_CASE("The choice of a vehicle sets the vehicle, its drive and its plant")
 {
   auto settings = shipped::settings();
 
@@ -346,12 +348,54 @@ TEST_CASE("The choice of a vehicle sets the vehicle and its drive")
   CHECK(settings.vehicle == "x_maxx");
   CHECK(app::vehicle_label(settings) == "x_maxx_guided");
 
+  REQUIRE(app::choose_vehicle(settings, "x_maxx_mujoco"));
+  CHECK(settings.plant_model == app::PlantModel::mujoco);
+  CHECK(app::vehicle_label(settings) == "x_maxx_mujoco");
+
   REQUIRE(app::choose_vehicle(settings, "x_maxx"));
   CHECK(app::vehicle_label(settings) == "x_maxx");
 
+  REQUIRE(app::choose_vehicle(settings, "x_maxx_mujoco"));
   REQUIRE(app::choose_vehicle(settings, "f150"));
+  CHECK(settings.plant_model == app::PlantModel::built_in);
   CHECK_FALSE(app::choose_vehicle(settings, "f150_guided"));
+  CHECK_FALSE(app::choose_vehicle(settings, "f150_mujoco"));
   CHECK(settings.vehicle == "f150");
+}
+
+TEST_CASE("The plant model of the settings selects the simulation of the X-Maxx")
+{
+  auto settings = settings_with("x_maxx");
+  settings.plant_model = app::PlantModel::mujoco;
+  CHECK(std::holds_alternative<app::MujocoAckermannSimulation>(make_simulation(settings, {})));
+  app::active_ackermann_setup(settings).drive.kind = app::AckermannDrive::guided;
+  CHECK(std::holds_alternative<app::GuidedMujocoAckermannSimulation>(make_simulation(settings, {})));
+}
+
+TEST_CASE("A vehicle that states no sprung body does not drive on MuJoCo")
+{
+  const auto* vehicle = GENERATE("f150", "warthog");
+  auto settings = settings_with(vehicle);
+  settings.plant_model = app::PlantModel::mujoco;
+  CHECK_THROWS_AS(make_simulation(settings, {}), std::invalid_argument);
+}
+
+TEST_CASE("On MuJoCo, the control side knows the lean of the sprung body and the spin-up of its wheels")
+{
+  auto settings = settings_with("x_maxx");
+  const auto& setup = ackermann_of(settings, "x_maxx");
+  settings.plant_model = app::PlantModel::mujoco;
+  auto any = make_simulation(settings, {});
+  auto& simulation = std::get<app::MujocoAckermannSimulation>(any);
+
+  const auto knows_the_body = [&] {
+    CHECK(simulation.config().suspension.roll_gradient == setup.sprung_body->roll_gradient);
+    CHECK(simulation.config().suspension.pitch_gradient == setup.sprung_body->pitch_gradient);
+    CHECK(simulation.ground_estimator().config().wheel_inertia_ratio == setup.plant.tires.wheel_inertia_ratio);
+  };
+  knows_the_body();
+  apply_settings(simulation, settings);
+  knows_the_body();
 }
 
 TEST_CASE("The Ackermann knobs of the X-Maxx set the X-Maxx setup only")

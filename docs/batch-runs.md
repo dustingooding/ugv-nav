@@ -23,7 +23,7 @@ members are optional:
 | `scenario`, `waypoints`, `mission`, `heading`, `speed`, `laps`, `duration`, `csv` | As the command line options with these names. The paths of files start at the working directory |
 
 The vehicle, the terrain, the surface, the sensor set and the drive are configuration values too: `vehicle`, `terrain`,
-`surface`, `sensor_set`, `vehicles.x_maxx.drive.kind`. A run of a [mission](operator-workflow.md) needs a `duration` that is
+`surface`, `sensor_set`, `plant_model`, `vehicles.x_maxx.drive.kind`. A run of a [mission](operator-workflow.md) needs a `duration` that is
 long enough for all its steps.
 
 ## The results
@@ -41,6 +41,7 @@ The lines come in the order of the batch, each as soon as its run and all runs b
 | `max_lateral_m`, `rms_lateral_m`, `max_speed_error_mps` | The errors of the true vehicle over the run |
 | `waypoints_passed`, `first_lap_s` | On the last route. `first_lap_s` is `null` without a full lap |
 | `solver_failures`, `emergency_stopped` | Failed solves, and whether an emergency stop was latched at the end |
+| `rolled_over` | Whether the vehicle rolled over. The run then ends there as `FAIL`. Only a vehicle on MuJoCo can roll over |
 
 Solve times are not in the results: runs that go together slow each other down. For more than these values, for example the
 jerk, give the run a `csv` file.

@@ -78,40 +78,36 @@ void AutopilotLoop::reset()
   integral_ = 0.0;
 }
 
-AutopilotPlant::AutopilotPlant(AckermannPlant vehicle, AutopilotParams params)
-  : vehicle_{ std::move(vehicle) }, params_{ params }, speed_loop_{ params.speed }, steering_loop_{ params.steering }
-{
-  reset(vehicle_.state());
-}
+Autopilot::Autopilot(const AutopilotParams& params)
+  : params_{ params }, speed_loop_{ params.speed }, steering_loop_{ params.steering }
+{}
 
-void AutopilotPlant::set_params(const AutopilotParams& params)
+void Autopilot::set_params(const AutopilotParams& params)
 {
   params_ = params;
   speed_loop_.set_gains(params.speed);
   steering_loop_.set_gains(params.steering);
 }
 
-void AutopilotPlant::step(const GuidedCommand& received, double dt)
+auto Autopilot::step(const GuidedCommand& received, const VehicleState& state, const ActuatorLimits& limits, double dt)
+  -> ControlInput
 {
   const auto command = target_timed_out() ? GuidedCommand{} : received;
   if (not time_since_loops_) {
-    run_loops(command, params_.loop_period);
+    run_loops(command, state, params_.loop_period);
     time_since_loops_ = 0.0;
   } else if (*time_since_loops_ >= params_.loop_period - timing_tolerance) {
-    run_loops(command, *time_since_loops_);
+    run_loops(command, state, *time_since_loops_);
     time_since_loops_ = 0.0;
   }
-  const auto& limits = vehicle_.params();
-  const double acceleration = throttle_ >= 0.0 ? throttle_ * limits.longitudinal.max_acceleration
-                                               : throttle_ * limits.longitudinal.max_deceleration;
-  vehicle_.step({ .acceleration = acceleration, .turn = steering_ * limits.steering.max_steering_angle }, dt);
   *time_since_loops_ += dt;
   if (time_since_target_) { *time_since_target_ += dt; }
+  const double full = throttle_ >= 0.0 ? limits.longitudinal.max_acceleration : limits.longitudinal.max_deceleration;
+  return { .acceleration = throttle_ * full, .turn = steering_ * limits.steering.max_steering_angle };
 }
 
-void AutopilotPlant::reset(const VehicleState& state)
+void Autopilot::reset(const VehicleState& state)
 {
-  vehicle_.reset(state);
   speed_loop_.reset();
   steering_loop_.reset();
   desired_speed_.reset();
@@ -124,17 +120,16 @@ void AutopilotPlant::reset(const VehicleState& state)
   steering_ = 0.0;
 }
 
-void AutopilotPlant::run_loops(const GuidedCommand& command, double dt)
+void Autopilot::run_loops(const GuidedCommand& command, const VehicleState& state, double dt)
 {
-  if (time_since_loops_) { measured_turn_rate_ = wrap_angle(state().yaw - yaw_at_loops_) / dt; }
-  yaw_at_loops_ = state().yaw;
-  update_throttle(command.speed, dt);
-  update_steering(command.yaw_rate, dt);
+  if (time_since_loops_) { measured_turn_rate_ = wrap_angle(state.yaw - yaw_at_loops_) / dt; }
+  yaw_at_loops_ = state.yaw;
+  update_throttle(command.speed, state.speed, dt);
+  update_steering(command.yaw_rate, state.speed, dt);
 }
 
-void AutopilotPlant::update_throttle(double commanded_speed, double dt)
+void Autopilot::update_throttle(double commanded_speed, double speed, double dt)
 {
-  const double speed = state().speed;
   const double previous = desired_speed_.value_or(speed);
   if (params_.cruise_speed > 0.0) {
     commanded_speed = std::clamp(commanded_speed, -params_.cruise_speed, params_.cruise_speed);
@@ -153,7 +148,7 @@ void AutopilotPlant::update_throttle(double commanded_speed, double dt)
   throttle_ = std::clamp(speed_loop_.update(desired, speed, dt, limited) + throttle_base, -1.0, 1.0);
 }
 
-void AutopilotPlant::update_steering(double commanded_turn_rate, double dt)
+void Autopilot::update_steering(double commanded_turn_rate, double speed, double dt)
 {
   const double previous = desired_turn_rate_.value_or(measured_turn_rate_);
   double desired = commanded_turn_rate;
@@ -163,7 +158,7 @@ void AutopilotPlant::update_steering(double commanded_turn_rate, double dt)
   }
   if (params_.turn_rate_max > 0.0) { desired = std::clamp(desired, -params_.turn_rate_max, params_.turn_rate_max); }
   const double lateral_limit = std::max(params_.turn_max_g, 0.1) * standard_gravity;
-  const double steering_speed = std::max(std::abs(state().speed), steering_speed_min);
+  const double steering_speed = std::max(std::abs(speed), steering_speed_min);
   const double turn_limit = std::max(lateral_limit / steering_speed, turn_rate_floor);
   desired = std::clamp(desired, -turn_limit, turn_limit);
   desired_turn_rate_ = desired;

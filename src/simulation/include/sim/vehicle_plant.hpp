@@ -72,6 +72,12 @@ concept HasBodyMotion = requires(const Plant& plant) {
   { plant.body_motion() } -> std::same_as<BodyMotion>;
 };
 
+// A body that can tip over and stay down.
+template<typename Plant>
+concept CanRollOver = requires(const Plant& plant) {
+  { plant.rolled_over() } -> std::same_as<bool>;
+};
+
 // An autopilot that drives the vehicle inside the plant, with its outputs from −1 to 1. It learns when a command
 // arrives.
 template<typename Plant>

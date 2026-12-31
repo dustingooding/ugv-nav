@@ -30,7 +30,6 @@ using control::track_width;
 using control::TrackingMode;
 using control::WaypointRecord;
 using control::wheelbase;
-using sim::AckermannPlant;
 using sim::SkidSteerPlant;
 
 using nlohmann::json;
@@ -272,9 +271,8 @@ namespace {
       { "log", log } };
   }
 
-  auto vehicle_details(const AckermannPlant& plant) -> json
+  auto vehicle_details(const sim::AckermannPlantParams& params) -> json
   {
-    const auto& params = plant.params();
     return { { "kind", "ackermann" },
       { "wheelbase", wheelbase(params.axles) },
       { "turn_label", "Steering angle" },
@@ -319,7 +317,12 @@ namespace {
 
     const auto& terrain = vehicle_of(simulation).terrain();
     const auto condition = vehicle_of(simulation).surface().at(state.x, state.y);
-    auto vehicle = vehicle_details(vehicle_of(simulation));
+    json vehicle;
+    if constexpr (std::is_same_v<std::remove_cvref_t<decltype(simulation)>, SkidSteerSimulation>) {
+      vehicle = vehicle_details(vehicle_of(simulation));
+    } else {
+      vehicle = vehicle_details(vehicle_of(simulation).params());
+    }
     vehicle.update({ { "x", state.x },
       { "elevation", terrain.height(state.x, state.y) },
       { "grade", 100.0 * terrain.slope_along(state.x, state.y, state.yaw) },
@@ -332,7 +335,8 @@ namespace {
       { "wgs84", geodetic_to_json(map_frame.to_geodetic({ .x = state.x, .y = state.y })) },
       { "turn", actuators.turn * radians_to_degrees },
       { "acceleration", actuators.acceleration },
-      { "applied_drive", vehicle_of(simulation).applied_drive() } });
+      { "applied_drive", vehicle_of(simulation).applied_drive() },
+      { "rolled_over", rolled_over(simulation) } });
     if constexpr (VehicleTypeOf<std::remove_cvref_t<decltype(simulation)>>::speed_driven) {
       vehicle["speed_setpoint"] = simulation.drive_command().speed;
     }

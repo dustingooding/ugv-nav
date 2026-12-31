@@ -37,6 +37,19 @@ template<> struct EnumNames<app::AckermannDrive>
     std::pair{ app::AckermannDrive::guided, std::string_view{ "guided" } } };
 };
 
+template<> struct EnumNames<app::PlantModel>
+{
+  static constexpr std::array names{ std::pair{ app::PlantModel::built_in, std::string_view{ "built_in" } },
+    std::pair{ app::PlantModel::mujoco, std::string_view{ "mujoco" } } };
+};
+
+template<typename Visitor> void describe(Visitor& visitor, app::SprungBody& body)
+{
+  visitor.field("pitch_gradient", body.pitch_gradient);
+  visitor.field("roll_gradient", body.roll_gradient);
+  visitor.field("wheels", body.wheels);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, app::CommandGateTuning& gate)
 {
   visitor.field("most_yaw_acceleration", gate.most_yaw_acceleration);
@@ -377,6 +390,7 @@ namespace {
     read_member(document, "speed_profile", setup.speed_profile, path);
     read_member(document, "drive", setup.drive, path);
     if constexpr (std::is_same_v<Setup, AckermannSetup>) {
+      read_member(document, "sprung_body", setup.sprung_body, path);
       if (setup.drive.kind == AckermannDrive::guided and not setup.drive.has_autopilot) {
         throw ConfigError(member_path(member_path(path, "drive"), "kind") + ": guided needs a vehicle with an autopilot");
       }
@@ -395,6 +409,8 @@ namespace {
                             "and longitudinal of the plant, from max_deceleration of speed_profile, and from "
                             "stopped_speed of guidance");
       }
+    } else if (document.contains("sprung_body")) {
+      throw ConfigError(member_path(path, "sprung_body") + ": only an ackermann vehicle can have one");
     }
     return setup;
   }
@@ -435,7 +451,7 @@ auto resolve_vehicle(const Json& document, const std::string& path) -> Vehicle
   require_object(document, path);
   refuse_other_keys(
     document,
-    { "type", "label", "description", "plant", "actual_plant", "model", "mpc", "ground_estimator", "state_estimator", "speed_profile", "guidance", "local_map", "drive" },
+    { "type", "label", "description", "plant", "actual_plant", "model", "mpc", "ground_estimator", "state_estimator", "speed_profile", "guidance", "local_map", "drive", "sprung_body" },
     path);
   if (not document.contains("type")) { throw ConfigError(member_path(path, "type") + ": missing (ackermann or skid_steer)"); }
   std::string type;
@@ -479,7 +495,7 @@ namespace {
 
   template<typename Setup> auto setup_to_document(const Setup& setup) -> Json
   {
-    return Json{ { "plant", config::to_json(setup.plant) },
+    Json document{ { "plant", config::to_json(setup.plant) },
       { "actual_plant", setup.actual_plant },
       { "model", config::to_json(setup.controller_model) },
       { "mpc", config::to_json(setup.mpc) },
@@ -489,6 +505,8 @@ namespace {
       { "guidance", config::to_json(setup.guidance) },
       { "local_map", config::to_json(setup.local_map) },
       { "drive", config::to_json(setup.drive) } };
+    if (setup.sprung_body) { document["sprung_body"] = config::to_json(*setup.sprung_body); }
+    return document;
   }
 }// namespace
 
@@ -497,6 +515,7 @@ auto settings_from_document(const Json& document) -> AppSettings
   require_object(document, "");
   refuse_other_keys(document,
     { "vehicle",
+      "plant_model",
       "time_scale",
       "datum",
       "terrain",
@@ -520,6 +539,7 @@ auto settings_from_document(const Json& document) -> AppSettings
     "");
   AppSettings settings;
   read_member(document, "vehicle", settings.vehicle, "");
+  read_member(document, "plant_model", settings.plant_model, "");
   read_member(document, "time_scale", settings.time_scale, "");
   read_member(document, "datum", settings.datum, "");
   read_member(document, "terrain", settings.terrain, "");
@@ -569,6 +589,7 @@ auto load_settings(const ConfigSources& sources) -> AppSettings
 auto settings_to_document(const AppSettings& settings) -> Json
 {
   Json document{ { "vehicle", settings.vehicle },
+    { "plant_model", config::to_json(settings.plant_model) },
     { "time_scale", settings.time_scale },
     { "datum", config::to_json(settings.datum) },
     { "terrain", settings.terrain },

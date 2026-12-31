@@ -49,6 +49,22 @@ TEST_CASE("Driving exactly along an open course achieves every waypoint and comp
   CHECK(mission.completed());
 }
 
+TEST_CASE("A vehicle that rolls back near the last waypoint has not arrived", "[mission]")
+{
+  auto mission = make_mission(control::PathClosure::open);
+  const auto& path = mission.course().path();
+  double time = 0.0;
+  for (double s = 0.0; s <= path.length() - 0.3; s += 0.05) {
+    const auto point = path.sample(s);
+    mission.update({ .x = point.x, .y = point.y, .yaw = point.yaw, .speed = 5.0 }, time += 0.01);
+  }
+  const auto near_the_end = path.sample(path.length() - 0.3);
+  mission.update({ .x = near_the_end.x, .y = near_the_end.y, .yaw = near_the_end.yaw, .speed = -1.0 }, time += 0.01);
+  CHECK_FALSE(mission.completed());
+  mission.update({ .x = near_the_end.x, .y = near_the_end.y, .yaw = near_the_end.yaw, .speed = 0.0 }, time += 0.01);
+  CHECK(mission.completed());
+}
+
 TEST_CASE("Driving two meters off the path records missed waypoints with their closest approach", "[mission]")
 {
   auto mission = make_mission(control::PathClosure::open);

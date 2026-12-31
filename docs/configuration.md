@@ -6,7 +6,7 @@ Only geodetic coordinates (`datum`, `wgs84` points) are in degrees.
 
 ```
 config/settings.json      the session (vehicle, terrain, surface, datum, ...) and the simulation (timing, noise, seed)
-config/vehicles/NAME.json one vehicle: plant, actual_plant, model, mpc, ground_estimator, state_estimator, speed_profile, guidance, drive (see f150.json)
+config/vehicles/NAME.json one vehicle: plant, actual_plant, sprung_body, model, mpc, ground_estimator, state_estimator, speed_profile, guidance, drive (see f150.json)
 config/terrains/NAME.json one height field          config/surfaces/NAME.json  one friction field
 config/scenarios/NAME.json one course, in the waypoint file format
 config/zone_sets/NAME.json one set of keep-in and keep-out zones
@@ -22,6 +22,10 @@ follow the plant too. To drive a vehicle that differs from what all of them know
 `actual_plant`, a section of the same shape as `plant` that only the simulation reads. The overlays
 `vehicle_heavier.json` and `vehicle_lighter.json` do this for the errors of a rough identification.
 
+`plant_model` in the settings, or `--plant`, selects what simulates the vehicle: `built_in` (default), or `mujoco`, a body
+on four sprung wheels that can tip. `mujoco` needs the section `sprung_body` in the vehicle file: the wheels, and how far
+the body leans per m/s². The X-Maxx has it. Only an Ackermann vehicle can have it.
+
 `type` in a vehicle file is the kind of steering: `ackermann` or `skid_steer`. It is not the name of a vehicle.
 
 ## Layers
@@ -31,7 +35,7 @@ Layers apply in this order, each over the one before:
 1. `config/` (or `--config-dir DIR`)
 2. `--config FILE`, repeatable: an overlay of the same shape that holds only what it changes
 3. `--set PATH=VALUE`, repeatable: one value at a dotted path
-4. the session flags (`--vehicle`, `--terrain`, `--control-rate`, `--drive`, ...)
+4. the session flags (`--vehicle`, `--terrain`, `--control-rate`, `--drive`, `--plant`, ...)
 5. the UI knobs, at run time
 
 ```sh

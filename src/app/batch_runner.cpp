@@ -70,7 +70,8 @@ namespace {
       { "waypoints_passed", result.waypoints_passed },
       { "first_lap_s", or_null(result.first_lap) },
       { "solver_failures", result.solver_failures },
-      { "emergency_stopped", result.emergency_stopped } };
+      { "emergency_stopped", result.emergency_stopped },
+      { "rolled_over", result.rolled_over } };
   }
 
   // The result of a run, or its error.

@@ -12,20 +12,12 @@
 #include <numbers>
 #include <string>
 #include <utility>
+#include <variant>
 
 #include "app/app_settings.hpp"
 #include "app/configuration.hpp"
 #include "app/scenarios.hpp"
 #include "control/thread_cpu_time.hpp"
-#include "sim/mujoco_ackermann_plant.hpp"
-
-using MujocoSimulation =
-  sim::ClosedLoopSimulation<sim::MujocoAckermannPlant, app::AckermannVehicle::Controller, app::AckermannVehicle::GroundEstimator>;
-
-template<> struct app::VehicleTypeOfSimulation<MujocoSimulation>
-{
-  using type = app::AckermannVehicle;
-};
 
 namespace {
 
@@ -58,43 +50,6 @@ struct Result
   double cpu{};// [s]
 };
 
-template<typename Simulation> auto make_simulation(const app::AppSettings& settings) -> Simulation
-{
-  const auto& setup = app::active_ackermann_setup(settings);
-  using Plant = std::remove_cvref_t<decltype(std::declval<Simulation>().plant())>;
-  Simulation simulation{ app::simulation_config(settings, setup),
-    Plant{ app::simulated_plant(setup), {}, app::active_terrain(settings), app::active_surface(settings) },
-    app::AckermannVehicle::Controller{ app::prediction_model(setup), setup.mpc },
-    app::AckermannVehicle::GroundEstimator{
-      app::prediction_model(setup), app::ground_estimator_config<app::AckermannVehicle>(setup) } };
-  simulation.set_command_gate(app::direct_gate_limits(setup, simulation.config().control_period));
-  app::install_local_ground(simulation, settings);
-  app::install_local_map(simulation, settings);
-  app::install_zones(simulation, settings);
-  app::install_ground_recorder(simulation, settings);
-  return simulation;
-}
-
-// The wheels of MujocoAckermannPlant take a part of the motor drive when the truck accelerates. Those of AckermannPlant
-// take it only when they slip.
-auto with_wheels_that_spin_up(app::AppSettings settings) -> app::AppSettings
-{
-  auto& setup = app::active_ackermann_setup(settings);
-  setup.ground_estimator.wheel_inertia_ratio = setup.plant.tires.wheel_inertia_ratio;
-  return settings;
-}
-
-// The estimator predicts how far the body leans from the gradients of the vehicle file. The springs of
-// MujocoAckermannPlant follow from the frequency in that file, and its body leans by these gradients instead: measured
-// in steady turns and in steady braking.
-auto with_gradients_of_the_sprung_body(app::AppSettings settings) -> app::AppSettings
-{
-  auto& suspension = app::active_ackermann_setup(settings).plant.chassis.suspension;
-  suspension.roll_gradient = 0.0105;
-  suspension.pitch_gradient = 0.011;
-  return settings;
-}
-
 template<typename Simulation> void record(Result& result, const Simulation& simulation, bool late)
 {
   const double lateral = std::abs(simulation.errors().lateral);
@@ -122,7 +77,7 @@ template<typename Simulation> void record(Result& result, const Simulation& simu
 
 template<typename Simulation> auto drive(const app::AppSettings& settings, const Drive& course, double duration) -> Result
 {
-  auto simulation = make_simulation<Simulation>(settings);
+  auto simulation = std::get<Simulation>(app::make_simulation(settings, {}));
   const auto* scenario = app::find_scenario(settings.scenarios, course.scenario);
   simulation.reset(app::start_pose(*scenario));
   control::Course route{ scenario->waypoints, scenario->closure, simulation.speed_profile() };
@@ -136,7 +91,8 @@ template<typename Simulation> auto drive(const app::AppSettings& settings, const
     if (step % simulation.control_interval_steps() != 0) { continue; }
     record(result, simulation, simulation.time() > 0.5 * duration);
     (void)simulation.take_ground_readings();
-    if (simulation.mission()->completed() and simulation.plant().state().speed < 0.05) { break; }
+    if (app::rolled_over(simulation)) { break; }
+    if (simulation.mission()->completed() and std::abs(simulation.plant().state().speed) < 0.05) { break; }
   }
   result.cpu = 1e-3 * (control::thread_cpu_ms() - started);
   result.emergency_stopped = simulation.guidance().status().emergency_stopped;
@@ -190,9 +146,10 @@ try {
         settings.terrain = terrain;
         settings.surface = surface;
         const Drive course{ .scenario = scenario, .terrain = terrain, .surface = surface };
-        const auto sprung = with_wheels_that_spin_up(with_gradients_of_the_sprung_body(settings));
+        settings.plant_model = app::PlantModel::built_in;
         print(course, "axles", drive<app::AckermannSimulation>(settings, course, duration));
-        print(course, "mujoco", drive<MujocoSimulation>(sprung, course, duration));
+        settings.plant_model = app::PlantModel::mujoco;
+        print(course, "mujoco", drive<app::MujocoAckermannSimulation>(settings, course, duration));
       }
     }
   }

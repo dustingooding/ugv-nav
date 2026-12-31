@@ -12,6 +12,7 @@
 #include "control/imu_mount.hpp"
 #include "shipped_vehicles.hpp"
 #include "sim/ackermann_plant.hpp"
+#include "sim/autopilot_plant.hpp"
 #include "sim/mujoco_ackermann_plant.hpp"
 
 using Catch::Approx;
@@ -357,4 +358,112 @@ TEST_CASE("On ice, too much drive spins the wheels, and too much brake locks the
   run(plant, { .acceleration = full_brake }, 0.5);
   REQUIRE(plant.wheel_speed() == Approx(0.0).margin(0.05));
   REQUIRE(plant.axle_contact_modes().rear == sim::ContactMode::locks);
+}
+
+namespace {
+
+// Drives until the truck rolls over or `duration` [s] is over.
+auto rolls_over(MujocoAckermannPlant& plant, const control::ControlInput& command, double duration) -> bool
+{
+  for (double time = 0.0; time < duration; time += dt) {
+    plant.step(command, dt);
+    if (plant.rolled_over()) { return true; }
+  }
+  return false;
+}
+
+auto rolls_over(MujocoAckermannPlant&& plant, const control::ControlInput& command, double duration) -> bool
+{
+  return rolls_over(plant, command, duration);
+}
+
+}// namespace
+
+TEST_CASE("A truck that tips over in a turn has rolled over, and one that slides has not", "[mujoco_plant]")
+{
+  REQUIRE(rolls_over(truck({ .speed = 6.0 }, {}, { .grip = 2.5 }), { .turn = 0.45 }, 3.0));
+  REQUIRE_FALSE(rolls_over(truck({ .speed = 6.0 }, {}, { .grip = 1.0 }), { .turn = 0.45 }, 3.0));
+}
+
+TEST_CASE("A truck that stands on a steep side slope has not rolled over", "[mujoco_plant]")
+{
+  const auto on_side_slope = [](double angle) {
+    return truck({}, { .grade_north = std::tan(degrees(angle)) }, { .grip = 2.0 });
+  };
+  REQUIRE_FALSE(rolls_over(on_side_slope(42.0), { .acceleration = full_brake }, 3.0));
+  REQUIRE(rolls_over(on_side_slope(54.0), { .acceleration = full_brake }, 3.0));
+}
+
+TEST_CASE("A truck that crosses the edge of a steep slope has not rolled over", "[mujoco_plant]")
+{
+  // The ground under base_link turns by 50° within a wheelbase, and the body turns by less.
+  const Terrain edge{ .samples = std::make_shared<control::HeightGrid>(control::HeightGrid{ .origin_x = -5.0,
+                        .origin_y = -5.0,
+                        .spacing = 5.0,
+                        .columns = 3,
+                        .rows = 3,
+                        .heights = { 0.0, 0.0, -5.96, 0.0, 0.0, -5.96, 0.0, 0.0, -5.96 } }) };
+  REQUIRE_FALSE(rolls_over(truck({ .x = -1.0, .speed = 0.5 }, edge), { .acceleration = 0.35 }, 2.0));
+}
+
+TEST_CASE("A reset puts a truck that rolled over on its wheels", "[mujoco_plant]")
+{
+  auto plant = truck({ .speed = 6.0 }, {}, { .grip = 2.5 });
+  REQUIRE(rolls_over(plant, { .turn = 0.45 }, 3.0));
+  plant.reset({});
+  REQUIRE_FALSE(plant.rolled_over());
+}
+
+TEST_CASE("The same terrain again does not touch the truck", "[mujoco_plant]")
+{
+  const auto terrain = hills();
+  auto plant = truck({ .speed = 4.0 }, terrain);
+  run(plant, { .acceleration = 1.0, .turn = 0.1 }, 1.0);
+  const Eigen::Vector3d velocity = plant.body_motion().velocity;
+  plant.set_terrain(terrain);
+  REQUIRE(plant.body_motion().velocity == velocity);
+}
+
+TEST_CASE("The body of the X-Maxx leans as its vehicle file tells the estimator", "[mujoco_plant]")
+{
+  const auto& body = shipped::x_maxx().sprung_body;
+  REQUIRE(body.has_value());
+  auto turning = truck({ .speed = 3.0 });
+  run(turning, { .acceleration = 0.35, .turn = 0.12 }, 3.0);
+  const auto turn = turning.body_motion();
+  const double side_acceleration = turning.state().speed * turn.angular_rate.z();
+  REQUIRE(std::asin(turn.pose.linear()(2, 1)) == Approx(body->roll_gradient * side_acceleration).epsilon(0.1));
+  auto braking = truck({ .speed = 8.0 });
+  run(braking, { .acceleration = -2.0 }, 1.5);
+  const double pitch = std::asin(-braking.body_motion().pose.linear()(2, 0));
+  REQUIRE(pitch == Approx(body->pitch_gradient * -braking.net_acceleration()).epsilon(0.1));
+}
+
+TEST_CASE("Behind a tuned autopilot, the truck holds the speed and the yaw rate of the setpoint", "[mujoco_plant]")
+{
+  const auto& params = shipped::x_maxx().plant;
+  sim::AutopilotPlant plant{ truck({ .speed = 2.0 }), sim::tuned_autopilot(params, 4.0) };
+  for (int i = 0; i < 1000; ++i) { plant.step({ .speed = 3.0, .yaw_rate = 0.4 }, dt); }
+  REQUIRE(plant.state().speed == Approx(3.0).margin(0.1));
+  REQUIRE(plant.body_motion().angular_rate.z() == Approx(0.4).margin(0.05));
+}
+
+TEST_CASE("On ice, the motor turns the wheels no faster than its top speed", "[mujoco_plant]")
+{
+  auto plant = truck({}, {}, { .grip = 0.05 });
+  run(plant, { .acceleration = 6.0 }, 8.0);
+  const double top_speed = shipped::x_maxx().plant.longitudinal.max_speed;
+  REQUIRE(plant.wheel_speed() < 1.02 * top_speed);
+  REQUIRE(plant.wheel_speed() > 0.9 * top_speed);
+}
+
+TEST_CASE("Wheels that turn uphill spin, also when the truck slides back faster than they turn", "[mujoco_plant]")
+{
+  auto plant = truck({}, { .grade_east = 0.3 }, { .grip = 0.15 });
+  run(plant, { .acceleration = 1.6 }, 2.0);
+  const double backward_speed = -plant.state().speed;
+  REQUIRE(plant.wheel_speed() > 0.1);
+  REQUIRE(plant.wheel_speed() < 0.9 * backward_speed);
+  REQUIRE(plant.axle_contact_modes().front == sim::ContactMode::spins);
+  REQUIRE(plant.axle_contact_modes().rear == sim::ContactMode::spins);
 }

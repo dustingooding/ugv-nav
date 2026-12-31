@@ -124,7 +124,8 @@ headers in `include/<namespace>/`:
   tires of this repo: the friction of MuJoCo reaches the full grip at a slip of about 1%, and the grip estimator learns
   from the gradual part of the traction curve. `MujocoAckermannPlant` is an Ackermann vehicle on four sprung wheels. Its
   wheels touch the terrain itself, and only its body touches a grid of samples. It gives its own body motion
-  (`HasBodyMotion`) to the sensors. The library depends on `sim::simulation` and MuJoCo. A trial: only the option `UGV_NAV_BUILD_MUJOCO` builds it, and no program uses it yet.
+  (`HasBodyMotion`) to the sensors, and it can roll over (`CanRollOver`). The library depends on `sim::simulation` and
+  MuJoCo. `--plant mujoco` selects it (§6).
 - `src/planning/` (`planning::planning`, namespace `planning`): the route supervisor, the approval gate, and the planner
   with its map (§13). It runs on the vehicle and depends only on `control`.
 - `src/app/` (`app::support` and `vehicle_sim`, namespace `app`): settings, knobs, telemetry, server, headless runner and
@@ -145,11 +146,12 @@ route around a zone.
 [Architecture §4](docs/architecture.md#4-code-the-concepts) shows the concepts and the types that satisfy them. §4 of this
 document describes each one.
 
-The app has one type for each vehicle with its drive (`app_settings.hpp`): `AckermannVehicle`, `GuidedAckermannVehicle`
-and `SkidSteerVehicle`. Each one names its setup, its grip layout (axles or sides), its controller, its ground
-estimator, its drive and its simulation. It also tells whether the vehicle is speed-driven, which follows from the drive
-(`HoldsSpeed`). `AnySimulation` holds the three simulations in a `std::variant`, and `std::visit` dispatches to them.
-The loader refuses a vehicle file that gives the grip layout of the other type.
+The app has one type for each vehicle with its drive and its plant (`app_settings.hpp`): `AckermannVehicle`,
+`GuidedAckermannVehicle`, the same two on MuJoCo, and `SkidSteerVehicle`. Each one names its setup, its grip layout
+(axles or sides), its controller, its ground estimator, its drive and its simulation. It also tells whether the vehicle
+is speed-driven, which follows from the drive (`HoldsSpeed`). `AnySimulation` holds the five simulations in a
+`std::variant`, and `std::visit` dispatches to them. The loader refuses a vehicle file that gives the grip layout of the
+other type.
 
 ### 3d. Runtime (app / server / web)
 
@@ -585,9 +587,9 @@ The plants wrap `step_wheeled_body` with their actuators (`ackermann_plant.*`, `
   does. The calibration makes the body yaw at about the commanded rate on firm ground. On ice the body still yaws
   slower, so the controller sees the understeer.
 
-The **autopilot plant** (`autopilot_plant.*`) puts an Ackermann plant behind an ArduRover autopilot in guided mode. It
-takes the speed and yaw-rate setpoints of `GuidedDrive`. Every 20 ms it runs the loops of ArduRover's
-`AR_AttitudeControl`:
+The **autopilot plant** (`autopilot_plant.*`) puts an Ackermann plant, of this repo or on MuJoCo, behind an ArduRover
+autopilot in guided mode. `Autopilot` holds the loops, and `AutopilotPlant<Vehicle>` connects them to the vehicle. It takes
+the speed and yaw-rate setpoints of `GuidedDrive`. Every 20 ms it runs the loops of ArduRover's `AR_AttitudeControl`:
 
 - Speed: the target moves toward the command within `ATC_ACCEL_MAX` and `ATC_DECEL_MAX`. The throttle is the cruise
   feedforward (target × `CRUISE_THROTTLE` / `CRUISE_SPEED`) plus a PI on the filtered speed error. Full throttle is
@@ -781,9 +783,19 @@ limited-slip differentials). The rest are start values for system identification
 | Speed profile | 4 m/s cruise, 3 m/s² lateral | no one aboard; well below the rollover limit (about 14 m/s²) |
 | Guidance | waypoint tolerance 0.5 m, deadband 0.3 m, recovery 1.5 m | sized for the truck |
 
-The plants have no roll, so they cannot show a rollover of the tall truck. The speed profile keeps the lateral
-acceleration well below the limit. On flat dry ground the truck runs all five courses with a largest lateral error of
-0.01 to 0.10 m (0.03 to 0.28 m behind the autopilot). Its solve time is that of the F-150: the same model and horizon.
+The axle model cannot roll over. The speed profile keeps the lateral acceleration well below the limit. On flat dry
+ground the truck runs all five courses with a largest lateral error of 0.01 to 0.10 m (0.03 to 0.28 m behind the
+autopilot). Its solve time is that of the F-150: the same model and horizon.
+
+**The X-Maxx on MuJoCo.** `--plant mujoco` drives the same truck as a body on four sprung wheels
+(`MujocoAckermannPlant`). The `sprung_body` section of the vehicle file holds its wheels, and how far the body leans per
+m/s² (`pitch_gradient`, `roll_gradient`). A vehicle with no such section has no plant on MuJoCo. `on_sprung_body`
+(`app_settings`) is the one place that changes the setup for this plant: the state estimator gets the lean of the
+sprung body, and the ground estimator the inertia of the wheels.
+
+This plant can roll back, tip and slide on a slope that is too steep. **A rollover ends the run as FAIL.** The vehicle has
+rolled over when its center of mass is past the line through the ground contacts of two wheels, or when it is upside
+down. The report gives the time and the place. In the visualizer, the vehicle then stays where it is until a reset.
 
 ## 7. The MPC
 
@@ -1006,7 +1018,8 @@ does not read the slip against that drive.
 
 A motor also turns its own wheels faster while the vehicle accelerates, and the tires do not pass that part of the drive.
 `GroundEstimatorConfig::wheel_inertia_ratio` takes it off a measured drive, from the IMU acceleration. No vehicle file
-sets it, because the wheels of the axle model spin up only when they slip. `compare_plants` sets it for MuJoCo.
+sets it, because the wheels of the axle model spin up only when they slip. For the plant on MuJoCo, `on_sprung_body`
+takes it from the tires in the vehicle file.
 
 **Tuning:** `MpcWeights`, `MpcConfig` and `GroundEstimatorConfig` hold the main tuning. The vehicle files in
 `config/vehicles/` hold the starting point for each vehicle (section 13). The skid-steer uses a lower cruise speed, and
@@ -1885,6 +1898,11 @@ moving and then Drive, the gate (a route rejected, then a corrected one approved
 one of them too tight to pass near), and the emergency stop (at speed, then released and driven to arrival). Each runs for the F-150, the Warthog and the X-Maxx on flat, dry ground. The holds
 in Park on a climb and a descent run on the incline. The impassable verdict in the gate runs for the F-150 only: the
 Warthog pivots and the X-Maxx turns tightly enough for that route. A mission passes on `-> PASS`.
+
+The **MuJoCo suite** (`ctest --preset=gcc-release-mujoco`, label `mujoco`, in the default test preset) drives the X-Maxx
+with `--plant mujoco`: five missions and four sweep combinations, each direct and guided, one drive on ice, one with
+`rtk`, and a rollover that must end the run as FAIL. It is small and has no exact numbers, because a new version of MuJoCo
+can change the last digits. The sweeps run on the axle model.
 
 The **timing sweep** (`ctest --preset=gcc-release-timing`) runs six routes (the F-150 and the Warthog on s_curve flat
 dry and slalom rolling_hills wet; the F-150 on figure_eight flat wet, as it cannot make the hairpins; the Warthog on

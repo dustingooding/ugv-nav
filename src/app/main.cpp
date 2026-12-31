@@ -37,6 +37,7 @@ struct CommandLine
   std::optional<std::string> sensor_set;
   std::optional<double> control_rate;
   std::optional<app::AckermannDrive> drive;
+  std::optional<app::PlantModel> plant_model;
   std::optional<double> sensing_delay;
   std::optional<double> actuation_delay;
 };
@@ -57,6 +58,8 @@ void print_usage()
                "session:\n"
                "  --vehicle NAME     vehicle: the name of a file in vehicles/ (f150, warthog, x_maxx, ...)\n"
                "  --drive KIND       drive: direct or guided (behind an ArduRover autopilot, x_maxx only)\n"
+               "  --plant NAME       what moves the simulated vehicle: built_in, or mujoco, a body on sprung wheels that can\n"
+               "                     tip over (x_maxx only)\n"
                "  --terrain NAME     terrain: the name of a file in terrains/\n"
                "  --terrain-unaware  the controller predicts on flat ground (plant still drives the terrain)\n"
                "  --surface NAME     surface: the name of a file in surfaces/\n"
@@ -179,6 +182,9 @@ auto parse_command_line(std::span<char*> arguments) -> CommandLine
       const auto drive = app::parse_ackermann_drive(next_value());
       if (not drive) { throw std::invalid_argument("--drive must be direct or guided"); }
       options.drive = *drive;
+    } else if (flag == "--plant") {
+      options.plant_model = app::parse_plant_model(next_value());
+      if (not options.plant_model) { throw std::invalid_argument("--plant must be built_in or mujoco"); }
     } else if (flag == "--heading") {
       options.headless_options.heading_deg = parse_number(next_value());
     } else if (flag == "--speed") {
@@ -273,6 +279,7 @@ void apply_command_line(const CommandLine& options, app::AppSettings& settings)
     }
     if (setup) { setup->drive.kind = *options.drive; }
   }
+  if (options.plant_model) { settings.plant_model = *options.plant_model; }
   if (options.sensing_delay) { settings.simulation.sensing_delay = *options.sensing_delay; }
   if (options.actuation_delay) { settings.simulation.actuation_delay = *options.actuation_delay; }
   if (options.terrain_unaware) { settings.terrain_aware_prediction = false; }

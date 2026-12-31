@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 
+#include "control/tipping.hpp"
 #include "sim/surface_contact.hpp"
 
 namespace sim {
@@ -311,6 +312,7 @@ void MujocoAckermannPlant::set_params(const AckermannPlantParams& params)
 
 void MujocoAckermannPlant::set_terrain(Terrain terrain)
 {
+  if (terrain == terrain_) { return; }
   terrain_ = std::move(terrain);
   place(state_);
   read_state();
@@ -383,13 +385,19 @@ void MujocoAckermannPlant::apply_forces(MujocoWorld& world)
     const auto& tire = tires_.at(wheel);
     // [N·m] The differential of the axle gives each wheel half of its torque.
     const double axle_torque = 0.5 * (is_front(wheel) ? axles.front : axles.rear) * params_.body.mass * tire.rolling_radius();
-    const double drive = std::max(axle_torque, 0.0);
-    const double brake = std::max(-axle_torque, 0.0);
     // The brake and the rolling resistance act as friction: at most the torque that stops the wheel in this step.
+    const double brake = std::max(-axle_torque, 0.0);
     const double most_friction = brake + rolling_resistance_.at(wheel) * tire.load() * tire.rolling_radius();
     const int dof = world.model().jnt_dofadr[joints_.at(wheel).spin];
     const double tire_torque = -tire.force().drive * tire.rolling_radius();
-    const double stopping = -inertia * world.state().qvel[dof] / world.model().opt.timestep - tire_torque - drive;
+    // [N·m] The torque that brings the wheel to `rate` [rad/s] in this step.
+    const auto torque_to_reach = [&](double rate) {
+      return inertia * (rate - world.state().qvel[dof]) / world.model().opt.timestep - tire_torque;
+    };
+    // The motor does not turn the wheel past its top speed.
+    const double most_drive = std::max(0.0, torque_to_reach(params_.longitudinal.max_speed / tire.rolling_radius()));
+    const double drive = std::clamp(axle_torque, 0.0, most_drive);
+    const double stopping = torque_to_reach(0.0) - drive;
     world.state().qfrc_applied[dof] += drive + std::clamp(stopping, -most_friction, most_friction);
   }
 }
@@ -497,7 +505,10 @@ void MujocoAckermannPlant::read_contact_modes()
     if (not tire.slides()) { return ContactMode::grips; }
     const auto& motion = tire.motion();
     if (std::abs(motion.slip_speed) < std::abs(motion.lateral_speed)) { return ContactMode::slides; }
-    return motion.slip_speed * std::copysign(1.0, motion.ground_speed) > 0.0 ? ContactMode::spins : ContactMode::locks;
+    const double surface_speed = motion.ground_speed + motion.slip_speed;
+    const bool turns_with_ground = surface_speed * motion.ground_speed >= 0.0;
+    const bool slower = std::abs(surface_speed) < std::abs(motion.ground_speed);
+    return turns_with_ground and slower ? ContactMode::locks : ContactMode::spins;
   };
   const auto mode_of_axle = [&](std::size_t left, std::size_t right) {
     const auto mode = mode_of(tires_.at(left));
@@ -538,10 +549,33 @@ auto MujocoAckermannPlant::wheel_loads() const -> std::array<double, wheel_count
   return loads;
 }
 
+auto MujocoAckermannPlant::ground_normal() const -> Eigen::Vector3d
+{
+  const auto ground_at = [this](const Eigen::Isometry3d& contact) -> Eigen::Vector3d {
+    const Eigen::Vector2d offset = Eigen::Rotation2Dd{ state_.yaw } * contact.translation().head<2>();
+    const Eigen::Vector2d place = Eigen::Vector2d{ state_.x, state_.y } + offset;
+    return { place.x(), place.y(), terrain_.height(place.x(), place.y()) };
+  };
+  const auto& axles = params_.axles;
+  const Eigen::Vector3d to_front_right = ground_at(axles.front_right) - ground_at(axles.rear_left);
+  const Eigen::Vector3d to_front_left = ground_at(axles.front_left) - ground_at(axles.rear_right);
+  return to_front_right.cross(to_front_left).normalized();
+}
+
 auto MujocoAckermannPlant::tilt() const -> double
 {
-  const auto frame = contact_frame(terrain_, state_.x, state_.y, state_.yaw);
-  return std::acos(std::clamp(frame.normal.dot(attitude(world_).col(2)), -1.0, 1.0));
+  return std::acos(std::clamp(ground_normal().dot(attitude(world_).col(2)), -1.0, 1.0));
+}
+
+auto MujocoAckermannPlant::rolled_over() const -> bool
+{
+  const Eigen::Vector3d up = attitude(world_).transpose() * ground_normal();
+  if (up.z() <= 0.0) { return true; }
+  const auto geometry = control::tipping_geometry(params_.chassis, control::support_polygon(params_.axles));
+  // From the center of mass straight down to the ground, this far along the axes of the body.
+  const double along = -geometry.height * up.x() / up.z();
+  const double across = -geometry.height * up.y() / up.z();
+  return along < -geometry.behind or along > geometry.ahead or across < -geometry.right or across > geometry.left;
 }
 
 }// namespace sim

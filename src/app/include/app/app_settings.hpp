@@ -30,6 +30,7 @@
 #include "planning/planner_world.hpp"
 #include "sim/autopilot_plant.hpp"
 #include "sim/closed_loop_simulation.hpp"
+#include "sim/mujoco_ackermann_plant.hpp"
 
 namespace app {
 
@@ -55,6 +56,7 @@ using sim::AckermannPlant;
 using sim::AckermannPlantParams;
 using sim::AutopilotPlant;
 using sim::ClosedLoopSimulation;
+using sim::MujocoAckermannPlant;
 using sim::SimulationConfig;
 using sim::SkidSteerPlant;
 using sim::SkidSteerPlantParams;
@@ -65,6 +67,21 @@ enum class VehicleKind { ackermann, skid_steer };
 auto to_string(VehicleKind kind) -> const char*;
 // True for the vehicles that steer their front wheels.
 auto is_ackermann(VehicleKind kind) -> bool;
+
+// What moves the simulated vehicle: the built-in rigid body on the ground, or a body on sprung wheels in MuJoCo.
+enum class PlantModel { built_in, mujoco };
+
+auto to_string(PlantModel model) -> const char*;
+auto parse_plant_model(std::string_view text) -> std::optional<PlantModel>;
+
+// What a vehicle on MuJoCo has beyond its plant section.
+struct SprungBody
+{
+  // [rad per m/s²] How far the body leans on its springs, for the control side, in place of the gradients of the plant.
+  double pitch_gradient{};
+  double roll_gradient{};
+  sim::SprungWheelParams wheels{};
+};
 
 // How the vehicle estimates its own state: which readings its navigation filter trusts, and when the filter of the
 // autopilot takes over.
@@ -91,6 +108,7 @@ template<typename Model, typename PlantParams, typename DriveParams> struct Vehi
   // The values in which the simulated vehicle differs from `plant` (a document of the same shape, see simulated_plant).
   // Nothing but the simulation knows them. Empty: no difference.
   config::Json actual_plant = config::Json::object();
+  std::optional<SprungBody> sprung_body;// empty: the vehicle does not drive on MuJoCo
   MpcConfig mpc;
   GroundEstimatorConfig ground_estimator;// see ground_estimator_config
   StateEstimatorSettings state_estimator;
@@ -188,6 +206,7 @@ struct AppSettings
 {
   std::string vehicle;// name of the active vehicle in `vehicles`
   std::map<std::string, Vehicle> vehicles;
+  PlantModel plant_model{ PlantModel::built_in };
   std::vector<TerrainPreset> terrains;
   std::vector<SurfacePreset> surfaces;
   std::vector<Scenario> scenarios;
@@ -262,37 +281,50 @@ template<typename Settings, typename Function> decltype(auto) with_active_setup(
 // The types of a vehicle with its drive: its setup, the plant, the control side and the simulation of both. The grip
 // layout is that of its plant: axles or sides. A speed-driven vehicle has a drive that holds a speed, on its sides or
 // behind an autopilot (see GroundEstimatorConfig::speed_driven).
-struct AckermannVehicle
+template<typename Vehicle> struct AckermannVehicleOn
 {
   using Setup = AckermannSetup;
+  using Plant = Vehicle;
   using GripLayout = control::AxleGripLayout;
   using Controller = MpcController<TerrainAwareModel<AckermannModel>>;
   using GroundEstimator = control::GroundEstimator<TerrainAwareModel<AckermannModel>>;
   using Drive = control::DirectDrive;
-  using Simulation = ClosedLoopSimulation<AckermannPlant, Controller, GroundEstimator, Drive>;
+  using Simulation = ClosedLoopSimulation<Plant, Controller, GroundEstimator, Drive>;
   static constexpr bool speed_driven = control::HoldsSpeed<Drive>;
+  static constexpr bool behind_autopilot = false;
+  static constexpr bool has_sprung_body = std::is_same_v<Vehicle, MujocoAckermannPlant>;
 };
 
-struct GuidedAckermannVehicle
+template<typename Vehicle> struct GuidedAckermannVehicleOn
 {
   using Setup = AckermannSetup;
-  using GripLayout = AckermannVehicle::GripLayout;
-  using Controller = AckermannVehicle::Controller;
-  using GroundEstimator = AckermannVehicle::GroundEstimator;
+  using Plant = AutopilotPlant<Vehicle>;
+  using GripLayout = control::AxleGripLayout;
+  using Controller = typename AckermannVehicleOn<Vehicle>::Controller;
+  using GroundEstimator = typename AckermannVehicleOn<Vehicle>::GroundEstimator;
   using Drive = GuidedDrive;
-  using Simulation = ClosedLoopSimulation<AutopilotPlant, Controller, GroundEstimator, Drive, sim::MavlinkGuidedLink>;
+  using Simulation = ClosedLoopSimulation<Plant, Controller, GroundEstimator, Drive, sim::MavlinkGuidedLink>;
   static constexpr bool speed_driven = control::HoldsSpeed<Drive>;
+  static constexpr bool behind_autopilot = true;
+  static constexpr bool has_sprung_body = std::is_same_v<Vehicle, MujocoAckermannPlant>;
 };
+
+using AckermannVehicle = AckermannVehicleOn<AckermannPlant>;
+using GuidedAckermannVehicle = GuidedAckermannVehicleOn<AckermannPlant>;
+using MujocoAckermannVehicle = AckermannVehicleOn<MujocoAckermannPlant>;
+using GuidedMujocoAckermannVehicle = GuidedAckermannVehicleOn<MujocoAckermannPlant>;
 
 struct SkidSteerVehicle
 {
   using Setup = SkidSteerSetup;
+  using Plant = SkidSteerPlant;
   using GripLayout = control::SideGripLayout;
   using Controller = MpcController<TerrainAwareModel<SkidSteerModel>>;
   using GroundEstimator = control::GroundEstimator<TerrainAwareModel<SkidSteerModel>>;
   using Drive = SideSpeedDrive;
-  using Simulation = ClosedLoopSimulation<SkidSteerPlant, Controller, GroundEstimator, Drive>;
+  using Simulation = ClosedLoopSimulation<Plant, Controller, GroundEstimator, Drive>;
   static constexpr bool speed_driven = control::HoldsSpeed<Drive>;
+  static constexpr bool has_sprung_body = false;
 };
 
 static_assert(not AckermannVehicle::speed_driven);
@@ -301,8 +333,14 @@ static_assert(SkidSteerVehicle::speed_driven);
 
 using AckermannSimulation = AckermannVehicle::Simulation;
 using GuidedAckermannSimulation = GuidedAckermannVehicle::Simulation;
+using MujocoAckermannSimulation = MujocoAckermannVehicle::Simulation;
+using GuidedMujocoAckermannSimulation = GuidedMujocoAckermannVehicle::Simulation;
 using SkidSteerSimulation = SkidSteerVehicle::Simulation;
-using AnySimulation = std::variant<AckermannSimulation, GuidedAckermannSimulation, SkidSteerSimulation>;
+using AnySimulation = std::variant<AckermannSimulation,
+  GuidedAckermannSimulation,
+  MujocoAckermannSimulation,
+  GuidedMujocoAckermannSimulation,
+  SkidSteerSimulation>;
 
 // The vehicle type of a simulation.
 template<typename Simulation> struct VehicleTypeOfSimulation;
@@ -313,6 +351,14 @@ template<> struct VehicleTypeOfSimulation<AckermannSimulation>
 template<> struct VehicleTypeOfSimulation<GuidedAckermannSimulation>
 {
   using type = GuidedAckermannVehicle;
+};
+template<> struct VehicleTypeOfSimulation<MujocoAckermannSimulation>
+{
+  using type = MujocoAckermannVehicle;
+};
+template<> struct VehicleTypeOfSimulation<GuidedMujocoAckermannSimulation>
+{
+  using type = GuidedMujocoAckermannVehicle;
 };
 template<> struct VehicleTypeOfSimulation<SkidSteerSimulation>
 {
@@ -330,25 +376,53 @@ template<typename Simulation> auto vehicle_of(Simulation& simulation) -> auto&
   }
 }
 
-// The label of the active vehicle and its drive, for reports: the vehicle kind, with _guided behind an autopilot.
+// Whether the simulated vehicle lies on its side or its roof. A plant that cannot tip never does.
+template<typename Simulation> auto rolled_over(const Simulation& simulation) -> bool
+{
+  if constexpr (sim::CanRollOver<std::remove_cvref_t<decltype(vehicle_of(simulation))>>) {
+    return vehicle_of(simulation).rolled_over();
+  } else {
+    return false;
+  }
+}
+
+// The label of the active vehicle with its drive and its plant, for reports: its name, with _guided behind an autopilot,
+// and with _mujoco on MuJoCo.
 auto vehicle_label(const AppSettings& settings) -> std::string;
 
-// A vehicle and its drive as the operator selects them. A vehicle with an autopilot gives two choices.
+// A vehicle, its drive and its plant as the operator selects them. A vehicle with an autopilot gives a choice for each
+// drive, and one with a sprung body gives them again on MuJoCo.
 struct VehicleChoice
 {
   std::string name;// see vehicle_label
   std::string label;// for the UI
   std::string vehicle;
   AckermannDrive drive{ AckermannDrive::direct };
+  PlantModel plant_model{ PlantModel::built_in };
 };
 
 auto vehicle_choices(const AppSettings& settings) -> std::vector<VehicleChoice>;
 // Makes the choice with this name active. False when there is none.
 auto choose_vehicle(AppSettings& settings, std::string_view name) -> bool;
 
-template<typename Simulation> auto setup_for(const AppSettings& settings) -> const auto&
+// The setup with what the control side must know of the body on MuJoCo. That body leans by its own gradients. Its wheels
+// take a part of the motor drive when it accelerates, and those of the built-in plant take it only when they slip.
+auto on_sprung_body(AckermannSetup setup) -> AckermannSetup;
+
+// The setup of the active vehicle as VehicleType drives it: a reference into the settings, or a value on MuJoCo.
+template<typename VehicleType> auto setup_as(const AppSettings& settings) -> decltype(auto)
 {
-  return std::get<typename VehicleTypeOf<Simulation>::Setup>(active_vehicle(settings).setup);
+  const auto& setup = std::get<typename VehicleType::Setup>(active_vehicle(settings).setup);
+  if constexpr (VehicleType::has_sprung_body) {
+    return on_sprung_body(setup);
+  } else {
+    return (setup);
+  }
+}
+
+template<typename Simulation> auto setup_for(const AppSettings& settings) -> decltype(auto)
+{
+  return setup_as<VehicleTypeOf<Simulation>>(settings);
 }
 
 // The vehicle that the simulation drives: the plant of the setup, with the values of `actual_plant` over it.
@@ -529,15 +603,15 @@ template<typename Simulation> void apply_settings(Simulation& simulation, const 
   const auto& setup = setup_for<Simulation>(settings);
   simulation.set_config(simulation_config(settings, setup));
   vehicle_of(simulation).set_params(simulated_plant(setup));
-  if constexpr (std::is_same_v<VehicleType, GuidedAckermannVehicle>) {
+  if constexpr (std::is_same_v<VehicleType, SkidSteerVehicle>) {
+    simulation.drive().set_params(setup.drive);
+  } else if constexpr (VehicleType::behind_autopilot) {
     simulation.plant().set_params(autopilot_params(setup));
     simulation.drive().set_params(guided_drive_params(setup));
     simulation.set_command_gate(command_gate_limits(setup, simulation.config().control_period));
-  }
-  if constexpr (std::is_same_v<VehicleType, AckermannVehicle>) {
+  } else {
     simulation.set_command_gate(direct_gate_limits(setup, simulation.config().control_period));
   }
-  if constexpr (std::is_same_v<VehicleType, SkidSteerVehicle>) { simulation.drive().set_params(setup.drive); }
   simulation.plant().set_terrain(active_terrain(settings));
   simulation.plant().set_surface(active_surface(settings));
   simulation.controller().set_model(prediction_model(setup));
@@ -558,7 +632,8 @@ template<typename Simulation> void apply_elevation(Simulation& simulation, const
   install_local_map(simulation, settings);
 }
 
-// Builds a simulation of the active vehicle type of the settings, at rest at `pose`.
+// Builds a simulation of the active vehicle type of the settings, at rest at `pose`. Throws std::invalid_argument when the
+// settings want MuJoCo and the vehicle states no sprung body.
 auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> AnySimulation;
 
 }// namespace app

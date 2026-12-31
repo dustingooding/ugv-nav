@@ -76,26 +76,24 @@ if(UGV_NAV_BUILD_TESTS)
   list(APPEND CMAKE_MODULE_PATH ${catch2_SOURCE_DIR}/extras)
 endif()
 
-if(UGV_NAV_BUILD_MUJOCO)
-  if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"))
-    message(FATAL_ERROR "UGV_NAV_BUILD_MUJOCO needs Linux on x86_64: the pinned MuJoCo binary is for it")
-  endif()
-  set(MUJOCO_VERSION 4.2.0)
-  # The released binary. The archive also holds samples and CMake files, which the build does not use.
-  FetchContent_Declare(
-    mujoco
-    URL https://github.com/google-deepmind/mujoco/releases/download/${MUJOCO_VERSION}/mujoco-${MUJOCO_VERSION}-linux-x86_64.tar.gz
-    URL_HASH SHA256=dcee29be206ff8a6505e976c92276943eefc5b7dc74a5ff3cd2522ef03df3152
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    SOURCE_SUBDIR do-not-configure)
-  FetchContent_MakeAvailable(mujoco)
-  # Programs load the library from here, so a packed build runs without _deps.
-  set(MUJOCO_LIBRARY ${PROJECT_BINARY_DIR}/lib/libmujoco.so.${MUJOCO_VERSION})
-  configure_file(${mujoco_SOURCE_DIR}/lib/libmujoco.so.${MUJOCO_VERSION} ${MUJOCO_LIBRARY} COPYONLY)
-  add_library(mujoco::mujoco SHARED IMPORTED GLOBAL)
-  set_target_properties(
-    mujoco::mujoco
-    PROPERTIES IMPORTED_LOCATION ${MUJOCO_LIBRARY}
-               IMPORTED_SONAME libmujoco.so.${MUJOCO_VERSION}
-               INTERFACE_INCLUDE_DIRECTORIES ${mujoco_SOURCE_DIR}/include)
+if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"))
+  message(FATAL_ERROR "The simulation needs Linux on x86_64: the pinned MuJoCo binary is for it")
 endif()
+set(MUJOCO_VERSION 4.2.0)
+# The released binary. The archive also holds samples and CMake files, which the build does not use.
+FetchContent_Declare(
+  mujoco
+  URL https://github.com/google-deepmind/mujoco/releases/download/${MUJOCO_VERSION}/mujoco-${MUJOCO_VERSION}-linux-x86_64.tar.gz
+  URL_HASH SHA256=dcee29be206ff8a6505e976c92276943eefc5b7dc74a5ff3cd2522ef03df3152
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR do-not-configure)
+FetchContent_MakeAvailable(mujoco)
+# Programs load the library from here, so a packed build runs without _deps.
+set(MUJOCO_LIBRARY ${PROJECT_BINARY_DIR}/lib/libmujoco.so.${MUJOCO_VERSION})
+configure_file(${mujoco_SOURCE_DIR}/lib/libmujoco.so.${MUJOCO_VERSION} ${MUJOCO_LIBRARY} COPYONLY)
+add_library(mujoco::mujoco SHARED IMPORTED GLOBAL)
+set_target_properties(
+  mujoco::mujoco
+  PROPERTIES IMPORTED_LOCATION ${MUJOCO_LIBRARY}
+             IMPORTED_SONAME libmujoco.so.${MUJOCO_VERSION}
+             INTERFACE_INCLUDE_DIRECTORIES ${mujoco_SOURCE_DIR}/include)

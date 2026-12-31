@@ -1,7 +1,8 @@
 # Build, test and CI
 
 CMake fetches the dependencies: Eigen 3.4, DAQP 0.12.1, nlohmann/json, cpp-httplib and the MAVLink C library. The tests also
-need Catch2 and OSQP 1.0.
+need Catch2 and OSQP 1.0. CMake also downloads the released binary of MuJoCo 4.2.0 for Linux on x86_64. The build works on no
+other platform.
 
 The build needs GCC 13, CMake and Ninja. On the development machine, they come from the `ugv-nav` Spack environment (see
 [`spack.yaml`](../spack.yaml)). `.envrc` activates it from the Spack installation in `/data/spack`. On another machine,
@@ -18,6 +19,7 @@ ctest --preset=gcc-release-proof   # only the proof of the Ada library (it is al
 ctest --preset=gcc-release-quick   # a sample of the two sweeps below (60 runs), for checks between slices
 ctest --preset=gcc-release-sweep   # the runs of tests/sweep_expectations.txt, and nine runs with noisy sensors
 ctest --preset=gcc-release-guided  # the runs of tests/guided_expectations.txt: the X-Maxx behind an autopilot
+ctest --preset=gcc-release-mujoco  # the X-Maxx on MuJoCo: missions, some sweep runs and a rollover (also a part of gcc-release)
 ctest --preset=gcc-release-timing  # the runs of tests/timing_expectations.txt: control rates and actuation delays
 cmake --build --preset=gcc-release --target timing_table   # the timing results as one table
 
@@ -35,6 +37,7 @@ out/build/gcc-release/src/vehicle_sim --headless --surface ice --scenario s_curv
 out/build/gcc-release/src/vehicle_sim --headless --control-rate 100 --sensing-delay 0.01 --actuation-delay 0.02
 out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --drive guided --scenario s_curve  # behind an ArduRover autopilot
 out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --scenario slalom  # the 1/5-scale RC truck
+out/build/gcc-release/src/vehicle_sim --headless --vehicle x_maxx --plant mujoco --scenario slalom  # on sprung wheels, on MuJoCo
 out/build/gcc-release/src/vehicle_sim --headless --mission tests/missions/two_routes.json  # a scripted operator mission
 out/build/gcc-release/src/vehicle_sim --batch examples/batch.json --jobs 8  # many runs, one line of JSON each (see batch-runs.md)
 ```
@@ -54,9 +57,9 @@ the cache. The debug information of a cached object can name the checkout that c
 first. To debug with the correct source paths, build with `CCACHE_DISABLE=1`.
 
 GitHub Actions (`.github/workflows/ci.yml`) builds `gcc-release` on each push to `main` and on each pull request. It
-uses the GCC 13, CMake and Ninja of the `ubuntu-24.04` image, not Spack, and the Ada tools from Alire. Four jobs then run
-the test presets `gcc-release-unit`, `gcc-release-missions`, `gcc-release-proof` and `gcc-release-quick`. The first three
-are the three parts of `gcc-release`.
+uses the GCC 13, CMake and Ninja of the `ubuntu-24.04` image, not Spack, and the Ada tools from Alire. Five jobs then run
+the test presets `gcc-release-unit`, `gcc-release-missions`, `gcc-release-proof`, `gcc-release-mujoco` and
+`gcc-release-quick`. The first four are the four parts of `gcc-release`.
 The full, guided and timing sweeps run only locally.
 
 Each CI run saves a compiler cache with the objects of its build only (about 230 MB), and then deletes the older compiler
@@ -64,15 +67,12 @@ caches of the same branch or pull request. The Ada tools have their own cache, w
 
 ## MuJoCo
 
-`src/mujoco_simulation/` holds the simulated bodies on the physics engine [MuJoCo](https://mujoco.org) 4.2.0. It is a
-trial, so the option `UGV_NAV_BUILD_MUJOCO` is off by default. CI turns it on.
-
-```sh
-cmake --preset=gcc-release -DUGV_NAV_BUILD_MUJOCO=ON   # stays on in this build directory
-```
+`src/mujoco_simulation/` holds the simulated bodies on the physics engine [MuJoCo](https://mujoco.org) 4.2.0. With
+`--plant mujoco`, or `"plant_model": "mujoco"` in the settings, the X-Maxx drives on it, direct or behind its autopilot.
 
 - CMake downloads the released binary for Linux on x86_64 (29 MB) and checks its SHA-256. It needs no GPU.
 - The build copies the library (8 MB) to `lib/` in the build directory. Programs load it from there.
+- The tests with the label `mujoco` judge a drive as the other tests do, and with no exact numbers.
 - Results are the same bits only on one processor architecture and one version of MuJoCo. Change the version in a commit
   of its own, with its hash, in `cmake/Dependencies.cmake`.
 

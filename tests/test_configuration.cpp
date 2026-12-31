@@ -311,6 +311,31 @@ TEST_CASE("The exported configuration loads to the same settings")
   CHECK(std::get<app::AckermannSetup>(reloaded.vehicles.at("x_maxx").setup).mpc.weights.turn_rate == 7.5);
 }
 
+TEST_CASE("The model of the plant and the sprung body of a vehicle read back as they were written")
+{
+  auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  settings.plant_model = app::PlantModel::mujoco;
+  settings.vehicle = "x_maxx";
+  std::get<app::AckermannSetup>(settings.vehicles.at("x_maxx").setup).sprung_body->wheels.wheel_mass = 0.7;
+
+  const auto reloaded = app::settings_from_document(app::settings_to_document(settings));
+
+  CHECK(reloaded.plant_model == app::PlantModel::mujoco);
+  CHECK(std::get<app::AckermannSetup>(reloaded.vehicles.at("x_maxx").setup).sprung_body->wheels.wheel_mass == 0.7);
+}
+
+TEST_CASE("The shipped settings simulate the vehicle with the built-in plant")
+{
+  const auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  CHECK(settings.plant_model == app::PlantModel::built_in);
+}
+
+TEST_CASE("A skid-steer refuses a sprung body")
+{
+  const auto document = Json::parse(R"({ "type": "skid_steer", "sprung_body": {} })");
+  CHECK_THROWS_WITH(app::resolve_vehicle(document, "vehicles.skid"), ContainsSubstring("vehicles.skid.sprung_body"));
+}
+
 TEST_CASE("The settings refuse an unknown key, and names that no vehicle or preset has")
 {
   auto document = app::load_configuration_document({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });

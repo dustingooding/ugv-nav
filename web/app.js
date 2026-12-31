@@ -254,6 +254,9 @@ function blockName(guidance) {
 // What the vehicle does now, as a state word, its tone and a detail for the tooltip.
 function vehicleState(frame) {
   const guidance = frame.guidance;
+  if (frame.vehicle.rolled_over) {
+    return ["rolled over", "bad", "The vehicle tipped over, and the simulation waits. Reset the vehicle to drive again"];
+  }
   if (guidance.emergency_stopped) {
     const causes = { solver: "e-stopped · solver", state: "e-stopped · state lost" };
     return [causes[guidance.emergency_stop_cause] || "e-stopped", "bad"];

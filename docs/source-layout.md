@@ -109,7 +109,7 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   vehicle_plant           VehiclePlant concept for the "true" simulated vehicles
   ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
   skid_steer_plant        side mixer: per-side lag and saturation, track width multiplier, surface contact
-  autopilot_plant         Ackermann plant behind an ArduRover autopilot in guided mode: speed and yaw-rate loops
+  autopilot_plant         an Ackermann vehicle behind an ArduRover autopilot in guided mode: speed and yaw-rate loops
   autopilot_filter_health  what the simulated autopilot says of its receiver and its filter, with GNSS outages
   autopilot_telemetry     the autopilot side: streams the telemetry messages at their rates
   mavlink_guided_link     the MAVLink link between the controller and the autopilot, with its CPU time
@@ -123,7 +123,7 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   closed_loop_simulation  ClosedLoopSimulation<Plant, Controller, Ground, Drive, Link>: ZOH control, plant at
                           physics rate; a direct link or MAVLink
   ground_truth_slope      the truth provider's slope and slope trend under the vehicle, for the state estimate
-src/mujoco_simulation/    library sim::mujoco (namespace sim), only with UGV_NAV_BUILD_MUJOCO: bodies on the MuJoCo physics engine
+src/mujoco_simulation/    library sim::mujoco (namespace sim): bodies on the MuJoCo physics engine
   mujoco_world            MujocoWorld: a compiled model and its state; a warning of MuJoCo is an error
   elastic_tire            ElasticTire: the traction curve with a deflection, so the tire also holds at rest
   mujoco_tire             MujocoTire: an ElasticTire and a spring against the load, on a wheel that touches the terrain

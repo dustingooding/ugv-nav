@@ -59,6 +59,32 @@
     "front_brake_share": 0.5
   },
 
+  // The body on four sprung wheels that MuJoCo moves (--plant mujoco). The mass, the axles, the tires and the drivetrain are
+  // those of the plant section, and the springs follow from the frequency and the damping of its suspension.
+  "sprung_body": {
+    // [rad per m/s²] How far this body leans on its springs, for the state estimator, in place of the gradients of the plant
+    // section: measured in steady braking and in steady turns of the simulated truck.
+    "pitch_gradient": 0.011,
+    "roll_gradient": 0.0105,
+    // Estimates, except the radius of the tires (8.4 in) and the height of the truck.
+    "wheels": {
+      "wheel_radius": 0.107,// [m] without load
+      "tire_width": 0.12,// [m]
+      "wheel_mass": 0.6,// [kg] of one wheel with its tire, a part of the mass of the vehicle
+      "bump_travel": 0.06,// [m] of a wheel up from its place at rest
+      "droop_travel": 0.05,// [m] of a wheel down from its place at rest
+      "ground_clearance": 0.10,// [m] below the body
+      "body_height": 0.355,// [m] of the top of the body over the ground
+      "body_width": 0.30,// [m] between the wheels
+      "body_friction": 0.5,// of the body on the ground
+      "tire_stiffness": 6000,// [N/m] against the load
+      "tire_damping": 30,// [N·s/m] against the load
+      "relaxation_length": 0.1,// [m] of rolling in which a tire builds up its force
+      "tire_damping_time": 0.01,// [s] of the deflection of a tire along the ground
+      "longest_time_step": 0.002// [s] of MuJoCo
+    }
+  },
+
   // Derived from the plant: the wheelbase and the steering limits.
   "model": {},
 
