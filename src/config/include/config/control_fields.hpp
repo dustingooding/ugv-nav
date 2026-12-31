@@ -156,6 +156,13 @@ template<typename Visitor> void describe(Visitor& visitor, control::QpSettings& 
   visitor.field("max_iterations", solver.max_iterations);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, control::QpCheckSettings& check)
+{
+  visitor.field("enabled", check.enabled);
+  visitor.field("move", check.move);
+  visitor.field("distance", check.distance);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, control::GripEstimatorParams& grip)
 {
   visitor.field("nominal", grip.nominal);
@@ -195,6 +202,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::MpcConfig& m
   visitor.field("weights", mpc.weights);
   visitor.field("longitudinal", mpc.longitudinal);
   visitor.field("solver", mpc.solver);
+  visitor.field("qp_check", mpc.qp_check);
   visitor.field("real_time_budget_ms", mpc.real_time_budget_ms);
   visitor.field("grip_margin", mpc.grip_margin);
   visitor.field("axle_grip", mpc.axle_grip);

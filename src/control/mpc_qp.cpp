@@ -83,6 +83,9 @@ auto MpcQp::assemble(const MpcQpInput& input) -> const CondensedQp&
   qp_.gradient.setZero();
   qp_.rows.clear();
   qp_.slack_weight = input.weights.constraint_violation;
+  // The input weights are on the diagonal of the Hessian, and no other cost has a negative curvature. So its smallest
+  // eigenvalue is at least the smaller one of them. The check of a solution needs a number that is clearly below it.
+  qp_.least_curvature = 0.5 * std::min(input.weights.acceleration, input.weights.turn);
 
   predict(input);
   add_input_cost(input);

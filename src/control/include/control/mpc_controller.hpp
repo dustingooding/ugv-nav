@@ -7,6 +7,7 @@
 #include "control/motion_model.hpp"
 #include "control/mpc_config.hpp"
 #include "control/mpc_qp.hpp"
+#include "control/qp_check.hpp"
 #include "control/qp_solver.hpp"
 #include "control/skid_steer_model.hpp"
 #include "control/terrain_aware_model.hpp"
@@ -35,6 +36,8 @@ public:
   // The QP of the last solve, and the solver with its answer. They stay until the next solve. A hold solves no QP.
   [[nodiscard]] auto qp() const -> const CondensedQp& { return qp_.last(); }
   [[nodiscard]] auto qp_solver() const -> const QpSolver& { return qp_solver_; }
+  // What the check found in all solves of this controller, also before a reset.
+  [[nodiscard]] auto qp_check_tally() const -> const QpCheckTally& { return qp_check_tally_; }
 
 private:
   [[nodiscard]] auto initial_nominal_inputs(const ControlRequest& request,
@@ -43,6 +46,7 @@ private:
   [[nodiscard]] auto hold(const VehicleState& measured, const ControlRequest& request, double compute_start_ms)
     -> ControllerOutput;
   [[nodiscard]] auto friction_limit(double grip) const -> double;
+  void check_solution(const CondensedQp& problem, SolverDiagnostics& diagnostics);
   void forget_plan();
 
   Model model_;
@@ -51,6 +55,8 @@ private:
   std::vector<HorizonStep> steps_;
   MpcQp qp_;
   QpSolver qp_solver_;
+  QpChecker qp_checker_;
+  QpCheckTally qp_check_tally_;
 };
 
 extern template class MpcController<AckermannModel>;

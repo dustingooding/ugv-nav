@@ -65,6 +65,8 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     double sum_assembly_ms{ 0.0 };
     double max_solve_ms{ 0.0 };
     double sum_solve_ms{ 0.0 };
+    double max_check_ms{ 0.0 };
+    double sum_check_ms{ 0.0 };
     double max_compute_ms{ 0.0 };// worst-case total controller time: the real-time WCET
     // Over MAVLink: the companion's time to parse the telemetry and encode the setpoint, each control cycle.
     std::optional<double> max_link_ms;
@@ -147,6 +149,8 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
       sum_assembly_ms += diagnostics.assembly_time_ms;
       max_solve_ms = std::max(max_solve_ms, diagnostics.solve_time_ms);
       sum_solve_ms += diagnostics.solve_time_ms;
+      max_check_ms = std::max(max_check_ms, diagnostics.check_time_ms);
+      sum_check_ms += diagnostics.check_time_ms;
       double cycle_ms = diagnostics.compute_time_ms();
       if constexpr (sim::TakesCompanionTime<std::remove_cvref_t<decltype(simulation.link())>>) {
         const double link_ms = simulation.link().companion_cpu_ms();
@@ -182,7 +186,8 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
            "elevation,grade,net_acceleration,estimated_load,estimated_grip,wheel_speed,front_contact,rear_contact,"
            "speed_setpoint,turn_response,"
            "estimated_x,estimated_y,position_deviation,heading_deviation,speed_deviation,"
-           "position_status,heading_status,speed_status\n";
+           "position_status,heading_status,speed_status,"
+           "qp_status,qp_check,qp_residual_squared,qp_move,qp_distance\n";
   }
 
   // The telemetry file of the options with its header, or a closed file without one.
@@ -246,6 +251,20 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
       to_string(estimate->status.speed));
   }
 
+  // What the check found in the solution of the last cycle. Empty without a check, and in part without a finding.
+  auto qp_check_columns(const control::SolverDiagnostics& diagnostics) -> std::string
+  {
+    if (not diagnostics.check) { return ",,,,"; }
+    const auto& check = *diagnostics.check;
+    const auto statuses = std::format("{},{}", to_string(diagnostics.status), control::to_string(check.status));
+    if (not check.finding) { return statuses + ",,,"; }
+    return std::format("{},{:.3e},{:.3e},{:.3e}",
+      statuses,
+      check.finding->residual_squared,
+      check.finding->largest_move,
+      check.finding->distance());
+  }
+
   template<typename Simulation> void write_csv_row(std::ostream& csv, const Simulation& simulation)
   {
     const auto& state = vehicle_of(simulation).state();
@@ -259,7 +278,7 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     csv << std::format(
       "{:.3f},{:.4f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:.4f},{:.5f},{:"
       ".4f},{:.4f},{:.5f},{:.4f},{:.3f},{},"
-      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{},{},{:.4f},{}\n",
+      "{:.3f},{:.4f},{:.4f},{:.4f},{:.4f},{:.4f},{},{},{:.4f},{},{}\n",
       simulation.time(),
       state.x,
       state.y,
@@ -285,7 +304,8 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
       axle_contact_columns(vehicle_of(simulation)),
       speed_setpoint_column(simulation),
       ground.turn_response,
-      estimate_columns(simulation.last_estimate()));
+      estimate_columns(simulation.last_estimate()),
+      qp_check_columns(diagnostics));
   }
 
   // The planner's verdict on a route, as a phrase.
@@ -491,6 +511,27 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     return options.waypoints_path ? *options.waypoints_path : options.scenario;
   }
 
+  // What the check found in the solutions of this run. Empty when the check is off.
+  template<typename Simulation> auto checked_solutions(const Simulation& simulation) -> std::optional<control::QpCheckTally>
+  {
+    const auto& controller = simulation.controller();
+    if (not controller.config().qp_check.enabled) { return std::nullopt; }
+    return controller.qp_check_tally();
+  }
+
+  void report_qp_check(std::ostream& out, const std::optional<control::QpCheckTally>& tally)
+  {
+    if (not tally) { return; }
+    out << std::format(
+      "QP check: {} of {} solutions rejected, at most {} in a row; of the solved ones, the largest move is {:.2e}, the "
+      "largest distance {:.2e}\n",
+      tally->rejected(),
+      tally->checked(),
+      tally->longest_rejected_run(),
+      tally->largest_move(),
+      tally->largest_distance());
+  }
+
   template<typename Simulation>
   auto result_of(const Simulation& simulation,
     const AppSettings& settings,
@@ -510,6 +551,7 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
       .waypoints_passed = simulation.mission() ? simulation.mission()->history().size() : std::size_t{ 0 },
       .first_lap = first_lap_time(simulation),
       .solver_failures = statistics.solver_failures,
+      .qp_check = checked_solutions(simulation),
       .emergency_stopped = simulation.guidance().status().emergency_stopped,
       .rolled_over = rolled_over(simulation) };
   }
@@ -660,12 +702,14 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     statistics.max_solve_ms,
     statistics.solver_failures);
   out << std::format(
-    "controller CPU time (mean/max ms): assembly {:.3f}/{:.3f}, solve {:.3f}/{:.3f}; "
+    "controller CPU time (mean/max ms): assembly {:.3f}/{:.3f}, solve {:.3f}/{:.3f}, check {:.3f}/{:.3f}; "
     "compute WCET {:.3f} ms, deadline misses {}/{} over {:.2f} ms budget\n",
     statistics.sum_assembly_ms / samples,
     statistics.max_assembly_ms,
     statistics.sum_solve_ms / samples,
     statistics.max_solve_ms,
+    statistics.sum_check_ms / samples,
+    statistics.max_check_ms,
     statistics.max_compute_ms,
     statistics.deadline_misses,
     statistics.control_samples,
@@ -761,6 +805,7 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     report_blocked(out, simulation);
     report_zone_breach(out, simulation);
     report_statistics(out, statistics, budget_ms);
+    report_qp_check(out, checked_solutions(simulation));
     out << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
     auto result = result_of(simulation, settings, options, statistics, success);
     result.route_traversable = traversable;
@@ -880,6 +925,7 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     }
     report_learned_ground(out, runner.supervisor());
     report_statistics(out, statistics, budget_ms);
+    report_qp_check(out, checked_solutions(simulation));
     const bool success = runner.passed() and routes_passed and not rolled_over(simulation);
     out << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
     return result_of(simulation, settings, options, statistics, success);

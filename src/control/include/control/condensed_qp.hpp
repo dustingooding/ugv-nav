@@ -40,6 +40,9 @@ struct CondensedQp
   std::vector<QpRow> rows;
   int slack_count{};
   double slack_weight{ 1.0 };
+  // A number that is above zero and below the smallest eigenvalue of the Hessian. Only the check of a solution uses it, and
+  // it does not trust it (see QpChecker).
+  double least_curvature{};
 
   [[nodiscard]] auto input_count() const -> int { return static_cast<int>(gradient.size()); }
   [[nodiscard]] auto form_count() const -> int { return static_cast<int>(forms.cols()); }

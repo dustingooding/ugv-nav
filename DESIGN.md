@@ -42,7 +42,7 @@ grip from the slip of the wheels. These items are out of scope for now:
   cmake, ninja and LLVM 19 (clang-tidy and clang-format). The compiler is the system g++. The neighboring
   `radix-relay` project uses the same arrangement. Use Spack for build tools, not uv or pip.
 - **Dependencies (FetchContent):** Eigen 3.4, DAQP 0.12.1 (three files of its solver core, pinned to a commit; target
-  `daqp::core`), nlohmann_json 3.11.3, cpp-httplib 0.18.3, Catch2 3.7.1, OSQP 1.0.0 (`osqpstatic`, for the tests only), and the
+  `daqp::core`), merit (the proven QP checker in Ada/SPARK, pinned to a commit; target `merit::merit`), nlohmann_json 3.11.3, cpp-httplib 0.18.3, Catch2 3.7.1, OSQP 1.0.0 (`osqpstatic`, for the tests only), and the
   MAVLink C library (`c_library_v2`, ardupilotmega dialect, header-only,
   pinned to a commit; target `mavlink::headers`).
 - **Header order:** cpp-httplib includes `<resolv.h>`. Its `_res` macro breaks Eigen. A translation unit that uses
@@ -1716,8 +1716,24 @@ The timing design has these parts:
    - **Cost,** in millions of instructions for each control cycle of `MpcController::compute` (callgrind, SSE2, the first 10 s
      of 7 drives): 3.4 to 4.3 for the F-150 and the X-Maxx, 4.1 to 4.7 for the Warthog. The sparse QP with OSQP took 30 to 42
      and 12 to 15.
-4. **Thread CPU time** (`CLOCK_THREAD_CPUTIME_ID`): the measurement excludes OS preemption.
-5. **Execution environment:** the CPU **frequency** governs even the CPU time. The development host runs the
+4. **A check of each solution** (`QpChecker`, `qp_check.*`), on by default (`MpcConfig::qp_check`): the proven checker of
+   [merit](https://github.com/dustingooding/merit) measures how far the point and the multipliers are from an optimum. An
+   accepted point is within the tolerance `distance` of the optimum of a QP whose limits differ by at most `move`.
+   - **Report only.** No command depends on the result. `QpCheckTally` counts the results in the controller, also through
+     a reset, and the headless report, the batch results and the CSV file show them.
+   - **The curvature.** The checker needs a number below the smallest eigenvalue of the Hessian. `MpcQp` states half of the
+     smaller input weight. A fixed number does not do: the turn weight of a skid-steer falls with the square of its turn
+     response, to 0.005 at the least response.
+   - **Tiny multipliers.** DAQP can leave a multiplier of about 1e-12 with the sign of a limit that does not exist, at a
+     point that is the optimum. The adapter takes one below 1e-9 as zero. This is safe: the statement of merit holds for
+     any multipliers.
+   - **At the cap,** the point and the multipliers of the solver do not belong together, so the checker rejects them.
+   - **Tolerances:** 1e-5 for `move` and 1e-6 for `distance`. Without the tiny multipliers, the largest values of the
+     solved QPs in 1672 drives are 1.0e-6 and 7.9e-8.
+   - **Cost:** 1.2 to 1.5 million instructions for each control cycle, on top of the cost in item 3. It counts in the
+     compute time of the controller (`check_time_ms`).
+5. **Thread CPU time** (`CLOCK_THREAD_CPUTIME_ID`): the measurement excludes OS preemption.
+6. **Execution environment:** the CPU **frequency** governs even the CPU time. The development host runs the
    `powersave` governor at about 1.78 of 4.55 GHz. The same work then measures about 2× slower than at boost clock.
    Normalized for frequency, both vehicle types meet the 1 ms budget (mean compute about 0.2–0.3 ms). A real guarantee needs
    a real-time **execution environment**: the `performance` governor, an isolated core, `SCHED_FIFO` and `mlockall`.

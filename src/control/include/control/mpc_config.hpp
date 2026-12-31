@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "control/axle_grip.hpp"
+#include "control/qp_check.hpp"
 #include "control/qp_solver.hpp"
 #include "control/vehicle_state.hpp"
 
@@ -32,6 +33,7 @@ struct MpcConfig
   MpcWeights weights{};
   LongitudinalLimits longitudinal{};
   QpSettings solver{};
+  QpCheckSettings qp_check{};
   double real_time_budget_ms{ 1.0 };// compute-time deadline. A longer solve counts as a deadline miss in the report.
   // Drive and cornering stay within this fraction of the grip of the ground estimate. Without a grip, there is no
   // friction circle.

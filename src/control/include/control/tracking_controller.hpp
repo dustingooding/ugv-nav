@@ -4,6 +4,8 @@
 #include <optional>
 #include <vector>
 
+#include <merit.hpp>
+
 #include "control/ground_estimate.hpp"
 #include "control/qp_solver.hpp"
 #include "control/reference.hpp"
@@ -32,9 +34,11 @@ struct SolverDiagnostics
   double assembly_time_ms{};// controller code: linearize, condense, cost, constraints
   double solve_time_ms{};// the whole QP solve: factorization, transformation of the rows, active-set iterations
   double objective{};
+  std::optional<merit::Result> check{};// of the last solution of this cycle, when the check is on (see QpCheckSettings)
+  double check_time_ms{};
 
   // Total controller compute in this cycle. The real-time budget applies to this quantity.
-  [[nodiscard]] auto compute_time_ms() const -> double { return assembly_time_ms + solve_time_ms; }
+  [[nodiscard]] auto compute_time_ms() const -> double { return assembly_time_ms + solve_time_ms + check_time_ms; }
 };
 
 struct ControllerOutput
