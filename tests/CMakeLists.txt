@@ -1,4 +1,5 @@
 include(Catch)
+include(${CMAKE_CURRENT_SOURCE_DIR}/drive_tests.cmake)
 
 add_executable(
   controller_tests
@@ -261,20 +262,14 @@ set_tests_properties("headless: with no lap count, a closed course runs the whol
 set(operator_missions two_routes route_behind append park_resume gate breadcrumbs estop)
 foreach(vehicle IN ITEMS f150 warthog x_maxx)
   foreach(mission IN LISTS operator_missions)
-    add_test(NAME "mission: ${vehicle} ${mission}"
-      COMMAND vehicle_sim --headless --vehicle ${vehicle} --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json
-              --duration 150)
-    set_tests_properties("mission: ${vehicle} ${mission}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+    add_drive_test(mission ${vehicle} "${mission}" PASSES "-> PASS"
+      ARGUMENTS --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 150)
   endforeach()
-  add_test(NAME "mission: ${vehicle} slope_hold incline"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain incline
-            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/slope_hold.json --duration 150)
-  set_tests_properties("mission: ${vehicle} slope_hold incline" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+  add_drive_test(mission ${vehicle} "slope_hold incline" PASSES "-> PASS"
+    ARGUMENTS --terrain incline --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/slope_hold.json --duration 150)
 endforeach()
-add_test(NAME "mission: f150 gate_turn_impasse"
-  COMMAND vehicle_sim --headless --vehicle f150 --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/gate_turn_impasse.json
-          --duration 150)
-set_tests_properties("mission: f150 gate_turn_impasse" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_drive_test(mission f150 "gate_turn_impasse" PASSES "-> PASS"
+  ARGUMENTS --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/gate_turn_impasse.json --duration 150)
 # Lethal ground on the cliffs. "searched": the planner knows the cliff with certainty, and route search changes the
 # leg beside the wall before the drive. "sensed": the planner knows the cliff at the preset confidence, the vehicle
 # senses it with certainty on its local map, finds the block ahead and replans around it; with approval required, it
@@ -283,149 +278,110 @@ set(certain_cliffs --terrain cliffs --set terrains.cliffs.confidence=1 --set sur
 # Only the vehicle knows this cliff.
 set(sensed_cliffs --terrain cliffs --set terrains.cliffs.confidence=0 --set costmap.sensing.enabled=true
     --set costmap.sensing.confidence=1)
-add_test(NAME "mission: f150 lethal_cliff searched"
-  COMMAND vehicle_sim --headless --vehicle f150 ${certain_cliffs}
-          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
-set_tests_properties("mission: f150 lethal_cliff searched" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_drive_test(mission f150 "lethal_cliff searched" PASSES "-> PASS"
+  ARGUMENTS ${certain_cliffs} --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
 # The route goes straight over the cliff, on the shipped confidences: search goes around it by a ramp.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "mission: ${vehicle} over_cliff searched"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain cliffs
-            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/over_cliff.json --duration 120)
-  set_tests_properties("mission: ${vehicle} over_cliff searched" PROPERTIES
-    PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+  add_drive_test(mission ${vehicle} "over_cliff searched" PASSES "-> PASS"
+    ARGUMENTS --terrain cliffs --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/over_cliff.json --duration 120)
 endforeach()
 # The yard zones: search goes around the pond across the route, and refuses a waypoint in the pond or outside the yard.
 foreach(vehicle f150 x_maxx warthog)
   foreach(mission zone_detour zone_refused)
-    add_test(NAME "mission: ${vehicle} ${mission}"
-      COMMAND vehicle_sim --headless --vehicle ${vehicle} --set zone_set=yard
-              --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 120)
-    set_tests_properties("mission: ${vehicle} ${mission}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+    add_drive_test(mission ${vehicle} "${mission}" PASSES "-> PASS"
+      ARGUMENTS --set zone_set=yard --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 120)
   endforeach()
 endforeach()
 # The guidance stops short of a zone: on an approved route into the pond, and on a heading command.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "mission: ${vehicle} zone_hold"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --set zone_set=yard
-            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/zone_hold.json --duration 120)
-  set_tests_properties("mission: ${vehicle} zone_hold" PROPERTIES PASS_REGULAR_EXPRESSION
-    "blocked: held short of a keep-out zone at .*-> PASS" FAIL_REGULAR_EXPRESSION "zone breach" LABELS mission)
-  add_test(NAME "headless: ${vehicle} on a heading command stops short of a keep-out zone"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --set zone_set=yard --heading 0 --speed 5 --duration 30)
-  set_tests_properties("headless: ${vehicle} on a heading command stops short of a keep-out zone" PROPERTIES
-    PASS_REGULAR_EXPRESSION "blocked: held short of a keep-out zone at [0-9.]+ m ahead" FAIL_REGULAR_EXPRESSION "zone breach")
+  add_drive_test(mission ${vehicle} "zone_hold"
+    PASSES "blocked: held short of a keep-out zone at .*-> PASS" FAILS "zone breach"
+    ARGUMENTS --set zone_set=yard --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/zone_hold.json --duration 120)
+  add_drive_test(headless ${vehicle} "on a heading command stops short of a keep-out zone"
+    PASSES "blocked: held short of a keep-out zone at [0-9.]+ m ahead" FAILS "zone breach" OBJECTIVE heading
+    ARGUMENTS --set zone_set=yard --heading 0 --speed 5 --duration 30)
 endforeach()
 # The planner's map holds dry ground where the incline has ice patches. The vehicle learns the grip of the patch that
 # it crosses, the grip goes onto the planner's map, and the route back is planned on it.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "mission: ${vehicle} learned_ice"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain incline --surface ice_patches --set map_surface=dry
-            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/learned_ice.json --duration 150)
-  set_tests_properties("mission: ${vehicle} learned_ice" PROPERTIES PASS_REGULAR_EXPRESSION
-    "ground readings on the planner's map: [0-9]+, least grip learned 0\\.(0[0-9]|1[0-2]) .*-> PASS" LABELS mission)
+  add_drive_test(mission ${vehicle} "learned_ice"
+    PASSES "ground readings on the planner's map: [0-9]+, least grip learned 0\\.(0[0-9]|1[0-2]) .*-> PASS"
+    ARGUMENTS --terrain incline --surface ice_patches --set map_surface=dry
+      --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/learned_ice.json --duration 150)
 endforeach()
 # The same without sensing: the local map holds the dry ground of the planner's map, and the ice where the vehicle drove.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "mission: ${vehicle} learned_ice without sensing"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain incline --surface ice_patches --set map_surface=dry
-            --set costmap.sensing.enabled=false
-            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/learned_ice.json --duration 150)
-  set_tests_properties("mission: ${vehicle} learned_ice without sensing" PROPERTIES
-    PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+  add_drive_test(mission ${vehicle} "learned_ice without sensing" PASSES "-> PASS"
+    ARGUMENTS --terrain incline --surface ice_patches --set map_surface=dry --set costmap.sensing.enabled=false
+      --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/learned_ice.json --duration 150)
 endforeach()
 # A stream runs along the straight route, and the planner's map holds dry ground there. The vehicle must stay on its route,
 # so it drives through the stream.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "mission: ${vehicle} stream"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface stream --set map_surface=dry
-            --set vehicles.${vehicle}.guidance.shift.enabled=false
-            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
-  set_tests_properties("mission: ${vehicle} stream" PROPERTIES PASS_REGULAR_EXPRESSION
-    "ground readings on the planner's map: [0-9]+, least grip learned 0\\.3[0-9] .*-> PASS" LABELS mission)
+  add_drive_test(mission ${vehicle} "stream"
+    PASSES "ground readings on the planner's map: [0-9]+, least grip learned 0\\.3[0-9] .*-> PASS"
+    ARGUMENTS --surface stream --set map_surface=dry --set vehicles.${vehicle}.guidance.shift.enabled=false
+      --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
 endforeach()
 # As the vehicles ship, they go beside the stream, on the side where the stream does not come from.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "mission: ${vehicle} beside the stream"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface stream --set map_surface=dry
-            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
-  set_tests_properties("mission: ${vehicle} beside the stream" PROPERTIES PASS_REGULAR_EXPRESSION
-    "beside the route on cheaper ground: up to 0\\.0 m to the left, [12]\\.[0-9] m to the right.*-> PASS" LABELS mission)
+  add_drive_test(mission ${vehicle} "beside the stream"
+    PASSES "beside the route on cheaper ground: up to 0\\.0 m to the left, [12]\\.[0-9] m to the right.*-> PASS"
+    ARGUMENTS --surface stream --set map_surface=dry --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json
+      --duration 60)
 endforeach()
 # With six times the rolling resistance in the stream, the Warthog cannot drive through it.
-add_test(NAME "mission: warthog beside a stream that would hold it"
-  COMMAND vehicle_sim --headless --vehicle warthog --surface stream --set map_surface=dry
-          --set "surfaces.stream.strips=[{\"points\":[[12,45],[22,10],[78,10],[88,45]],\"width\":1.2,\"edge\":0.15,\"grip\":0.35,\"drag\":6}]"
-          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
-set_tests_properties("mission: warthog beside a stream that would hold it" PROPERTIES
-  PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_drive_test(mission warthog "beside a stream that would hold it" PASSES "-> PASS"
+  ARGUMENTS --surface stream --set map_surface=dry
+    --set "surfaces.stream.strips=[{\"points\":[[12,45],[22,10],[78,10],[88,45]],\"width\":1.2,\"edge\":0.15,\"grip\":0.35,\"drag\":6}]"
+    --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/stream.json --duration 60)
 # The way back to the path is longer than the vehicle sees ahead. It is back at each required waypoint in time.
-add_test(NAME "mission: f150 back from a shift at each required waypoint"
-  COMMAND vehicle_sim --headless --vehicle f150 --scenario circuit --terrain ridge --surface mud_patches
-          --set map_surface=dry --sensors rtk --set costmap.sensing.enabled=true --seed 2)
-set_tests_properties("mission: f150 back from a shift at each required waypoint" PROPERTIES
-  PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_drive_test(mission f150 "back from a shift at each required waypoint" PASSES "-> PASS"
+  ARGUMENTS --scenario circuit --terrain ridge --surface mud_patches --set map_surface=dry --sensors rtk
+    --set costmap.sensing.enabled=true --seed 2)
 # The planner's map has the wrong ground, and the vehicle senses the ground ahead. It plans its speed on that: it stays on its
 # path on ice that the map does not have, and does not drive as on ice where the map has ice and the ground is dry.
-add_test(NAME "mission: x_maxx slalom on ice that the map does not have"
-  COMMAND vehicle_sim --headless --vehicle x_maxx --scenario slalom --surface ice --set map_surface=dry --sensors rtk
-          --set costmap.sensing.enabled=true)
-set_tests_properties("mission: x_maxx slalom on ice that the map does not have" PROPERTIES
-  PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
-add_test(NAME "mission: f150 slalom on dry ground where the map has ice"
-  COMMAND vehicle_sim --headless --vehicle f150 --scenario slalom --surface dry --set map_surface=ice --duration 85)
-set_tests_properties("mission: f150 slalom on dry ground where the map has ice" PROPERTIES
-  PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+add_drive_test(mission x_maxx "slalom on ice that the map does not have" PASSES "-> PASS"
+  ARGUMENTS --scenario slalom --surface ice --set map_surface=dry --sensors rtk --set costmap.sensing.enabled=true)
+add_drive_test(mission f150 "slalom on dry ground where the map has ice" PASSES "-> PASS"
+  ARGUMENTS --scenario slalom --surface dry --set map_surface=ice --duration 85)
 # The navigation filter fails while the vehicle drives. It finishes its route on the autopilot's filter, and takes its own
 # filter back at rest.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "mission: ${vehicle} filter_failure"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --sensors rtk
-            --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/filter_failure.json --duration 150)
-  set_tests_properties("mission: ${vehicle} filter_failure" PROPERTIES
-    PASS_REGULAR_EXPRESSION "warning: the navigation filter failed at .*-> PASS" LABELS mission)
+  add_drive_test(mission ${vehicle} "filter_failure" PASSES "warning: the navigation filter failed at .*-> PASS"
+    ARGUMENTS --sensors rtk --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/filter_failure.json --duration 150)
 endforeach()
 # A keep-out zone that comes across the course of a vehicle that drives, and one that comes over the vehicle, which waits
 # until it is gone or takes the planner's way out.
 foreach(vehicle f150 x_maxx warthog)
   foreach(mission zone_added zone_over_vehicle zone_exit)
-    add_test(NAME "mission: ${vehicle} ${mission}"
-      COMMAND vehicle_sim --headless --vehicle ${vehicle}
-              --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 120)
-    set_tests_properties("mission: ${vehicle} ${mission}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
+    add_drive_test(mission ${vehicle} "${mission}" PASSES "-> PASS"
+      ARGUMENTS --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 120)
   endforeach()
   set_tests_properties("mission: ${vehicle} zone_added" PROPERTIES FAIL_REGULAR_EXPRESSION "zone breach")
 endforeach()
 # On a heading command toward the cliff, the vehicle stops short of the wall that it senses with certainty.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "headless: ${vehicle} on a heading command stops short of a cliff"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} ${sensed_cliffs} --heading -30 --speed 5 --duration 30)
-  set_tests_properties("headless: ${vehicle} on a heading command stops short of a cliff" PROPERTIES
-    PASS_REGULAR_EXPRESSION "blocked: held short of lethal ground at [0-9.]+ m ahead" FAIL_REGULAR_EXPRESSION
-    "drove over lethal ground")
+  add_drive_test(headless ${vehicle} "on a heading command stops short of a cliff"
+    PASSES "blocked: held short of lethal ground at [0-9.]+ m ahead" FAILS "drove over lethal ground" OBJECTIVE heading
+    ARGUMENTS ${sensed_cliffs} --heading -30 --speed 5 --duration 30)
 endforeach()
 # The preset maps state the wall with a moderate confidence, and the realistic sensors do not see the ground.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "headless: ${vehicle} on a heading command stops short of a cliff on the preset map"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --terrain cliffs --sensors rtk --heading -30 --speed 5
-            --duration 30)
-  set_tests_properties("headless: ${vehicle} on a heading command stops short of a cliff on the preset map" PROPERTIES
-    PASS_REGULAR_EXPRESSION "blocked: held short of lethal ground at [0-9.]+ m ahead" FAIL_REGULAR_EXPRESSION
-    "drove over lethal ground")
+  add_drive_test(headless ${vehicle} "on a heading command stops short of a cliff on the preset map"
+    PASSES "blocked: held short of lethal ground at [0-9.]+ m ahead" FAILS "drove over lethal ground" OBJECTIVE heading
+    ARGUMENTS --terrain cliffs --sensors rtk --heading -30 --speed 5 --duration 30)
 endforeach()
 # Nothing tells this vehicle of the wall, so it drives over it, and the run fails.
-add_test(NAME "headless: a run that drives over a cliff on a heading command fails"
-  COMMAND vehicle_sim --headless --vehicle warthog --terrain cliffs --set costmap.sensing.enabled=false
-          --set terrains.cliffs.confidence=0 --heading -30 --speed 5 --duration 30)
-set_tests_properties("headless: a run that drives over a cliff on a heading command fails" PROPERTIES
-  PASS_REGULAR_EXPRESSION "drove over lethal ground at .*-> FAIL")
+add_drive_test(headless warthog "fails when it drives over a cliff on a heading command"
+  PASSES "drove over lethal ground at .*-> FAIL" OBJECTIVE heading
+  ARGUMENTS --terrain cliffs --set costmap.sensing.enabled=false --set terrains.cliffs.confidence=0 --heading -30
+    --speed 5 --duration 30)
 # On ice, the turn onto the heading fails at speed, and the brakes have no grip to spare.
 foreach(vehicle f150 x_maxx warthog)
-  add_test(NAME "headless: ${vehicle} on a heading command on ice stays in the keep-in zone"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --surface ice --set zone_set=yard --heading 230 --speed 15
-            --duration 60)
-  set_tests_properties("headless: ${vehicle} on a heading command on ice stays in the keep-in zone" PROPERTIES
-    PASS_REGULAR_EXPRESSION "blocked: held short of the edge of the keep-in zone" FAIL_REGULAR_EXPRESSION "zone breach")
+  add_drive_test(headless ${vehicle} "on a heading command on ice stays in the keep-in zone"
+    PASSES "blocked: held short of the edge of the keep-in zone" FAILS "zone breach" OBJECTIVE heading
+    ARGUMENTS --surface ice --set zone_set=yard --heading 230 --speed 15 --duration 60)
 endforeach()
 add_test(NAME "headless: the route verdict names a keep-out zone"
   COMMAND vehicle_sim --headless --scenario s_curve --set zone_set=yard --duration 1)
@@ -433,80 +389,72 @@ set_tests_properties("headless: the route verdict names a keep-out zone" PROPERT
   PASS_REGULAR_EXPRESSION "route: impassable, a keep-out zone at [0-9.]+ m")
 # Marginal: the way around the cliff passes near its edge. The noise of the sensors decides whether the vehicle gets past or
 # stands before lethal ground, where only reverse gets it out. The drive runs to its end without judging how it ends.
-add_test(NAME "mission: f150 lethal_cliff sensed"
-  COMMAND vehicle_sim --headless --vehicle f150 --sensors rtk ${sensed_cliffs}
-          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
-set_tests_properties("mission: f150 lethal_cliff sensed" PROPERTIES PASS_REGULAR_EXPRESSION "-> (PASS|FAIL)" LABELS mission)
-add_test(NAME "mission: the report counts the replans after a block"
-  COMMAND vehicle_sim --headless --vehicle f150 --sensors rtk ${sensed_cliffs}
-          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json --duration 120)
-set_tests_properties("mission: the report counts the replans after a block" PROPERTIES
-  PASS_REGULAR_EXPRESSION "replans after a block or a hold: [1-9]" LABELS mission)
-add_test(NAME "mission: f150 lethal_cliff_hold sensed"
-  COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
-          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff_hold.json --duration 120)
-set_tests_properties("mission: f150 lethal_cliff_hold sensed" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" LABELS mission)
-add_test(NAME "mission: the report names the lethal ground that blocks the course"
-  COMMAND vehicle_sim --headless --vehicle f150 ${sensed_cliffs}
-          --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff_hold.json --duration 120)
-set_tests_properties("mission: the report names the lethal ground that blocks the course" PROPERTIES
-  PASS_REGULAR_EXPRESSION "blocked: held short of lethal ground at 4[01]\\.[0-9] m along the path" LABELS mission)
+add_drive_test(mission f150 "lethal_cliff sensed" PASSES "-> (PASS|FAIL)"
+  ARGUMENTS --sensors rtk ${sensed_cliffs} --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json
+    --duration 120)
+add_drive_test(mission f150 "counts the replans after a block in the report"
+  PASSES "replans after a block or a hold: [1-9]"
+  ARGUMENTS --sensors rtk ${sensed_cliffs} --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff.json
+    --duration 120)
+add_drive_test(mission f150 "lethal_cliff_hold sensed" PASSES "-> PASS"
+  ARGUMENTS ${sensed_cliffs} --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff_hold.json --duration 120)
+add_drive_test(mission f150 "names the lethal ground that blocks the course in the report"
+  PASSES "blocked: held short of lethal ground at 4[01]\\.[0-9] m along the path"
+  ARGUMENTS ${sensed_cliffs} --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/lethal_cliff_hold.json --duration 120)
 add_test(NAME "mission: refuses a mission file with an unknown step"
   COMMAND vehicle_sim --headless --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/bad_step.json)
 set_tests_properties("mission: refuses a mission file with an unknown step" PROPERTIES WILL_FAIL TRUE LABELS mission)
 
-# The X-Maxx, direct and guided, and the F-150 on MuJoCo (label "mujoco"): a small part of the missions and of the sweeps.
-# Each drive has to complete its mission, with no exact numbers. The axle model has the full sweeps.
-function(add_mujoco_test_of vehicle name passes)
-  add_test(NAME "mujoco: ${name}" COMMAND vehicle_sim --headless --vehicle ${vehicle} --plant mujoco ${ARGN})
-  set_tests_properties("mujoco: ${name}" PROPERTIES PASS_REGULAR_EXPRESSION "${passes}" FAIL_REGULAR_EXPRESSION
-    "rolled over;zone breach;route: impassable" LABELS mujoco)
+# The X-Maxx, direct and guided, and the F-150 on MuJoCo (label "mujoco"): a small part of the missions, and of the sweeps
+# (all in the quick sample). Each drive has to complete its mission, with no exact numbers. The built-in plant has the
+# full sweeps.
+set(mujoco_failures "rolled over" "zone breach" "route: impassable")
+function(add_mujoco_mission vehicle name)
+  add_drive_test(mission ${vehicle} "${name}" PASSES "-> PASS" FAILS ${mujoco_failures} PLANT mujoco
+    ARGUMENTS ${ARGN} --duration 150)
 endfunction()
-function(add_mujoco_test)
-  add_mujoco_test_of(x_maxx ${ARGN})
+function(add_mujoco_sweep vehicle name)
+  add_drive_test(sweep ${vehicle} "${name}" PASSES "-> PASS" FAILS ${mujoco_failures} PLANT mujoco LABELS quick
+    ARGUMENTS ${ARGN})
 endfunction()
-foreach(drive IN ITEMS direct guided)
+foreach(vehicle IN ITEMS x_maxx x_maxx_guided)
   foreach(mission IN ITEMS two_routes park_resume estop zone_detour)
-    add_mujoco_test("${drive} ${mission}" "-> PASS" --drive ${drive}
-      --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 150)
+    add_mujoco_mission(${vehicle} "${mission}" --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json)
   endforeach()
-  add_mujoco_test("${drive} slope_hold incline" "-> PASS" --drive ${drive} --terrain incline
-    --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/slope_hold.json --duration 150)
+  add_mujoco_mission(${vehicle} "slope_hold incline" --terrain incline
+    --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/slope_hold.json)
   foreach(row IN ITEMS "circuit flat dry" "slalom flat wet" "s_curve rolling_hills dry" "figure_eight ridge dry")
     separate_arguments(fields UNIX_COMMAND "${row}")
     list(GET fields 0 scenario)
     list(GET fields 1 terrain)
     list(GET fields 2 surface)
-    add_mujoco_test("${drive} ${row}" "-> PASS" --drive ${drive} --scenario ${scenario} --terrain ${terrain}
-      --surface ${surface})
+    add_mujoco_sweep(${vehicle} "${row}" --scenario ${scenario} --terrain ${terrain} --surface ${surface})
   endforeach()
 endforeach()
-add_mujoco_test("s_curve flat ice" "-> PASS" --scenario s_curve --surface ice)
-add_mujoco_test("circuit flat dry rtk" "-> PASS" --scenario circuit --sensors rtk)
+add_mujoco_sweep(x_maxx "s_curve flat ice" --scenario s_curve --surface ice)
+add_mujoco_sweep(x_maxx "circuit flat dry rtk" --scenario circuit --sensors rtk)
 foreach(mission IN ITEMS two_routes park_resume estop)
-  add_mujoco_test_of(f150 "f150 ${mission}" "-> PASS"
-    --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 150)
+  add_mujoco_mission(f150 "${mission}" --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json)
 endforeach()
-add_mujoco_test_of(f150 "f150 slope_hold incline" "-> PASS" --terrain incline
-  --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/slope_hold.json --duration 150)
-add_mujoco_test_of(f150 "f150 circuit flat dry rtk" "-> PASS" --scenario circuit --sensors rtk)
-add_mujoco_test_of(f150 "f150 circuit flat ice" "-> PASS" --scenario circuit --surface ice)
-add_mujoco_test_of(f150 "f150 circuit rolling_hills dry" "-> PASS" --scenario circuit --terrain rolling_hills)
-add_mujoco_test_of(f150 "f150 figure_eight ridge dry" "-> PASS" --scenario figure_eight --terrain ridge)
+add_mujoco_mission(f150 "slope_hold incline" --terrain incline
+  --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/slope_hold.json)
+add_mujoco_sweep(f150 "circuit flat dry rtk" --scenario circuit --sensors rtk)
+add_mujoco_sweep(f150 "circuit flat ice" --scenario circuit --surface ice)
+add_mujoco_sweep(f150 "circuit rolling_hills dry" --scenario circuit --terrain rolling_hills)
+add_mujoco_sweep(f150 "figure_eight ridge dry" --scenario figure_eight --terrain ridge)
 # A truck that is much taller than its controller knows tips over its rear wheels at the start.
-add_test(NAME "mujoco: a rollover ends the run as a failure"
-  COMMAND vehicle_sim --headless --vehicle x_maxx --plant mujoco --drive guided --scenario slalom --duration 20
-          --set vehicles.x_maxx.actual_plant.chassis.center_of_mass.xyz=[0.24,0,0.8]
-          --set vehicles.x_maxx.actual_plant.chassis.inertia.diagonal=[4,4,1])
-set_tests_properties("mujoco: a rollover ends the run as a failure" PROPERTIES
-  PASS_REGULAR_EXPRESSION "rolled over at [0-9.]+ s, at .*simulated [0-9]\\.[0-9] s -> FAIL" LABELS mujoco)
-add_test(NAME "mujoco: a batch states the rollover"
+add_drive_test(headless x_maxx_guided "fails when it rolls over"
+  PASSES "rolled over at [0-9.]+ s, at .*simulated [0-9]\\.[0-9] s -> FAIL" PLANT mujoco OBJECTIVE rollover
+  ARGUMENTS --scenario slalom --duration 20
+    --set vehicles.x_maxx.actual_plant.chassis.center_of_mass.xyz=[0.24,0,0.8]
+    --set vehicles.x_maxx.actual_plant.chassis.inertia.diagonal=[4,4,1])
+add_test(NAME "batch: states a rollover on mujoco"
   COMMAND vehicle_sim --batch ${CMAKE_CURRENT_SOURCE_DIR}/batch_rollover.json)
-set_tests_properties("mujoco: a batch states the rollover" PROPERTIES
+set_tests_properties("batch: states a rollover on mujoco" PROPERTIES
   PASS_REGULAR_EXPRESSION "\"result\":\"FAIL\".*\"rolled_over\":true" LABELS mujoco)
-add_test(NAME "mujoco: refuses a vehicle with no sprung body"
+add_test(NAME "headless: refuses mujoco for a vehicle with no sprung body"
   COMMAND vehicle_sim --headless --vehicle warthog --plant mujoco --duration 1)
-set_tests_properties("mujoco: refuses a vehicle with no sprung body" PROPERTIES
+set_tests_properties("headless: refuses mujoco for a vehicle with no sprung body" PROPERTIES
   PASS_REGULAR_EXPRESSION "the plant mujoco needs a vehicle with a sprung_body section" LABELS mujoco)
 
 # Headless sweep over the combinations of vehicle, scenario, terrain and surface in sweep_expectations.txt (label
@@ -527,33 +475,25 @@ function(add_sweep_tests expectations label)
     list(GET fields 2 terrain)
     list(GET fields 3 surface)
     list(GET fields 4 expectation)
-    set(name "${label}: ${vehicle} ${scenario} ${terrain} ${surface}")
-    if(vehicle MATCHES "^(.+)_guided$")
-      set(vehicle_arguments --vehicle ${CMAKE_MATCH_1} --drive guided)
-    else()
-      set(vehicle_arguments --vehicle ${vehicle})
-    endif()
-    set(arguments --headless ${vehicle_arguments} --scenario ${scenario} --terrain ${terrain} --surface ${surface})
-    if(expectation STREQUAL "pass")
-      add_test(NAME "${name}" COMMAND vehicle_sim ${arguments})
-      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION
-                                                "route: impassable")
-    elseif(expectation STREQUAL "impassable")
-      add_test(NAME "${name}" COMMAND vehicle_sim ${arguments} --duration 5)
-      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "route: impassable")
-    elseif(expectation STREQUAL "marginal")
-      add_test(NAME "${name}" COMMAND vehicle_sim ${arguments})
-      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> (PASS|FAIL)")
-    else()
-      message(FATAL_ERROR "${expectations}: unknown expectation '${expectation}' in '${line}'")
-    endif()
     # The quick sample (label "quick"): each vehicle on every scenario (flat, dry), and on s_curve over every terrain
     # (dry) and every surface (flat).
+    set(sample "")
     if((terrain STREQUAL "flat" AND surface STREQUAL "dry")
        OR (scenario STREQUAL "s_curve" AND (terrain STREQUAL "flat" OR surface STREQUAL "dry")))
-      set_tests_properties("${name}" PROPERTIES LABELS "${label};quick")
+      set(sample quick)
+    endif()
+    set(row "${scenario} ${terrain} ${surface}")
+    set(arguments --scenario ${scenario} --terrain ${terrain} --surface ${surface})
+    if(expectation STREQUAL "pass")
+      add_drive_test(${label} ${vehicle} "${row}" PASSES "-> PASS" FAILS "route: impassable" LABELS ${sample}
+        ARGUMENTS ${arguments})
+    elseif(expectation STREQUAL "impassable")
+      add_drive_test(${label} ${vehicle} "${row}" PASSES "route: impassable" LABELS ${sample}
+        ARGUMENTS ${arguments} --duration 5)
+    elseif(expectation STREQUAL "marginal")
+      add_drive_test(${label} ${vehicle} "${row}" PASSES "-> (PASS|FAIL)" LABELS ${sample} ARGUMENTS ${arguments})
     else()
-      set_tests_properties("${name}" PROPERTIES LABELS ${label})
+      message(FATAL_ERROR "${expectations}: unknown expectation '${expectation}' in '${line}'")
     endif()
   endforeach()
 endfunction()
@@ -564,11 +504,10 @@ add_sweep_tests(guided_expectations.txt guided)
 # of config/overlays/noisy_sensors.json. The grip estimator must tell the noise from a slide and from a slip.
 foreach(vehicle IN ITEMS f150 x_maxx warthog)
   foreach(surface IN ITEMS dry ice mud)
-    set(name "noisy sensors: ${vehicle} circuit flat ${surface}")
-    add_test(NAME "${name}" COMMAND vehicle_sim --headless --vehicle ${vehicle} --scenario circuit --terrain flat
-      --surface ${surface} --config ${PROJECT_SOURCE_DIR}/config/overlays/noisy_sensors.json)
-    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION
-                                              "route: impassable" LABELS sweep)
+    add_drive_test("noisy sensors" ${vehicle} "circuit flat ${surface}"
+      PASSES "-> PASS" FAILS "route: impassable" OBJECTIVE sweep
+      ARGUMENTS --scenario circuit --terrain flat --surface ${surface}
+        --config ${PROJECT_SOURCE_DIR}/config/overlays/noisy_sensors.json)
   endforeach()
 endforeach()
 
@@ -596,22 +535,21 @@ foreach(line IN LISTS sensor_lines)
   foreach(variant IN ITEMS rtk rtk_degraded "rtk heavier" "rtk lighter")
     separate_arguments(variant_fields UNIX_COMMAND "${variant}")
     list(GET variant_fields 0 sensors)
-    set(arguments --headless --vehicle ${vehicle} --scenario ${scenario} --terrain ${terrain} --surface ${surface}
-                  --sensors ${sensors})
+    set(arguments --scenario ${scenario} --terrain ${terrain} --surface ${surface} --sensors ${sensors})
     if(variant MATCHES " (.+)$")
       list(APPEND arguments --config ${PROJECT_SOURCE_DIR}/config/overlays/vehicle_${CMAKE_MATCH_1}.json)
     endif()
-    set(row "${vehicle} ${scenario} ${terrain} ${surface} ${variant}")
-    set(name "sensors: ${row}")
-    add_test(NAME "${name}" COMMAND vehicle_sim ${arguments})
-    if(row MATCHES "${marginal_sensor_rows}")
-      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> (PASS|FAIL)" LABELS sweep)
-    else()
-      set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION
-                                                "route: impassable" LABELS sweep)
-    endif()
+    set(sample "")
     if(variant STREQUAL "rtk" AND terrain STREQUAL "flat" AND surface STREQUAL "dry")
-      set_tests_properties("${name}" PROPERTIES LABELS "sweep;quick")
+      set(sample quick)
+    endif()
+    set(row "${scenario} ${terrain} ${surface} ${variant}")
+    if("${vehicle} ${row}" MATCHES "${marginal_sensor_rows}")
+      add_drive_test(sensors ${vehicle} "${row}" PASSES "-> (PASS|FAIL)" OBJECTIVE sweep LABELS ${sample}
+        ARGUMENTS ${arguments})
+    else()
+      add_drive_test(sensors ${vehicle} "${row}" PASSES "-> PASS" FAILS "route: impassable" OBJECTIVE sweep
+        LABELS ${sample} ARGUMENTS ${arguments})
     endif()
   endforeach()
 endforeach()
@@ -632,19 +570,18 @@ foreach(line IN LISTS timing_lines)
   list(GET fields 4 rate)
   list(GET fields 5 delay)
   list(GET fields 6 expectation)
-  set(name "timing: ${vehicle} ${scenario} ${terrain} ${surface} ${rate} Hz ${delay} s")
+  set(row "${scenario} ${terrain} ${surface} ${rate} Hz ${delay} s")
   set(summary "${timing_dir}/${vehicle}_${scenario}_${terrain}_${surface}_${rate}hz_${delay}s.csv")
-  add_test(NAME "${name}"
-    COMMAND vehicle_sim --headless --vehicle ${vehicle} --scenario ${scenario} --terrain ${terrain} --surface ${surface}
-            --control-rate ${rate} --actuation-delay ${delay} --summary ${summary})
+  set(arguments --scenario ${scenario} --terrain ${terrain} --surface ${surface} --control-rate ${rate}
+                --actuation-delay ${delay} --summary ${summary})
   if(expectation STREQUAL "pass")
-    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> PASS" FAIL_REGULAR_EXPRESSION "route: impassable")
+    add_drive_test(timing ${vehicle} "${row}" PASSES "-> PASS" FAILS "route: impassable" ARGUMENTS ${arguments})
   elseif(expectation STREQUAL "marginal")
-    set_tests_properties("${name}" PROPERTIES PASS_REGULAR_EXPRESSION "-> (PASS|FAIL)")
+    add_drive_test(timing ${vehicle} "${row}" PASSES "-> (PASS|FAIL)" ARGUMENTS ${arguments})
   else()
     message(FATAL_ERROR "timing_expectations.txt: unknown expectation '${expectation}' in '${line}'")
   endif()
-  set_tests_properties("${name}" PROPERTIES LABELS timing TIMEOUT 1800 COST ${rate})
+  set_tests_properties("timing: ${vehicle} ${row}" PROPERTIES TIMEOUT 1800 COST ${rate})
 endforeach()
 add_custom_target(timing_table
   COMMAND ${CMAKE_COMMAND} -D SUMMARY_DIR=${timing_dir} -D OUTPUT=${CMAKE_CURRENT_BINARY_DIR}/timing_table.md

@@ -1872,6 +1872,9 @@ under `gcc-release` and `gcc-asan` (ASan and UBSan). The suite has these levels:
 - closed-loop acceptance tests
 - a timing-rate double that verifies the control schedule.
 
+Each headless drive has labels for its vehicle, its plant and its objective, so CTest can select, for
+example, the drives of the F-150 on MuJoCo (see `docs/development.md`).
+
 The **headless sweep** (`ctest --preset=gcc-release-sweep`) runs each combination of vehicle, scenario, terrain and
 surface in `tests/sweep_expectations.txt`. These are all combinations but those with `cliffs`, which has only the dry
 `circuit`. Nine more runs have noisy sensors. A run of a closed course ends after one lap and the first two waypoints
@@ -1900,11 +1903,11 @@ one of them too tight to pass near), and the emergency stop (at speed, then rele
 in Park on a climb and a descent run on the incline. The impassable verdict in the gate runs for the F-150 only: the
 Warthog pivots and the X-Maxx turns tightly enough for that route. A mission passes on `-> PASS`.
 
-The **MuJoCo suite** (`ctest --preset=gcc-release-mujoco`, label `mujoco`, in the default test preset) drives the X-Maxx
-with `--plant mujoco`: five missions and four sweep combinations, each direct and guided, one drive on ice, one with
-`rtk`, and a rollover that must end the run as FAIL. It also drives the F-150: four missions and four drives
-of the sweeps. The suite is small and has no exact numbers, because a new version of MuJoCo can change the last digits.
-The sweeps run on the axle model.
+The **drives on MuJoCo** (`--plant mujoco`, label `mujoco`) are part of the missions and of the sweep. The X-Maxx drives
+five missions and four sweep combinations, each direct and guided, one drive on ice and one with `rtk`. The F-150 drives
+four missions and four combinations. All these sweep drives are in the quick sample. A rollover, in the unit tests, must
+end the run as FAIL. The drives are few and have no exact numbers, because a new version of MuJoCo can change the last
+digits. The full sweeps run on the built-in plant.
 
 The **timing sweep** (`ctest --preset=gcc-release-timing`) runs six routes (the F-150 and the Warthog on s_curve flat
 dry and slalom rolling_hills wet; the F-150 on figure_eight flat wet, as it cannot make the hairpins; the Warthog on
