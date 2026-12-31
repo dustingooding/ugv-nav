@@ -52,6 +52,8 @@ class MpcQp
 {
 public:
   auto assemble(const MpcQpInput& input) -> const CondensedQp&;
+  // The QP that assemble() made last.
+  [[nodiscard]] auto last() const -> const CondensedQp& { return qp_; }
 
 private:
   void resize(const MpcQpInput& input);

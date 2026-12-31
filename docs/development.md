@@ -84,6 +84,20 @@ cmake --build --preset=gcc-release --target compare_plants
 $(find out/build/gcc-release -name compare_plants -type f) rtk 60
 ```
 
+## Recorded QPs
+
+`record_qps` records QPs that the MPC solves in simulated drives, with the answers of the solver, in one HDF5 file. The
+tests of the repo [merit](https://github.com/dustingooding/merit) use this file, and `docs/problem.md` there defines its
+layout. The option `UGV_NAV_BUILD_QP_RECORDER` turns the tool and its tests on. It is off by default, and it needs the
+Ubuntu package `libhdf5-dev`. The arguments are the file and the QPs to record. Without the QPs, it records 96 of
+them:
+
+```sh
+cmake --preset=gcc-release -DUGV_NAV_BUILD_QP_RECORDER=ON
+cmake --build --preset=gcc-release --target record_qps
+$(find out/build/gcc-release -name record_qps -type f) out/recorded.h5 f150_warm=2 warthog_cap=1
+```
+
 ## Ada tools
 
 `src/assured/` holds the parts of the vehicle software that are proven, in SPARK, the provable subset of Ada. CMake calls
