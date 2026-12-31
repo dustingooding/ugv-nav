@@ -16,10 +16,9 @@ cmake --preset=gcc-release
 cmake --build --preset=gcc-release
 ctest --preset=gcc-release           # unit and closed-loop tests, and the operator missions in tests/missions/
 ctest --preset=gcc-release-proof   # only the proof of the Ada library (it is also a part of gcc-release)
-ctest --preset=gcc-release-quick   # a sample of the two sweeps below (60 runs), for checks between slices
-ctest --preset=gcc-release-sweep   # the runs of tests/sweep_expectations.txt, and nine runs with noisy sensors
+ctest --preset=gcc-release-quick   # a sample of the two sweeps below (88 runs), for checks between slices
+ctest --preset=gcc-release-sweep   # the runs of tests/sweep_expectations.txt, and runs with noisy and realistic sensors and on MuJoCo
 ctest --preset=gcc-release-guided  # the runs of tests/guided_expectations.txt: the X-Maxx behind an autopilot
-ctest --preset=gcc-release-mujoco  # the F-150 and the X-Maxx on MuJoCo: missions, some sweep runs and a rollover (also a part of gcc-release)
 ctest --preset=gcc-release-timing  # the runs of tests/timing_expectations.txt: control rates and actuation delays
 cmake --build --preset=gcc-release --target timing_table   # the timing results as one table
 
@@ -49,6 +48,25 @@ The sweeps cover these combinations of vehicle, scenario, terrain and surface:
 | `gcc-release-sweep` | 543: three vehicles, five scenarios, six terrains and six surfaces, and `cliffs` on the dry `circuit` | The other 87 combinations with `cliffs` |
 | `gcc-release-guided` | 180: the X-Maxx on five scenarios, six terrains and six surfaces | `cliffs` |
 
+Each headless drive of `vehicle_sim` has labels for the vehicle, the plant and the objective. Several `-L` options select the
+tests that have all of these labels:
+
+```sh
+cd out/build/gcc-release
+ctest -L f150 -L mujoco               # the F-150 on MuJoCo
+ctest -L x_maxx -L mission            # the missions of the X-Maxx, on both plants
+ctest -L warthog -LE "sweep|timing"   # all drives of the Warthog but the sweeps
+```
+
+| Label | Values |
+|---|---|
+| Vehicle | `f150`, `x_maxx` (direct and behind its autopilot), `warthog` |
+| Plant | `built_in`, `mujoco` |
+| Objective | `mission`, `heading` (a heading command), `sweep`, `guided`, `timing`, `rollover` |
+
+The quick sample also has the label `quick`. The Catch2 tests and the checks of the command line have no vehicle label. To add a
+drive, use `add_drive_test` (`tests/drive_tests.cmake`), which sets the name and the labels.
+
 The wall time depends on the machine and on `CTEST_PARALLEL_LEVEL`. In the timing sweep, a 120 s run at 1000 Hz takes
 about 6 min.
 
@@ -57,9 +75,9 @@ the cache. The debug information of a cached object can name the checkout that c
 first. To debug with the correct source paths, build with `CCACHE_DISABLE=1`.
 
 GitHub Actions (`.github/workflows/ci.yml`) builds `gcc-release` on each push to `main` and on each pull request. It
-uses the GCC 13, CMake and Ninja of the `ubuntu-24.04` image, not Spack, and the Ada tools from Alire. Five jobs then run
-the test presets `gcc-release-unit`, `gcc-release-missions`, `gcc-release-proof`, `gcc-release-mujoco` and
-`gcc-release-quick`. The first four are the four parts of `gcc-release`.
+uses the GCC 13, CMake and Ninja of the `ubuntu-24.04` image, not Spack, and the Ada tools from Alire. Four jobs then run
+the test presets `gcc-release-unit`, `gcc-release-missions`, `gcc-release-proof` and `gcc-release-quick`. The first three
+are the three parts of `gcc-release`.
 The full, guided and timing sweeps run only locally.
 
 Each CI run saves a compiler cache with the objects of its build only (about 230 MB), and then deletes the older compiler
@@ -73,7 +91,8 @@ also behind its autopilot.
 
 - CMake downloads the released binary for Linux on x86_64 (29 MB) and checks its SHA-256. It needs no GPU.
 - The build copies the library (8 MB) to `lib/` in the build directory. Programs load it from there.
-- The tests with the label `mujoco` judge a drive as the other tests do, and with no exact numbers.
+- The drives on MuJoCo are missions and sweep runs like those on the built-in plant, with no exact numbers. Their names end
+  with `on mujoco`. After a change that concerns MuJoCo, run them all with `ctest -L mujoco` in the build directory.
 - Results are the same bits only on one processor architecture and one version of MuJoCo. Change the version in a commit
   of its own, with its hash, in `cmake/Dependencies.cmake`.
 

@@ -105,7 +105,7 @@
       },
       "filter": {
         "exclude": {
-          "label": "sweep|timing|guided|mission|proof|mujoco"
+          "label": "sweep|timing|guided|mission|proof"
         }
       }
     },
@@ -130,18 +130,6 @@
       "filter": {
         "include": {
           "label": "proof"
-        }
-      }
-    },
-    {
-      "name": "gcc-release-mujoco",
-      "configurePreset": "gcc-release",
-      "output": {
-        "outputOnFailure": true
-      },
-      "filter": {
-        "include": {
-          "label": "mujoco"
         }
       }
     },
