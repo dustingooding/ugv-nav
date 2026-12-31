@@ -561,6 +561,7 @@ flowchart TB
   json["nlohmann/json"]:::ext
   mavheaders["MAVLink headers"]:::ext
   daqp["DAQP (solver core)"]:::ext
+  merit["merit (proven QP checker)"]:::ext
   eigen["Eigen"]:::ext
   mujocolib["MuJoCo"]:::ext
 
@@ -582,6 +583,7 @@ flowchart TB
   control --> costmap
   control --> assured
   control --> daqp
+  control --> merit
   control --> eigen
 
   classDef vehicle fill:#1168bd,stroke:#0b4884,color:#ffffff

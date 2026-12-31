@@ -1,8 +1,8 @@
 # Build, test and CI
 
-CMake fetches the dependencies: Eigen 3.4, DAQP 0.12.1, nlohmann/json, cpp-httplib and the MAVLink C library. The tests also
-need Catch2 and OSQP 1.0. CMake also downloads the released binary of MuJoCo 4.2.0 for Linux on x86_64. The build works on no
-other platform.
+CMake fetches the dependencies: Eigen 3.4, DAQP 0.12.1, [merit](https://github.com/dustingooding/merit), nlohmann/json,
+cpp-httplib and the MAVLink C library. The tests also need Catch2 and OSQP 1.0. CMake also downloads the released binary of
+MuJoCo 4.2.0 for Linux on x86_64. The build works on no other platform.
 
 The build needs GCC 13, CMake and Ninja. On the development machine, they come from the `ugv-nav` Spack environment (see
 [`spack.yaml`](../spack.yaml)). `.envrc` activates it from the Spack installation in `/data/spack`. On another machine,
@@ -123,6 +123,9 @@ $(find out/build/gcc-release -name record_qps -type f) out/recorded.h5 f150_warm
 `src/assured/` holds the parts of the vehicle software that are proven, in SPARK, the provable subset of Ada. CMake calls
 `gprbuild`, which makes the static library `libassured.a`. A C++ header in `src/assured/include/` wraps its C interface.
 
+The dependency `merit` also needs these tools, GNATprove included: its build uses a library that comes with GNATprove. Its
+proof runs in its own repo, not here.
+
 The tools come from [Alire](https://alire.ada.dev), the package manager of Ada. All other tools come from Spack. The
 installation needs no root rights and about 1.3 GB in `~/.alire`:
 
@@ -138,7 +141,7 @@ Do not put `~/.alire/bin` on the `PATH`. It also holds a `gcc` and a `g++` 16, w
 code. CMake looks in `~/.alire/bin` first, then on the `PATH`.
 
 - **Without gprbuild,** the configuration stops with a message: each build needs the proven parts.
-- **Without GNATprove,** the library builds, and CTest has no proof test.
+- **Without GNATprove,** `merit` does not build.
 
 `ctest --preset=gcc-release-proof` runs the proof. It fails on each check that GNATprove cannot prove. To see all checks,
 also the proven ones, or to use more effort, call GNATprove directly:

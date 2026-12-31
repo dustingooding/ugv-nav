@@ -53,6 +53,26 @@ namespace {
 
   template<typename T> auto or_null(const std::optional<T>& value) -> Json { return value ? Json(*value) : Json(nullptr); }
 
+  auto to_json(const control::QpCheckTally& tally) -> Json
+  {
+    using control::QpStatus;
+    using enum merit::Status;
+    auto by_status = Json::object();
+    for (const auto solver : { QpStatus::solved, QpStatus::solved_inaccurate, QpStatus::max_iterations }) {
+      for (const auto check : { accepted, out_of_tolerance, missing_limit, too_large, invalid_data, invalid_call }) {
+        const auto count = tally.count(solver, check);
+        if (count > 0) { by_status[control::to_string(solver)][control::to_string(check)] = count; }
+      }
+    }
+    return { { "checked", tally.checked() },
+      { "rejected", tally.rejected() },
+      { "longest_rejected_run", tally.longest_rejected_run() },
+      { "by_status", by_status },
+      { "solved_largest_residual_squared", tally.largest_residual_squared() },
+      { "solved_largest_move", tally.largest_move() },
+      { "solved_largest_distance", tally.largest_distance() } };
+  }
+
   auto to_json(const HeadlessResult& result, const AppSettings& settings) -> Json
   {
     return { { "vehicle", result.vehicle },
@@ -70,6 +90,7 @@ namespace {
       { "waypoints_passed", result.waypoints_passed },
       { "first_lap_s", or_null(result.first_lap) },
       { "solver_failures", result.solver_failures },
+      { "qp_check", result.qp_check ? to_json(*result.qp_check) : Json(nullptr) },
       { "emergency_stopped", result.emergency_stopped },
       { "rolled_over", result.rolled_over } };
   }

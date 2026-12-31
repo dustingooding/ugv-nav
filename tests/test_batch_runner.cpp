@@ -129,3 +129,19 @@ TEST_CASE("A batch document with a wrong member is refused with its path", "[bat
   CHECK_THROWS_WITH(app::parse_batch(Json::parse(R"([{ "duration": 0 }])")), ContainsSubstring("batch[0].duration"));
   CHECK_THROWS_WITH(app::parse_batch(Json::parse(R"([{ "laps": -1 }])")), ContainsSubstring("batch[0].laps"));
 }
+
+TEST_CASE("A batch run counts the results of the check of the QP solutions", "[batch]")
+{
+  const auto outcome = run(R"([{ "duration": 2 }, { "duration": 2, "set": { "vehicles.f150.mpc.qp_check.enabled": false } }])");
+
+  CHECK(outcome.all_ran);
+  REQUIRE(outcome.lines.size() == 2);
+  const auto& check = outcome.lines[0]["qp_check"];
+  CHECK(check["checked"] == check["by_status"]["solved"]["accepted"]);
+  CHECK(check["checked"].get<int>() >= 40);
+  CHECK(check["rejected"] == 0);
+  CHECK(check["longest_rejected_run"] == 0);
+  CHECK(check["solved_largest_move"].get<double>() < 1e-5);
+  CHECK(check["solved_largest_distance"].get<double>() < 1e-6);
+  CHECK(outcome.lines[1]["qp_check"].is_null());
+}

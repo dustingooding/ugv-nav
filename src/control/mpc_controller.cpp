@@ -86,6 +86,20 @@ template<MotionModel Model> void MpcController<Model>::forget_plan()
   qp_solver_.reset();
 }
 
+// Records what the checker finds in the answer of the solver. The command does not depend on it.
+template<MotionModel Model>
+void MpcController<Model>::check_solution(const CondensedQp& problem, SolverDiagnostics& diagnostics)
+{
+  const double start_ms = thread_cpu_ms();
+  const QpSolution solution{ .inputs = qp_solver_.inputs(),
+    .slacks = qp_solver_.slacks(),
+    .multipliers = qp_solver_.multipliers() };
+  const auto result = qp_checker_.verify(problem, solution, config_.qp_check);
+  qp_check_tally_.add(diagnostics.status, result);
+  diagnostics.check = result;
+  diagnostics.check_time_ms += thread_cpu_ms() - start_ms;
+}
+
 template<MotionModel Model> void MpcController<Model>::set_config(const MpcConfig& config)
 {
   const bool dimensions_changed = config.horizon_steps != config_.horizon_steps or config.step_dt != config_.step_dt;
@@ -183,15 +197,17 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
     diagnostics.iterations += result.iterations;
     diagnostics.objective = result.objective;
     if (not is_usable(result.status)) { break; }
+    if (config_.qp_check.enabled) { check_solution(problem, diagnostics); }
 
     solved_once = true;
     nominal_inputs = to_inputs(qp_solver_.inputs());
     for (auto& input : nominal_inputs) { input = clamp_to_limits(input); }
   }
 
-  // Assembly time: all work of the controller in this cycle, except the QP solve and the predicted rollout below. The
-  // rollout is for visualization only. The real-time budget covers this quantity.
-  diagnostics.assembly_time_ms = (thread_cpu_ms() - compute_start_ms) - diagnostics.solve_time_ms;
+  // Assembly time: all work of the controller in this cycle, except the QP solve, its check and the predicted rollout
+  // below. The rollout is for visualization only. The real-time budget covers this quantity.
+  diagnostics.assembly_time_ms =
+    (thread_cpu_ms() - compute_start_ms) - diagnostics.solve_time_ms - diagnostics.check_time_ms;
 
   if (not solved_once) {
     // Fallback: brake gently with the safe turn input of the model. Clear the old warm start.

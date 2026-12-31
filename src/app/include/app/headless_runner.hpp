@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "app/app_settings.hpp"
+#include "control/qp_check.hpp"
 
 namespace app {
 
@@ -46,6 +47,7 @@ struct HeadlessResult
   std::size_t waypoints_passed{};// on the last route
   std::optional<double> first_lap{};// [s] when the vehicle first closed a lap of a closed course
   int solver_failures{};
+  std::optional<control::QpCheckTally> qp_check;// empty when the check of the QP solutions is off
   bool emergency_stopped{};// latched at the end of the run
   bool rolled_over{};// the vehicle tipped over, which ended the run
 };

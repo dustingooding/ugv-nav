@@ -91,7 +91,7 @@ add_executable(guidance_tests test_control_runtime.cpp test_command_gate.cpp com
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
 # The QP of the MPC, against the same problem with sparse matrices, solved by OSQP.
-add_executable(qp_tests test_qp_solver.cpp test_mpc_qp.cpp test_osqp_reference.cpp osqp_reference.cpp
+add_executable(qp_tests test_qp_solver.cpp test_qp_check.cpp test_mpc_qp.cpp test_osqp_reference.cpp osqp_reference.cpp
   sparse_mpc_reference.cpp allocation_count.cpp)
 target_link_libraries(qp_tests PRIVATE control::control osqpstatic Catch2::Catch2WithMain)
 # allocation_count.cpp counts the calls of the C allocator.

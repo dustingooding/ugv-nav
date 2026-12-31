@@ -41,6 +41,7 @@ The lines come in the order of the batch, each as soon as its run and all runs b
 | `max_lateral_m`, `rms_lateral_m`, `max_speed_error_mps` | The errors of the true vehicle over the run |
 | `waypoints_passed`, `first_lap_s` | On the last route. `first_lap_s` is `null` without a full lap |
 | `solver_failures`, `emergency_stopped` | Failed solves, and whether an emergency stop was latched at the end |
+| `qp_check` | What the [check of the QP solutions](#check-the-qp-solutions) found. `null` when it is off |
 | `rolled_over` | Whether the vehicle rolled over. The run then ends there as `FAIL`. Only a vehicle on MuJoCo can roll over |
 
 Solve times are not in the results: runs that go together slow each other down. For more than these values, for example the
@@ -48,6 +49,23 @@ jerk, give the run a `csv` file.
 
 The exit code is 0 when every run ran, passed or not, 1 when some could not start, and 2 when the batch file or the shared
 configuration has an error. Then nothing runs.
+
+## Check the QP solutions
+
+The proven checker [merit](https://github.com/dustingooding/merit) checks each solution of the QP solver. It only reports: the
+controller uses a rejected solution as any other, so the drive stays the same. To turn it off, set
+`vehicles.<vehicle>.mpc.qp_check.enabled` to `false`. The key `qp_check` of a result has these members:
+
+| Member | Meaning |
+|---|---|
+| `checked`, `rejected` | The number of solutions |
+| `longest_rejected_run` | The most rejected solutions one after the other |
+| `by_status` | The number of solutions for each status of the solver and each result of the checker |
+| `solved_largest_residual_squared`, `solved_largest_move`, `solved_largest_distance` | The largest values of the solutions that the solver calls solved. The [theory of merit](https://github.com/dustingooding/merit/blob/main/docs/theory.md) defines them |
+
+`mpc.qp_check.move` and `mpc.qp_check.distance` are the tolerances. The headless report has a line for the check, and the
+`csv` file has the values of each control cycle. A cycle that solves no QP has none. The time of the check
+counts in the compute time of the controller, and the headless report also shows it alone.
 
 ## Tuning with it
 

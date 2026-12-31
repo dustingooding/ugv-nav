@@ -28,6 +28,15 @@ add_library(daqp_core STATIC ${daqp_SOURCE_DIR}/src/daqp.c ${daqp_SOURCE_DIR}/sr
 target_include_directories(daqp_core SYSTEM PUBLIC ${daqp_SOURCE_DIR}/include)
 add_library(daqp::core ALIAS daqp_core)
 
+# merit v0.1.0: a proven checker of the solutions of a QP, in Ada/SPARK, pinned to its commit. Its build calls the Ada tools
+# (docs/development.md, "Ada tools").
+FetchContent_Declare(
+  merit
+  URL https://github.com/dustingooding/merit/archive/b48d403e4ebc231dac2d396217e8a6fd58366500.tar.gz
+  URL_HASH SHA256=1c70f4bb9ea1f694857918dc6b621e8b0d7710564759d82c8f3f37d3ced4dbc0
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(merit)
+
 FetchContent_Declare(
   nlohmann_json
   URL https://github.com/nlohmann/json/releases/download/v3.11.3/json.tar.xz

@@ -287,6 +287,90 @@ TEST_CASE("The MPC shows the QP and the answer of its last solve", "[mpc]")
   }
 }
 
+TEST_CASE("The smallest eigenvalue of the Hessian of the MPC is above the stated one", "[mpc]")
+{
+  // The skid-steer turns 0.1 of what it asks for, so its turn weights are 0.01 of the configured ones.
+  for (const double turn_response : { 1.0, 0.1 }) {
+    auto config = skid_steer_config();
+    config.weights.turn = 0.5;
+    control::MpcController<control::SkidSteerModel> controller{ skid_steer(), config };
+    auto request = turning_request(config);
+    request.ground.turn_response = turn_response;
+
+    REQUIRE(is_usable(controller.compute(request).diagnostics.status));
+
+    const auto& problem = controller.qp();
+    const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eigenvalues{ problem.hessian, Eigen::EigenvaluesOnly };
+    CHECK(problem.least_curvature > 0.0);
+    CHECK(eigenvalues.eigenvalues().minCoeff() > 1.5 * problem.least_curvature);
+  }
+}
+
+TEST_CASE("The MPC checks the solution of each solve by default", "[mpc][qp_check]")
+{
+  auto config = two_axles();
+  config.sqp_iterations = 3;
+  config.solver.max_iterations = 10000;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  const auto output = controller.compute(turning_request(config));
+
+  REQUIRE(output.diagnostics.check);
+  CHECK(output.diagnostics.check->accepted());
+  CHECK(controller.qp_check_tally().count(control::QpStatus::solved, merit::Status::accepted) == 3);
+}
+
+TEST_CASE("The check rejects the point of a solver that stops at its cap", "[mpc][qp_check]")
+{
+  auto config = two_axles();
+  config.solver.max_iterations = 2;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  const auto output = controller.compute(turning_request(config));
+
+  REQUIRE(output.diagnostics.status == control::QpStatus::max_iterations);
+  REQUIRE(output.diagnostics.check);
+  CHECK_FALSE(output.diagnostics.check->accepted());
+  CHECK(controller.qp_check_tally().rejected() == 1);
+}
+
+TEST_CASE("The check changes no command, also when it rejects each solution", "[mpc][qp_check]")
+{
+  for (const int cap : { 2, 100 }) {
+    auto config = two_axles();
+    config.solver.max_iterations = cap;
+    config.qp_check.enabled = false;
+    AckermannMpc unchecked{ control::AckermannModel{}, config };
+    config.qp_check = { .enabled = true, .move = 0.0, .distance = 0.0 };
+    AckermannMpc checked{ control::AckermannModel{}, config };
+    auto request = turning_request(config);
+
+    for (int cycle = 0; cycle < 10; ++cycle) {
+      const auto expected = unchecked.compute(request);
+      const auto output = checked.compute(request);
+      CHECK_FALSE(expected.diagnostics.check);
+      CHECK(output.command.acceleration == expected.command.acceleration);
+      CHECK(output.command.turn == expected.command.turn);
+      request.previous_command = expected.command;
+      request.estimate.state.speed -= 0.1;
+    }
+    CHECK(checked.qp_check_tally().rejected() == 10);
+    CHECK(unchecked.qp_check_tally().checked() == 0);
+  }
+}
+
+TEST_CASE("The tally of the check stays through a reset of the controller", "[mpc][qp_check]")
+{
+  auto config = two_axles();
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  controller.compute(turning_request(config));
+
+  controller.reset();
+  controller.compute(turning_request(config));
+
+  CHECK(controller.qp_check_tally().checked() == 2);
+}
+
 TEST_CASE("The MPC plans as a new controller after a change of its horizon", "[mpc]")
 {
   auto config = two_axles();
