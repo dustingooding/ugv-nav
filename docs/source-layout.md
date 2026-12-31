@@ -128,7 +128,7 @@ src/mujoco_simulation/    library sim::mujoco (namespace sim): bodies on the MuJ
   elastic_tire            ElasticTire: the traction curve with a deflection, so the tire also holds at rest
   mujoco_tire             MujocoTire: an ElasticTire and a spring against the load, on a wheel that touches the terrain
   ground_window           GroundWindow: the samples of the terrain about the vehicle, for the body to touch
-  mujoco_ackermann_plant  MujocoAckermannPlant: an Ackermann vehicle as a body on four sprung wheels
+  mujoco_ackermann_plant  MujocoAckermannPlant: an Ackermann vehicle as a body on four sprung wheels, or with a solid rear axle
 src/assured/              library assured::assured (namespace assured): the proven parts in Ada/SPARK, behind a C interface
   assured-bounded_value, assured-clock, assured-flags   numbers, times and flags from their raw bits
   assured-magnitudes      the numbers that the gates calculate with, and how they limit them

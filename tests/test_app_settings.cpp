@@ -337,7 +337,7 @@ TEST_CASE("A vehicle is offered with each of its drives and on each plant that i
   for (const auto& choice : app::vehicle_choices(shipped::settings())) { names.push_back(choice.name); }
   CHECK(names
         == std::vector<std::string>{
-          "f150", "warthog", "x_maxx", "x_maxx_guided", "x_maxx_mujoco", "x_maxx_guided_mujoco" });
+          "f150", "f150_mujoco", "warthog", "x_maxx", "x_maxx_guided", "x_maxx_mujoco", "x_maxx_guided_mujoco" });
 }
 
 TEST_CASE("The choice of a vehicle sets the vehicle, its drive and its plant")
@@ -359,8 +359,18 @@ TEST_CASE("The choice of a vehicle sets the vehicle, its drive and its plant")
   REQUIRE(app::choose_vehicle(settings, "f150"));
   CHECK(settings.plant_model == app::PlantModel::built_in);
   CHECK_FALSE(app::choose_vehicle(settings, "f150_guided"));
-  CHECK_FALSE(app::choose_vehicle(settings, "f150_mujoco"));
+  CHECK_FALSE(app::choose_vehicle(settings, "warthog_mujoco"));
   CHECK(settings.vehicle == "f150");
+  REQUIRE(app::choose_vehicle(settings, "f150_mujoco"));
+  CHECK(settings.plant_model == app::PlantModel::mujoco);
+  CHECK(app::vehicle_label(settings) == "f150_mujoco");
+}
+
+TEST_CASE("The F-150 drives on MuJoCo")
+{
+  auto settings = settings_with("f150");
+  settings.plant_model = app::PlantModel::mujoco;
+  CHECK(std::holds_alternative<app::MujocoAckermannSimulation>(make_simulation(settings, {})));
 }
 
 TEST_CASE("The plant model of the settings selects the simulation of the X-Maxx")
@@ -374,16 +384,16 @@ TEST_CASE("The plant model of the settings selects the simulation of the X-Maxx"
 
 TEST_CASE("A vehicle that states no sprung body does not drive on MuJoCo")
 {
-  const auto* vehicle = GENERATE("f150", "warthog");
-  auto settings = settings_with(vehicle);
+  auto settings = settings_with("warthog");
   settings.plant_model = app::PlantModel::mujoco;
   CHECK_THROWS_AS(make_simulation(settings, {}), std::invalid_argument);
 }
 
 TEST_CASE("On MuJoCo, the control side knows the lean of the sprung body and the spin-up of its wheels")
 {
-  auto settings = settings_with("x_maxx");
-  const auto& setup = ackermann_of(settings, "x_maxx");
+  const auto* vehicle = GENERATE("f150", "x_maxx");
+  auto settings = settings_with(vehicle);
+  const auto& setup = ackermann_of(settings, vehicle);
   settings.plant_model = app::PlantModel::mujoco;
   auto any = make_simulation(settings, {});
   auto& simulation = std::get<app::MujocoAckermannSimulation>(any);

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <vector>
 
 #include <Eigen/Dense>
@@ -16,14 +17,24 @@
 
 namespace sim {
 
+// A rigid axle between the rear wheels, on a spring near each end. The axle moves up and rolls under the body, and its
+// roll center is at its middle. Its wheels do not lean on their own.
+struct SolidAxleParams
+{
+  double mass{};// [kg] of the housing and the differential, without the wheels. It is part of the mass of the vehicle.
+  double spring_spacing{};// [m] between the left and the right spring
+};
+
 // What a body on four sprung wheels needs beyond AckermannPlantParams. The defaults are estimates for the X-Maxx.
 struct SprungWheelParams
 {
   double wheel_radius{ 0.107 };// [m] without load
   double tire_width{ 0.12 };// [m]
   double wheel_mass{ 0.6 };// [kg] of one wheel with its tire. It is part of the mass of the vehicle.
-  double bump_travel{ 0.06 };// [m] of a wheel up from its place at rest
-  double droop_travel{ 0.05 };// [m] of a wheel down from its place at rest
+  double steering_inertia{ 0.01 };// [kg·m²] of the steering and its linkage at one front wheel
+  // Of a wheel up and down from its place at rest. For a solid axle, of the axle at each of its springs.
+  double bump_travel{ 0.06 };// [m]
+  double droop_travel{ 0.05 };// [m]
   double ground_clearance{ 0.10 };// [m] below the body at rest
   double body_height{ 0.355 };// [m] of the top of the body over the ground
   double body_width{ 0.30 };// [m] between the wheels
@@ -33,6 +44,7 @@ struct SprungWheelParams
   double relaxation_length{ 0.1 };// [m] see ElasticTireParams
   double tire_damping_time{ 0.01 };// [s] see ElasticTireParams
   double longest_time_step{ 0.002 };// [s] of MuJoCo
+  std::optional<SolidAxleParams> solid_rear_axle{};// empty: each rear wheel has its own spring, as the front wheels
   GroundWindowParams ground{};// for the body. The wheels touch the terrain itself.
 };
 
@@ -83,6 +95,8 @@ public:
   [[nodiscard]] auto body_motion() const -> BodyMotion;
   // [N] The load on each wheel, in the order of Wheel.
   [[nodiscard]] auto wheel_loads() const -> std::array<double, wheel_count>;
+  // [rad] The roll of a solid rear axle in the map, positive with its left side up. For single rear wheels, that of the body.
+  [[nodiscard]] auto rear_axle_roll() const -> double;
   // [rad] Between the up axis of the body and the normal of the ground that its wheels would stand on.
   [[nodiscard]] auto tilt() const -> double;
   // The truck leans so far over the ground that its center of mass is past its wheels, or it lies on its side or its roof.
@@ -92,7 +106,6 @@ private:
   // Where the coordinates of a wheel are in the state of MuJoCo.
   struct WheelJoints
   {
-    int travel{};
     int steer{ -1 };// none on the rear axle
     int spin{};
   };

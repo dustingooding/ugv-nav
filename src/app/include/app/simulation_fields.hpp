@@ -39,11 +39,18 @@ template<typename Visitor> void describe(Visitor& visitor, sim::AckermannPlantPa
   visitor.field("front_brake_share", plant.front_brake_share);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, sim::SolidAxleParams& axle)
+{
+  visitor.field("mass", axle.mass);
+  visitor.field("spring_spacing", axle.spring_spacing);
+}
+
 template<typename Visitor> void describe(Visitor& visitor, sim::SprungWheelParams& wheels)
 {
   visitor.field("wheel_radius", wheels.wheel_radius);
   visitor.field("tire_width", wheels.tire_width);
   visitor.field("wheel_mass", wheels.wheel_mass);
+  visitor.field("steering_inertia", wheels.steering_inertia);
   visitor.field("bump_travel", wheels.bump_travel);
   visitor.field("droop_travel", wheels.droop_travel);
   visitor.field("ground_clearance", wheels.ground_clearance);
@@ -55,6 +62,7 @@ template<typename Visitor> void describe(Visitor& visitor, sim::SprungWheelParam
   visitor.field("relaxation_length", wheels.relaxation_length);
   visitor.field("tire_damping_time", wheels.tire_damping_time);
   visitor.field("longest_time_step", wheels.longest_time_step);
+  visitor.field("solid_rear_axle", wheels.solid_rear_axle);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, sim::SideDriveLimits& limits)

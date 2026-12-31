@@ -226,7 +226,7 @@ auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> A
   const bool steers = is_ackermann(active_kind(settings));
   if (settings.plant_model == PlantModel::mujoco) {
     if (not steers or not active_ackermann_setup(settings).sprung_body) {
-      throw std::invalid_argument("the plant mujoco needs a vehicle with a sprung_body section, for example x_maxx, not "
+      throw std::invalid_argument("the plant mujoco needs a vehicle with a sprung_body section, for example f150 or x_maxx, not "
                                   + settings.vehicle);
     }
     return make_ackermann<MujocoAckermannPlant>(settings, pose);

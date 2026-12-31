@@ -122,9 +122,9 @@ headers in `include/<namespace>/`:
   depends on `control`, `estimation` and `mavlink_link`.
 - `src/mujoco_simulation/` (`sim::mujoco`, namespace `sim`): rigid bodies on the MuJoCo physics engine, with the
   tires of this repo: the friction of MuJoCo reaches the full grip at a slip of about 1%, and the grip estimator learns
-  from the gradual part of the traction curve. `MujocoAckermannPlant` is an Ackermann vehicle on four sprung wheels. Its
-  wheels touch the terrain itself, and only its body touches a grid of samples. It gives its own body motion
-  (`HasBodyMotion`) to the sensors, and it can roll over (`CanRollOver`). The library depends on `sim::simulation` and
+  from the gradual part of the traction curve. `MujocoAckermannPlant` is an Ackermann vehicle on four sprung wheels,
+  with a solid rear axle if the vehicle states one. Its wheels touch the terrain itself, and only its body touches a grid
+  of samples. It gives its own body motion (`HasBodyMotion`) to the sensors, and it can roll over (`CanRollOver`). The library depends on `sim::simulation` and
   MuJoCo. `--plant mujoco` selects it (§6).
 - `src/planning/` (`planning::planning`, namespace `planning`): the route supervisor, the approval gate, and the planner
   with its map (§13). It runs on the vehicle and depends only on `control`.
@@ -787,9 +787,10 @@ The axle model cannot roll over. The speed profile keeps the lateral acceleratio
 ground the truck runs all five courses with a largest lateral error of 0.01 to 0.10 m (0.03 to 0.28 m behind the
 autopilot). Its solve time is that of the F-150: the same model and horizon.
 
-**The X-Maxx on MuJoCo.** `--plant mujoco` drives the same truck as a body on four sprung wheels
-(`MujocoAckermannPlant`). The `sprung_body` section of the vehicle file holds its wheels, and how far the body leans per
-m/s² (`pitch_gradient`, `roll_gradient`). A vehicle with no such section has no plant on MuJoCo. `on_sprung_body`
+**The F-150 and the X-Maxx on MuJoCo.** `--plant mujoco` drives the same truck as a body on four sprung wheels
+(`MujocoAckermannPlant`). The rear wheels of the F-150 stand on a solid axle (`solid_rear_axle`) with two springs, which
+moves up and rolls under the body. It has no anti-roll bar. The `sprung_body` section of the vehicle file holds the
+wheels, and how far the body leans per m/s² (`pitch_gradient`, `roll_gradient`). A vehicle with no such section has no plant on MuJoCo. `on_sprung_body`
 (`app_settings`) is the one place that changes the setup for this plant: the state estimator gets the lean of the
 sprung body, and the ground estimator the inertia of the wheels.
 
@@ -1901,8 +1902,9 @@ Warthog pivots and the X-Maxx turns tightly enough for that route. A mission pas
 
 The **MuJoCo suite** (`ctest --preset=gcc-release-mujoco`, label `mujoco`, in the default test preset) drives the X-Maxx
 with `--plant mujoco`: five missions and four sweep combinations, each direct and guided, one drive on ice, one with
-`rtk`, and a rollover that must end the run as FAIL. It is small and has no exact numbers, because a new version of MuJoCo
-can change the last digits. The sweeps run on the axle model.
+`rtk`, and a rollover that must end the run as FAIL. It also drives the F-150: four missions and four drives
+of the sweeps. The suite is small and has no exact numbers, because a new version of MuJoCo can change the last digits.
+The sweeps run on the axle model.
 
 The **timing sweep** (`ctest --preset=gcc-release-timing`) runs six routes (the F-150 and the Warthog on s_curve flat
 dry and slalom rolling_hills wet; the F-150 on figure_eight flat wet, as it cannot make the hairpins; the Warthog on

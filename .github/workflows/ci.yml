@@ -103,7 +103,7 @@ jobs:
             preset: gcc-release-unit
           - name: Operator missions
             preset: gcc-release-missions
-          - name: X-Maxx on MuJoCo
+          - name: Vehicles on MuJoCo
             preset: gcc-release-mujoco
           - name: Quick sweep sample
             preset: gcc-release-quick

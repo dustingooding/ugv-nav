@@ -24,7 +24,8 @@ follow the plant too. To drive a vehicle that differs from what all of them know
 
 `plant_model` in the settings, or `--plant`, selects what simulates the vehicle: `built_in` (default), or `mujoco`, a body
 on four sprung wheels that can tip. `mujoco` needs the section `sprung_body` in the vehicle file: the wheels, and how far
-the body leans per m/s². The X-Maxx has it. Only an Ackermann vehicle can have it.
+the body leans per m/s². The F-150 and the X-Maxx have it. Only an Ackermann vehicle can have it.
+`solid_rear_axle` in its `wheels` puts the rear wheels on one rigid axle. Without it, each wheel has its own spring.
 
 `type` in a vehicle file is the kind of steering: `ackermann` or `skid_steer`. It is not the name of a vehicle.
 

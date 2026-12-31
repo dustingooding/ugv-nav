@@ -9,6 +9,7 @@
 //   plant             the vehicle that the simulation drives, as the control side and the planner know it
 //   actual_plant      the values in which the simulated vehicle differs from the plant section (only the simulation
 //                     reads them)
+//   sprung_body       the wheels and the springs that MuJoCo moves (only with --plant mujoco)
 //   model             the controller's kinematic model
 //   mpc               the controller tuning and the controller's own copies of plant values
 //   ground_estimator  how the vehicle learns the grip, the road load and the turn response of the ground
@@ -76,6 +77,39 @@
     // 4H: the transfer case locks the front and rear driveshafts together.
     "drivetrain": { "driven_axles": "all", "center_differential": "locked", "torque_bias_ratio": 3.0 },
     "front_brake_share": 0.65
+  },
+
+  // The body on four sprung wheels that MuJoCo moves (--plant mujoco). The mass, the axles, the tires and the drivetrain are
+  // those of the plant section, and the springs follow from the frequency and the damping of its suspension.
+  "sprung_body": {
+    // [rad per m/s²] How far this body leans on its springs, for the state estimator, in place of the gradients of the plant
+    // section: measured in steady braking and in steady turns of the simulated truck. It has no anti-roll bar, so it leans
+    // more than the guess of the plant section.
+    "pitch_gradient": 0.0031,
+    "roll_gradient": 0.0184,
+    // Estimates, except the size of the tires (275/65R18: 32.1 in high, 11 in wide), the clearance (Autoblog, XLT 4x4
+    // SuperCrew 5.5 ft: 9.4 in), and the height and the width of the truck.
+    "wheels": {
+      "wheel_radius": 0.4077,// [m] without load
+      "tire_width": 0.279,// [m]
+      // [kg] Of one wheel: a tire of about 20 kg (listings give 18 to 29 kg), and an estimate of 35 kg for the rim, the hub
+      // and the brake. A part of the mass of the vehicle.
+      "wheel_mass": 55.0,
+      "steering_inertia": 5.0,// [kg·m²] of the rack, the linkage and the knuckle at one front wheel
+      "bump_travel": 0.10,// [m] of a front wheel, or of the rear axle at a spring, up from its place at rest
+      "droop_travel": 0.13,// [m] the same, down
+      "ground_clearance": 0.239,// [m] below the body
+      "body_height": 1.958,// [m] of the top of the body over the ground
+      "body_width": 2.03,// [m]
+      "body_friction": 0.5,// of the body on the ground
+      "tire_stiffness": 270000,// [N/m] against the load
+      "tire_damping": 500,// [N·s/m] against the load
+      "relaxation_length": 0.5,// [m] of rolling in which a tire builds up its force
+      "tire_damping_time": 0.01,// [s] of the deflection of a tire along the ground
+      "longest_time_step": 0.002,// [s] of MuJoCo
+      // [kg] The housing and the differential, without the wheels. [m] Between the leaf springs.
+      "solid_rear_axle": { "mass": 90.0, "spring_spacing": 1.1 }
+    }
   },
 
   // Derived from the plant when not stated: the wheelbase and the steering limits.
