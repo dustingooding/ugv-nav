@@ -407,6 +407,14 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     out << "emergency stop: latched, " << describe_cause(*status.emergency_stop_cause) << "\n";
   }
 
+  // A vehicle that rolled over, which ended the run.
+  template<typename Simulation> void report_rollover(std::ostream& out, const Simulation& simulation)
+  {
+    if (not rolled_over(simulation)) { return; }
+    const auto& state = vehicle_of(simulation).state();
+    out << std::format("rolled over at {:.1f} s, at ({:.1f}, {:.1f}) m\n", simulation.time(), state.x, state.y);
+  }
+
   template<typename Simulation> void report_lost_position(std::ostream& out, const Simulation& simulation)
   {
     const auto* hold = std::get_if<control::Holding>(&simulation.guidance().status().motion);
@@ -502,7 +510,8 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
       .waypoints_passed = simulation.mission() ? simulation.mission()->history().size() : std::size_t{ 0 },
       .first_lap = first_lap_time(simulation),
       .solver_failures = statistics.solver_failures,
-      .emergency_stopped = simulation.guidance().status().emergency_stopped };
+      .emergency_stopped = simulation.guidance().status().emergency_stopped,
+      .rolled_over = rolled_over(simulation) };
   }
 
   void write_summary(const std::string& path,
@@ -731,8 +740,10 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
         (void)simulation.take_ground_readings();
         supervisor.send_ground(simulation);
       }
+      if (rolled_over(simulation)) { break; }
       supervisor.judge_reports(simulation);
-      if (simulation.mission() and simulation.mission()->completed() and vehicle_of(simulation).state().speed < 0.05) {
+      if (simulation.mission() and simulation.mission()->completed()
+          and std::abs(vehicle_of(simulation).state().speed) < 0.05) {
         break;
       }
       if (laps_done(simulation, options.laps)) { break; }
@@ -740,7 +751,8 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
 
     const bool reached =
       simulation.mission() ? report_mission(out, simulation, supervisor) : report_heading(out, simulation, settings.headless);
-    const bool success = reached and not lethal_ground.crossed();
+    const bool success = reached and not lethal_ground.crossed() and not rolled_over(simulation);
+    report_rollover(out, simulation);
     if (const auto& place = lethal_ground.crossed()) {
       out << std::format("drove over lethal ground at ({:.1f}, {:.1f}) m\n", place->x, place->y);
     }
@@ -850,12 +862,14 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
         statistics.record(simulation, budget_ms);
         if (csv.is_open()) { write_csv_row(csv, simulation); }
       }
+      if (rolled_over(simulation)) { break; }
     }
     runner.stop(simulation.time());
 
     report_steps(out, runner);
     const bool routes_passed = report_routes(out, simulation);
     runner.judge_reports(simulation);
+    report_rollover(out, simulation);
     report_impasse_evidence(out, runner.supervisor().verdicts());
     report_emergency_stop(out, simulation);
     report_lost_position(out, simulation);
@@ -866,7 +880,7 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     }
     report_learned_ground(out, runner.supervisor());
     report_statistics(out, statistics, budget_ms);
-    const bool success = runner.passed() and routes_passed;
+    const bool success = runner.passed() and routes_passed and not rolled_over(simulation);
     out << std::format("simulated {:.1f} s -> {}\n", simulation.time(), success ? "PASS" : "FAIL");
     return result_of(simulation, settings, options, statistics, success);
   }

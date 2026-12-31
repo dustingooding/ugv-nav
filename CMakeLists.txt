@@ -12,7 +12,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(UGV_NAV_BUILD_TESTS "Build unit and closed-loop tests" ON)
-option(UGV_NAV_BUILD_MUJOCO "Build the simulated bodies on the MuJoCo physics engine" OFF)
 option(UGV_NAV_BUILD_QP_RECORDER "Build the recorder of the QPs of the MPC, with its tests. It needs the HDF5 C library" OFF)
 
 include(cmake/Dependencies.cmake)

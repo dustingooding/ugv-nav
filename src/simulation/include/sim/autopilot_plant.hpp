@@ -1,11 +1,14 @@
 #pragma once
 
+#include <concepts>
 #include <numbers>
 #include <optional>
 #include <utility>
 
 #include "control/guided_drive.hpp"
 #include "sim/ackermann_plant.hpp"
+#include "sim/body_motion.hpp"
+#include "sim/vehicle_plant.hpp"
 
 namespace sim {
 
@@ -65,44 +68,36 @@ private:
   double integral_{};
 };
 
-// An Ackermann vehicle behind an ArduRover autopilot in guided mode. It takes a speed and a yaw rate. The speed stays
-// within the cruise speed (ArduRover's default speed), when one is set. After the first target arrives
-// (command_arrived), the autopilot stops the vehicle when no target arrives for the guided timeout. At each loop
-// period the autopilot moves its speed target toward the command within its acceleration limits, and its yaw-rate
-// target within its turn limits. Its loops give the throttle and the steering from the ground speed and the yaw rate,
-// which the vehicle measures itself. The throttle and the steering hold between loop periods. The plant has no driver
-// aids: the autopilot sees slip only in the ground speed and the yaw rate.
-class AutopilotPlant
+// What the outputs of the autopilot mean for the vehicle: full throttle, full brake and full lock.
+struct ActuatorLimits
+{
+  LongitudinalLimits longitudinal{};
+  SteeringLimits steering{};
+};
+
+// The ArduRover attitude controller in guided mode. It takes a speed and a yaw rate. The speed stays within the cruise
+// speed (ArduRover's default speed), when one is set. After the first target arrives (command_arrived), the autopilot
+// stops the vehicle when no target arrives for the guided timeout. At each loop period the autopilot moves its speed
+// target toward the command within its acceleration limits, and its yaw-rate target within its turn limits. Its loops
+// give the throttle and the steering from the ground speed and the yaw rate, which the vehicle measures itself. The
+// throttle and the steering hold between loop periods.
+class Autopilot
 {
 public:
-  AutopilotPlant(AckermannPlant vehicle, AutopilotParams params);
+  explicit Autopilot(const AutopilotParams& params);
 
-  void step(const GuidedCommand& command, double dt);
+  // The input of the vehicle for the next `dt` [s], from its state now.
+  auto step(const GuidedCommand& received, const VehicleState& state, const ActuatorLimits& limits, double dt) -> ControlInput;
   // A new target arrived from the companion computer.
   void command_arrived() { time_since_target_ = 0.0; }
   void reset(const VehicleState& state);
-  void displace(double lateral_offset, double yaw_offset) { vehicle_.displace(lateral_offset, yaw_offset); }
   // New settings of the autopilot. The loops keep their state.
   void set_params(const AutopilotParams& params);
-  void set_terrain(Terrain terrain) { vehicle_.set_terrain(std::move(terrain)); }
-  void extend_terrain(Terrain terrain) { vehicle_.extend_terrain(std::move(terrain)); }
-  void set_surface(SurfaceField surface) { vehicle_.set_surface(std::move(surface)); }
 
-  [[nodiscard]] auto state() const -> const VehicleState& { return vehicle_.state(); }
-  [[nodiscard]] auto actuators() const -> const ControlInput& { return vehicle_.actuators(); }
-  [[nodiscard]] auto imu() const -> MountedImuReading { return vehicle_.imu(); }
-  [[nodiscard]] auto wheel_speed() const -> double { return vehicle_.wheel_speed(); }
-  [[nodiscard]] auto applied_drive() const -> double { return vehicle_.applied_drive(); }
-  [[nodiscard]] auto lateral_slip() const -> double { return vehicle_.lateral_slip(); }
-  [[nodiscard]] auto terrain() const -> const Terrain& { return vehicle_.terrain(); }
-  [[nodiscard]] auto surface() const -> const SurfaceField& { return vehicle_.surface(); }
-
-  [[nodiscard]] auto vehicle() -> AckermannPlant& { return vehicle_; }
-  [[nodiscard]] auto vehicle() const -> const AckermannPlant& { return vehicle_; }
   [[nodiscard]] auto params() const -> const AutopilotParams& { return params_; }
-  // [m/s] The speed target of the autopilot after its acceleration limits.
-  [[nodiscard]] auto desired_speed() const -> double { return desired_speed_.value_or(state().speed); }
-  // [rad/s] The yaw-rate target of the autopilot after its turn limits.
+  // [m/s] The speed target after the acceleration limits. Empty before the loops ran.
+  [[nodiscard]] auto desired_speed() const -> const std::optional<double>& { return desired_speed_; }
+  // [rad/s] The yaw-rate target after the turn limits.
   [[nodiscard]] auto desired_turn_rate() const -> double { return desired_turn_rate_.value_or(0.0); }
   // The throttle and the steering command that the vehicle applies now, from -1 to 1.
   [[nodiscard]] auto throttle() const -> double { return throttle_; }
@@ -114,11 +109,10 @@ public:
   }
 
 private:
-  void run_loops(const GuidedCommand& command, double dt);
-  void update_throttle(double commanded_speed, double dt);
-  void update_steering(double commanded_turn_rate, double dt);
+  void run_loops(const GuidedCommand& command, const VehicleState& state, double dt);
+  void update_throttle(double commanded_speed, double speed, double dt);
+  void update_steering(double commanded_turn_rate, double speed, double dt);
 
-  AckermannPlant vehicle_;
   AutopilotParams params_;
   AutopilotLoop speed_loop_;
   AutopilotLoop steering_loop_;
@@ -132,10 +126,73 @@ private:
   double steering_{};
 };
 
-static_assert(VehiclePlant<AutopilotPlant, GuidedCommand>);
+// An Ackermann vehicle that an autopilot can drive.
+template<typename Vehicle>
+concept AutopilotVehicle = VehiclePlant<Vehicle> and HasVehicleSensors<Vehicle> and requires(const Vehicle& vehicle) {
+  { vehicle.params() } -> std::convertible_to<const AckermannPlantParams&>;
+};
 
-static_assert(VehiclePlant<AutopilotPlant, GuidedCommand>);
-static_assert(HasVehicleSensors<AutopilotPlant>);
-static_assert(HasAutopilot<AutopilotPlant>);
+// An Ackermann vehicle behind an ArduRover autopilot (see Autopilot). The plant has no driver aids: the autopilot sees
+// slip only in the ground speed and the yaw rate.
+template<AutopilotVehicle Vehicle> class AutopilotPlant
+{
+public:
+  AutopilotPlant(Vehicle vehicle, const AutopilotParams& params) : vehicle_{ std::move(vehicle) }, autopilot_{ params }
+  {
+    reset(vehicle_.state());
+  }
+
+  void step(const GuidedCommand& command, double dt)
+  {
+    const auto& params = vehicle_.params();
+    vehicle_.step(
+      autopilot_.step(command, state(), { .longitudinal = params.longitudinal, .steering = params.steering }, dt), dt);
+  }
+  void command_arrived() { autopilot_.command_arrived(); }
+  void reset(const VehicleState& state)
+  {
+    vehicle_.reset(state);
+    autopilot_.reset(state);
+  }
+  void displace(double lateral_offset, double yaw_offset) { vehicle_.displace(lateral_offset, yaw_offset); }
+  void set_params(const AutopilotParams& params) { autopilot_.set_params(params); }
+  void set_terrain(Terrain terrain) { vehicle_.set_terrain(std::move(terrain)); }
+  void extend_terrain(Terrain terrain) { vehicle_.extend_terrain(std::move(terrain)); }
+  void set_surface(SurfaceField surface) { vehicle_.set_surface(std::move(surface)); }
+
+  [[nodiscard]] auto state() const -> const VehicleState& { return vehicle_.state(); }
+  [[nodiscard]] auto actuators() const -> const ControlInput& { return vehicle_.actuators(); }
+  [[nodiscard]] auto imu() const -> MountedImuReading { return vehicle_.imu(); }
+  [[nodiscard]] auto wheel_speed() const -> double { return vehicle_.wheel_speed(); }
+  [[nodiscard]] auto applied_drive() const -> double { return vehicle_.applied_drive(); }
+  [[nodiscard]] auto lateral_slip() const -> double { return vehicle_.lateral_slip(); }
+  [[nodiscard]] auto terrain() const -> const Terrain& { return vehicle_.terrain(); }
+  [[nodiscard]] auto surface() const -> const SurfaceField& { return vehicle_.surface(); }
+  [[nodiscard]] auto body_motion() const -> BodyMotion
+    requires HasBodyMotion<Vehicle>
+  {
+    return vehicle_.body_motion();
+  }
+
+  [[nodiscard]] auto vehicle() -> Vehicle& { return vehicle_; }
+  [[nodiscard]] auto vehicle() const -> const Vehicle& { return vehicle_; }
+  [[nodiscard]] auto params() const -> const AutopilotParams& { return autopilot_.params(); }
+  // [m/s] The speed target of the autopilot after its acceleration limits.
+  [[nodiscard]] auto desired_speed() const -> double { return autopilot_.desired_speed().value_or(state().speed); }
+  // [rad/s] The yaw-rate target of the autopilot after its turn limits.
+  [[nodiscard]] auto desired_turn_rate() const -> double { return autopilot_.desired_turn_rate(); }
+  // The throttle and the steering command that the vehicle applies now, from -1 to 1.
+  [[nodiscard]] auto throttle() const -> double { return autopilot_.throttle(); }
+  [[nodiscard]] auto steering() const -> double { return autopilot_.steering(); }
+  [[nodiscard]] auto target_timed_out() const -> bool { return autopilot_.target_timed_out(); }
+
+private:
+  Vehicle vehicle_;
+  Autopilot autopilot_;
+};
+
+static_assert(VehiclePlant<AutopilotPlant<AckermannPlant>, GuidedCommand>);
+static_assert(HasVehicleSensors<AutopilotPlant<AckermannPlant>>);
+static_assert(HasAutopilot<AutopilotPlant<AckermannPlant>>);
 
 }// namespace sim

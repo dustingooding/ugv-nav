@@ -47,13 +47,15 @@ struct HeadlessResult
   std::optional<double> first_lap{};// [s] when the vehicle first closed a lap of a closed course
   int solver_failures{};
   bool emergency_stopped{};// latched at the end of the run
+  bool rolled_over{};// the vehicle tipped over, which ended the run
 };
 
 // Runs a scenario faster than real time and prints a report to `out`. A run passes when the vehicle reached every
 // waypoint within tolerance, or met the heading and speed command within settings.headless and drove over no lethal
-// ground. An operator mission passes when every step did what it states and the vehicle reached every required waypoint
-// of every route within tolerance. Throws std::invalid_argument for a scenario or a file that it cannot use. Runs on
-// separate settings can go in parallel threads.
+// ground. A vehicle that rolls over ends its run, and the run fails. An operator mission passes when every step did
+// what it states and the vehicle reached every required waypoint of every route within tolerance. Throws
+// std::invalid_argument for a scenario or a file that it cannot use. Runs on separate settings can go in parallel
+// threads.
 auto run_headless(const AppSettings& settings, const HeadlessOptions& options, std::ostream& out) -> HeadlessResult;
 
 }// namespace app

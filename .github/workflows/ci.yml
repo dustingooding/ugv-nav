@@ -45,7 +45,7 @@ jobs:
           restore-keys: ccache-gcc-release-
 
       - name: Configure
-        run: cmake --preset=gcc-release -DUGV_NAV_BUILD_MUJOCO=ON
+        run: cmake --preset=gcc-release
 
       # ccache notes each use of an object. The objects that this build did not use go out of the cache, so that the saved
       # cache holds one build. The 60 s more cover the configuration.
@@ -103,6 +103,8 @@ jobs:
             preset: gcc-release-unit
           - name: Operator missions
             preset: gcc-release-missions
+          - name: X-Maxx on MuJoCo
+            preset: gcc-release-mujoco
           - name: Quick sweep sample
             preset: gcc-release-quick
           - name: Proof

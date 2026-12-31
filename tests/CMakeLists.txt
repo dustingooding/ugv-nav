@@ -132,15 +132,13 @@ add_executable(config_tests test_config_fields.cpp)
 target_link_libraries(config_tests PRIVATE control::control config::config Catch2::Catch2WithMain)
 catch_discover_tests(config_tests)
 # The bodies on MuJoCo.
-if(UGV_NAV_BUILD_MUJOCO)
-  add_executable(mujoco_tests test_elastic_tire.cpp test_ground_window.cpp test_mujoco_ackermann_plant.cpp
-    test_mujoco_tire.cpp test_mujoco_world.cpp)
-  target_link_libraries(mujoco_tests PRIVATE sim::mujoco app::support Catch2::Catch2WithMain)
-  catch_discover_tests(mujoco_tests)
-  # Drives the X-Maxx on the axle model and on MuJoCo, for a table of both. It is no test.
-  add_executable(compare_plants compare_plants.cpp)
-  target_link_libraries(compare_plants PRIVATE sim::mujoco app::support)
-endif()
+add_executable(mujoco_tests test_elastic_tire.cpp test_ground_window.cpp test_mujoco_ackermann_plant.cpp
+  test_mujoco_tire.cpp test_mujoco_world.cpp)
+target_link_libraries(mujoco_tests PRIVATE sim::mujoco app::support Catch2::Catch2WithMain)
+catch_discover_tests(mujoco_tests)
+# Drives the X-Maxx on the axle model and on MuJoCo, for a table of both. It is no test.
+add_executable(compare_plants compare_plants.cpp)
+target_link_libraries(compare_plants PRIVATE sim::mujoco app::support)
 # The recorder of the QPs that the MPC solves.
 if(UGV_NAV_BUILD_QP_RECORDER)
   find_package(HDF5 REQUIRED COMPONENTS C)
@@ -192,13 +190,11 @@ add_test(NAME "build: the control library has no simulation symbols"
 add_test(NAME "build: the planning library has no simulation symbols"
   COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_planning>
           -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
-if(UGV_NAV_BUILD_MUJOCO)
-  add_test(NAME "build: the check for simulation symbols finds MuJoCo"
-    COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_mujoco_simulation>
-            -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
-  set_tests_properties("build: the check for simulation symbols finds MuJoCo" PROPERTIES
-    PASS_REGULAR_EXPRESSION "uses [0-9]+ symbols of MuJoCo")
-endif()
+add_test(NAME "build: the check for simulation symbols finds MuJoCo"
+  COMMAND ${CMAKE_COMMAND} -D NM=${CMAKE_NM} -D LIBRARY=$<TARGET_FILE:vehicle_mujoco_simulation>
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/check_no_simulation_symbols.cmake)
+set_tests_properties("build: the check for simulation symbols finds MuJoCo" PROPERTIES
+  PASS_REGULAR_EXPRESSION "uses [0-9]+ symbols of MuJoCo")
 
 # Headless command line: the timing flags set the control rate and the two delays, and the report states the timing
 # that ran.
@@ -458,6 +454,47 @@ set_tests_properties("mission: the report names the lethal ground that blocks th
 add_test(NAME "mission: refuses a mission file with an unknown step"
   COMMAND vehicle_sim --headless --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/bad_step.json)
 set_tests_properties("mission: refuses a mission file with an unknown step" PROPERTIES WILL_FAIL TRUE LABELS mission)
+
+# The X-Maxx on MuJoCo (label "mujoco"): a small part of the missions and of the sweeps, direct and guided. Each drive has
+# to complete its mission, with no exact numbers. The axle model has the full sweeps.
+function(add_mujoco_test name passes)
+  add_test(NAME "mujoco: ${name}" COMMAND vehicle_sim --headless --vehicle x_maxx --plant mujoco ${ARGN})
+  set_tests_properties("mujoco: ${name}" PROPERTIES PASS_REGULAR_EXPRESSION "${passes}" FAIL_REGULAR_EXPRESSION
+    "rolled over;zone breach;route: impassable" LABELS mujoco)
+endfunction()
+foreach(drive IN ITEMS direct guided)
+  foreach(mission IN ITEMS two_routes park_resume estop zone_detour)
+    add_mujoco_test("${drive} ${mission}" "-> PASS" --drive ${drive}
+      --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 150)
+  endforeach()
+  add_mujoco_test("${drive} slope_hold incline" "-> PASS" --drive ${drive} --terrain incline
+    --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/slope_hold.json --duration 150)
+  foreach(row IN ITEMS "circuit flat dry" "slalom flat wet" "s_curve rolling_hills dry" "figure_eight ridge dry")
+    separate_arguments(fields UNIX_COMMAND "${row}")
+    list(GET fields 0 scenario)
+    list(GET fields 1 terrain)
+    list(GET fields 2 surface)
+    add_mujoco_test("${drive} ${row}" "-> PASS" --drive ${drive} --scenario ${scenario} --terrain ${terrain}
+      --surface ${surface})
+  endforeach()
+endforeach()
+add_mujoco_test("s_curve flat ice" "-> PASS" --scenario s_curve --surface ice)
+add_mujoco_test("circuit flat dry rtk" "-> PASS" --scenario circuit --sensors rtk)
+# A truck that is much taller than its controller knows tips over its rear wheels at the start.
+add_test(NAME "mujoco: a rollover ends the run as a failure"
+  COMMAND vehicle_sim --headless --vehicle x_maxx --plant mujoco --drive guided --scenario slalom --duration 20
+          --set vehicles.x_maxx.actual_plant.chassis.center_of_mass.xyz=[0.24,0,0.8]
+          --set vehicles.x_maxx.actual_plant.chassis.inertia.diagonal=[4,4,1])
+set_tests_properties("mujoco: a rollover ends the run as a failure" PROPERTIES
+  PASS_REGULAR_EXPRESSION "rolled over at [0-9.]+ s, at .*simulated [0-9]\\.[0-9] s -> FAIL" LABELS mujoco)
+add_test(NAME "mujoco: a batch states the rollover"
+  COMMAND vehicle_sim --batch ${CMAKE_CURRENT_SOURCE_DIR}/batch_rollover.json)
+set_tests_properties("mujoco: a batch states the rollover" PROPERTIES
+  PASS_REGULAR_EXPRESSION "\"result\":\"FAIL\".*\"rolled_over\":true" LABELS mujoco)
+add_test(NAME "mujoco: refuses a vehicle with no sprung body"
+  COMMAND vehicle_sim --headless --vehicle f150 --plant mujoco --duration 1)
+set_tests_properties("mujoco: refuses a vehicle with no sprung body" PROPERTIES
+  PASS_REGULAR_EXPRESSION "the plant mujoco needs a vehicle with a sprung_body section" LABELS mujoco)
 
 # Headless sweep over the combinations of vehicle, scenario, terrain and surface in sweep_expectations.txt (label
 # "sweep", run by the sweep test presets). Of the combinations with cliffs, it has only the dry circuit. A combination

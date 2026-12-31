@@ -53,7 +53,7 @@ the `path` that the vehicle follows beside its route, or null. The preview of a 
 
 | Endpoint | Body | Effect |
 |---|---|---|
-| `POST /api/vehicle` | `{"name": "f150"}` | Selects a vehicle and its drive. The names are in the answer of `GET /api/knobs`: `x_maxx_guided` is the X-Maxx behind its autopilot |
+| `POST /api/vehicle` | `{"name": "f150"}` | Selects a vehicle and its drive. The names are in the answer of `GET /api/knobs`: `x_maxx_guided` is the X-Maxx behind its autopilot, and `x_maxx_mujoco` and `x_maxx_guided_mujoco` are the same two on MuJoCo |
 | `GET /api/knobs` | | The knobs with their values, and the lists for the menus |
 | `POST /api/knobs` | `{"w_lateral": 10}` | Sets one or more knobs |
 | `GET /api/config` | | The configuration with the knob edits, as an overlay |

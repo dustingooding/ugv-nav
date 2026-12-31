@@ -1,6 +1,9 @@
 #include "app/app_settings.hpp"
 
 #include <algorithm>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 #include "app/surfaces.hpp"
 #include "app/terrains.hpp"
@@ -76,17 +79,27 @@ auto parse_ackermann_drive(std::string_view text) -> std::optional<AckermannDriv
   return std::nullopt;
 }
 
+auto to_string(PlantModel model) -> const char* { return model == PlantModel::built_in ? "built_in" : "mujoco"; }
+
+auto parse_plant_model(std::string_view text) -> std::optional<PlantModel>
+{
+  if (text == "built_in") { return PlantModel::built_in; }
+  if (text == "mujoco") { return PlantModel::mujoco; }
+  return std::nullopt;
+}
+
 namespace {
-  auto choice_name(const std::string& vehicle, AckermannDrive drive) -> std::string
+  auto choice_name(const std::string& vehicle, AckermannDrive drive, PlantModel plant) -> std::string
   {
-    return drive == AckermannDrive::guided ? vehicle + "_guided" : vehicle;
+    return vehicle + (drive == AckermannDrive::guided ? "_guided" : "") + (plant == PlantModel::mujoco ? "_mujoco" : "");
   }
 }// namespace
 
 auto vehicle_label(const AppSettings& settings) -> std::string
 {
   const bool steers = is_ackermann(active_kind(settings));
-  return choice_name(settings.vehicle, steers ? active_ackermann_setup(settings).drive.kind : AckermannDrive::direct);
+  const auto drive = steers ? active_ackermann_setup(settings).drive.kind : AckermannDrive::direct;
+  return choice_name(settings.vehicle, drive, settings.plant_model);
 }
 
 auto vehicle_choices(const AppSettings& settings) -> std::vector<VehicleChoice>
@@ -95,13 +108,21 @@ auto vehicle_choices(const AppSettings& settings) -> std::vector<VehicleChoice>
   for (const auto& [name, vehicle] : settings.vehicles) {
     const auto label = vehicle.label.empty() ? name : vehicle.label;
     const auto* setup = std::get_if<AckermannSetup>(&vehicle.setup);
-    if (not setup or not setup->drive.has_autopilot) {
-      choices.push_back({ .name = name, .label = label, .vehicle = name });
-      continue;
-    }
-    for (const auto& [drive, suffix] :
-      { std::pair{ AckermannDrive::direct, " – Direct" }, std::pair{ AckermannDrive::guided, " – Guided" } }) {
-      choices.push_back({ .name = choice_name(name, drive), .label = label + suffix, .vehicle = name, .drive = drive });
+    const bool guided = setup != nullptr and setup->drive.has_autopilot;
+    for (const auto plant : { PlantModel::built_in, PlantModel::mujoco }) {
+      if (plant == PlantModel::mujoco and not(setup != nullptr and setup->sprung_body)) { continue; }
+      const std::string on_plant = plant == PlantModel::mujoco ? " (MuJoCo)" : "";
+      choices.push_back({ .name = choice_name(name, AckermannDrive::direct, plant),
+        .label = label + (guided ? " – Direct" : "") + on_plant,
+        .vehicle = name,
+        .drive = AckermannDrive::direct,
+        .plant_model = plant });
+      if (not guided) { continue; }
+      choices.push_back({ .name = choice_name(name, AckermannDrive::guided, plant),
+        .label = label + " – Guided" + on_plant,
+        .vehicle = name,
+        .drive = AckermannDrive::guided,
+        .plant_model = plant });
     }
   }
   return choices;
@@ -113,6 +134,7 @@ auto choose_vehicle(AppSettings& settings, std::string_view name) -> bool
   const auto choice = std::ranges::find(choices, name, &VehicleChoice::name);
   if (choice == choices.end()) { return false; }
   settings.vehicle = choice->vehicle;
+  settings.plant_model = choice->plant_model;
   if (is_ackermann(active_kind(settings))) { active_ackermann_setup(settings).drive.kind = choice->drive; }
   return true;
 }
@@ -120,55 +142,96 @@ auto choose_vehicle(AppSettings& settings, std::string_view name) -> bool
 namespace {
   // The autopilot starts before the companion, and its oscillator is off by a few parts per million.
   constexpr control::ClockModel autopilot_clock{ .offset = 18.0, .rate_error_ppm = 50.0 };
-}// namespace
 
-auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> AnySimulation
-{
-  if (is_ackermann(active_kind(settings))) {
-    const auto& setup = active_ackermann_setup(settings);
-    AckermannPlant plant{ simulated_plant(setup), pose, active_terrain(settings), active_surface(settings) };
-    AckermannVehicle::Controller controller{ prediction_model(setup), setup.mpc };
-    if (setup.drive.kind == AckermannDrive::guided) {
-      GuidedAckermannSimulation simulation{ simulation_config(settings, setup),
-        AutopilotPlant{ std::move(plant), autopilot_params(setup) },
-        std::move(controller),
-        GuidedAckermannVehicle::GroundEstimator{
-          prediction_model(setup), ground_estimator_config<GuidedAckermannVehicle>(setup) },
-        GuidedDrive{ guided_drive_params(setup) },
-        sim::MavlinkGuidedLink{ { .imu_mount = setup.plant.chassis.imu,
-          .max_acceleration = setup.plant.longitudinal.max_acceleration,
-          .max_deceleration = setup.plant.longitudinal.max_deceleration,
-          .yaw_acceleration_time_constant = settings.simulation.yaw_acceleration_time_constant,
-          .autopilot_clock = autopilot_clock } } };
-      simulation.set_command_gate(command_gate_limits(setup, simulation.config().control_period));
-      install_local_ground(simulation, settings);
-      install_local_map(simulation, settings);
-      install_zones(simulation, settings);
-      install_ground_recorder(simulation, settings);
-      return simulation;
-    }
-    AckermannSimulation simulation{ simulation_config(settings, setup),
-      std::move(plant),
-      std::move(controller),
-      AckermannVehicle::GroundEstimator{ prediction_model(setup), ground_estimator_config<AckermannVehicle>(setup) } };
-    simulation.set_command_gate(direct_gate_limits(setup, simulation.config().control_period));
+  // Gives the control side of a new simulation what it knows of the ground and the zones.
+  template<typename Simulation> void install_world(Simulation& simulation, const AppSettings& settings)
+  {
     install_local_ground(simulation, settings);
     install_local_map(simulation, settings);
     install_zones(simulation, settings);
     install_ground_recorder(simulation, settings);
+  }
+
+  template<typename Vehicle>
+  auto make_vehicle(const AppSettings& settings, const AckermannSetup& setup, const VehicleState& pose) -> Vehicle
+  {
+    if constexpr (std::is_same_v<Vehicle, MujocoAckermannPlant>) {
+      return { simulated_plant(setup), pose, active_terrain(settings), active_surface(settings), setup.sprung_body->wheels };
+    } else {
+      return { simulated_plant(setup), pose, active_terrain(settings), active_surface(settings) };
+    }
+  }
+
+  template<typename Vehicle> auto make_direct(const AppSettings& settings, const VehicleState& pose) -> AnySimulation
+  {
+    using VehicleType = AckermannVehicleOn<Vehicle>;
+    const auto& setup = setup_as<VehicleType>(settings);
+    typename VehicleType::Simulation simulation{ simulation_config(settings, setup),
+      make_vehicle<Vehicle>(settings, setup, pose),
+      typename VehicleType::Controller{ prediction_model(setup), setup.mpc },
+      typename VehicleType::GroundEstimator{ prediction_model(setup), ground_estimator_config<VehicleType>(setup) } };
+    simulation.set_command_gate(direct_gate_limits(setup, simulation.config().control_period));
+    install_world(simulation, settings);
     return simulation;
   }
-  const auto& setup = active_skid_steer_setup(settings);
-  SkidSteerSimulation simulation{ simulation_config(settings, setup),
-    SkidSteerPlant{ simulated_plant(setup), pose, active_terrain(settings), active_surface(settings) },
-    SkidSteerVehicle::Controller{ prediction_model(setup), setup.mpc },
-    SkidSteerVehicle::GroundEstimator{ prediction_model(setup), ground_estimator_config<SkidSteerVehicle>(setup) },
-    SideSpeedDrive{ setup.drive } };
-  install_local_ground(simulation, settings);
-  install_local_map(simulation, settings);
-  install_zones(simulation, settings);
-  install_ground_recorder(simulation, settings);
-  return simulation;
+
+  template<typename Vehicle> auto make_guided(const AppSettings& settings, const VehicleState& pose) -> AnySimulation
+  {
+    using VehicleType = GuidedAckermannVehicleOn<Vehicle>;
+    const auto& setup = setup_as<VehicleType>(settings);
+    typename VehicleType::Simulation simulation{ simulation_config(settings, setup),
+      AutopilotPlant{ make_vehicle<Vehicle>(settings, setup, pose), autopilot_params(setup) },
+      typename VehicleType::Controller{ prediction_model(setup), setup.mpc },
+      typename VehicleType::GroundEstimator{ prediction_model(setup), ground_estimator_config<VehicleType>(setup) },
+      GuidedDrive{ guided_drive_params(setup) },
+      sim::MavlinkGuidedLink{ { .imu_mount = setup.plant.chassis.imu,
+        .max_acceleration = setup.plant.longitudinal.max_acceleration,
+        .max_deceleration = setup.plant.longitudinal.max_deceleration,
+        .yaw_acceleration_time_constant = settings.simulation.yaw_acceleration_time_constant,
+        .autopilot_clock = autopilot_clock } } };
+    simulation.set_command_gate(command_gate_limits(setup, simulation.config().control_period));
+    install_world(simulation, settings);
+    return simulation;
+  }
+
+  template<typename Vehicle> auto make_ackermann(const AppSettings& settings, const VehicleState& pose) -> AnySimulation
+  {
+    const bool guided = active_ackermann_setup(settings).drive.kind == AckermannDrive::guided;
+    return guided ? make_guided<Vehicle>(settings, pose) : make_direct<Vehicle>(settings, pose);
+  }
+
+  auto make_skid_steer(const AppSettings& settings, const VehicleState& pose) -> AnySimulation
+  {
+    const auto& setup = active_skid_steer_setup(settings);
+    SkidSteerSimulation simulation{ simulation_config(settings, setup),
+      SkidSteerPlant{ simulated_plant(setup), pose, active_terrain(settings), active_surface(settings) },
+      SkidSteerVehicle::Controller{ prediction_model(setup), setup.mpc },
+      SkidSteerVehicle::GroundEstimator{ prediction_model(setup), ground_estimator_config<SkidSteerVehicle>(setup) },
+      SideSpeedDrive{ setup.drive } };
+    install_world(simulation, settings);
+    return simulation;
+  }
+}// namespace
+
+auto on_sprung_body(AckermannSetup setup) -> AckermannSetup
+{
+  setup.plant.chassis.suspension.pitch_gradient = setup.sprung_body->pitch_gradient;
+  setup.plant.chassis.suspension.roll_gradient = setup.sprung_body->roll_gradient;
+  setup.ground_estimator.wheel_inertia_ratio = setup.plant.tires.wheel_inertia_ratio;
+  return setup;
+}
+
+auto make_simulation(const AppSettings& settings, const VehicleState& pose) -> AnySimulation
+{
+  const bool steers = is_ackermann(active_kind(settings));
+  if (settings.plant_model == PlantModel::mujoco) {
+    if (not steers or not active_ackermann_setup(settings).sprung_body) {
+      throw std::invalid_argument("the plant mujoco needs a vehicle with a sprung_body section, for example x_maxx, not "
+                                  + settings.vehicle);
+    }
+    return make_ackermann<MujocoAckermannPlant>(settings, pose);
+  }
+  return steers ? make_ackermann<AckermannPlant>(settings, pose) : make_skid_steer(settings, pose);
 }
 
 }// namespace app

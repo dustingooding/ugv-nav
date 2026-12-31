@@ -1,0 +1,15 @@
+// A guided X-Maxx on MuJoCo that is much taller than its controller knows. It tips over its rear wheels at the start.
+[
+  {
+    "name": "tall",
+    "set": {
+      "vehicle": "x_maxx",
+      "vehicles.x_maxx.drive.kind": "guided",
+      "plant_model": "mujoco",
+      "vehicles.x_maxx.actual_plant.chassis.center_of_mass.xyz": [0.24, 0.0, 0.8],
+      "vehicles.x_maxx.actual_plant.chassis.inertia.diagonal": [4.0, 4.0, 1.0]
+    },
+    "scenario": "slalom",
+    "duration": 20
+  }
+]

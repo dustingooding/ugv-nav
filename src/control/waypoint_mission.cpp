@@ -60,7 +60,7 @@ void WaypointMission::record_passed_waypoints(const VehicleState& state, double 
     closest_to_target_ = std::min(closest_to_target_, distance);
 
     const bool passed = is_final_target(next_target_)
-                          ? (distance <= params_.tolerance and state.speed < params_.stopped_speed)
+                          ? (distance <= params_.tolerance and std::abs(state.speed) < params_.stopped_speed)
                               or traveled_ >= course_.path().length() - 1e-3
                           : traveled_ >= target_distance(next_target_);
     if (not passed) { return; }

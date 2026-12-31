@@ -20,13 +20,35 @@ tolerance, except the runs marked (*).
 - A Warthog pivot to 120° at 0 m/s has no translation. It overshoots by about 8° and settles in about 4 s.
 - [DESIGN.md](../DESIGN.md) §12 describes how the solve time is measured. A headless run prints its own solve times.
 
+## The X-Maxx on MuJoCo
+
+`--plant mujoco` gives the truck four single wheels on springs, with tires that need a slip angle to pass a side force.
+The controller does not predict this slip angle. The largest cross-track error on flat, dry ground:
+
+| Drive | s_curve | circuit | slalom | figure_eight | hairpins |
+|---|---|---|---|---|---|
+| Direct | 0.19 m | 0.05 m | 0.21 m | 0.17 m | 0.18 m |
+| Guided | 0.12 m | 0.09 m | 0.28 m | 0.11 m | 0.12 m |
+
+With the expectations of the sweeps, which are those of the axle model, 407 of 420 drives of the truck give the expected
+result on MuJoCo. The other 13 do not complete their lap in time:
+
+- Seven are on `rolling_hills` or `crater`, on wet or muddy ground. The slip angle of the tires reads as a slide, so the
+  learned grip is too low and the plan holds the vehicle. With very stiff tires in the simulated truck, all seven complete
+  their lap.
+- Six are the `slalom` on `steep_hill`. On the climb of about 33%, the learned grip falls below what the climb needs. The
+  truck then crawls, turns across the slope and slides off its path.
+
 ## Modeling limitations
+
+These are the limitations of the default plants. The X-Maxx on MuJoCo (`--plant mujoco`) has four single wheels, tips, and
+slides back down a slope that is too steep.
 
 - **Lumped contacts.** Each plant is a rigid body on a few contacts, not on single wheels. An Ackermann axle is one
   contact, with load transfer between the axles but not between the left and right wheels. A skid-steer side is one
   patch with a front and a rear half, and the load moves between the halves and the sides.
 - **No tipping in motion.** The body tilts on its suspension, which moves the IMU and the GNSS antenna, but the tire
-  loads do not use this tilt. A simulated vehicle cannot tip over. The planner has a static check that refuses slopes
+  loads do not use this tilt. The vehicle cannot tip over. The planner has a static check that refuses slopes
   that would tip it.
 - **Quasi-static tires.** The slip curve applies at once. The model has no relaxation length or other transient tire
   dynamics.

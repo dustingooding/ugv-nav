@@ -59,6 +59,7 @@ public:
   void step(const ControlInput& command, double dt);
   void reset(const VehicleState& state);
   void set_params(const AckermannPlantParams& params);
+  // Puts the truck on its wheels on new ground. The same ground again changes nothing.
   void set_terrain(Terrain terrain);
   // Takes the elevation of more ground. The body moves on as it does.
   void extend_terrain(Terrain terrain);
@@ -82,8 +83,10 @@ public:
   [[nodiscard]] auto body_motion() const -> BodyMotion;
   // [N] The load on each wheel, in the order of Wheel.
   [[nodiscard]] auto wheel_loads() const -> std::array<double, wheel_count>;
-  // [rad] Between the up axis of the body and the normal of the ground.
+  // [rad] Between the up axis of the body and the normal of the ground that its wheels would stand on.
   [[nodiscard]] auto tilt() const -> double;
+  // The truck leans so far over the ground that its center of mass is past its wheels, or it lies on its side or its roof.
+  [[nodiscard]] auto rolled_over() const -> bool;
 
 private:
   // Where the coordinates of a wheel are in the state of MuJoCo.
@@ -106,6 +109,8 @@ private:
   void read_state();
   void read_imu(const Eigen::Vector3d& velocity_before, double dt);
   void read_contact_modes();
+  // The normal of the ground that the wheels would stand on, with the truck upright at its place and heading.
+  [[nodiscard]] auto ground_normal() const -> Eigen::Vector3d;
   [[nodiscard]] auto axle_torques(const std::array<double, wheel_count>& traction) const -> AxlePair;
   [[nodiscard]] auto spin_speed(std::size_t wheel) const -> double;
   [[nodiscard]] auto static_loads() const -> std::array<double, wheel_count>;
@@ -137,5 +142,6 @@ static_assert(VehiclePlant<MujocoAckermannPlant>);
 static_assert(HasVehicleSensors<MujocoAckermannPlant>);
 static_assert(HasAxleContacts<MujocoAckermannPlant>);
 static_assert(HasBodyMotion<MujocoAckermannPlant>);
+static_assert(CanRollOver<MujocoAckermannPlant>);
 
 }// namespace sim

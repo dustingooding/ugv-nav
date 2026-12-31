@@ -11,12 +11,13 @@
 #include "sim/autopilot_plant.hpp"
 
 using Catch::Approx;
+using AutopilotPlant = sim::AutopilotPlant<sim::AckermannPlant>;
 
 namespace {
 constexpr double physics_dt = 0.01;
 
 // Steps the plant with one guided command for `duration` [s], and gives the mean yaw rate over the last `window` [s].
-auto drive(sim::AutopilotPlant& plant, const control::GuidedCommand& command, double duration, double window = 1.0)
+auto drive(AutopilotPlant& plant, const control::GuidedCommand& command, double duration, double window = 1.0)
   -> double
 {
   const auto steps = static_cast<int>(std::lround(duration / physics_dt));
@@ -33,17 +34,17 @@ auto drive(sim::AutopilotPlant& plant, const control::GuidedCommand& command, do
   return (unwrapped_yaw - yaw_at_window) / window;
 }
 
-auto tuned_plant(double cruise_speed) -> sim::AutopilotPlant
+auto tuned_plant(double cruise_speed) -> AutopilotPlant
 {
   const sim::AckermannPlantParams params{};
-  return sim::AutopilotPlant{ sim::AckermannPlant{ params, {} }, sim::tuned_autopilot(params, cruise_speed) };
+  return AutopilotPlant{ sim::AckermannPlant{ params, {} }, sim::tuned_autopilot(params, cruise_speed) };
 }
 }// namespace
 
 TEST_CASE("Autopilot plant: the speed target rises from the ground speed at most at the acceleration limit",
   "[autopilot_plant]")
 {
-  sim::AutopilotPlant plant{ sim::AckermannPlant{ {}, {} }, sim::AutopilotParams{} };
+  AutopilotPlant plant{ sim::AckermannPlant{ {}, {} }, sim::AutopilotParams{} };
 
   (void)drive(plant, { .speed = 5.0, .yaw_rate = 0.0 }, 1.0);
 
@@ -86,7 +87,7 @@ TEST_CASE("Autopilot plant: the yaw-rate target stays within the lateral acceler
 
 TEST_CASE("Autopilot plant: its loops run at the loop period of the autopilot", "[autopilot_plant]")
 {
-  sim::AutopilotPlant plant{ sim::AckermannPlant{ {}, {} }, sim::AutopilotParams{} };
+  AutopilotPlant plant{ sim::AckermannPlant{ {}, {} }, sim::AutopilotParams{} };
   const double fine_dt = 0.005;
 
   plant.step({ .speed = 5.0, .yaw_rate = 0.0 }, fine_dt);
@@ -104,7 +105,7 @@ TEST_CASE("Autopilot plant: its loops run at the loop period of the autopilot", 
 
 TEST_CASE("Autopilot plant: a reset starts the loops again from the new state", "[autopilot_plant]")
 {
-  sim::AutopilotPlant plant{ sim::AckermannPlant{ {}, {} }, sim::AutopilotParams{} };
+  AutopilotPlant plant{ sim::AckermannPlant{ {}, {} }, sim::AutopilotParams{} };
   (void)drive(plant, { .speed = 5.0, .yaw_rate = 0.0 }, 2.0);
 
   plant.reset({ .speed = 3.0 });

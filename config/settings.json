@@ -6,6 +6,9 @@
 // result.
 {
   "vehicle": "f150",// name of a file in vehicles/
+  // What moves the simulated vehicle. built_in: a rigid body on the ground, for every vehicle. mujoco: a body on four sprung
+  // wheels, which can tip over, for the vehicles with a sprung_body section. --plant replaces it.
+  "plant_model": "built_in",
   "time_scale": 1.0,// real-time multiplier of the visualizer
   // Geodetic origin [latitude, longitude] of the map (east/north) frame: a clearing above Beaver
   // Brook, northwest of Upper Beaver Meadows in Rocky Mountain National Park. The course presets lie clear of the
