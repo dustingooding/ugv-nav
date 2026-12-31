@@ -1331,7 +1331,7 @@ const charts = [
     { label: "heading", color: COLORS.series1, value: (s) => s.heading },
   ] },
   { title: "QP solve time", unit: "ms", digits: 3, minSpan: 0.5, includeZero: true, series: [
-    { label: "OSQP", color: COLORS.series1, value: (s) => s.solveMs },
+    { label: "QP solve", color: COLORS.series1, value: (s) => s.solveMs },
   ] },
   { title: "Elevation", unit: "m", digits: 2, minSpan: 1, series: [
     { label: "vehicle", color: COLORS.series1, value: (s) => s.elevation },

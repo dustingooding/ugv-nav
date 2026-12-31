@@ -28,11 +28,9 @@ struct SolverDiagnostics
 {
   QpStatus status{ QpStatus::solved };
   int iterations{};
-  // Times are thread CPU time (without preemption). setup_time_ms is the exception: it is the wall-clock breakdown that
-  // OSQP reports.
-  double assembly_time_ms{};// controller code: linearize, cost, constraints, sparse build
-  double solve_time_ms{};// the whole QP solve: KKT factorization + ADMM iterations
-  double setup_time_ms{};// factorization time that OSQP reports (part of solve_time_ms)
+  // Times are thread CPU time (without preemption).
+  double assembly_time_ms{};// controller code: linearize, condense, cost, constraints
+  double solve_time_ms{};// the whole QP solve: factorization, transformation of the rows, active-set iterations
   double objective{};
 
   // Total controller compute in this cycle. The real-time budget applies to this quantity.

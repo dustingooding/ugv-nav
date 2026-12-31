@@ -29,6 +29,8 @@ add_library(
   shift_planner.cpp
   dubins.cpp
   speed_profile.cpp
+  condensed_horizon.cpp
+  mpc_qp.cpp
   qp_solver.cpp
   reference.cpp
   disturbance_estimator.cpp
@@ -54,5 +56,5 @@ add_library(
   ground_recorder.cpp)
 add_library(control::control ALIAS vehicle_control)
 target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap assured::assured PRIVATE osqpstatic)
+target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap assured::assured PRIVATE daqp::core)
 target_compile_options(vehicle_control PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)

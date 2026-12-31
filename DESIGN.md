@@ -11,7 +11,7 @@ attempts, so that nobody has to find them again.
 ugv-nav is low-level trajectory-tracking control for **Ackermann** (car-like) and **skid-steer** (wheeled
 differential-drive) vehicles. It drives a simulated plant to a commanded heading and speed, or along waypoints. The ground has
 **terrain** (grade) and **variable surface friction** (wet, icy, muddy). A **browser visualizer** and a **headless**
-mode show the results. The controller is linear time-varying MPC, solved as a sparse QP.
+mode show the results. The controller is linear time-varying MPC, solved as a dense QP in the inputs.
 
 The simulated vehicles are real ones, each from its published specifications, with estimates marked as start values
 for system identification. They live in `config/vehicles/` (§13):
@@ -41,8 +41,9 @@ grip from the slip of the wheels. These items are out of scope for now:
 - **Toolchain source:** a Spack environment named `ugv-nav` (see `spack.yaml`, activated by `.envrc`). It supplies
   cmake, ninja and LLVM 19 (clang-tidy and clang-format). The compiler is the system g++. The neighboring
   `radix-relay` project uses the same arrangement. Use Spack for build tools, not uv or pip.
-- **Dependencies (FetchContent):** Eigen 3.4, OSQP 1.0.0 (`OSQPInt = long long`, `osqpstatic`), nlohmann_json 3.11.3,
-  cpp-httplib 0.18.3, Catch2 3.7.1, and the MAVLink C library (`c_library_v2`, ardupilotmega dialect, header-only,
+- **Dependencies (FetchContent):** Eigen 3.4, DAQP 0.12.1 (three files of its solver core, pinned to a commit; target
+  `daqp::core`), nlohmann_json 3.11.3, cpp-httplib 0.18.3, Catch2 3.7.1, OSQP 1.0.0 (`osqpstatic`, for the tests only), and the
+  MAVLink C library (`c_library_v2`, ardupilotmega dialect, header-only,
   pinned to a commit; target `mavlink::headers`).
 - **Header order:** cpp-httplib includes `<resolv.h>`. Its `_res` macro breaks Eigen. A translation unit that uses
   both must include the Eigen-based headers **before** `httplib.h`.
@@ -786,9 +787,10 @@ acceleration well below the limit. On flat dry ground the truck runs all five co
 
 ## 7. The MPC
 
-The sparse **LTV-MPC** (`mpc_controller.cpp`) solves one QP per SQP iteration. The default is one iteration, which is
-the real-time iteration scheme. The decision vector is `[z_0..z_N, u_0..u_{N-1}, speed slacks (z_1..z_N),
-friction slacks (k=0..N-1), coupled-limit slacks (k=0..N-1 for models that have them)]`.
+The **LTV-MPC** (`mpc_controller.cpp`) solves one QP per SQP iteration. The default is one iteration, which is
+the real-time iteration scheme. The QP is condensed: the dynamics eliminate the states, so the decision vector is
+`[u_0..u_{N-1}, speed slacks (z_1..z_N), friction slacks (k=0..N-1), coupled-limit slacks (k=0..N-1 for models that have
+them)]`. `MpcQp` makes it and `QpSolver` solves it (§12).
 
 Each control cycle has these steps:
 
@@ -805,7 +807,10 @@ Each control cycle has these steps:
    moves its setpoint by the planned net acceleration, thus takes its setpoint to zero.
 2. **Nominal trajectory:** the previous optimal inputs, shifted by the elapsed time, rolled out from the measured state
    with the nonlinear model. The first solve uses the feedforward.
-3. **Linearize** along the nominal: `z_{k+1} = A_k z_k + B_k u_k + c_k`.
+3. **Linearize** along the nominal: `z_{k+1} = A_k z_k + B_k u_k + c_k`. Where the drive cannot hold the grade, the
+   prediction goes below zero speed, and two rules keep the plan on a commanded heading (§15):
+   - Under a heading command, a change of the heading does not change the predicted speed.
+   - At a predicted speed below zero, a turn gives no lateral acceleration.
 4. **Cost:**
    - position error, split into along-track (`w_lon`) and cross-track (`w_lat`) parts by the tangent and normal of the
      reference
@@ -818,7 +823,6 @@ Each control cycle has these steps:
      so the cost of a rate is the same at any control rate, and the first command lies on the ramp to the next one.
    - slack penalties (L1 and L2).
 5. **Constraints:**
-   - the initial state and the dynamics
    - input bounds and turn-rate bounds
    - a **soft** `0 ≤ v ≤ v_max`, with a slack. The QP stays feasible when the prediction goes past the range on a
      steep slope.
@@ -1653,16 +1657,23 @@ The timing design has these parts:
    **maximum**, the mean, and the deadline misses against `MpcConfig::real_time_budget_ms`.
    The CPU time of the state estimator in each control cycle has its own line in the headless report, and is part of
    the compute WCET. It includes the prediction with each IMU reading and the replay after a late fix.
-2. **Bounded ADMM iterations** (`QpSettings` defaults): `max_iterations` is 100, `polish` is off, and the tolerance is
-   1e-4. The ADMM iteration count sets the tail. Assembly (about 0.06 ms) and factorization are small. With a warm
-   start the solve converges in about 30 to 60 iterations, so the cap seldom applies. When it applies, the
-   warm-started solution is still usable (the RTI trade). `adaptive_rho` is on (§15). The tolerance sets how far the
-   solution can lag the problem (§15).
-3. **Persistent, in-place solver** (`QpSolver`, `qp_solver.*`): it factorizes once for each problem structure. While
-   the sparsity pattern of the Hessian and the constraints stays the same (the usual case), it updates the values in
-   place (`osqp_update_data_mat/vec`). This skips the symbolic factorization and the allocation in each cycle. A change
-   of pattern or settings causes one new setup. The skid-steer gains most, because its QP and its setup are larger. Its
-   mean solve time is about half. The controller owns one `QpSolver`, and `reset()` discards the factorization.
+2. **A condensed QP** (`condensed_horizon.*`, `mpc_qp.*`): 60 inputs and 60 slacks at 30 steps (90 slacks for the
+   skid-steer), with no states and no equality constraints. A backward pass over the steps gives the Hessian. The 960
+   friction rows of two axles, and all other rows, join at most two of 151 expressions with one slack: the inputs, the
+   speeds and the lateral force of each axle.
+3. **An active-set solver on these rows** (`QpSolver`, `qp_solver.*`): DAQP, a dual method. Only the 60 x 60 Hessian of the
+   inputs needs a factorization, and only the 151 expressions go through it. DAQP asks for a row when the row becomes active
+   (its internal `DAQPMOperator`), and for the products of all rows once in each iteration.
+   - **Warm start:** the working set of the last solve, not shifted. Most solves then need one iteration. A cold start has
+     each slack at zero. A failed solve, a hold and a change of a size of the QP lead to a cold start.
+   - **Cap:** `QpSettings::max_iterations`, 100. No bound on the iterations is proven, so the cap sets the worst case. At the
+     cap, the point is the optimum of the limits that the solver took so far, and it breaks others. The controller puts the
+     inputs within their hard limits and drives on it.
+   - **Memory:** the first solve sizes all memory. After it, `MpcQp` and `QpSolver` allocate nothing. The reference, the
+     rollout and the output of the controller still use `std::vector`.
+   - **Cost,** in millions of instructions for each control cycle of `MpcController::compute` (callgrind, SSE2, the first 10 s
+     of 7 drives): 3.4 to 4.3 for the F-150 and the X-Maxx, 4.1 to 4.7 for the Warthog. The sparse QP with OSQP took 30 to 42
+     and 12 to 15.
 4. **Thread CPU time** (`CLOCK_THREAD_CPUTIME_ID`): the measurement excludes OS preemption.
 5. **Execution environment:** the CPU **frequency** governs even the CPU time. The development host runs the
    `powersave` governor at about 1.78 of 4.55 GHz. The same work then measures about 2× slower than at boost clock.
@@ -1672,9 +1683,8 @@ The timing design has these parts:
 
 These open items lower the mean or improve determinism:
 
-- assembly with no allocation (minor, because assembly is small)
-- reports normalized for cycles or frequency
-- the condensed QP formulation with inputs only (§16).
+- a reference, a rollout and an output with no allocation
+- reports normalized for cycles or frequency.
 
 ## 13. Application layer
 
@@ -1782,8 +1792,7 @@ These open items lower the mean or improve determinism:
 - **`batch_runner.*`** (`--batch`, [Batch runs](docs/batch-runs.md)) does the headless runs of a JSON list on `--jobs` threads.
   Each run merges its `set` values into the configuration document before the settings resolve, so the values that derive
   from the plant follow. The runs share nothing that changes, and the lines come in the order of the list, so the results do
-  not depend on the number of jobs. OSQP builds without its Ctrl-C listener (`OSQP_ENABLE_INTERRUPT`), which would share one
-  signal handler between the solves. A run gives a `HeadlessResult`, and its report is dropped.
+  not depend on the number of jobs. A run gives a `HeadlessResult`, and its report is dropped.
 - **`web/`:** plain HTML, CSS and JS, with no build step.
   - A canvas world view: shaded-relief terrain with contours, a blue/orange surface tint, the vehicle, its trail and
     its slip.
@@ -1882,7 +1891,7 @@ Where the autopilot has grip and no load to carry, guided mode tracks the path a
 dry ground the truck runs all five courses with a largest lateral error of 0.03 to 0.28 m behind the autopilot,
 against 0.01 to 0.10 m direct. The speed error is larger, because the autopilot closes the speed loop with no
 knowledge of the plan's acceleration beyond the lead. The companion's compute for the link is small: it parses and
-encodes in about 0.02 ms per cycle, against a QP solve of 2 to 6 ms.
+encodes in about 0.02 ms per cycle, a small part of the control cycle.
 
 ## 15. Decision log (the non-obvious calls)
 
@@ -1992,13 +2001,19 @@ This section records why the design is as it is, and which approaches it replace
 - **A calibrated drive, not a turn efficiency.** `turn_efficiency` scaled the yaw rate of the body: the plant moved
   less than its sides asked, with no force cost. The track width multiplier is a calibration in the drive. The
   sides really run further apart, and the scrub stays in the physics, so it changes with the ground.
-- **Adaptive rho stays on.** A fixed rho made the solution for the coupled limits of the skid-steer worse and did not
-  help the timing.
-- **Solver tolerance 1e-4, not 1e-3.** A warm start that is already within the tolerance stops at the first check (25
-  iterations). At 1 kHz each solve changes the problem by less than 1e-3, so 99.5% of the solves stopped there, and the
-  solution lagged the problem: on the s_curve the vehicle held a heading error of 0.03 rad and drifted 0.26 m. At 1e-4
-  the rms lateral error at 1 kHz is 0.046 m (was 0.067), equal to that at 20 Hz. The first interval of the dynamics at
-  the length of the control period did not help: the tracking was worse at every rate.
+- **A condensed QP with an active-set solver, not a sparse QP with OSQP.** The solver finds the optimum of each QP, where
+  OSQP stopped at a tolerance of 1e-4, or at its cap in 3% of the solves. It costs about a tenth of the instructions on two
+  axles (§12). `tests/sparse_mpc_reference.*` keeps the sparse QP with OSQP as the reference: the plans agree.
+- **Explicit slacks, not the soft limits of DAQP.** DAQP can soften a row by itself, with a penalty for each row. The MPC has
+  one slack for all rows of a step. With the soft limits of DAQP, a solve needed up to 1625 iterations while limits broke, and
+  one solve ended at a wrong point that DAQP called optimal.
+- **DAQP builds without its relaxed floating-point flags** (`FASTER_MATH`). The order of each sum is then that of the source
+  on every compiler. The cost with strict flags is the one in §12.
+- **A heading command holds its heading also where the vehicle cannot climb.** The predicted speed goes below zero there, and
+  the slack of `v ≥ 0` weighs more than the heading. A plan can lower that slack with a turn: across the slope the grade is
+  less, and with `v < 0` a turn seems to take the side pull of the slope off the tires. The two rules of §7 remove both. Before
+  them, the Warthog turned 1.3 rad away before a hill 2 cm beside its line, and the X-Maxx 1.8 rad; a hill exactly ahead hid
+  it. Now it is 0.01 and 0.08 rad.
 - **The guided drive leads the plan, and the autopilot loops are tuned, not left at the ArduRover defaults.** With the
   speed setpoint one plan step ahead, the speed error that the autopilot sees is at most a·0.1 s, and it brakes for a
   bend with about a fifth of the planned deceleration. With the default gains it cannot turn at a crawl, because a
@@ -2164,8 +2179,6 @@ This section records why the design is as it is, and which approaches it replace
   guidance and limited to the grip that the route ahead needs, is planned.
 - **Drive spin on a climb on ice:** on the crater climb, the drive spins the wheels of both axles, and the vehicle
   crawls.
-- **Solve time with axle polygons:** two 16-sided polygons per step take the mean QP solve to about 1.7 ms (5.5 ms
-  WCET) on dry ground, past the 1 ms budget. A dedicated optimization pass is to come.
 - **Contact fidelity, continued:** per-wheel Ackermann contacts with roll load transfer and axle differentials (split
   μ, one wheel spinning on an open axle).
 - **Skid-steer on ice:** the slalom and the hairpins on flat ice miss gates by 1.1 to 1.3 m. The sweep marks them
@@ -2227,13 +2240,9 @@ This section records why the design is as it is, and which approaches it replace
 
   It also misses descents that the brakes cannot hold after an entry at speed. The sweep marks these routes `marginal`
   until the check can judge them.
-- **Condensed QP (inputs-only dense), the top priority for the embedded target (§18):** the dynamics eliminate the
-  state variables, which gives a small fixed-size dense QP. Everything then becomes stack-allocated fixed-size Eigen.
-  It needs no sparse machinery and no `std::vector` assembly allocation, and it suits NEON. The WCET becomes almost
-  computable by hand. This is the step with the highest value toward a static-memory, deterministic solver on an SoC.
 - **MPPI (an alternative to the QP):** sampling-based MPC that rolls out the slip-capable model. It handles the
   friction limit and non-convex costs directly, with a fixed, deterministic amount of work per cycle. The cost is
-  compute. It is attractive only with a spare vector unit or FPGA fabric (§18). On an SoC with no GPU, the condensed QP
+  compute. It is attractive only with a spare vector unit or FPGA fabric (§18). On an SoC with no GPU, the QP
   fits better.
 - **Move the origin of the map during a long mission.** The map is a plane that touches the earth at the datum. At 20 km
   from it, a distance is about 3 cm short and the plane is 0.18° off the level. At 100 km it is 4 m and 0.9°. REP-105
@@ -2246,7 +2255,7 @@ This section records why the design is as it is, and which approaches it replace
 
 1. `vehicle_state`, `motion_model` and `ackermann_model`, with the generic `step` and `linearize`. Unit-test RK4 and
    the exact-c linearization.
-2. `qp_solver` (start with a one-shot `solve_qp`) and `tracking_controller`. Then `mpc_controller` for the bare
+2. `condensed_qp`, `qp_solver`, `condensed_horizon` and `tracking_controller`. Then `mpc_controller` for the bare
    bicycle: tracking, input and rate costs, dynamics and input constraints. Make heading hold work.
 3. `path`, `speed_profile`, `reference` and `waypoint_mission`. Then `closed_loop_simulation` and an
    `ackermann_plant`. Make waypoint following and the scenarios pass.
@@ -2260,8 +2269,8 @@ This section records why the design is as it is, and which approaches it replace
    - `surface` and `surface_contact`
    - `grip_estimator` and the friction polygon
    - presets and visualization.
-7. The real-time pass: the diagnostics split, the bounded-iteration `QpSettings`, the persistent in-place `QpSolver`
-   and the CPU-time measurement. Then the roadmap (§16).
+7. The real-time pass: the diagnostics split, the cap on the iterations (`QpSettings`), the `QpSolver` that allocates nothing
+   in a cycle, and the CPU-time measurement. Then the roadmap (§16).
 
 At each step, write the failing test first. Mutation-check each test that passes at once. Keep `gcc-release` and
 `gcc-asan` green.
@@ -2276,8 +2285,8 @@ guarantee, not an average.
 
 These parts already fit the target:
 
-- **`control/` and `estimation/` have no I/O and no framework.** `control/` depends on Eigen, a QP solver and `costmap/`,
-  which has no dependencies. `estimation/` depends on `control/`. The visualization, the server and httplib are in `app/`,
+- **`control/` and `estimation/` have no I/O and no framework.** `control/` depends on Eigen, the core of DAQP and
+  `costmap/`, which have no dependencies. `estimation/` depends on `control/`. The visualization, the server and httplib are in `app/`,
   which is for the development host. A direct-drive image links `control/` and `estimation/`. It also links `config/`, with
   its JSON library, when it reads its settings from files. A vehicle that plans its own routes also links `planning/`.
 - **Concepts for dispatch.** Dispatch is at compile time, with no RTTI and no vtable in the hot loop.
@@ -2291,11 +2300,10 @@ These parts already fit the target:
 
 These changes are needed for the target, in order:
 
-1. **Condense to an inputs-only dense QP with static memory** (§16). This removes all hot-path allocation, and it
-   makes the WCET smaller and more certain.
-2. **Generate or choose an embedded solver for the fixed structure.** One option is the embedded code generation of
-   OSQP: no malloc and a static workspace, possible because the sparsity pattern is fixed. Another option is a small
-   embedded solver such as TinyMPC, qpOASES or HPIPM.
+1. **Static memory for the whole control cycle.** The QP and its solver allocate nothing after the first cycle (§12). The
+   reference, the rollout and the output of the controller still do.
+2. **A proven solver.** The condensed QP has a fixed size and few operations: a factorization of 60 x 60 and an active-set
+   loop with a cap. That is small enough for a checker of each solution, and then for a solver, in SPARK.
 3. **Own the execution environment:** a fixed CPU clock (not `powersave`), a pinned core and RT scheduling. This removes
    the measurement jitter of §12. Some silicon pairs application cores, real-time cores and FPGA fabric (for example a
    Zynq UltraScale+-class MPSoC). There the control loop can run on a real-time core for a hard guarantee.

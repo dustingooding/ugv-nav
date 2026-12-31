@@ -40,7 +40,11 @@ At each control period:
    state with the nonlinear RK4 model. The first solve uses the feedforward inputs.
 3. **Linearize** along that trajectory: `z_{k+1} = A_k z_k + B_k u_k + c_k`. The affine term `c_k` makes the linear
    model match RK4 exactly at the nominal point.
-4. **Solve the QP** over `[z_0..z_N, u_0..u_{N-1}]` and the slacks. The slacks are `s^v_1..s^v_N` for the speed range,
+   Two rules hold for the plan where the drive cannot hold the grade:
+   - Under a heading command, `A_k` has no effect of the heading on the speed. A turn across a slope lowers the grade, and
+     the plan would turn away from the commanded heading to keep `v ≥ 0`. The nominal trajectory has the true grade.
+   - At a predicted `v < 0`, the lateral force has no `v·ψ̇` part. The real vehicle stands on its brakes there.
+4. **Solve the QP** over `[u_0..u_{N-1}]` and the slacks. The slacks are `s^v_1..s^v_N` for the speed range,
    `s^f_0..s^f_{N-1}` for the friction polygon, and `s^c_0..s^c_{N-1}` for the coupled limits, if the model has any:
 
    ```
@@ -48,9 +52,8 @@ At each control period:
       + Σ_{k=0..N-1} ½ (u_k − u_ff,k)ᵀ R (u_k − u_ff,k)
       + Σ_{k=0..N-1} (dt_k / dt) · ½ ρ_kᵀ R_Δ ρ_k,   ρ_k = ((u_k − u_{k−1}) − (w_k − w_{k−1})) / dt_k
       + Σ_{all slacks} w_viol (s + ½ s²)
-   s.t. z_0 = measured state
-        z_{k+1} = A_k z_k + B_k u_k + c_k
-        −a_brake ≤ a_k ≤ a_max,  |turn_k| ≤ turn_max
+   with z_0 = measured state, z_{k+1} = A_k z_k + B_k u_k + c_k
+   s.t. −a_brake ≤ a_k ≤ a_max,  |turn_k| ≤ turn_max
         |turn_k − turn_{k−1}| ≤ turn_rate_max · dt_k
         −s^v_k ≤ v_k ≤ v_max + s^v_k
         lower − s^c_k ≤ α v_k + β turn_k ≤ upper + s^c_k     (coupled limits)
@@ -58,6 +61,8 @@ At each control period:
         all slacks ≥ 0
    ```
 
+   - **Condensation.** The dynamics are not constraints. They go into the cost and the limits: `z_k = T_k u + t_k`. The QP
+     then has 2N inputs and 2N or 3N slacks as variables, 120 or 150 at N = 30.
    - **Rate cost.** `u_{−1}` is the last applied command. `dt_0` is the time since that command, one control period. All
      other `dt_k` are `dt`. The cost takes off the change of the imposed feedforward `w`, so a crest or a bend is not
      jerk. Before the first step there is no feedforward: `w_0 − w_{−1}` is `(w_1 − w_0) · dt_0 / dt`.
@@ -68,9 +73,10 @@ At each control period:
    reference. Cross-track and along-track errors thus have separate weights.
 5. **SQP iterations > 1** linearize again around the new solution and solve again. This helps with large heading
    changes.
-6. Apply `u_0` (zero-order hold) and warm-start the next solve. If OSQP gives no usable solution, the controller
-   applies the fallback turn command of the model, brakes gently, and drops the warm start. A QP with a value that is not
-   finite, a solution that is not finite and an error of OSQP all count as no usable solution.
+6. Apply `u_0` (zero-order hold). The next solve starts from the limits that are active in this one. If the solver gives no
+   usable solution, the controller applies the fallback turn command of the model, brakes gently, and drops the warm start.
+   A QP with a value that is not finite, a solution that is not finite and an error of the solver all count as no usable
+   solution. A solve at the cap on its iterations counts as usable: its inputs, put within their limits, are the plan.
 
 The cost penalizes jerk, and no constraint limits it. A hard jerk limit together with `v ≥ 0` can be infeasible near a
 stop. In this form, the QP is feasible from any measured state.

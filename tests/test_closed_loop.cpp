@@ -846,6 +846,25 @@ TEST_CASE(
   CHECK(solver_always_usable);
 }
 
+TEST_CASE("Skid-steer closed loop: holds its commanded heading before an impassable slope that is not straight ahead",
+  "[closed_loop][skid_steer][terrain]")
+{
+  // A turn away from the slope would lower the grade. A heading command never trades its heading for speed.
+  for (const double beside : { 0.02, -0.5, 2.0 }) {
+    auto simulation = make_skid_steer_simulation();
+    set_terrain(simulation, { .hills = { { .x = 20.0, .y = beside, .height = 15.0, .radius = 8.0 } } });
+    simulation.command_heading_speed({ .heading = 0.0, .speed = 3.0 });
+
+    double largest_heading_error = 0.0;
+    run_for(simulation, 20.0, [&](const SkidSteerSimulation& sim) {
+      largest_heading_error = std::max(largest_heading_error, std::abs(sim.plant().state().yaw));
+    });
+
+    CHECK(simulation.plant().state().speed < 0.1);
+    CHECK(largest_heading_error < 0.1);
+  }
+}
+
 TEST_CASE("Ackermann closed loop: learns the grip of unexpected ice from its wheels spinning at launch",
   "[closed_loop][grip]")
 {

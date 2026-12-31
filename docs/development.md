@@ -1,6 +1,7 @@
 # Build, test and CI
 
-CMake fetches the dependencies: Eigen 3.4, OSQP 1.0, nlohmann/json, cpp-httplib, Catch2 and the MAVLink C library.
+CMake fetches the dependencies: Eigen 3.4, DAQP 0.12.1, nlohmann/json, cpp-httplib and the MAVLink C library. The tests also
+need Catch2 and OSQP 1.0.
 
 The build needs GCC 13, CMake and Ninja. On the development machine, they come from the `ugv-nav` Spack environment (see
 [`spack.yaml`](../spack.yaml)). `.envrc` activates it from the Spack installation in `/data/spack`. On another machine,

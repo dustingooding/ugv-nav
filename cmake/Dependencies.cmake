@@ -12,18 +12,21 @@ add_library(eigen_headers INTERFACE)
 target_include_directories(eigen_headers SYSTEM INTERFACE ${eigen3_SOURCE_DIR})
 add_library(Eigen3::Eigen ALIAS eigen_headers)
 
-set(OSQP_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
-set(OSQP_BUILD_DEMO_EXE OFF CACHE BOOL "" FORCE)
-set(OSQP_BUILD_UNITTESTS OFF CACHE BOOL "" FORCE)
-# With it, each solve takes the SIGINT handler of the process: Ctrl-C then fails a solve instead of ending the program, and
-# solves in parallel threads race for the handler.
-set(OSQP_ENABLE_INTERRUPT OFF CACHE BOOL "" FORCE)
+# DAQP v0.12.1, pinned to its commit: qp_solver.cpp uses the internal interface of its solver core, which can change in each
+# version. The core is three files. It allocates no memory and calls no library.
+# It builds without the relaxed floating-point flags that the build of DAQP sets by default (FASTER_MATH), so that the
+# results do not depend on how a compiler orders a sum.
 FetchContent_Declare(
-  osqp
-  GIT_REPOSITORY https://github.com/osqp/osqp.git
-  GIT_TAG v1.0.0
-  GIT_SHALLOW TRUE)
-FetchContent_MakeAvailable(osqp)
+  daqp
+  URL https://github.com/darnstrom/daqp/archive/08b456a40387969999c977dc51a6b4cbf4569deb.tar.gz
+  URL_HASH SHA256=d44438955120d0e1a2694e333bc97b75fbb9c1bfb1418a91e4c4648b0b6c9790
+  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  SOURCE_SUBDIR do-not-configure)
+FetchContent_MakeAvailable(daqp)
+add_library(daqp_core STATIC ${daqp_SOURCE_DIR}/src/daqp.c ${daqp_SOURCE_DIR}/src/auxiliary.c
+                             ${daqp_SOURCE_DIR}/src/factorization.c)
+target_include_directories(daqp_core SYSTEM PUBLIC ${daqp_SOURCE_DIR}/include)
+add_library(daqp::core ALIAS daqp_core)
 
 FetchContent_Declare(
   nlohmann_json
@@ -53,6 +56,18 @@ target_include_directories(mavlink_headers SYSTEM INTERFACE ${mavlink_SOURCE_DIR
 add_library(mavlink::headers ALIAS mavlink_headers)
 
 if(UGV_NAV_BUILD_TESTS)
+  # Only the tests use OSQP: it solves the reference of the QP of the MPC.
+  set(OSQP_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
+  set(OSQP_BUILD_DEMO_EXE OFF CACHE BOOL "" FORCE)
+  set(OSQP_BUILD_UNITTESTS OFF CACHE BOOL "" FORCE)
+  set(OSQP_ENABLE_INTERRUPT OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(
+    osqp
+    GIT_REPOSITORY https://github.com/osqp/osqp.git
+    GIT_TAG v1.0.0
+    GIT_SHALLOW TRUE)
+  FetchContent_MakeAvailable(osqp)
+
   FetchContent_Declare(
     Catch2
     URL https://github.com/catchorg/Catch2/archive/refs/tags/v3.7.1.tar.gz

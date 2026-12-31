@@ -38,7 +38,7 @@ namespace {
     const std::string estimator = "State estimator";
     const std::string gate = "Command gate (guided)";
     const std::string direct_gate = "Direct gate";
-    const std::string solver = "QP solver (OSQP)";
+    const std::string solver = "QP solver";
     const std::string simulation = "Simulation";
     const std::string terrain = "Terrain";
     const std::string traversability = "Traversability cost";
@@ -313,18 +313,9 @@ namespace {
 
   auto shared_solver_and_simulation_knobs() -> std::vector<Knob>
   {
-    auto tolerance = bind_active({ "solver_tolerance", group::solver, "Abs/rel tolerance", "", 1e-6, 1e-1, 1, true },
-      [](auto& s) -> auto& { return s.mpc.solver.absolute_tolerance; });
-    tolerance.set = [](AppSettings& settings, double value) {
-      with_active_setup(settings, [&](auto& setup) {
-        setup.mpc.solver.absolute_tolerance = value;
-        setup.mpc.solver.relative_tolerance = value;
-      });
-    };
     return {
-      bind_active({ "solver_max_iterations", group::solver, "Max ADMM iterations", "", 10, 10000, 1, true, true },
+      bind_active({ "solver_max_iterations", group::solver, "Max iterations", "", 10, 10000, 1, true, true },
         [](auto& s) -> auto& { return s.mpc.solver.max_iterations; }),
-      std::move(tolerance),
       bind({ "time_scale", group::simulation, "Time scale", "x", 0.1, 5.0, 1, true },
         [](auto& s) -> auto& { return s.time_scale; }),
     };

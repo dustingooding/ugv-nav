@@ -154,10 +154,6 @@ template<typename Visitor> void describe(Visitor& visitor, control::MpcWeights& 
 template<typename Visitor> void describe(Visitor& visitor, control::QpSettings& solver)
 {
   visitor.field("max_iterations", solver.max_iterations);
-  visitor.field("absolute_tolerance", solver.absolute_tolerance);
-  visitor.field("relative_tolerance", solver.relative_tolerance);
-  visitor.field("polish", solver.polish);
-  visitor.field("adaptive_rho", solver.adaptive_rho);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::GripEstimatorParams& grip)
