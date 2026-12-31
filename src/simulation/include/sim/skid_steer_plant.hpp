@@ -107,6 +107,8 @@ public:
   void displace(double lateral_offset, double yaw_offset);
 
   [[nodiscard]] auto state() const -> const VehicleState& { return state_; }
+  // The way that the drive moves the vehicle: that of the last speed setpoint that was not zero.
+  [[nodiscard]] auto travel_direction() const -> TravelDirection { return direction_; }
   [[nodiscard]] auto actuators() const -> const ControlInput& { return actuators_; }
   [[nodiscard]] auto params() const -> const SkidSteerPlantParams& { return params_; }
   [[nodiscard]] auto terrain() const -> const Terrain& { return terrain_; }
@@ -141,6 +143,7 @@ private:
   Terrain terrain_;
   SurfaceField surface_;
   WheeledBodyState body_;
+  TravelDirection direction_{ TravelDirection::forward };
   ControlInput actuators_{};// the drive that the sides pass and the yaw rate that the side speeds ask for
   double net_acceleration_{};
   double speed_setpoint_{};
@@ -157,8 +160,7 @@ private:
 };
 
 static_assert(VehiclePlant<SkidSteerPlant, SideDriveCommand>);
-
-static_assert(VehiclePlant<SkidSteerPlant, SideDriveCommand>);
+static_assert(HasTravelDirection<SkidSteerPlant>);
 static_assert(HasVehicleSensors<SkidSteerPlant>);
 static_assert(HasSideDrives<SkidSteerPlant>);
 

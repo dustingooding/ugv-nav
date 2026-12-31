@@ -2,6 +2,8 @@
 
 #include <optional>
 
+#include "sim/travel_limits.hpp"
+
 namespace sim {
 
 // Force-slip curve of a tire or side (a brush model):
@@ -94,7 +96,7 @@ struct WheelStep
   double grip{};
   PeakSlip peak{};
   double inertia_ratio{};// rotating mass of the wheels, as a fraction of the vehicle mass
-  double max_speed{};
+  SpeedRange speeds{};// of the wheel surface, in its gear
 };
 
 // Torque-driven wheels:

@@ -1,8 +1,11 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <cmath>
+#include <numbers>
+#include <string>
 #include <vector>
 
 #include "sim/wheeled_body.hpp"
@@ -18,6 +21,7 @@ constexpr double dt = 0.01;
 const sim::BodyGeometry geometry{ .center_of_mass = { 1.35, 0.0 }, .yaw_radius_squared = 1.7, .imu = { 1.35, 0.0 } };
 const control::VehicleBody no_drag{ .mass = 1500.0, .rolling_resistance = 0.0, .drag_area = 0.0 };
 const sim::TractionCurve tires{};
+constexpr sim::TravelLimits forward_gear{ .max_speed = 30.0 };
 
 struct Axle
 {
@@ -46,7 +50,7 @@ auto run(sim::WheeledBodyState& state, const std::array<sim::WheelInput, 2>& whe
   -> sim::WheeledBodyStep
 {
   sim::WheeledBodyStep last;
-  for (int i = 0; i < steps; ++i) { last = sim::step_wheeled_body(state, wheels, geometry, {}, no_drag, tires, 30.0, dt); }
+  for (int i = 0; i < steps; ++i) { last = sim::step_wheeled_body(state, wheels, geometry, {}, no_drag, tires, forward_gear, dt); }
   return last;
 }
 
@@ -200,7 +204,7 @@ TEST_CASE("Wheeled body: the sum of its ground forces along the body includes th
   auto wheels = axles({ .torque = 1.0 }, { .torque = 1.0 });
   for (auto& wheel : wheels) { wheel.rolling_resistance = 0.02; }
 
-  const auto step = sim::step_wheeled_body(state, wheels, geometry, {}, no_drag, tires, 30.0, dt);
+  const auto step = sim::step_wheeled_body(state, wheels, geometry, {}, no_drag, tires, forward_gear, dt);
 
   CHECK(step.longitudinal_force == Approx(2.0 - 0.02 * g).epsilon(1e-3));
 }
@@ -213,7 +217,7 @@ TEST_CASE("Wheeled body: held at rest on a grade by a drive too weak to climb it
   const auto wheels = axles({ .steer = -0.55, .torque = 0.1 }, { .torque = 0.1 });
 
   for (int i = 0; i < 500; ++i) {
-    sim::step_wheeled_body(state, wheels, geometry, incline, no_drag, tires, 30.0, dt);
+    sim::step_wheeled_body(state, wheels, geometry, incline, no_drag, tires, forward_gear, dt);
   }
 
   CHECK(state.yaw == Approx(0.0).margin(1e-9));
@@ -293,7 +297,7 @@ auto run_held_contacts(sim::WheeledBodyState& state,
 {
   sim::WheeledBodyStep last;
   for (int i = 0; i < steps; ++i) {
-    last = sim::step_wheeled_body(state, contacts, held_geometry, terrain, no_drag, tires, 30.0, dt);
+    last = sim::step_wheeled_body(state, contacts, held_geometry, terrain, no_drag, tires, forward_gear, dt);
   }
   return last;
 }
@@ -453,7 +457,7 @@ TEST_CASE("Wheeled body: drive accelerates it along the surface, net of gravity 
 
   sim::WheeledBodyStep step;
   for (int i = 0; i < 100; ++i) {
-    step = sim::step_wheeled_body(state, axles({ .torque = 1.0 }, { .torque = 1.0 }), geometry, incline, no_drag, tires, 30.0, dt);
+    step = sim::step_wheeled_body(state, axles({ .torque = 1.0 }, { .torque = 1.0 }), geometry, incline, no_drag, tires, forward_gear, dt);
   }
 
   const double gravity_along = g * 0.1 / std::sqrt(1.01);
@@ -555,8 +559,8 @@ TEST_CASE("Wheeled body: a slick side slope slides it downhill, and a grippy one
 
   sim::WheeledBodyStep held_step;
   for (int i = 0; i < 200; ++i) {
-    sim::step_wheeled_body(slick, axles({ .mu = 0.1 }, { .mu = 0.1 }), geometry, rising_north, no_drag, tires, 30.0, dt);
-    held_step = sim::step_wheeled_body(held, axles({}, {}), geometry, rising_north, no_drag, tires, 30.0, dt);
+    sim::step_wheeled_body(slick, axles({ .mu = 0.1 }, { .mu = 0.1 }), geometry, rising_north, no_drag, tires, forward_gear, dt);
+    held_step = sim::step_wheeled_body(held, axles({}, {}), geometry, rising_north, no_drag, tires, forward_gear, dt);
   }
 
   CHECK(slick.position.y() < -0.3);
@@ -576,8 +580,8 @@ TEST_CASE("Wheeled body: rolling resistance scales with the wheel load", "[wheel
     wheel.load *= 0.5;
   }
 
-  const auto full_step = sim::step_wheeled_body(full, full_load, geometry, {}, no_drag, tires, 30.0, dt);
-  const auto half_step = sim::step_wheeled_body(half, half_load, geometry, {}, no_drag, tires, 30.0, dt);
+  const auto full_step = sim::step_wheeled_body(full, full_load, geometry, {}, no_drag, tires, forward_gear, dt);
+  const auto half_step = sim::step_wheeled_body(half, half_load, geometry, {}, no_drag, tires, forward_gear, dt);
 
   CHECK(full_step.longitudinal_force == Approx(-0.1 * g).epsilon(1e-3));
   CHECK(half_step.longitudinal_force == Approx(-0.05 * g).epsilon(1e-3));
@@ -596,7 +600,7 @@ TEST_CASE("Wheeled body: braking at the edge of the grip never pushes it forward
       {},
       no_drag,
       tires,
-      30.0,
+      forward_gear,
       dt);
     most_forward_drive = std::max(most_forward_drive, step.drive);
   }
@@ -649,8 +653,72 @@ TEST_CASE("Wheeled body: the IMU reads the pull of a grade along the body from t
   const control::Terrain rising_east{ .grade_east = 0.3 };
   auto state = sim::make_wheeled_body_state(rising_east, { .speed = 2.0 }, 2);
 
-  const auto step = sim::step_wheeled_body(state, axles({}, {}), geometry, rising_east, no_drag, tires, 30.0, dt);
+  const auto step = sim::step_wheeled_body(state, axles({}, {}), geometry, rising_east, no_drag, tires, forward_gear, dt);
 
   CHECK(step.imu.longitudinal_gravity == Approx(-g * 0.3 / std::sqrt(1.09)));
   CHECK(step.imu.lateral_gravity == Approx(0.0).margin(1e-9));
+}
+
+namespace {
+struct ReverseDrive
+{
+  std::string name;
+  double speed{};// at the start, along the travel
+  // Along the travel.
+  double front_torque{};
+  double rear_torque{};
+  double steer{};
+  double mu{ 0.9 };
+};
+}// namespace
+
+TEST_CASE("Wheeled body: in reverse it moves as a body with its axles the other way round moves forward",
+  "[wheeled_body][reverse]")
+{
+  const auto drive = GENERATE(ReverseDrive{ .name = "drive", .front_torque = 0.6, .rear_torque = 0.6, .steer = 0.1 },
+    ReverseDrive{ .name = "drive on ice", .front_torque = 2.0, .rear_torque = 2.0, .steer = 0.3, .mu = 0.1 },
+    ReverseDrive{ .name = "coast", .speed = 4.0, .steer = 0.3 },
+    ReverseDrive{ .name = "slide in a turn", .speed = 6.0, .steer = 0.5, .mu = 0.2 },
+    ReverseDrive{ .name = "brake to rest", .speed = 3.0, .front_torque = -2.0, .rear_torque = -1.5, .steer = 0.2 },
+    ReverseDrive{ .name = "lock", .speed = 6.0, .front_torque = -3.0, .rear_torque = -3.0, .steer = 0.2, .mu = 0.3 },
+    ReverseDrive{ .name = "hold", .front_torque = -3.0, .rear_torque = -3.0, .steer = 0.2 });
+  CAPTURE(drive.name);
+  const control::Terrain slope{ .grade_east = 0.12, .grade_north = -0.05 };
+  const sim::TravelLimits reverse_gear{ .direction = sim::TravelDirection::reverse, .max_speed = 30.0 };
+
+  auto wheels = axles({ .steer = drive.steer, .torque = -drive.front_torque, .mu = drive.mu },
+    { .torque = -drive.rear_torque, .mu = drive.mu });
+  auto turned_wheels = axles({ .steer = drive.steer, .torque = drive.front_torque, .mu = drive.mu },
+    { .torque = drive.rear_torque, .mu = drive.mu });
+  auto turned_geometry = geometry;
+  turned_geometry.center_of_mass *= -1.0;
+  turned_geometry.imu *= -1.0;
+  for (auto& wheel : turned_wheels) { wheel.position *= -1.0; }
+  for (auto* set : { &wheels, &turned_wheels }) {
+    for (auto& wheel : *set) { wheel.rolling_resistance = 0.02; }
+  }
+  auto backward = sim::make_wheeled_body_state(slope, { .yaw = 0.4, .speed = -drive.speed }, 2);
+  auto forward = sim::make_wheeled_body_state(slope, { .yaw = 0.4 + std::numbers::pi, .speed = drive.speed }, 2);
+
+  sim::WheeledBodyStep back_step;
+  sim::WheeledBodyStep forth_step;
+  for (int i = 0; i < 300; ++i) {
+    back_step = sim::step_wheeled_body(backward, wheels, geometry, slope, no_drag, tires, reverse_gear, dt);
+    forth_step =
+      sim::step_wheeled_body(forward, turned_wheels, turned_geometry, slope, no_drag, tires, forward_gear, dt);
+  }
+
+  const auto back = sim::to_pose(backward, slope);
+  const auto forth = sim::to_pose(forward, slope);
+  CHECK(back.x == Approx(forth.x).margin(1e-6));
+  CHECK(back.y == Approx(forth.y).margin(1e-6));
+  CHECK(back.yaw == Approx(forth.yaw - std::numbers::pi).margin(1e-6));
+  CHECK(back.speed == Approx(-forth.speed).margin(1e-6));
+  CHECK(back_step.imu.longitudinal_acceleration == Approx(-forth_step.imu.longitudinal_acceleration).margin(1e-5));
+  CHECK(back_step.imu.lateral_acceleration == Approx(-forth_step.imu.lateral_acceleration).margin(1e-5));
+  CHECK(back_step.imu.yaw_rate == Approx(forth_step.imu.yaw_rate).margin(1e-6));
+  CHECK(back_step.contact_modes == forth_step.contact_modes);
+  for (std::size_t i = 0; i < 2; ++i) {
+    CHECK(backward.wheels[i].speed == Approx(-forward.wheels[i].speed).margin(1e-6));
+  }
 }

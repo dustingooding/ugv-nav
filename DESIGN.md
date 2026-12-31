@@ -500,7 +500,7 @@ Gravity, the normal reaction, rolling resistance (proportional to the normal loa
 
   Past that limit the vehicle understeers.
 - **Driver aids:** the plants model neither traction control nor ABS, so the controller manages spin and lockup itself.
-  The brakes and the drive hold the mass on any slope that they can grip. The mass never rolls backward.
+  The brakes and the drive hold the mass on any slope that they can grip. The mass never rolls against its gear.
 
 **Rigid body on wheels or speed-held contacts** (`wheeled_body.hpp`, `step_wheeled_body`; both plants): a rigid body in the tangent
 plane of the surface, with a yaw rate of its own. The Ackermann plant has one lumped wheel for each axle. The
@@ -522,7 +522,7 @@ skid-steer plant has two contacts for each side, at the middles of the front and
   `front_brake_share` (0.6), whatever the drivetrain.
 - **Ground under each axle:** each axle samples the surface field at its own contact, so one axle can be on ice and the
   other on dry ground.
-- **Held at rest:** where `base_link` would roll back, the brakes or the drive hold it. With all wheels gripping,
+- **Held at rest:** where `base_link` would roll against the gear, the brakes or the drive hold it. With all wheels gripping,
   nothing else can move, so the body is at rest. The anti-windup at rest applies to the drive only: a brake request
   stays applied, so the brakes hold a vehicle on a descent.
 - **Brakes at rest** (`hold_with_brake`): a braked wheel at rest is a speed-held contact at speed 0. The brake
@@ -531,6 +531,10 @@ skid-steer plant has two contacts for each side, at the middles of the front and
   full brake force, as a motor at its limit. A wheel is at rest when it does not slip and has no wheel speed. Its
   ground speed must also be one that the brake stops in one step. A fixed brake force at rest pushes a steered wheel
   sideways. The rear axle then slides and grips in turn, and the tire force cycles at standstill.
+- **Direction of travel** (`TravelLimits`): in forward gear, `base_link` and the torque-driven wheels move from rest to
+  `max_speed`. In reverse gear they move from rest to `max_reverse_speed` backward. Drive pushes the way of the gear,
+  and the brakes push against it. A body in reverse moves as a body with its axles, its center of mass and its IMU
+  turned by 180° moves forward. A test compares the two while they drive, coast, slide, brake, lock and hold.
 - Left and right are one lumped wheel per axle, so an open and a locked axle differential act the same. Per-wheel
   contacts come later (§16).
 - **Speed-held contacts** (`WheelInput::held_speed`): a motor holds the contact at the held speed, so its drive is a
@@ -586,6 +590,19 @@ The plants wrap `step_wheeled_body` with their actuators (`ackermann_plant.*`, `
   `track_width_multiplier` (1.2 for the Warthog), as the wheel separation multiplier of a ROS `diff_drive_controller`
   does. The calibration makes the body yaw at about the commanded rate on firm ground. On ice the body still yaws
   slower, so the controller sees the understeer.
+
+**Reverse gear** (`drive_command.hpp`, `travel_limits.hpp`): a `DriveCommand` has the gear beside the acceleration and the
+steering. The acceleration is along the travel: positive for the motor, negative for the brakes. All readings of the
+plant (speed, wheel speed, applied drive, IMU) stay in the body frame, so a vehicle that backs up has a negative speed.
+
+- The plant takes the other gear only when the vehicle stands or already moves that way (`gear_after_request`). Until
+  then the motor gives no drive, and the brakes work.
+- `front_brake_share` stays with the real front axle. In reverse, braking moves load to the rear axle, so the front wheels
+  lock first.
+- The skid-steer has no gear lever. A speed setpoint below zero drives it backward, and a setpoint of zero keeps the
+  direction.
+- The vehicle on MuJoCo takes the same command. Its body can still roll either way.
+- `DirectDrive` and the autopilot plant always ask for the forward gear. The controller does not drive backward (§16).
 
 The **autopilot plant** (`autopilot_plant.*`) puts an Ackermann plant, of this repo or on MuJoCo, behind an ArduRover
 autopilot in guided mode. `Autopilot` holds the loops, and `AutopilotPlant<Vehicle>` connects them to the vehicle. It takes

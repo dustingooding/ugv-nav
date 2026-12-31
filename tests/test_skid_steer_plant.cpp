@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -401,4 +402,67 @@ TEST_CASE("Skid-steer plant: the motor of each side reads the drive of its side,
   CHECK(drives.left + drives.right == Approx(plant.applied_drive()));
   // The outer (right) side drives against the scrub of the turn, and the inner side brakes against it.
   CHECK(drives.right > drives.left + 0.5);
+}
+
+TEST_CASE("Skid-steer plant: a speed command below zero backs it up at that speed", "[skid_steer_plant][reverse]")
+{
+  sim::SkidSteerPlant plant{ {}, {} };
+
+  run(plant, { .speed = -1.5, .acceleration = 1.0 }, 4.0);
+
+  CHECK(plant.travel_direction() == control::TravelDirection::reverse);
+  CHECK(plant.state().speed == Approx(-1.5).margin(0.03));
+  CHECK(plant.state().x < -3.0);
+}
+
+TEST_CASE("Skid-steer plant: it backs up no faster than its top speed in reverse", "[skid_steer_plant][reverse]")
+{
+  sim::SkidSteerPlant plant{ {}, {} };
+
+  run(plant, { .speed = -4.0, .acceleration = 2.0 }, 4.0);
+
+  CHECK(plant.wheel_speed() == Approx(-plant.params().longitudinal.max_reverse_speed).margin(0.01));
+  CHECK(plant.state().speed == Approx(-plant.params().longitudinal.max_reverse_speed).margin(0.05));
+}
+
+TEST_CASE("Skid-steer plant: a yaw rate to the left turns its nose to the left when it backs up too",
+  "[skid_steer_plant][reverse]")
+{
+  sim::SkidSteerPlant plant{ {}, {} };
+
+  run(plant, { .speed = -1.0, .yaw_rate = 0.4 }, 2.0);
+
+  CHECK(plant.state().speed < -0.8);
+  CHECK(plant.state().yaw > 0.4);
+}
+
+TEST_CASE("Skid-steer plant: from forward to backward its speed passes through zero with no jump",
+  "[skid_steer_plant][reverse]")
+{
+  constexpr double dt = 0.01;
+  sim::SkidSteerPlant plant{ {}, { .speed = 2.0 } };
+
+  double largest_change = 0.0;
+  for (int i = 0; i < 400; ++i) {
+    const double before = plant.state().speed;
+    plant.step({ .speed = -1.5, .acceleration = 1.5 }, dt);
+    largest_change = std::max(largest_change, std::abs(plant.state().speed - before));
+  }
+
+  CHECK(plant.state().speed == Approx(-1.5).margin(0.03));
+  CHECK(largest_change < 3.0 * dt);
+}
+
+TEST_CASE("Skid-steer plant: a command to stop after it backed up holds it on a slope", "[skid_steer_plant][reverse]")
+{
+  const double yaw = GENERATE(0.0, std::numbers::pi);
+  sim::SkidSteerPlant plant{ {}, { .yaw = yaw, .speed = -1.0 }, { .grade_east = 0.15 } };
+  run(plant, { .speed = 0.0, .acceleration = 2.0 }, 2.0);
+  REQUIRE(plant.travel_direction() == control::TravelDirection::reverse);
+  const double held_at = plant.state().x;
+
+  run(plant, { .speed = 0.0, .acceleration = 2.0 }, 3.0);
+
+  CHECK(plant.state().speed == Approx(0.0).margin(1e-3));
+  CHECK(plant.state().x == Approx(held_at).margin(0.01));
 }

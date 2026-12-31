@@ -84,6 +84,7 @@ struct LongitudinalLimits
   double max_acceleration{ 2.5 };
   double max_deceleration{ 5.0 };
   double max_speed{ 20.0 };
+  double max_reverse_speed{ 2.0 };// [m/s] positive
 
   auto operator==(const LongitudinalLimits&) const -> bool = default;
 };

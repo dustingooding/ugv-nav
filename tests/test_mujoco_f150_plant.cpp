@@ -37,7 +37,7 @@ auto truck(const control::VehicleState& start = {}, const Terrain& terrain = {},
   return { plant_params(), start, terrain, surface, wheels() };
 }
 
-void run(MujocoAckermannPlant& plant, const control::ControlInput& command, double duration)
+void run(MujocoAckermannPlant& plant, const control::DriveCommand& command, double duration)
 {
   for (double time = 0.0; time < duration - 0.5 * dt; time += dt) { plant.step(command, dt); }
 }
@@ -242,7 +242,7 @@ TEST_CASE("In a gentle drive, the F-150 goes where the axle model goes", "[mujoc
   auto plant = truck({ .speed = 6.0 });
   sim::AckermannPlant axle_model{ plant_params(), { .speed = 6.0 } };
   for (int i = 0; i < 500; ++i) {
-    const control::ControlInput command{ .acceleration = cruise_drive, .turn = 0.05 * std::sin(i * dt) };
+    const control::DriveCommand command{ .acceleration = cruise_drive, .turn = 0.05 * std::sin(i * dt) };
     plant.step(command, dt);
     axle_model.step(command, dt);
   }

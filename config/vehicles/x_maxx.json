@@ -38,7 +38,7 @@
     "steering_time_constant": 0.08,
     "acceleration_time_constant": 0.08,
     // Below the wheelie limit (g · 0.24 / 0.19 = 12 m/s²) and below the grip of dry ground.
-    "longitudinal": { "max_acceleration": 6.0, "max_deceleration": 6.0, "max_speed": 18.0 },
+    "longitudinal": { "max_acceleration": 6.0, "max_deceleration": 6.0, "max_speed": 18.0, "max_reverse_speed": 1.5 },
     "body": {
       // 8.66 kg truck + 2 × 0.73 kg 4S packs + 1.5 kg compute, cameras, GNSS and mounts on the top deck.
       "mass": 11.62,
