@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <cmath>
 #include <optional>
@@ -722,6 +723,59 @@ TEST_CASE("Ground estimator does not count the part of the motor drive that spin
 
   CHECK(grip_after_slipping_on_ice(1.1, motor, 0.0, 0.0, wheel_inertia_ratio) == Approx(slip_test_ice).epsilon(0.02));
   CHECK(grip_after_slipping_on_ice(1.1, motor) > 1.2 * slip_test_ice);
+}
+
+namespace {
+constexpr double slip_test_mud = 3.97;
+
+// Drives straight ahead for a second on mud, whose rolling resistance slows the wheels and not the body. The tires pass
+// the drive of the motor or the brake less that resistance, and slip as brush-model tires. A wheel that rolls free reads
+// the ground speed, so its reading leaves out the slip that passes the resistance.
+auto grip_after_rolling_on_mud(double motor_drive, bool rolling_resistance_in_wheels, double air_drag = 0.0) -> double
+{
+  constexpr double rolling_resistance = 0.73;// [m/s²]
+  constexpr double linear_slip = 1.0 / (control::standard_gravity * slip_test_stiffness);
+  auto config = control::GroundEstimatorConfig{};
+  config.rolling_resistance_in_wheels = rolling_resistance_in_wheels;
+  config.air_drag = air_drag;
+  config.grip.nominal = 8.8;
+  config.grip.tire_stiffness = slip_test_stiffness;
+  config.grip.slip_min_drive = 0.2;
+  config.slip_ratio_tolerance = 0.0005;
+  AckermannEstimator estimator{ control::AckermannModel{}, config };
+  const double force = motor_drive - rolling_resistance;
+  const double slip = std::copysign(
+    (1.0 - std::cbrt(1.0 - std::abs(force) / slip_test_mud)) * 3.0 * slip_test_mud * linear_slip, force);
+  constexpr double dt = 0.05;
+  control::VehicleState state{ .speed = 6.0 };
+  for (int cycle = 0; cycle < 20; ++cycle) {
+    auto input = input_for(state);
+    input.turn = control::Reading{ .value = 0.0 };
+    input.wheel_speed = control::Reading{ .value = state.speed * (1.0 + slip + rolling_resistance * linear_slip) };
+    input.drive = control::DriveMeasurement{ .value = motor_drive, .tolerance = 0.02 };
+    const double net = force - air_drag * state.speed * state.speed;
+    input.imu = control::ImuReading{ .longitudinal_acceleration = net, .lateral_acceleration = 0.0, .yaw_rate = 0.0 };
+    estimator.update(input, { .acceleration = motor_drive });
+    state.x += state.speed * dt;
+    state.speed += net * dt;
+  }
+  return estimator.estimate().grip.value();
+}
+}// namespace
+
+TEST_CASE("Ground estimator reads light braking against the rolling resistance of the wheels without a false low grip",
+  "[ground_estimator][grip]")
+{
+  CHECK(grip_after_rolling_on_mud(-0.7, true) > 0.8 * slip_test_mud);
+  CHECK(grip_after_rolling_on_mud(-0.7, false) < 0.5 * slip_test_mud);
+}
+
+TEST_CASE("Ground estimator reads the grip of a hard drive or brake that also carries the rolling resistance of the wheels",
+  "[ground_estimator][grip]")
+{
+  const double motor_drive = GENERATE(-2.2, 3.7);
+  CHECK(grip_after_rolling_on_mud(motor_drive, true) == Approx(slip_test_mud).epsilon(0.05));
+  CHECK(grip_after_rolling_on_mud(motor_drive, true, 0.01) == Approx(slip_test_mud).epsilon(0.05));
 }
 
 TEST_CASE("Ground estimator does not read for grip a slip its speed sensors' noise could explain",

@@ -389,7 +389,7 @@ TEST_CASE("A vehicle that states no sprung body does not drive on MuJoCo")
   CHECK_THROWS_AS(make_simulation(settings, {}), std::invalid_argument);
 }
 
-TEST_CASE("On MuJoCo, the control side knows the lean of the sprung body and the spin-up of its wheels")
+TEST_CASE("On MuJoCo, the control side knows the lean of the sprung body, the spin-up of its wheels and where they roll")
 {
   const auto* vehicle = GENERATE("f150", "x_maxx");
   auto settings = settings_with(vehicle);
@@ -402,6 +402,8 @@ TEST_CASE("On MuJoCo, the control side knows the lean of the sprung body and the
     CHECK(simulation.config().suspension.roll_gradient == setup.sprung_body->roll_gradient);
     CHECK(simulation.config().suspension.pitch_gradient == setup.sprung_body->pitch_gradient);
     CHECK(simulation.ground_estimator().config().wheel_inertia_ratio == setup.plant.tires.wheel_inertia_ratio);
+    CHECK(simulation.ground_estimator().config().rolling_resistance_in_wheels);
+    CHECK(simulation.ground_estimator().config().air_drag > 0.0);
   };
   knows_the_body();
   apply_settings(simulation, settings);

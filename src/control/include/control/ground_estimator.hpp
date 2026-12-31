@@ -74,6 +74,14 @@ struct GroundEstimatorConfig
   // accelerates, this part of a measured drive turns the wheels faster, and the tires do not pass it. The default is for
   // a drive reading without that part, as that of a simulated plant whose wheels spin up only when they slip.
   double wheel_inertia_ratio{ 0.0 };
+  // The rolling resistance slows the wheels, as on a real vehicle, and not the body. The tires then pass the drive less
+  // that resistance, and a wheel that rolls free already slips a little. The estimator takes the force of the tires from
+  // the IMU, and the rest of a measured drive is the resistance. The default is for a simulated plant whose rolling
+  // resistance acts on the body.
+  bool rolling_resistance_in_wheels{ false };
+  // [1/m] The deceleration from the drag of the air is this times the speed squared. The tires pass it, but the IMU does
+  // not feel it as their force. Only rolling_resistance_in_wheels uses it.
+  double air_drag{ 0.0 };
   // Tolerance of the slip ratio that comes from the tire rolling radius. The speed tolerance is separate. The scale
   // error that the wheel speed states adds speed_noise_deviations times its deviation (see Reading::scale_deviation).
   double slip_ratio_tolerance{ 0.0 };

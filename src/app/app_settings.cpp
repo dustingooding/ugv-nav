@@ -218,6 +218,8 @@ auto on_sprung_body(AckermannSetup setup) -> AckermannSetup
   setup.plant.chassis.suspension.pitch_gradient = setup.sprung_body->pitch_gradient;
   setup.plant.chassis.suspension.roll_gradient = setup.sprung_body->roll_gradient;
   setup.ground_estimator.wheel_inertia_ratio = setup.plant.tires.wheel_inertia_ratio;
+  setup.ground_estimator.rolling_resistance_in_wheels = true;
+  setup.ground_estimator.air_drag = 0.5 * control::air_density * setup.plant.body.drag_area / setup.plant.body.mass;
   return setup;
 }
 
