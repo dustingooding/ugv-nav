@@ -21,6 +21,7 @@ using control::DirectGate;
 using control::DirectGateInput;
 using control::DirectGateLimits;
 using control::DirectGateState;
+using control::DriveCommand;
 using control::EstimateStatus;
 using control::GateMode;
 using control::SpeedEstimate;
@@ -479,10 +480,10 @@ TEST_CASE("Direct gate: when the controller gives no new command, it stops and w
   CHECK_FALSE(gate.update(0.95).has_value());
   double time = 1.0;
   const auto run = [&](int cycles, bool controller_works, double speed) {
-    ControlInput command;
+    DriveCommand command;
     for (int i = 0; i < cycles; ++i) {
       time += 0.05;
-      if (controller_works) { gate.take(ControlInput{ .acceleration = 1.0 }, time); }
+      if (controller_works) { gate.take(DriveCommand{ .acceleration = 1.0 }, time); }
       gate.take({ .value = speed, .valid_at = time, .status = EstimateStatus::aligned });
       command = gate.update(time).value();
     }
@@ -505,7 +506,7 @@ TEST_CASE("Direct gate: when the controller gives no new command, it stops and w
 TEST_CASE("Direct gate: a reset waits for a first command again", "[direct_gate]")
 {
   DirectGate gate{ limits };
-  gate.take(bad_command, 1.0);
+  gate.take(DriveCommand{ .acceleration = not_a_number }, 1.0);
   REQUIRE(gate.update(1.0).has_value());
 
   gate.reset();
@@ -523,4 +524,15 @@ TEST_CASE("Direct gate: it refuses limits that are not usable", "[direct_gate]")
   DirectGate gate{ limits };
   CHECK_THROWS_AS(gate.set_limits(bad), std::invalid_argument);
   CHECK(gate.limits() == limits);
+}
+
+TEST_CASE("Direct gate: a command keeps its gear, also while the gate stops the vehicle", "[direct_gate][reverse]")
+{
+  DirectGate gate{ limits };
+  gate.take({ .acceleration = 1.0, .turn = 0.0, .direction = control::TravelDirection::reverse }, 1.0);
+
+  CHECK(gate.update(1.0).value().direction == control::TravelDirection::reverse);
+  const auto late = gate.update(5.0).value();
+  REQUIRE(gate.is_stopping());
+  CHECK(late.direction == control::TravelDirection::reverse);
 }

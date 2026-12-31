@@ -34,7 +34,7 @@ auto truck(const control::VehicleState& start = {}, const Terrain& terrain = {},
 
 auto mass() -> double { return shipped::x_maxx().plant.body.mass; }
 
-template<typename Plant> void run(Plant& plant, const control::ControlInput& command, double duration)
+template<typename Plant> void run(Plant& plant, const control::DriveCommand& command, double duration)
 {
   for (double time = 0.0; time < duration - 0.5 * dt; time += dt) { plant.step(command, dt); }
 }
@@ -246,7 +246,7 @@ TEST_CASE("In a gentle drive, the truck goes where the axle model goes", "[mujoc
   auto plant = truck({ .speed = 3.0 });
   sim::AckermannPlant axle_model{ shipped::x_maxx().plant, { .speed = 3.0 } };
   for (int i = 0; i < 300; ++i) {
-    const control::ControlInput command{ .acceleration = 0.35, .turn = 0.05 * std::sin(i * dt * 2.0) };
+    const control::DriveCommand command{ .acceleration = 0.35, .turn = 0.05 * std::sin(i * dt * 2.0) };
     plant.step(command, dt);
     axle_model.step(command, dt);
   }
@@ -363,7 +363,7 @@ TEST_CASE("On ice, too much drive spins the wheels, and too much brake locks the
 namespace {
 
 // Drives until the truck rolls over or `duration` [s] is over.
-auto rolls_over(MujocoAckermannPlant& plant, const control::ControlInput& command, double duration) -> bool
+auto rolls_over(MujocoAckermannPlant& plant, const control::DriveCommand& command, double duration) -> bool
 {
   for (double time = 0.0; time < duration; time += dt) {
     plant.step(command, dt);
@@ -372,7 +372,7 @@ auto rolls_over(MujocoAckermannPlant& plant, const control::ControlInput& comman
   return false;
 }
 
-auto rolls_over(MujocoAckermannPlant&& plant, const control::ControlInput& command, double duration) -> bool
+auto rolls_over(MujocoAckermannPlant&& plant, const control::DriveCommand& command, double duration) -> bool
 {
   return rolls_over(plant, command, duration);
 }
@@ -466,4 +466,85 @@ TEST_CASE("Wheels that turn uphill spin, also when the truck slides back faster 
   REQUIRE(plant.wheel_speed() < 0.9 * backward_speed);
   REQUIRE(plant.axle_contact_modes().front == sim::ContactMode::spins);
   REQUIRE(plant.axle_contact_modes().rear == sim::ContactMode::spins);
+}
+
+namespace {
+constexpr auto reverse = control::TravelDirection::reverse;
+}
+
+TEST_CASE("Drive in reverse gear backs the truck up, to its top speed in reverse", "[mujoco_plant][reverse]")
+{
+  auto plant = truck();
+  run(plant, { .acceleration = 1.5, .direction = reverse }, 5.0);
+  const double top_speed = shipped::x_maxx().plant.longitudinal.max_reverse_speed;
+  CHECK(plant.travel_direction() == reverse);
+  CHECK(plant.state().x < -3.0);
+  CHECK(plant.state().speed == Approx(-top_speed).epsilon(0.05));
+  CHECK(plant.wheel_speed() == Approx(-top_speed).epsilon(0.05));
+  CHECK(plant.applied_drive() < 0.0);
+}
+
+TEST_CASE("The brakes stop a truck that backs up, and hold it", "[mujoco_plant][reverse]")
+{
+  auto plant = truck({ .speed = -1.5 });
+  run(plant, { .acceleration = full_brake, .direction = reverse }, 2.0);
+  const double stopped_at = plant.state().x;
+  run(plant, { .acceleration = full_brake, .direction = reverse }, 2.0);
+  CHECK(plant.state().speed == Approx(0.0).margin(0.01));
+  CHECK(plant.state().x == Approx(stopped_at).margin(0.005));
+}
+
+TEST_CASE("With its wheels to the left, a truck that backs up turns its nose to the right", "[mujoco_plant][reverse]")
+{
+  auto plant = truck();
+  run(plant, { .acceleration = 1.0, .turn = 0.3, .direction = reverse }, 3.0);
+  CHECK(plant.state().yaw < -0.3);
+  CHECK(plant.state().y > 0.5);// the tail goes to the left
+}
+
+TEST_CASE("On ice, too much drive in reverse spins the wheels backward, no faster than the top speed in reverse",
+  "[mujoco_plant][reverse]")
+{
+  auto plant = truck({}, {}, { .grip = 0.05 });
+  run(plant, { .acceleration = 6.0, .direction = reverse }, 1.0);
+  const double top_speed = shipped::x_maxx().plant.longitudinal.max_reverse_speed;
+  CHECK(plant.axle_contact_modes().rear == sim::ContactMode::spins);
+  CHECK(plant.wheel_speed() < plant.state().speed - 0.1);
+  CHECK(plant.wheel_speed() > -1.02 * top_speed);
+}
+
+TEST_CASE("In a gentle drive in reverse, the truck goes where the axle model goes", "[mujoco_plant][reverse]")
+{
+  const control::VehicleState start{ .speed = -1.2 };
+  auto plant = truck(start);
+  sim::AckermannPlant axle_model{ shipped::x_maxx().plant, start };
+  const control::DriveCommand command{ .acceleration = 0.35, .turn = 0.1, .direction = reverse };
+  run(plant, command, 4.0);
+  run(axle_model, command, 4.0);
+  REQUIRE(axle_model.state().x < -1.0);
+  CHECK(plant.state().x == Approx(axle_model.state().x).epsilon(0.05));
+  CHECK(plant.state().yaw == Approx(axle_model.state().yaw).epsilon(0.05));
+}
+
+TEST_CASE("On level ground, the truck speeds up in reverse as it does forward", "[mujoco_plant][reverse]")
+{
+  auto backward = truck();
+  auto forward = truck();
+  run(backward, { .acceleration = 1.0, .direction = reverse }, 1.5);
+  run(forward, { .acceleration = 1.0 }, 1.5);
+  REQUIRE(forward.state().speed > 0.7);
+  CHECK(backward.state().speed == Approx(-forward.state().speed).epsilon(0.02));
+}
+
+TEST_CASE("The truck takes the reverse gear only when it stands", "[mujoco_plant][reverse]")
+{
+  auto plant = truck({ .speed = 3.0 });
+  run(plant, { .acceleration = 2.0, .direction = reverse }, 0.5);
+  CHECK(plant.travel_direction() == control::TravelDirection::forward);
+  CHECK(plant.state().speed > 2.0);
+
+  run(plant, { .acceleration = -3.0, .direction = reverse }, 2.0);
+  run(plant, { .acceleration = 1.0, .direction = reverse }, 1.0);
+  CHECK(plant.travel_direction() == reverse);
+  CHECK(plant.state().speed < -0.3);
 }

@@ -613,6 +613,39 @@ TEST_CASE("The brakes of a vehicle at rest do not turn the compass", "[simulatio
   CHECK(simulation.controller().last->estimate.state.yaw == Catch::Approx(0.0).margin(1e-9));
 }
 
+namespace {
+// Takes the command of the controller in reverse gear.
+struct ReverseGearDrive
+{
+  using Command = control::DriveCommand;
+
+  [[nodiscard]] auto command(const control::DriveRequest& request) const -> Command
+  {
+    return drive_command(request.output.command, control::TravelDirection::reverse);
+  }
+  void reset() {}
+};
+static_assert(control::DriveInterface<ReverseGearDrive>);
+}// namespace
+
+TEST_CASE("The motor of a vehicle that backs up turns the compass the other way", "[simulation][estimate][reverse]")
+{
+  auto config = config_with_receiver(0.0);
+  config.sensors.compass = { .timing = { .rate = 50.0 }, .drive_coupling = 0.1 };
+  sim::ClosedLoopSimulation simulation{ config,
+    sim::AckermannPlant{ {}, {} },
+    RequestRecordingController{},
+    control::NoGroundEstimator{},
+    ReverseGearDrive{} };
+
+  while (simulation.time() < 1.0 - 1e-9) { simulation.step(); }
+
+  REQUIRE(simulation.plant().applied_drive() < -0.5);
+  REQUIRE(simulation.controller().last.has_value());
+  const double compass_error = simulation.controller().last->estimate.state.yaw - simulation.plant().state().yaw;
+  CHECK(compass_error < -0.01);
+}
+
 TEST_CASE("With a sensor set, the controller waits for the first fix", "[simulation][estimate]")
 {
   sim::ClosedLoopSimulation simulation{

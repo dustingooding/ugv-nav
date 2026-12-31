@@ -58,7 +58,7 @@
     "steering_time_constant": 0.15,// [s]
     "acceleration_time_constant": 0.3,// [s]
     // The speed limit is the autonomy limit of the controller, not the top speed of the truck.
-    "longitudinal": { "max_acceleration": 3.5, "max_deceleration": 7.0, "max_speed": 30.0 },
+    "longitudinal": { "max_acceleration": 3.5, "max_deceleration": 7.0, "max_speed": 30.0, "max_reverse_speed": 2.0 },
     "body": {
       // 4,941 lb curb weight + 100 kg of compute, sensors and mounts.
       "mass": 2341.2,// [kg]

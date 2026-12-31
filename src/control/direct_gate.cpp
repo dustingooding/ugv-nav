@@ -76,19 +76,23 @@ DirectGate::DirectGate(const DirectGateLimits& limits) : limits_{ checked(limits
 
 void DirectGate::set_limits(const DirectGateLimits& limits) { limits_ = checked(limits); }
 
-void DirectGate::take(const ControlInput& command, double time)
+void DirectGate::take(const DriveCommand& command, double time)
 {
   newest_ = TimedCommand{ .command = command, .time = time };
 }
 
-auto DirectGate::update(double now) -> std::optional<ControlInput>
+auto DirectGate::update(double now) -> std::optional<DriveCommand>
 {
   if (not newest_) { return std::nullopt; }
   state_ = direct_gate_step(state_,
-    { .command = newest_->command, .command_time = newest_->time, .speed = speed_, .now = now, .release = release_ },
+    { .command = { .acceleration = newest_->command.acceleration, .turn = newest_->command.turn },
+      .command_time = newest_->time,
+      .speed = speed_,
+      .now = now,
+      .release = release_ },
     limits_);
   release_ = false;
-  return state_.command;
+  return drive_command(state_.command, newest_->command.direction);
 }
 
 void DirectGate::reset()

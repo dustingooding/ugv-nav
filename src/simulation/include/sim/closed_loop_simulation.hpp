@@ -217,7 +217,7 @@ template<typename Plant,
 class ClosedLoopSimulation
 {
   static constexpr bool over_mavlink = std::same_as<Link, MavlinkGuidedLink>;
-  static constexpr bool drives_actuators = std::same_as<typename Drive::Command, ControlInput>;
+  static constexpr bool drives_actuators = std::same_as<typename Drive::Command, control::DriveCommand>;
   static constexpr bool takes_gate = drives_actuators or std::same_as<typename Drive::Command, control::GuidedCommand>;
 
 public:
@@ -788,13 +788,21 @@ private:
       record.drive = plant_.applied_drive();
       if (compass_) {
         // The brakes hold a vehicle at rest, with no motor current.
-        const bool motor_drives = config_.full_drive > 0.0 and record.state.speed > 0.0;
+        const bool moves = control::sign_of(travel_direction()) * record.state.speed > 0.0;
+        const bool motor_drives = config_.full_drive > 0.0 and moves;
         const double fraction = motor_drives ? *record.drive / config_.full_drive : 0.0;
         compass_->update(compass_heading(motion_.heading(), config_.sensors.compass.drive_coupling, fraction), record.time);
       }
       if constexpr (HasSideDrives<Plant>) { record.side_drives = plant_.applied_side_drives(); }
     }
     sensor_history_.push_back(std::move(record));
+  }
+
+  // The gear of the plant. A plant with no reverse is always in forward gear.
+  [[nodiscard]] auto travel_direction() const -> control::TravelDirection
+  {
+    if constexpr (HasTravelDirection<Plant>) { return plant_.travel_direction(); }
+    return control::TravelDirection::forward;
   }
 
   // The true motion of the body: from the plant, when it has one. Otherwise the body is on the ground, tilted on its
@@ -956,7 +964,7 @@ private:
   // still.
   [[nodiscard]] auto command_holds() const -> bool
   {
-    if constexpr (std::same_as<typename Drive::Command, ControlInput>) {
+    if constexpr (std::same_as<typename Drive::Command, control::DriveCommand>) {
       return drive_command_.acceleration <= 0.0;
     } else {
       constexpr double least_speed{ 0.01 };// [m/s]
@@ -1184,7 +1192,7 @@ private:
     constexpr std::uint32_t autopilot_seed_offset{ 6000 };
     autopilot_filter_.emplace(config_.sensors, config_.seed + autopilot_seed_offset);
     drive_command_ = {};
-    if constexpr (std::same_as<typename Drive::Command, ControlInput>) {
+    if constexpr (std::same_as<typename Drive::Command, control::DriveCommand>) {
       drive_command_.acceleration = -config_.full_drive;
     }
     commands_in_flight_.clear();

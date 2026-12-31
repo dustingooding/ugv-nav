@@ -44,6 +44,7 @@ src/control/              library control::control (namespace control): guidance
   mpc_controller          MpcController<MotionModel>: linearization, SQP iterations, safe fallback
   waypoint_mission        progress along the course, laps, closest approach to each waypoint
   tracking_controller     ControlRequest/ControllerOutput and the TrackingController concept
+  drive_command           DriveCommand: acceleration, steering and gear of a direct drive; TravelDirection
   drive_interface         DriveInterface concept and DirectDrive: from the controller output to the drive command
   side_speed_drive        side speed setpoints of a skid-steer
   guided_drive            speed and yaw-rate setpoints of an autopilot in guided mode
@@ -107,6 +108,7 @@ src/simulation/           library sim::simulation (namespace sim): the simulated
   tire                    brush-model tire force: slip curve, sliding force, wheel spin and lockup
   surface_contact         frame of the ground under the vehicle: normal, forward and left directions
   wheeled_body            3D rigid body on wheels or side patches: grip as a lateral constraint, slides, yaw dynamics
+  travel_limits           the gear of a simulated vehicle, its top speed, and when it changes the gear
   vehicle_plant           VehiclePlant concept for the "true" simulated vehicles
   ackermann_plant         steering and drive lags, limits, power, brake balance, two-axle rigid body, brake hold
   skid_steer_plant        side mixer: per-side lag and saturation, track width multiplier, surface contact

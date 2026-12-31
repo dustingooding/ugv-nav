@@ -389,10 +389,11 @@ void MujocoAckermannPlant::place(const VehicleState& state)
 void MujocoAckermannPlant::reset(const VehicleState& state)
 {
   place(state);
+  direction_ = moving_direction(state.speed);
   actuators_ = {};
   steering_rate_ = 0.0;
   drive_request_ = 0.0;
-  applied_drive_ = 0.0;
+  travel_drive_ = 0.0;
   net_acceleration_ = 0.0;
   axle_contact_modes_ = {};
   imu_ = {};
@@ -440,12 +441,16 @@ void MujocoAckermannPlant::displace(double lateral_offset, double yaw_offset)
   read_state();
 }
 
-void MujocoAckermannPlant::step(const ControlInput& command, double dt)
+void MujocoAckermannPlant::step(const DriveCommand& command, double dt)
 {
+  direction_ = gear_after_request(direction_, command.direction, state_.speed);
+  // The motor does not drive against the gear that the driver asks for. The brakes work in each gear.
+  const bool in_gear = direction_ == command.direction;
   update_steering(command.turn, dt);
-  update_drive_request(command.acceleration, dt);
-  const double fastest = std::max(state_.speed, wheel_speed());
-  applied_drive_ = std::min(drive_request_, power_limited_drive(params_.body, fastest));
+  update_drive_request(in_gear ? command.acceleration : std::min(command.acceleration, 0.0), dt);
+  const double sign = sign_of(direction_);
+  const double fastest = std::max(sign * state_.speed, sign * wheel_speed());
+  travel_drive_ = std::min(drive_request_, power_limited_drive(params_.body, fastest));
 
   const double speed_before = state_.speed;
   const Eigen::Vector3d imu_velocity_before = body_motion().velocity_of(params_.chassis.imu.translation());
@@ -460,7 +465,7 @@ void MujocoAckermannPlant::step(const ControlInput& command, double dt)
   read_contact_modes();
   net_acceleration_ = (state_.speed - speed_before) / dt;
   if (window_.needs_to_follow(state_.x, state_.y)) { follow_with_window(); }
-  if (state_.speed >= params_.longitudinal.max_speed) { drive_request_ = std::min(drive_request_, 0.0); }
+  if (sign * state_.speed >= travel_limits(params_.longitudinal, direction_).max_speed) { drive_request_ = std::min(drive_request_, 0.0); }
 }
 
 void MujocoAckermannPlant::apply_forces(MujocoWorld& world)
@@ -483,9 +488,11 @@ void MujocoAckermannPlant::apply_forces(MujocoWorld& world)
 
   const auto axles = axle_torques(traction);
   const double inertia = spin_inertia(params_, wheels_);
+  const double sign = sign_of(direction_);
+  const double top_speed = travel_limits(params_.longitudinal, direction_).max_speed;
   for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
     const auto& tire = tires_.at(wheel);
-    // [N·m] The differential of the axle gives each wheel half of its torque.
+    // [N·m] Along the travel. The differential of the axle gives each wheel half of its torque.
     const double axle_torque = 0.5 * (is_front(wheel) ? axles.front : axles.rear) * params_.body.mass * tire.rolling_radius();
     // The brake and the rolling resistance act as friction: at most the torque that stops the wheel in this step.
     const double brake = std::max(-axle_torque, 0.0);
@@ -497,19 +504,20 @@ void MujocoAckermannPlant::apply_forces(MujocoWorld& world)
       return inertia * (rate - world.state().qvel[dof]) / world.model().opt.timestep - tire_torque;
     };
     // The motor does not turn the wheel past its top speed.
-    const double most_drive = std::max(0.0, torque_to_reach(params_.longitudinal.max_speed / tire.rolling_radius()));
-    const double drive = std::clamp(axle_torque, 0.0, most_drive);
+    const double most_drive = std::max(0.0, sign * torque_to_reach(sign * top_speed / tire.rolling_radius()));
+    const double drive = sign * std::clamp(axle_torque, 0.0, most_drive);
     const double stopping = torque_to_reach(0.0) - drive;
     world.state().qfrc_applied[dof] += drive + std::clamp(stopping, -most_friction, most_friction);
   }
 }
 
-// The drivetrain splits the drive between the axles, and the brake balance splits the braking. Per unit mass.
+// The drivetrain splits the drive between the axles, and the brake balance splits the braking. Per unit mass and
+// along the travel.
 auto MujocoAckermannPlant::axle_torques(const std::array<double, wheel_count>& traction) const -> AxlePair
 {
-  if (applied_drive_ < 0.0) {
-    return { .front = params_.front_brake_share * applied_drive_,
-      .rear = (1.0 - params_.front_brake_share) * applied_drive_ };
+  if (travel_drive_ < 0.0) {
+    return { .front = params_.front_brake_share * travel_drive_,
+      .rear = (1.0 - params_.front_brake_share) * travel_drive_ };
   }
   AxleContacts contacts;
   for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
@@ -518,7 +526,7 @@ auto MujocoAckermannPlant::axle_torques(const std::array<double, wheel_count>& t
     axle.load += load;
     axle.grip += traction.at(wheel) * load;
   }
-  return split_drive(params_.drivetrain, applied_drive_, contacts);
+  return split_drive(params_.drivetrain, travel_drive_, contacts);
 }
 
 void MujocoAckermannPlant::apply_steering(MujocoWorld& world, std::size_t wheel) const

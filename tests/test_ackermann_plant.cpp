@@ -1,5 +1,6 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -473,3 +474,145 @@ TEST_CASE("Ackermann plant: its IMU ahead of the rear axle reads the centripetal
   CHECK(vehicle.imu().acceleration.y() == Approx(vehicle.state().speed * yaw_rate).epsilon(0.02));
 }
 
+
+namespace {
+constexpr auto reverse = control::TravelDirection::reverse;
+
+void run(sim::AckermannPlant& vehicle, const control::DriveCommand& command, double seconds)
+{
+  constexpr double dt = 0.01;
+  for (int i = 0; i < static_cast<int>(seconds / dt); ++i) { vehicle.step(command, dt); }
+}
+}// namespace
+
+TEST_CASE("Ackermann plant: drive in reverse gear backs the vehicle up, to its top speed in reverse",
+  "[ackermann_plant][reverse]")
+{
+  const auto& params = shipped::f150().plant;
+  sim::AckermannPlant vehicle{ params, {} };
+
+  run(vehicle, { .acceleration = 1.5, .direction = reverse }, 5.0);
+
+  CHECK(vehicle.travel_direction() == reverse);
+  CHECK(vehicle.state().x < -5.0);
+  CHECK(vehicle.state().speed == Approx(-params.longitudinal.max_reverse_speed).margin(0.01));
+  CHECK(vehicle.state().speed >= -params.longitudinal.max_reverse_speed);
+  CHECK(vehicle.wheel_speed() < 0.0);
+}
+
+TEST_CASE("Ackermann plant: the brakes stop a vehicle that backs up, and do not push it forward",
+  "[ackermann_plant][reverse]")
+{
+  sim::AckermannPlant vehicle{ shipped::f150().plant, { .speed = -2.0 } };
+
+  double fastest = vehicle.state().speed;
+  double most_acceleration = 0.0;
+  for (int i = 0; i < 300; ++i) {
+    vehicle.step({ .acceleration = -3.0, .turn = 0.2, .direction = reverse }, 0.01);
+    fastest = std::max(fastest, vehicle.state().speed);
+    most_acceleration = std::max(most_acceleration, vehicle.net_acceleration());
+  }
+
+  CHECK(vehicle.state().speed == Approx(0.0).margin(1e-9));
+  CHECK(fastest <= 1e-9);
+  CHECK(most_acceleration > 2.0);
+}
+
+TEST_CASE("Ackermann plant: with its wheels to the left, a vehicle that backs up turns its nose to the right",
+  "[ackermann_plant][reverse]")
+{
+  sim::AckermannPlant vehicle{ shipped::f150().plant, {} };
+
+  run(vehicle, { .acceleration = 1.0, .turn = 0.3, .direction = reverse }, 5.0);
+
+  CHECK(vehicle.actuators().turn == Approx(0.3));
+  CHECK(vehicle.state().yaw < -0.3);
+  CHECK(vehicle.state().y > 1.0);// the tail goes to the left
+}
+
+TEST_CASE("Ackermann plant: the brakes hold the vehicle on a 15% slope in both gears", "[ackermann_plant][reverse]")
+{
+  const auto direction = GENERATE(control::TravelDirection::forward, control::TravelDirection::reverse);
+  const double yaw = GENERATE(0.0, std::numbers::pi);
+  sim::AckermannPlant vehicle{ shipped::f150().plant, { .yaw = yaw }, { .grade_east = 0.15 } };
+
+  run(vehicle, { .acceleration = -3.0, .direction = direction }, 1.0);// the brakes build up
+  const double held_at = vehicle.state().x;
+
+  run(vehicle, { .acceleration = -3.0, .direction = direction }, 5.0);
+
+  CHECK(vehicle.state().x == Approx(held_at).margin(0.005));
+  CHECK(vehicle.state().speed == Approx(0.0).margin(1e-3));
+}
+
+TEST_CASE("Ackermann plant: too much drive in reverse on ice spins the wheels backward", "[ackermann_plant][reverse]")
+{
+  sim::AckermannPlant vehicle{ shipped::f150().plant, {}, {}, { .grip = 0.1 } };
+
+  run(vehicle, { .acceleration = 3.5, .direction = reverse }, 1.0);
+
+  CHECK(vehicle.state().speed < 0.0);
+  CHECK(vehicle.wheel_speed() < vehicle.state().speed - 0.1);
+  CHECK(vehicle.axle_contact_modes().rear == sim::ContactMode::spins);
+}
+
+TEST_CASE("Ackermann plant: hard braking in reverse unloads the front axle, and its wheels lock first",
+  "[ackermann_plant][reverse]")
+{
+  auto params = shipped::f150().plant;
+  params.longitudinal.max_reverse_speed = 10.0;
+  sim::AckermannPlant backward{ params, { .speed = -10.0 }, {}, { .grip = 0.5 } };
+
+  run(backward, { .acceleration = -4.0, .direction = reverse }, 1.0);
+
+  REQUIRE(backward.state().speed < -1.0);
+  CHECK(backward.axle_contact_modes().front == sim::ContactMode::locks);
+  CHECK(backward.axle_contact_modes().rear == sim::ContactMode::grips);
+}
+
+TEST_CASE("Ackermann plant: power limits the drive in reverse", "[ackermann_plant][reverse]")
+{
+  auto params = shipped::f150().plant;
+  params.longitudinal.max_reverse_speed = 10.0;
+  params.body.max_drive_power = 20'000.0;
+  sim::AckermannPlant vehicle{ params, { .speed = -8.0 } };
+
+  run(vehicle, { .acceleration = 3.0, .direction = reverse }, 0.5);
+
+  CHECK(vehicle.applied_drive() < 0.0);
+  CHECK(vehicle.applied_drive() >= Approx(-20'000.0 / (params.body.mass * 8.0)));
+}
+
+TEST_CASE("Ackermann plant: a vehicle that drives forward coasts when it is asked to drive in reverse",
+  "[ackermann_plant][reverse]")
+{
+  sim::AckermannPlant asked{ shipped::f150().plant, { .speed = 5.0 } };
+  sim::AckermannPlant coasting{ shipped::f150().plant, { .speed = 5.0 } };
+
+  run(asked, { .acceleration = 2.0, .direction = reverse }, 1.0);
+  run(coasting, {}, 1.0);
+
+  CHECK(asked.travel_direction() == control::TravelDirection::forward);
+  CHECK(asked.state().speed == Approx(coasting.state().speed));
+}
+
+TEST_CASE("Ackermann plant: after the brakes stopped it, the vehicle takes the reverse gear", "[ackermann_plant][reverse]")
+{
+  sim::AckermannPlant vehicle{ shipped::f150().plant, { .speed = 5.0 } };
+
+  run(vehicle, { .acceleration = -4.0, .direction = reverse }, 3.0);
+  REQUIRE(vehicle.state().speed == Approx(0.0).margin(1e-9));
+  run(vehicle, { .acceleration = 1.0, .direction = reverse }, 2.0);
+
+  CHECK(vehicle.state().speed < -0.5);
+}
+
+TEST_CASE("Ackermann plant: a reset at rest puts it in forward gear", "[ackermann_plant][reverse]")
+{
+  sim::AckermannPlant vehicle{ shipped::f150().plant, { .speed = -1.0 } };
+  REQUIRE(vehicle.travel_direction() == reverse);
+
+  vehicle.reset({});
+
+  CHECK(vehicle.travel_direction() == control::TravelDirection::forward);
+}

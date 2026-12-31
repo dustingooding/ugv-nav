@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "control/command_gate.hpp"
+#include "control/drive_command.hpp"
 #include "control/state_estimate.hpp"
 #include "control/vehicle_state.hpp"
 
@@ -89,12 +90,13 @@ public:
   [[nodiscard]] auto limits() const -> const DirectGateLimits& { return limits_; }
 
   // The newest command of the controller, and when the controller gave it [s].
-  void take(const ControlInput& command, double time);
+  void take(const DriveCommand& command, double time);
   // The newest speed of the estimate.
   void take(const SpeedEstimate& speed) { speed_ = speed; }
 
-  // The command for the actuators at `now` [s]. Empty before the first command. Call it once for each time.
-  [[nodiscard]] auto update(double now) -> std::optional<ControlInput>;
+  // The command for the actuators at `now` [s], in the gear of the newest command. Empty before the first command.
+  // Call it once for each time.
+  [[nodiscard]] auto update(double now) -> std::optional<DriveCommand>;
 
   // Lets the next update() end the stop. It does so only when the vehicle stands and the command is valid.
   void release() { release_ = true; }
@@ -105,7 +107,7 @@ public:
 private:
   struct TimedCommand
   {
-    ControlInput command;
+    DriveCommand command;
     double time{};// [s]
   };
   DirectGateLimits limits_;

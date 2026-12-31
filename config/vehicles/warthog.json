@@ -24,7 +24,7 @@
     // [m/s²] The most force of the motors of each side, per unit mass, to drive or to brake. Enough to carry the
     // vehicle through mud (rolling resistance about 0.3 g) and up a 15% grade on dry ground: an estimate.
     "max_side_force": 5.0,
-    "longitudinal": { "max_acceleration": 4.0, "max_deceleration": 3.0, "max_speed": 5.0 },
+    "longitudinal": { "max_acceleration": 4.0, "max_deceleration": 3.0, "max_speed": 5.0, "max_reverse_speed": 2.0 },
     "body": {
       // 280 kg with the battery + 40 kg of compute, sensors and mounts.
       "mass": 320.0,

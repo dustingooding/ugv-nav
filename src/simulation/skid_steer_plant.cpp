@@ -61,6 +61,7 @@ void SkidSteerPlant::reset(const VehicleState& state)
   actuators_ = {};
   net_acceleration_ = 0.0;
   speed_setpoint_ = state.speed;
+  direction_ = moving_direction(state.speed);
   left_side_speed_ = state.speed;
   right_side_speed_ = state.speed;
   body_ = make_wheeled_body_state(terrain_, state, contact_count);
@@ -77,8 +78,12 @@ void SkidSteerPlant::reset(const VehicleState& state)
 void SkidSteerPlant::update_speed_setpoint(const SideDriveCommand& command, double dt)
 {
   const double ramp = std::abs(command.acceleration) * dt;
-  const double gap = command.speed - speed_setpoint_;
-  speed_setpoint_ = ramp > 0.0 ? speed_setpoint_ + std::clamp(gap, -ramp, ramp) : command.speed;
+  const double target = std::max(command.speed, -params_.longitudinal.max_reverse_speed);
+  const double gap = target - speed_setpoint_;
+  speed_setpoint_ = ramp > 0.0 ? speed_setpoint_ + std::clamp(gap, -ramp, ramp) : target;
+  if (speed_setpoint_ != 0.0) {
+    direction_ = gear_after_request(direction_, moving_direction(speed_setpoint_), state_.speed);
+  }
 }
 
 // Each contact of a side gets the share of its motor's limits that its load gives it. The force that drives the side
@@ -136,7 +141,7 @@ void SkidSteerPlant::step(const SideDriveCommand& command, double dt)
     terrain_,
     params_.body,
     params_.traction,
-    params_.longitudinal.max_speed,
+    travel_limits(params_.longitudinal, direction_),
     dt);
   state_ = to_pose(body_, terrain_);
   // A side whose motor is at its limit runs slower than its target.

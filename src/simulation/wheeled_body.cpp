@@ -358,10 +358,11 @@ namespace {
   // A braked wheel at rest is a speed-held contact at speed 0, with the brake as its motor: the brake applies only the
   // force that holds the wheel, up to the brake force. A wheel at rest is one that is not slipping, with no wheel speed
   // and a ground speed that the brake stops in one step.
-  void hold_with_brake(Contact& wheel, const WheelState& state, double dt)
+  void hold_with_brake(Contact& wheel, const WheelState& state, TravelDirection direction, double dt)
   {
-    const double brake = -wheel.torque;
-    if (wheel.held_speed or brake <= 0.0 or state.slipping or state.speed > 0.0) { return; }
+    const double brake = -sign_of(direction) * wheel.torque;
+    const double wheel_speed = sign_of(direction) * state.speed;
+    if (wheel.held_speed or brake <= 0.0 or state.slipping or wheel_speed > 0.0) { return; }
     if (std::abs(wheel.ground_speed) > brake * dt) { return; }
     wheel.held_speed = 0.0;
     wheel.motor = MotorLimits{ .forward = brake, .backward = brake };
@@ -388,9 +389,10 @@ namespace {
     return limited;
   }
 
-  auto contact_mode(const WheelState& wheel, double ground_speed, bool grips) -> ContactMode
+  auto contact_mode(const WheelState& wheel, double ground_speed, TravelDirection direction, bool grips) -> ContactMode
   {
-    if (wheel.slipping) { return wheel.speed > ground_speed ? ContactMode::spins : ContactMode::locks; }
+    const double slip = sign_of(direction) * (wheel.speed - ground_speed);
+    if (wheel.slipping) { return slip > 0.0 ? ContactMode::spins : ContactMode::locks; }
     return grips ? ContactMode::grips : ContactMode::slides;
   }
 }// namespace
@@ -430,7 +432,7 @@ auto step_wheeled_body(WheeledBodyState& state,
   const Terrain& terrain,
   const VehicleBody& body,
   const TractionCurve& traction,
-  double max_speed,
+  const TravelLimits& travel,
   double dt) -> WheeledBodyStep
 {
   const auto frame = frame_at(state, terrain);
@@ -466,7 +468,7 @@ auto step_wheeled_body(WheeledBodyState& state,
     contact.rolling =
       wheel.rolling_resistance * wheel.load * std::tanh(contact.ground_speed / rolling_onset_speed);
     other.add(contact.offset, -contact.rolling * contact.along);
-    hold_with_brake(contact, state.wheels[index], dt);
+    hold_with_brake(contact, state.wheels[index], travel.direction, dt);
     contacts.push_back(contact);
   }
 
@@ -534,16 +536,16 @@ auto step_wheeled_body(WheeledBodyState& state,
   Eigen::Matrix2d turned = rotation(yaw_rate * dt);
   Vector2 new_center_velocity = turned.transpose() * center_velocity;
   Vector2 new_base_velocity = new_center_velocity - yaw_rate * left_of(center);
-  // Forward only, within the top speed. The brakes or the drive hold the body where it would roll back. With all
-  // wheels gripping, nothing else can move then: the body is at rest.
-  const bool held = new_base_velocity.x() < 0.0;
+  // Only the way of the gear, within the top speed. The brakes or the drive hold the body where it would roll against
+  // the gear. With all wheels gripping, nothing else can move then: the body is at rest.
+  const bool held = sign_of(travel.direction) * new_base_velocity.x() < 0.0;
   if (held and std::ranges::all_of(grips, [](bool grip) { return grip; })) {
     yaw_rate = 0.0;
     turned = Eigen::Matrix2d::Identity();
     new_center_velocity = Vector2::Zero();
     new_base_velocity = Vector2::Zero();
   }
-  const double forward_change = std::clamp(new_base_velocity.x(), 0.0, max_speed) - new_base_velocity.x();
+  const double forward_change = travel.speeds().nearest_to(new_base_velocity.x()) - new_base_velocity.x();
   new_base_velocity.x() += forward_change;
   new_center_velocity.x() += forward_change;
   const double turn = yaw_rate * dt;
@@ -583,10 +585,10 @@ auto step_wheeled_body(WheeledBodyState& state,
         .grip = wheel.grip,
         .peak = wheel.peak,
         .inertia_ratio = wheels[i].inertia_ratio,
-        .max_speed = max_speed },
+        .speeds = travel.speeds() },
       dt);
     }
-    result.contact_modes.push_back(contact_mode(state.wheels[i], ground_speed, grips[i]));
+    result.contact_modes.push_back(contact_mode(state.wheels[i], ground_speed, travel.direction, grips[i]));
     result.drive += tires[i].drive;
     result.longitudinal_force += wheel.force(tires[i]).x() - wheel.rolling * wheel.along.x();
     result.lateral_force += wheel.force(tires[i]).y() - wheel.rolling * wheel.along.y();

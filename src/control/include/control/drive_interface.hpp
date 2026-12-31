@@ -2,6 +2,7 @@
 
 #include <concepts>
 
+#include "control/drive_command.hpp"
 #include "control/tracking_controller.hpp"
 #include "control/vehicle_state.hpp"
 
@@ -32,12 +33,15 @@ concept HoldsSpeed = DriveInterface<Drive> and requires(const typename Drive::Co
   { command.speed } -> std::convertible_to<double>;
 };
 
-// A drive that takes the controller command as it is.
+// A drive that takes the controller command as it is, in forward gear.
 struct DirectDrive
 {
-  using Command = ControlInput;
+  using Command = DriveCommand;
 
-  [[nodiscard]] auto command(const DriveRequest& request) const -> ControlInput { return request.output.command; }
+  [[nodiscard]] auto command(const DriveRequest& request) const -> DriveCommand
+  {
+    return drive_command(request.output.command, TravelDirection::forward);
+  }
   void reset() {}
 };
 

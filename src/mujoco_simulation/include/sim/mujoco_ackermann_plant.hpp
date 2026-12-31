@@ -68,7 +68,7 @@ public:
     SurfaceField surface = {},
     const SprungWheelParams& wheels = {});
 
-  void step(const ControlInput& command, double dt);
+  void step(const DriveCommand& command, double dt);
   void reset(const VehicleState& state);
   void set_params(const AckermannPlantParams& params);
   // Puts the truck on its wheels on new ground. The same ground again changes nothing.
@@ -80,6 +80,8 @@ public:
 
   // The place of base_link, its heading over the ground, and its speed along that heading, negative when it rolls back.
   [[nodiscard]] auto state() const -> const VehicleState& { return state_; }
+  // The gear that the vehicle is in.
+  [[nodiscard]] auto travel_direction() const -> TravelDirection { return direction_; }
   [[nodiscard]] auto actuators() const -> const ControlInput& { return actuators_; }
   [[nodiscard]] auto params() const -> const AckermannPlantParams& { return params_; }
   [[nodiscard]] auto terrain() const -> const Terrain& { return terrain_; }
@@ -89,7 +91,7 @@ public:
   [[nodiscard]] auto imu() const -> MountedImuReading { return at_mount(imu_, params_.chassis.imu); }
   [[nodiscard]] auto wheel_speed() const -> double;
   [[nodiscard]] auto axle_contact_modes() const -> const AxleContactModes& { return axle_contact_modes_; }
-  [[nodiscard]] auto applied_drive() const -> double { return applied_drive_; }
+  [[nodiscard]] auto applied_drive() const -> double { return sign_of(direction_) * travel_drive_; }
 
   // The true motion of the body in space, for the sensors on it.
   [[nodiscard]] auto body_motion() const -> BodyMotion;
@@ -140,10 +142,11 @@ private:
   std::array<WheelJoints, wheel_count> joints_{};
 
   VehicleState state_;
+  TravelDirection direction_{ TravelDirection::forward };
   ControlInput actuators_{};
   double steering_rate_{};// [rad/s] of the lagged steering
-  double drive_request_{};
-  double applied_drive_{};
+  double drive_request_{};// along the travel
+  double travel_drive_{};// of the motor or the brakes, along the travel
   std::array<double, wheel_count> rolling_resistance_{};// of the ground under each wheel
   double net_acceleration_{};
   double lateral_slip_{};
@@ -155,6 +158,7 @@ static_assert(VehiclePlant<MujocoAckermannPlant>);
 static_assert(HasVehicleSensors<MujocoAckermannPlant>);
 static_assert(HasAxleContacts<MujocoAckermannPlant>);
 static_assert(HasBodyMotion<MujocoAckermannPlant>);
+static_assert(HasTravelDirection<MujocoAckermannPlant>);
 static_assert(CanRollOver<MujocoAckermannPlant>);
 
 }// namespace sim

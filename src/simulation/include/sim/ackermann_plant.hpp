@@ -3,6 +3,7 @@
 #include <utility>
 
 #include "control/chassis.hpp"
+#include "control/drive_command.hpp"
 #include "control/drivetrain.hpp"
 #include "control/imu_mount.hpp"
 #include "control/surface.hpp"
@@ -19,6 +20,7 @@ using control::AxlePair;
 using control::Axles;
 using control::Chassis;
 using control::ControlInput;
+using control::DriveCommand;
 using control::Drivetrain;
 using control::ImuReading;
 using control::LongitudinalLimits;
@@ -62,7 +64,7 @@ struct AckermannPlantParams
 // - Gravity, rolling resistance and drag act as forces.
 // - The tire forces turn the body. An axle that cannot carry its force slides: the front axle understeers, the rear
 //   axle oversteers.
-// - The vehicle moves forward only.
+// - The vehicle moves only the way of its gear. It changes the gear only at rest (see gear_after_request).
 // - Drive or braking that is larger than the grip of an axle spins or locks its wheels. They grip again when the demand
 //   is within the grip.
 class AckermannPlant
@@ -73,7 +75,7 @@ public:
     Terrain terrain = {},
     SurfaceField surface = {});
 
-  void step(const ControlInput& command, double dt);
+  void step(const DriveCommand& command, double dt);
   void reset(const VehicleState& state);
   void set_params(const AckermannPlantParams& params) { params_ = params; }
   void set_terrain(Terrain terrain);
@@ -83,6 +85,8 @@ public:
   void displace(double lateral_offset, double yaw_offset);
 
   [[nodiscard]] auto state() const -> const VehicleState& { return state_; }
+  // The gear that the vehicle is in.
+  [[nodiscard]] auto travel_direction() const -> TravelDirection { return direction_; }
   [[nodiscard]] auto actuators() const -> const ControlInput& { return actuators_; }
   [[nodiscard]] auto params() const -> const AckermannPlantParams& { return params_; }
   [[nodiscard]] auto terrain() const -> const Terrain& { return terrain_; }
@@ -100,7 +104,8 @@ public:
   [[nodiscard]] auto axle_wheel_speeds() const -> AxlePair;
   // How each axle met the ground in the last step.
   [[nodiscard]] auto axle_contact_modes() const -> const AxleContactModes& { return axle_contact_modes_; }
-  // [m/s²] Drive that the motor applies at the driven wheels, per unit mass, as its torque sensor reads it. While the
+  // [m/s²] Drive that the motor applies at the driven wheels, per unit mass, as its torque sensor reads it. It is
+  // positive toward the nose, so the drive of a vehicle that backs up is negative and its braking is positive. While the
   // tires grip, this is the force that they pass. While the wheels spin, it is more.
   [[nodiscard]] auto applied_drive() const -> double { return applied_drive_; }
 
@@ -117,8 +122,9 @@ private:
   Terrain terrain_;
   SurfaceField surface_;
   WheeledBodyState body_;
+  TravelDirection direction_{ TravelDirection::forward };
   ControlInput actuators_{};// drive acceleration and wheel angle that the actuators give
-  double drive_request_{};// lagged actuator demand
+  double drive_request_{};// lagged actuator demand, along the travel
   double applied_drive_{};
   double net_acceleration_{};
   double longitudinal_force_{};// ground force along the body in the last step, for the load transfer
@@ -127,8 +133,7 @@ private:
 };
 
 static_assert(VehiclePlant<AckermannPlant>);
-
-static_assert(VehiclePlant<AckermannPlant>);
+static_assert(HasTravelDirection<AckermannPlant>);
 static_assert(HasVehicleSensors<AckermannPlant>);
 static_assert(HasAxleContacts<AckermannPlant>);
 

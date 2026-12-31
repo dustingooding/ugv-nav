@@ -12,6 +12,7 @@ using control::axle_loads;
 using control::AxleContacts;
 using control::AxlePair;
 using control::ControlInput;
+using control::DriveCommand;
 using control::DrivenAxles;
 using control::power_limited_drive;
 using control::standard_gravity;
@@ -43,13 +44,17 @@ AckermannPlant::AckermannPlant(AckermannPlantParams params,
   Terrain terrain,
   SurfaceField surface)
   : params_{ params }, state_{ initial_state }, terrain_{ std::move(terrain) }, surface_{ std::move(surface) },
-    body_{ make_wheeled_body_state(terrain_, initial_state, axle_count) }
+    body_{ make_wheeled_body_state(terrain_, initial_state, axle_count) },
+    direction_{ moving_direction(initial_state.speed) }
 {}
 
-void AckermannPlant::step(const ControlInput& command, double dt)
+void AckermannPlant::step(const DriveCommand& command, double dt)
 {
+  direction_ = gear_after_request(direction_, command.direction, state_.speed);
+  // The motor does not drive against the gear that the driver asks for. The brakes work in each gear.
+  const bool in_gear = direction_ == command.direction;
   update_steering(command.turn, dt);
-  update_drive_request(command.acceleration, dt);
+  update_drive_request(in_gear ? command.acceleration : std::min(command.acceleration, 0.0), dt);
 
   const auto front_ground = ground_under(params_.axles.front);
   const auto rear_ground = ground_under(params_.axles.rear);
@@ -60,7 +65,7 @@ void AckermannPlant::step(const ControlInput& command, double dt)
     .front = { .load = loads.front, .grip = front_ground.traction_coefficient * loads.front },
     .rear = { .load = loads.rear, .grip = rear_ground.traction_coefficient * loads.rear },
   };
-  applied_drive_ = power_limited(drive_request_);
+  applied_drive_ = sign_of(direction_) * power_limited(drive_request_);
   const auto torques = axle_torques(applied_drive_, contacts);
 
   const double wheel_inertia_ratio = params_.tires.wheel_inertia_ratio / static_cast<double>(axle_count);
@@ -80,9 +85,9 @@ void AckermannPlant::step(const ControlInput& command, double dt)
       .rolling_resistance = rear_ground.rolling_resistance,
       .inertia_ratio = wheel_inertia_ratio },
   };
-  const double max_speed = params_.longitudinal.max_speed;
+  const auto travel = travel_limits(params_.longitudinal, direction_);
   const auto result =
-    step_wheeled_body(body_, wheels, body_geometry(), terrain_, params_.body, params_.tires, max_speed, dt);
+    step_wheeled_body(body_, wheels, body_geometry(), terrain_, params_.body, params_.tires, travel, dt);
   state_ = to_pose(body_, terrain_);
   actuators_.acceleration = result.drive;
   net_acceleration_ = result.net_acceleration;
@@ -92,7 +97,7 @@ void AckermannPlant::step(const ControlInput& command, double dt)
 
   // Anti-windup: a drive that the vehicle cannot act on at top speed does not accumulate. Brakes at rest stay applied:
   // they hold the vehicle where it stands, as far as they can.
-  if (state_.speed >= max_speed and drive_request_ > 0.0) {
+  if (sign_of(direction_) * state_.speed >= travel.max_speed and drive_request_ > 0.0) {
     drive_request_ = 0.0;
   }
 }
@@ -100,6 +105,7 @@ void AckermannPlant::step(const ControlInput& command, double dt)
 void AckermannPlant::reset(const VehicleState& state)
 {
   state_ = state;
+  direction_ = moving_direction(state.speed);
   body_ = make_wheeled_body_state(terrain_, state, axle_count);
   actuators_ = {};
   drive_request_ = 0.0;
@@ -172,18 +178,19 @@ auto AckermannPlant::ground_under(const Eigen::Isometry3d& contact) const -> Veh
   return with_surface(params_.body, surface_.at(x, y));
 }
 
-// Engine power limits the drive at speed. The tires apply the grip of the ground.
+// Engine power limits the drive at speed. The tires apply the grip of the ground. `drive` is along the travel.
 auto AckermannPlant::power_limited(double drive) const -> double
 {
+  const double sign = sign_of(direction_);
   const auto speeds = axle_wheel_speeds();
-  const double fastest = std::max({ state_.speed, speeds.front, speeds.rear });
+  const double fastest = std::max({ sign * state_.speed, sign * speeds.front, sign * speeds.rear });
   return std::min(drive, power_limited_drive(params_.body, fastest));
 }
 
 // The drivetrain splits the drive. The brake balance splits the braking.
 auto AckermannPlant::axle_torques(double drive, const AxleContacts& axles) const -> AxlePair
 {
-  if (drive >= 0.0) { return split_drive(params_.drivetrain, drive, axles); }
+  if (sign_of(direction_) * drive >= 0.0) { return split_drive(params_.drivetrain, drive, axles); }
   return { .front = params_.front_brake_share * drive, .rear = (1.0 - params_.front_brake_share) * drive };
 }
 

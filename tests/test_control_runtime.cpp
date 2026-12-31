@@ -707,7 +707,7 @@ TEST_CASE("Control runtime: it drives a vehicle along a route to its end", "[con
     const auto command = runtime.cycle(cycle_at(time, state));
     REQUIRE(command.has_value());
     largest_lateral_error = std::max(largest_lateral_error, std::abs(status.lateral_error));
-    state = control::step(vehicle, state, *command, period);
+    state = control::step(vehicle, state, { .acceleration = command->acceleration, .turn = command->turn }, period);
     state.speed = std::max(0.0, state.speed);
   }
 

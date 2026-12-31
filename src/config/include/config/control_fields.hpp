@@ -50,6 +50,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::Longitudinal
   visitor.field("max_acceleration", limits.max_acceleration);
   visitor.field("max_deceleration", limits.max_deceleration);
   visitor.field("max_speed", limits.max_speed);
+  visitor.field("max_reverse_speed", limits.max_reverse_speed);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, control::VehicleBody& body)

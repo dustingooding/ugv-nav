@@ -3,6 +3,7 @@
 #include <cmath>
 #include <concepts>
 
+#include "control/drive_command.hpp"
 #include "control/imu_mount.hpp"
 #include "control/side_drive_command.hpp"
 #include "control/terrain.hpp"
@@ -16,7 +17,7 @@ using control::VehicleState;
 
 // The simulated "real" vehicle: it receives commands of its drive and integrates its own dynamics, which differ from
 // the model.
-template<typename Plant, typename Command = ControlInput>
+template<typename Plant, typename Command = control::DriveCommand>
 concept VehiclePlant =
   requires(Plant plant, const Plant& const_plant, const Command& command, const VehicleState& state, double value) {
     plant.step(command, value);
@@ -34,6 +35,12 @@ concept VehiclePlant =
 template<typename Plant>
 concept HasMountedImu = requires(const Plant& plant) {
   { plant.imu() } -> std::same_as<control::MountedImuReading>;
+};
+
+// A drive that also moves the vehicle backward.
+template<typename Plant>
+concept HasTravelDirection = requires(const Plant& plant) {
+  { plant.travel_direction() } -> std::same_as<control::TravelDirection>;
 };
 
 // The mean speed of the driven wheels or sides [m/s].

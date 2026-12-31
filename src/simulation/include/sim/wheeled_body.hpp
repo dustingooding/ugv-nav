@@ -10,6 +10,7 @@
 #include "control/vehicle_body.hpp"
 #include "control/vehicle_state.hpp"
 #include "sim/tire.hpp"
+#include "sim/travel_limits.hpp"
 
 namespace sim {
 
@@ -57,7 +58,9 @@ struct WheelInput
 {
   Eigen::Vector2d position{ Eigen::Vector2d::Zero() };// the contact in the x-y plane of base_link
   double steer{};// angle of the wheel heading from the x axis of base_link, positive left
-  double torque{};// drive (positive) or brake (negative), as a tire force per unit mass of the vehicle
+  // As a tire force per unit mass of the vehicle, along the wheel heading: drive (positive) or brake (negative) in
+  // forward gear. In reverse gear, the drive is negative and the brake is positive.
+  double torque{};
   double load{};// normal load per unit mass of the vehicle
   double traction_coefficient{};// μ of the ground under the wheel
   double rolling_resistance{};// C_rr of the ground under the wheel
@@ -108,7 +111,7 @@ struct WheeledBodyStep
 //   asks (understeer). A sliding rear axle lets the body turn more (oversteer). A skid-steer side turns the body only
 //   when the ends of its ground patch slide sideways (scrub), at rest or at a turn too tight for their slip angle.
 // - The yaw rate is a state of the body. The moments of the tire forces about the center of mass change it.
-// - base_link moves forward only, at most at `max_speed`.
+// - base_link moves only the way of the gear, at most at its top speed (see TravelLimits).
 // `body` gives the drag and the mass. The wheels give the ground under them.
 auto step_wheeled_body(WheeledBodyState& state,
   std::span<const WheelInput> wheels,
@@ -116,7 +119,7 @@ auto step_wheeled_body(WheeledBodyState& state,
   const Terrain& terrain,
   const VehicleBody& body,
   const TractionCurve& traction,
-  double max_speed,
+  const TravelLimits& travel,
   double dt) -> WheeledBodyStep;
 
 }// namespace sim

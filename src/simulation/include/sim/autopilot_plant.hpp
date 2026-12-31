@@ -145,8 +145,8 @@ public:
   void step(const GuidedCommand& command, double dt)
   {
     const auto& params = vehicle_.params();
-    vehicle_.step(
-      autopilot_.step(command, state(), { .longitudinal = params.longitudinal, .steering = params.steering }, dt), dt);
+    const ActuatorLimits limits{ .longitudinal = params.longitudinal, .steering = params.steering };
+    vehicle_.step(drive_command(autopilot_.step(command, state(), limits, dt), TravelDirection::forward), dt);
   }
   void command_arrived() { autopilot_.command_arrived(); }
   void reset(const VehicleState& state)
@@ -161,6 +161,11 @@ public:
   void set_surface(SurfaceField surface) { vehicle_.set_surface(std::move(surface)); }
 
   [[nodiscard]] auto state() const -> const VehicleState& { return vehicle_.state(); }
+  [[nodiscard]] auto travel_direction() const -> TravelDirection
+    requires HasTravelDirection<Vehicle>
+  {
+    return vehicle_.travel_direction();
+  }
   [[nodiscard]] auto actuators() const -> const ControlInput& { return vehicle_.actuators(); }
   [[nodiscard]] auto imu() const -> MountedImuReading { return vehicle_.imu(); }
   [[nodiscard]] auto wheel_speed() const -> double { return vehicle_.wheel_speed(); }

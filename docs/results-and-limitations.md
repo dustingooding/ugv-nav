@@ -85,7 +85,8 @@ slides back down a slope that is too steep.
   and the friction polygon.
 - **A kinematic prediction model.** It suits lateral accelerations below about 0.4 g. For aggressive driving, use a
   dynamic bicycle model behind the same interface.
-- **Forward driving only.** The QP enforces `v ≥ 0`, and the plant does not reverse.
+- **Forward driving only.** The QP enforces `v ≥ 0`, and the guidance never asks for the reverse gear. The simulated
+  vehicles have one (`max_reverse_speed`).
 - **Actuator lag is not in the prediction model.** It shows as model mismatch. A state that includes the turn input
   can capture it.
 - **Skid-steer pivots overshoot.** A large pivot at zero speed overshoots by about 8° before it settles, because the

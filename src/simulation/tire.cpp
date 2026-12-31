@@ -119,7 +119,7 @@ void update_wheel_speed(WheelState& wheel, const WheelStep& step, double dt)
   const auto grip_again = [&] {
     const double reference = slip_reference(ground_speed, ground_speed);
     wheel.speed =
-      std::clamp(ground_speed + gripping_slip(step.passed, step.grip, step.peak, reference), 0.0, step.max_speed);
+      step.speeds.nearest_to(ground_speed + gripping_slip(step.passed, step.grip, step.peak, reference));
     wheel.slipping = false;
   };
   if (step.grips) {
@@ -127,12 +127,12 @@ void update_wheel_speed(WheelState& wheel, const WheelStep& step, double dt)
     return;
   }
   if (step.rolling_slip) {
-    wheel.speed = std::clamp(ground_speed + *step.rolling_slip, 0.0, step.max_speed);
+    wheel.speed = step.speeds.nearest_to(ground_speed + *step.rolling_slip);
     wheel.slipping = false;
     return;
   }
   const double spun_slip = step.previous_slip + step.unpassed_drive / step.inertia_ratio * dt;
-  wheel.speed = std::clamp(ground_speed + spun_slip, 0.0, step.max_speed);
+  wheel.speed = step.speeds.nearest_to(ground_speed + spun_slip);
   const double slip = wheel.speed - ground_speed;
   // A slide ends when the drag of the tire brings the slip back through zero.
   const bool reversed = wheel.slipping and step.previous_slip * slip < 0.0;
