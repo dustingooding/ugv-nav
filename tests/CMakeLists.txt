@@ -41,7 +41,6 @@ add_executable(
   test_path_shift.cpp
   test_dubins.cpp
   test_speed_profile.cpp
-  test_qp_solver.cpp
   test_reference.cpp
   test_disturbance_estimator.cpp
   test_turn_response.cpp
@@ -90,6 +89,13 @@ add_executable(guidance_tests test_control_runtime.cpp test_command_gate.cpp com
   test_tipping.cpp test_ground_recorder.cpp test_shifted_path.cpp test_shift_planner.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)
 catch_discover_tests(guidance_tests)
+# The QP of the MPC, against the same problem with sparse matrices, solved by OSQP.
+add_executable(qp_tests test_qp_solver.cpp test_mpc_qp.cpp test_osqp_reference.cpp osqp_reference.cpp
+  sparse_mpc_reference.cpp allocation_count.cpp)
+target_link_libraries(qp_tests PRIVATE control::control osqpstatic Catch2::Catch2WithMain)
+# allocation_count.cpp counts the calls of the C allocator.
+target_link_options(qp_tests PRIVATE LINKER:--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=aligned_alloc,--wrap=posix_memalign)
+catch_discover_tests(qp_tests)
 # The references round as the steps in Ada do (see assured.gpr).
 set_source_files_properties(command_gate_reference.cpp direct_gate_reference.cpp safety_decisions_reference.cpp
   PROPERTIES COMPILE_OPTIONS -ffp-contract=off)

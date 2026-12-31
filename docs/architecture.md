@@ -197,7 +197,7 @@ flowchart TB
     recorder["<b>Ground recorder</b><br/>[GroundRecorder]<br/>best reading of each stretch"]:::vehicle
     smoother["<b>Pose smoother</b><br/>[PoseSmoother]<br/>spreads a position correction over time"]:::vehicle
     guidance["<b>Guidance</b><br/>[GuidanceRunner]<br/>course, speed profile, progress, stops,<br/>zones, local costmap, impasse evidence"]:::vehicle
-    mpc["<b>Controller</b><br/>[MpcController, QpSolver with OSQP]<br/>tracks the reference over the horizon"]:::vehicle
+    mpc["<b>Controller</b><br/>[MpcController, MpcQp, QpSolver with DAQP]<br/>tracks the reference over the horizon"]:::vehicle
     drive["<b>Drive interface</b><br/>[DirectDrive, SideSpeedDrive or GuidedDrive]<br/>makes the command of the drive"]:::vehicle
   end
 
@@ -555,7 +555,7 @@ flowchart TB
   httplib["cpp-httplib"]:::ext
   json["nlohmann/json"]:::ext
   mavheaders["MAVLink headers"]:::ext
-  osqp["OSQP"]:::ext
+  daqp["DAQP (solver core)"]:::ext
   eigen["Eigen"]:::ext
 
   exe --> app
@@ -573,7 +573,7 @@ flowchart TB
   mavlink --> mavheaders
   control --> costmap
   control --> assured
-  control --> osqp
+  control --> daqp
   control --> eigen
 
   classDef vehicle fill:#1168bd,stroke:#0b4884,color:#ffffff

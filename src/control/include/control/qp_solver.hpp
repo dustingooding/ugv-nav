@@ -1,54 +1,24 @@
 #pragma once
 
 #include <memory>
-#include <optional>
 
 #include <Eigen/Dense>
-#include <Eigen/Sparse>
+
+#include "control/condensed_qp.hpp"
 
 namespace control {
 
-// minimize 1/2 x' H x + g' x  subject to  lower <= C x <= upper
-struct QpProblem
-{
-  Eigen::SparseMatrix<double> hessian;
-  Eigen::VectorXd gradient;
-  Eigen::SparseMatrix<double> constraints;
-  Eigen::VectorXd lower;
-  Eigen::VectorXd upper;
-};
-
 struct QpSettings
 {
-  // Defaults for a deterministic real-time WCET: a limit on iterations and no polish.
-  // - With warm starting, a solve converges in about 30 to 60 iterations, so the limit seldom applies. When it applies, the
-  //   warm-started solution is still usable. This is the real-time-iteration trade.
-  // - Polish is a refinement after the solve with a variable time. The controller does not need it.
-  // - A warm start that is within the tolerance stops at the first check. At a high control rate each solve changes
-  //   the problem by less than a loose tolerance, so the solution lags the problem. 1e-4 holds the tracking at 1 kHz
-  //   to that at 100 Hz.
+  // The cap on the changes of the working set in one solve, which bounds its time. With a warm start, most solves need
+  // one iteration. At the cap, the solution is the last point of the solver: it can break limits, so the controller puts
+  // the inputs within their limits.
   int max_iterations{ 100 };
-  double absolute_tolerance{ 1e-4 };
-  double relative_tolerance{ 1e-4 };
-  bool polish{ false };
-  // Adaptive rho re-factorizes the KKT system during some solves, which can make a slow solve. It is on because it
-  // gives a better solution for the coupled limits of the skid-steer (see DESIGN.md, decision log).
-  bool adaptive_rho{ true };
 };
 
+// solved_inaccurate: the solver changed the same constraints again and again, and then ignored violations at the level
+// of rounding.
 enum class QpStatus { solved, solved_inaccurate, max_iterations, infeasible, failed };
-
-struct QpResult
-{
-  QpStatus status{ QpStatus::failed };
-  Eigen::VectorXd solution;
-  int iterations{};
-  double setup_time_ms{};// KKT factorization: a full setup, or the numeric re-factorization of an in-place update
-  double solve_time_ms{};// the ADMM iterations only
-  double objective{};
-};
-
-inline constexpr double qp_infinity = 1e30;
 
 [[nodiscard]] constexpr auto is_usable(QpStatus status) -> bool
 {
@@ -57,10 +27,18 @@ inline constexpr double qp_infinity = 1e30;
 
 auto to_string(QpStatus status) -> const char*;
 
-// A persistent OSQP solver. It factorizes once for each problem structure. While the sparsity pattern of the Hessian
-// and constraints stays the same (the usual case for a fixed horizon and model), it updates the values in place. This
-// skips the symbolic factorization and the allocation at each cycle. A change of pattern or settings causes one new
-// setup. One instance serves one control loop. It is not thread-safe.
+struct QpResult
+{
+  QpStatus status{ QpStatus::failed };
+  int iterations{};
+  double objective{};
+};
+
+// Solves a CondensedQp with DAQP, a dual active-set method.
+// - Each solve starts from the working set of the last one: the constraints that were active. The first solve, and each
+//   solve after reset(), after a failure or after a change of a size of the problem, starts with all slacks at zero.
+// - It allocates memory only when a size of the problem changes.
+// - One instance serves one control loop. It is not thread-safe.
 class QpSolver
 {
 public:
@@ -71,23 +49,22 @@ public:
   QpSolver(const QpSolver&) = delete;
   auto operator=(const QpSolver&) -> QpSolver& = delete;
 
-  // A usable result has a finite solution. The status is `failed` for a problem with a value that is not finite, and when
-  // OSQP reports an error. The next solve then does a full setup, so nothing of the failed one reaches it.
-  auto solve(const QpProblem& problem, const QpSettings& settings, const std::optional<Eigen::VectorXd>& warm_start)
-    -> QpResult;
-  // Clears the factorization, so the next solve does a full setup (for example after a structural change).
+  // The status is `failed` for a problem with a value that is not a number, for a Hessian that is not positive definite,
+  // and when DAQP gives up.
+  auto solve(const CondensedQp& problem, const QpSettings& settings) -> QpResult;
+  // Forgets the working set, so the next solve starts cold.
   void reset();
 
+  // The solution of the last solve. It is finite when the status is usable.
+  [[nodiscard]] auto inputs() const -> const Eigen::VectorXd&;
+  [[nodiscard]] auto slacks() const -> const Eigen::VectorXd&;
+  // The multipliers of the last solve: of the inputs, then of the slacks, then of the rows. A multiplier is positive at an
+  // upper bound, negative at a lower bound, and zero for a constraint that is not active.
+  [[nodiscard]] auto multipliers() const -> const Eigen::VectorXd&;
+
 private:
-  auto fail() -> QpResult;
-
-  struct State;
-  std::unique_ptr<State> state_;
+  struct Workspace;
+  std::unique_ptr<Workspace> workspace_;
 };
-
-// One-shot solve: sets up and tears down the solver at each call. Tests use it. The control loop uses QpSolver.
-auto solve_qp(const QpProblem& problem,
-  const QpSettings& settings,
-  const std::optional<Eigen::VectorXd>& warm_start = std::nullopt) -> QpResult;
 
 }// namespace control

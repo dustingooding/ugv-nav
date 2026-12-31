@@ -63,8 +63,6 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
     double sum_squared_lateral{ 0.0 };
     double max_assembly_ms{ 0.0 };
     double sum_assembly_ms{ 0.0 };
-    double max_setup_ms{ 0.0 };
-    double sum_setup_ms{ 0.0 };
     double max_solve_ms{ 0.0 };
     double sum_solve_ms{ 0.0 };
     double max_compute_ms{ 0.0 };// worst-case total controller time: the real-time WCET
@@ -147,8 +145,6 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
       sum_squared_lateral += lateral * lateral;
       max_assembly_ms = std::max(max_assembly_ms, diagnostics.assembly_time_ms);
       sum_assembly_ms += diagnostics.assembly_time_ms;
-      max_setup_ms = std::max(max_setup_ms, diagnostics.setup_time_ms);
-      sum_setup_ms += diagnostics.setup_time_ms;
       max_solve_ms = std::max(max_solve_ms, diagnostics.solve_time_ms);
       sum_solve_ms += diagnostics.solve_time_ms;
       double cycle_ms = diagnostics.compute_time_ms();

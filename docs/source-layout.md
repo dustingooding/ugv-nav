@@ -34,8 +34,13 @@ src/control/              library control::control (namespace control): guidance
   tipping                 static check that a slope does not tip the vehicle
   guidance_runner         GuidanceRunner: from the command, the estimate and the zones to the reference
   reference               heading/speed references; Course::reference_from(s) and the rejoining reference
-  qp_solver               persistent RAII wrapper over OSQP (Eigen sparse in, status/solution/timing out)
-  mpc_controller          MpcController<MotionModel>: QP assembly, SQP iterations, warm start, safe fallback
+  mpc_config              MpcWeights and MpcConfig
+  horizon_reference       the reference states and feedforward inputs of the horizon, and the nominal rollout
+  condensed_horizon       the predicted states as linear functions of the inputs, and their cost
+  condensed_qp            the QP in the inputs and the slacks: dense Hessian, rows of shared expressions
+  mpc_qp                  MpcQp: makes the condensed QP of one control cycle
+  qp_solver               QpSolver: solves a condensed QP with the core of DAQP, on memory of its own
+  mpc_controller          MpcController<MotionModel>: linearization, SQP iterations, safe fallback
   waypoint_mission        progress along the course, laps, closest approach to each waypoint
   tracking_controller     ControlRequest/ControllerOutput and the TrackingController concept
   drive_interface         DriveInterface concept and DirectDrive: from the controller output to the drive command
