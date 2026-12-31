@@ -15,6 +15,7 @@
 #include "control/reading_history.hpp"
 #include "control/side_grip.hpp"
 #include "control/skid_steer_model.hpp"
+#include "control/slip_angle.hpp"
 #include "control/terrain_aware_model.hpp"
 #include "control/turn_response.hpp"
 
@@ -69,6 +70,10 @@ struct GroundEstimatorConfig
   // drive. Reasons: an unmodeled load (mud) can put the inferred drive off by more than the drive until the load is
   // learned, and the learned load also includes actuator lag.
   double inferred_drive_tolerance{ std::numeric_limits<double>::infinity() };
+  // The rotating mass of the driven wheels and the drivetrain, as a fraction of the vehicle mass. While the vehicle
+  // accelerates, this part of a measured drive turns the wheels faster, and the tires do not pass it. The default is for
+  // a drive reading without that part, as that of a simulated plant whose wheels spin up only when they slip.
+  double wheel_inertia_ratio{ 0.0 };
   // Tolerance of the slip ratio that comes from the tire rolling radius. The speed tolerance is separate. The scale
   // error that the wheel speed states adds speed_noise_deviations times its deviation (see Reading::scale_deviation).
   double slip_ratio_tolerance{ 0.0 };
@@ -120,6 +125,10 @@ struct GroundEstimatorConfig
   // the commanded yaw rate are at least these values.
   double understeer_min_speed{ 0.5 };// [m/s]
   double understeer_min_yaw_rate{ 0.05 };// [rad/s]
+  // The slip angles of tires that grip make a vehicle with axles turn less than its steering asks, and hold back its
+  // lateral acceleration at the start of a corner. A difference counts toward a slide only beyond these allowances. They
+  // need axle_grip.
+  SlipAngleParams slip_angle{};
 };
 
 // Learns the grip, the road load and the turn response of the ground from the local sensors. It predicts with the same
@@ -147,6 +156,7 @@ public:
 
 private:
   void align_wheel_speed(const ControlCycleInput& input);
+  void observe_slip_angles(const VehicleState& measured, const ControlCycleInput& input);
   void observe_grip(const VehicleState& measured, const ControlCycleInput& input, const ControlInput& command);
   void observe_turn(const VehicleState& measured, const ControlCycleInput& input);
   void observe_load(const VehicleState& measured, const ControlCycleInput& input, const ControlInput& command);
@@ -179,6 +189,7 @@ private:
   LongitudinalDisturbanceEstimator disturbance_;
   GripEstimator grip_;
   TurnResponseEstimator turn_response_;
+  SlipAngleAllowance slip_angles_;
   double speed_deviation_{};// [m/s] the standard deviation of the speed of the latest estimate
   double grade_deviation_{};// of the grade along the heading: that of the latest estimate, at least grade_tolerance
   double disturbance_settled_{};// [s] that the disturbance estimator has learned while moving, without a slide

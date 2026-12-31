@@ -37,6 +37,8 @@ all vehicles.
 | | Shortfall time constant τ | How quickly a cornering shortfall lowers the learned grip. A slide that a sensor confirms lowers it at once |
 | | Recovery rate after a slide | How quickly the learned grip rises again while no slide occurs |
 | | Caution rate, probe rate, probe fraction | How quickly the vehicle trusts ground that it did not feel yet: at the probe rate while it uses at least the probe fraction of the learned grip, at the caution rate below that |
+| | Slip angle margin (Ackermann) | How much larger than on a linear tire the slip angles can be before a missing turn counts as a slide. A higher value gives fewer false slides in corners and finds a real slide later |
+| | Slip angle change τ (Ackermann) | The filter of the change of the slip angle at the start of a corner. A shorter one follows a quick steering, and passes more noise of the accelerometer |
 | Command gate (guided) | Most yaw accel of a command, command timeout | How fast the yaw rate of the setpoints can change, and how old a command can be before the gate stops the vehicle. They work only behind an autopilot. Lower values than the shipped ones can change drives |
 | Direct gate | Turn rate margin of a command | The most change of the commanded turn, as a multiple of the most steering rate. The F-150 and the X-Maxx have this gate in direct drive. At 1.0, the gate also cuts normal steering of the F-150 on dry ground |
 | | Speed allowance, speed gain of the stop | How far the measured speed can be above the plan of the stop, and the braking that each m/s above that adds. They act only while the gate stops the vehicle |

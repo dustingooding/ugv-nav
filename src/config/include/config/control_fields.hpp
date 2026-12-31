@@ -200,6 +200,15 @@ template<typename Visitor> void describe(Visitor& visitor, control::MpcConfig& m
   visitor.field("axle_grip", mpc.axle_grip);
 }
 
+template<typename Visitor> void describe(Visitor& visitor, control::SlipAngleParams& slip_angle)
+{
+  visitor.field("cornering_stiffness", slip_angle.cornering_stiffness);
+  visitor.field("cornering_stiffness_tolerance", slip_angle.cornering_stiffness_tolerance);
+  visitor.field("margin", slip_angle.margin);
+  visitor.field("axle_mismatch", slip_angle.axle_mismatch);
+  visitor.field("change_time_constant", slip_angle.change_time_constant);
+}
+
 // The limits and the axle layout are not configuration here: they are those of the MPC. Whether the vehicle is
 // speed-driven follows from its drive.
 template<typename Visitor> void describe(Visitor& visitor, control::GroundEstimatorConfig& estimator)
@@ -209,6 +218,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::GroundEstima
   visitor.field("side_grip", estimator.side_grip);
   visitor.field("turn_response", estimator.turn_response);
   visitor.field("inferred_drive_tolerance", estimator.inferred_drive_tolerance);
+  visitor.field("wheel_inertia_ratio", estimator.wheel_inertia_ratio);
   visitor.field("slip_ratio_tolerance", estimator.slip_ratio_tolerance);
   visitor.field("speed_sensing_tolerance", estimator.speed_sensing_tolerance);
   visitor.field("speed_noise_deviations", estimator.speed_noise_deviations);
@@ -226,6 +236,7 @@ template<typename Visitor> void describe(Visitor& visitor, control::GroundEstima
   visitor.field("wheel_slip_ratio_threshold", estimator.wheel_slip_ratio_threshold);
   visitor.field("understeer_min_speed", estimator.understeer_min_speed);
   visitor.field("understeer_min_yaw_rate", estimator.understeer_min_yaw_rate);
+  visitor.field("slip_angle", estimator.slip_angle);
 }
 
 // The ground capability is not configuration: the planner builds it from the map and the vehicle.

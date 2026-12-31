@@ -871,8 +871,9 @@ lower of two ceilings:
   drops at once to the grip that the IMU shows the tires delivered. A filter applies a cornering shortfall alone
   gradually. While no slide occurs, the estimate recovers slowly toward nominal. A shortfall is a slide only when it is
   more than `shortfall_threshold` (0.15 m/s²) and more than `noise_deviations` (3) standard deviations of its noise.
-  The ground estimator gives that noise from what the readings state: the lateral acceleration of the IMU, the speed
-  times the gyro deviation, and the yaw rate times the speed deviation. Wheels spin or lock only past
+  The ground estimator gives that noise from what the readings state: the lateral acceleration of the IMU, the pull of
+  the side slope (vehicles with axles), the speed times the gyro deviation, and the yaw rate times the speed deviation. While the slope
+  estimate settles after the start, the pull of the slope is the largest part. Wheels spin or lock only past
   `wheel_slip_threshold` and past `speed_noise_deviations` (3) standard deviations of the speed difference. With
   `peak_slip_margin` (1.3 on the F-150), wheels also slide when they slip 1.3 times more than at the peak of the tire
   curve for the force that the IMU shows, past the stated errors. On ice this peak is at a slip ratio of 0.015, where
@@ -939,6 +940,23 @@ lower of two ceilings:
   After the slip reads the grip, only delivered acceleration or a new reading raises the estimate. Time and hard use
   then do not raise it.
 
+**Slip angles** (`slip_angle.*`, `SlipAngleAllowance`, vehicles with axles): a tire needs a slip angle `α` to pass a
+side force. So a vehicle with tires that grip turns a little less than its steering asks. A difference counts toward a
+slide only beyond what the slip angles explain.
+- **The angle of an axle** is its side force over its load and the cornering stiffness `C`. The IMU gives the force. The
+  axle layout gives the share and the load of each axle (`axle_shares`). A drive or a climb takes load from the front
+  axle, so its angle is then larger. `C` comes from the vehicle file.
+- **Yaw rate:** `r = v/L · (tan δ − (α_front − α_rear))`. The understeer check and the demanded yaw rate allow for the
+  difference of the angles, and for `axle_mismatch` (0.1) of the larger one. The mismatch covers axles that are not equal:
+  other tires or pressures, or a rolling resistance that is larger on one side.
+- **Lateral acceleration:** the rear axle moves sideways at `−v·α_rear`. While this speed changes, the lateral
+  acceleration is less than the speed times the yaw rate. The demanded force allows for the change, after a filter of
+  `change_time_constant`.
+- **The size:** the allowance is `margin / (1 − cornering_stiffness_tolerance)` times the value for a linear tire of the
+  stated stiffness. The tolerance (0.5) covers softer tires. The margin (1.2) covers the bend of the tire curve.
+- It is an allowance and not a correction. The stiffness is uncertain, and the axle model of the plant has no slip
+  angles. The allowance never makes a slide out of a difference that is none.
+
 **Side grip reading:** with a side layout, the estimator reads the grip of the side that works hardest, not of
 the whole vehicle. The sides share the drive, the braking and the side force by their loads. A turn adds the
 difference of the forces on the sides that works against the scrub moment and gives the yaw acceleration of the body (`k²·ṙ`,
@@ -985,6 +1003,10 @@ as a low grip, and the estimate locked low.
 reports its best source (torque sensor, motor current, or a CAN torque estimate) with its uncertainty. When the vehicle
 has no source, the estimator infers the drive from the IMU and the learned load, with an unbounded tolerance. It then
 does not read the slip against that drive.
+
+A motor also turns its own wheels faster while the vehicle accelerates, and the tires do not pass that part of the drive.
+`GroundEstimatorConfig::wheel_inertia_ratio` takes it off a measured drive, from the IMU acceleration. No vehicle file
+sets it, because the wheels of the axle model spin up only when they slip. `compare_plants` sets it for MuJoCo.
 
 **Tuning:** `MpcWeights`, `MpcConfig` and `GroundEstimatorConfig` hold the main tuning. The vehicle files in
 `config/vehicles/` hold the starting point for each vehicle (section 13). The skid-steer uses a lower cruise speed, and
@@ -1921,6 +1943,10 @@ This section records why the design is as it is, and which approaches it replace
   mass: a gripping axle has no lateral velocity, and the rigid-body solve finds the force for it. This stays exact and
   stable at rest and at `dt = 0.01`. It has no linear-range understeer gradient; understeer starts only when an axle
   saturates.
+- **An allowance for slip angles, not a higher slide threshold.** On MuJoCo the X-Maxx has slip angles, and the estimator
+  took normal cornering on dry ground for a slide. A higher `shortfall_threshold` or `steering_model_tolerance` grows
+  with neither the side force nor the speed, and it finds a slide on ice later everywhere. The allowance grows with the
+  measured force, which is small on ice.
 - **Geometry as frames.** The center of mass, the inertia, the IMU and the axle contacts are poses in `base_link`. The
   plant derives lever arms and heights from them, so a payload is a pose and a mass, not new scalars.
 - **The IMU at its real mount, corrected in the measurement path.** An IMU never sits at `base_link` or the center of

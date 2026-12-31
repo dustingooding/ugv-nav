@@ -75,6 +75,15 @@ template<typename Simulation> auto make_simulation(const app::AppSettings& setti
   return simulation;
 }
 
+// The wheels of MujocoAckermannPlant take a part of the motor drive when the truck accelerates. Those of AckermannPlant
+// take it only when they slip.
+auto with_wheels_that_spin_up(app::AppSettings settings) -> app::AppSettings
+{
+  auto& setup = app::active_ackermann_setup(settings);
+  setup.ground_estimator.wheel_inertia_ratio = setup.plant.tires.wheel_inertia_ratio;
+  return settings;
+}
+
 // The estimator predicts how far the body leans from the gradients of the vehicle file. The springs of
 // MujocoAckermannPlant follow from the frequency in that file, and its body leans by these gradients instead: measured
 // in steady turns and in steady braking.
@@ -181,8 +190,9 @@ try {
         settings.terrain = terrain;
         settings.surface = surface;
         const Drive course{ .scenario = scenario, .terrain = terrain, .surface = surface };
+        const auto sprung = with_wheels_that_spin_up(with_gradients_of_the_sprung_body(settings));
         print(course, "axles", drive<app::AckermannSimulation>(settings, course, duration));
-        print(course, "mujoco", drive<MujocoSimulation>(with_gradients_of_the_sprung_body(settings), course, duration));
+        print(course, "mujoco", drive<MujocoSimulation>(sprung, course, duration));
       }
     }
   }

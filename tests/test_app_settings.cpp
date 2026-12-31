@@ -12,6 +12,7 @@
 
 using Catch::Approx;
 using control::VehicleState;
+using app::AckermannSimulation;
 using app::AppSettings;
 using app::apply_settings;
 using app::KnobRegistry;
@@ -128,6 +129,22 @@ TEST_CASE("The grip learning knobs set the grip estimator of a running simulatio
   CHECK(grip.caution_rate == Approx(0.8));
   CHECK(grip.probe_rate == Approx(1.5));
   CHECK(grip.probe_fraction == Approx(0.6));
+}
+
+TEST_CASE("The slip angle knobs set the ground estimator of a running Ackermann simulation")
+{
+  auto settings = settings_with("x_maxx");
+  auto simulation = make_simulation(settings, VehicleState{});
+  const KnobRegistry registry;
+
+  REQUIRE(registry.apply(settings, "slip_angle_margin", 1.5));
+  REQUIRE(registry.apply(settings, "slip_angle_change_time_constant", 0.2));
+  auto& ackermann = std::get<AckermannSimulation>(simulation);
+  apply_settings(ackermann, settings);
+
+  const auto& slip_angle = ackermann.ground_estimator().config().slip_angle;
+  CHECK(slip_angle.margin == Approx(1.5));
+  CHECK(slip_angle.change_time_constant == Approx(0.2));
 }
 
 TEST_CASE("The guidance knobs set the guidance of a running simulation")
