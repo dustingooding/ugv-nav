@@ -797,10 +797,16 @@ private:
     sensor_history_.push_back(std::move(record));
   }
 
-  // The true motion of the body on the ground, tilted on its suspension by the force on its IMU. A plant with no terrain
+  // The true motion of the body: from the plant, when it has one. Otherwise the body is on the ground, tilted on its
+  // suspension by the force on its IMU. A plant with no terrain
   // drives on level ground, and one with no IMU at a mount does not tilt.
   [[nodiscard]] auto body_motion(const SensorRecord& record) -> BodyMotion
   {
+    if constexpr (HasBodyMotion<Plant>) {
+      auto motion = plant_.body_motion();
+      motion.time = record.time;
+      return motion;
+    }
     BodyTilt tilt;
     if constexpr (HasMountedImu<Plant>) {
       const Eigen::Vector3d force = config_.imu_mount.linear() * plant_.imu().acceleration;

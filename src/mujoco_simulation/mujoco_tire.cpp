@@ -1,99 +1,107 @@
 #include "sim/mujoco_tire.hpp"
 
-#include <span>
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace sim {
 
 namespace {
-  using ConstVector = Eigen::Map<const Eigen::Vector3d>;
-
-  auto contacts(const MujocoWorld& world) -> std::span<const mjContact>
+  struct Contact
   {
-    return { world.state().contact, static_cast<std::size_t>(world.state().ncon) };
-  }
-
-  auto touches(const mjContact& contact, int geom) -> bool
-  {
-    return contact.geom[0] == geom or contact.geom[1] == geom;
-  }
-
-  // The mean point on the ground and the upward normal of the contacts of a wheel.
-  struct WheelContact
-  {
-    Eigen::Vector3d point{ Eigen::Vector3d::Zero() };
-    Eigen::Vector3d normal{ Eigen::Vector3d::Zero() };
-    int count{};
+    Eigen::Vector3d point;// of the wheel, the deepest in the ground, in the map frame
+    Eigen::Vector3d normal;// of the ground there
+    double depth{};// [m] negative in the air
   };
 
-  auto wheel_contact(const MujocoWorld& world, int geom) -> WheelContact
+  auto ground_normal(const control::Terrain& terrain, const Eigen::Vector3d& at) -> Eigen::Vector3d
   {
-    WheelContact found;
-    for (const auto& contact : contacts(world)) {
-      if (not touches(contact, geom)) { continue; }
-      // The normal of MuJoCo points from the first geom to the second.
-      const double toward_wheel = contact.geom[1] == geom ? 1.0 : -1.0;
-      const Eigen::Vector3d normal = toward_wheel * ConstVector{ contact.frame };
-      // The contact of MuJoCo is halfway between the ground and the deepest point of the wheel in it.
-      found.point += ConstVector{ contact.pos } - 0.5 * contact.dist * normal;
-      found.normal += normal;
-      ++found.count;
+    const auto slope = terrain.gradient(at.x(), at.y());
+    return Eigen::Vector3d{ -slope.east, -slope.north, 1.0 }.normalized();
+  }
+
+  // The point of the ellipsoid about `axle` that is the farthest against `normal`.
+  auto lowest_point(const Eigen::Vector3d& center,
+    const Eigen::Vector3d& axle,
+    const Eigen::Vector3d& normal,
+    const MujocoTireParams& wheel) -> Eigen::Vector3d
+  {
+    const Eigen::Vector3d along_axle = normal.dot(axle) * axle;
+    const Eigen::Vector3d across_axle = normal - along_axle;
+    const double half_width = 0.5 * wheel.width;
+    const Eigen::Vector3d scaled =
+      wheel.radius * wheel.radius * across_axle + half_width * half_width * along_axle;
+    return center - scaled / std::sqrt(scaled.dot(normal));
+  }
+
+  auto find_contact(const control::Terrain& terrain,
+    const Eigen::Vector3d& center,
+    const Eigen::Vector3d& axle,
+    const MujocoTireParams& wheel) -> Contact
+  {
+    // The ground at the contact gives the contact. On ground that is much flatter than the wheel, two rounds are enough.
+    constexpr int rounds = 2;
+    Contact contact{ .point = center, .normal = ground_normal(terrain, center) };
+    for (int i = 0; i < rounds; ++i) {
+      contact.point = lowest_point(center, axle, contact.normal, wheel);
+      contact.normal = ground_normal(terrain, contact.point);
     }
-    if (found.count > 0) {
-      found.point /= found.count;
-      found.normal.normalize();
-    }
-    return found;
+    const double below = terrain.height(contact.point.x(), contact.point.y()) - contact.point.z();
+    contact.depth = below * contact.normal.z();
+    return contact;
   }
 }// namespace
 
-MujocoTire::MujocoTire(const MujocoWorld& world, const std::string& wheel, const ElasticTireParams& params)
-  : geom_{ mj_name2id(&world.model(), mjOBJ_GEOM, wheel.c_str()) }, tire_{ params }
+MujocoTire::MujocoTire(const MujocoWorld& world, const std::string& wheel, const MujocoTireParams& params)
+  : params_{ params }, body_{ mj_name2id(&world.model(), mjOBJ_BODY, wheel.c_str()) }, tire_{ params.grip },
+    rolling_radius_{ params.radius }
 {
-  if (geom_ < 0) { throw std::invalid_argument{ "the MuJoCo model has no geom \"" + wheel + "\"" }; }
-  body_ = world.model().geom_bodyid[geom_];
+  if (body_ < 0) { throw std::invalid_argument{ "the MuJoCo model has no body \"" + wheel + "\"" }; }
 }
 
-void MujocoTire::apply(MujocoWorld& world, double traction_coefficient)
+void MujocoTire::reset()
+{
+  tire_.reset();
+  force_ = {};
+  motion_ = {};
+}
+
+void MujocoTire::apply(MujocoWorld& world, const GroundUnderWorld& ground, double traction_coefficient)
 {
   auto& state = world.state();
-  const auto contact = wheel_contact(world, geom_);
-  if (contact.count == 0) {
-    tire_.reset();
-    force_ = {};
-    motion_ = {};
+  const auto turn = Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>{ state.xmat + 9 * body_ };
+  const Eigen::Vector3d axle = turn.col(1);
+  const Eigen::Vector3d center = Eigen::Map<const Eigen::Vector3d>{ state.xpos + 3 * body_ } + ground.origin;
+  const auto contact = find_contact(ground.terrain, center, axle, params_);
+
+  // The angular part, then the velocity of the wheel center, in the axes of the map.
+  Eigen::Matrix<double, 6, 1> velocity;
+  mj_objectVelocity(&world.model(), &state, mjOBJ_XBODY, body_, velocity.data(), 0);
+  const Eigen::Vector3d center_velocity = velocity.tail<3>();
+  // The tread touches the ground, which is above the lowest point of the round wheel by the depth.
+  const Eigen::Vector3d on_ground = contact.point + contact.depth * contact.normal;
+  const Eigen::Vector3d surface_velocity = center_velocity + velocity.head<3>().cross(on_ground - center);
+
+  load_ = contact.depth > 0.0
+            ? std::max(0.0, params_.stiffness * contact.depth - params_.damping * surface_velocity.dot(contact.normal))
+            : 0.0;
+  if (load_ == 0.0) {
+    reset();
     return;
   }
   // The heading of the wheel lies in the ground, across its axle.
-  const auto turn = Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>{ state.xmat + 9 * body_ };
-  const Eigen::Vector3d axle = turn.col(1);
   const Eigen::Vector3d forward = axle.cross(contact.normal).normalized();
   const Eigen::Vector3d left = contact.normal.cross(forward);
-
-  Eigen::Matrix<double, 6, 1> velocity;// the angular part, then the velocity of the wheel center, in the axes of the map
-  mj_objectVelocity(&world.model(), &state, mjOBJ_GEOM, geom_, velocity.data(), 0);
-  const Eigen::Vector3d center_velocity = velocity.tail<3>();
-  const Eigen::Vector3d arm = contact.point - ConstVector{ state.geom_xpos + 3 * geom_ };
-  const Eigen::Vector3d surface_velocity = center_velocity + velocity.head<3>().cross(arm);
+  rolling_radius_ = (center - on_ground).dot(contact.normal);
   motion_ = { .ground_speed = center_velocity.dot(forward),
     .slip_speed = -surface_velocity.dot(forward),
     .lateral_speed = surface_velocity.dot(left) };
-
   force_ = tire_.update(motion_, load_, traction_coefficient, world.model().opt.timestep);
-  const Eigen::Vector3d force = force_.drive * forward + force_.lateral * left;
-  const Eigen::Vector3d no_torque = Eigen::Vector3d::Zero();
-  mj_applyFT(&world.model(), &state, force.data(), no_torque.data(), contact.point.data(), body_, state.qfrc_applied);
-}
 
-void MujocoTire::read_load(const MujocoWorld& world)
-{
-  load_ = 0.0;
-  for (int i = 0; i < world.state().ncon; ++i) {
-    if (not touches(world.state().contact[i], geom_)) { continue; }
-    Eigen::Matrix<double, 6, 1> force;
-    mj_contactForce(&world.model(), &world.state(), i, force.data());
-    load_ += force[0];
-  }
+  const Eigen::Vector3d force = load_ * contact.normal + force_.drive * forward + force_.lateral * left;
+  const Eigen::Vector3d no_torque = Eigen::Vector3d::Zero();
+  const Eigen::Vector3d point = on_ground - ground.origin;
+  mj_applyFT(&world.model(), &state, force.data(), no_torque.data(), point.data(), body_, state.qfrc_applied);
 }
 
 }// namespace sim

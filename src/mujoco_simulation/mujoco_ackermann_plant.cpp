@@ -1,0 +1,547 @@
+#include "sim/mujoco_ackermann_plant.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include "sim/surface_contact.hpp"
+
+namespace sim {
+
+using control::power_limited_drive;
+using control::split_drive;
+using control::standard_gravity;
+using control::wheelbase;
+
+namespace {
+  constexpr std::array<const char*, wheel_count> wheel_names{ "front_left", "front_right", "rear_left", "rear_right" };
+  constexpr const char* truck_name = "truck";
+  // The steering holds its angle as a stiff spring at this natural frequency, with critical damping.
+  constexpr double steering_frequency = 200.0;// [rad/s]
+  constexpr double steering_inertia = 0.01;// [kg·m²] of the servo and the linkage at the wheel
+
+  struct DeleteSpecification
+  {
+    void operator()(mjSpec* specification) const { mj_deleteSpec(specification); }
+  };
+
+  auto is_front(std::size_t wheel) -> bool { return wheel == front_left or wheel == front_right; }
+
+  auto contact_of(const Axles& axles, std::size_t wheel) -> Eigen::Vector3d
+  {
+    const std::array contacts{ &axles.front_left, &axles.front_right, &axles.rear_left, &axles.rear_right };
+    return contacts.at(wheel)->translation();
+  }
+
+  // The inertia about a point at `offset` from the center of a mass.
+  auto moved_inertia(double mass, const Eigen::Vector3d& offset) -> Eigen::Matrix3d
+  {
+    return mass * (offset.squaredNorm() * Eigen::Matrix3d::Identity() - offset * offset.transpose());
+  }
+
+  void set_values(double* target, std::initializer_list<double> values) { std::ranges::copy(values, target); }
+
+  void set_vector(double* target, const Eigen::Vector3d& vector) { std::copy_n(vector.data(), 3, target); }
+
+  // A solid cylinder about the y axis.
+  auto wheel_inertia(const SprungWheelParams& wheels) -> Eigen::Vector3d
+  {
+    const double radius_squared = wheels.wheel_radius * wheels.wheel_radius;
+    const double across = wheels.wheel_mass * (3.0 * radius_squared + wheels.tire_width * wheels.tire_width) / 12.0;
+    return { across, 0.5 * wheels.wheel_mass * radius_squared, across };
+  }
+
+  // [kg·m²] of one wheel about its axle, with its share of the drivetrain.
+  auto spin_inertia(const AckermannPlantParams& params, const SprungWheelParams& wheels) -> double
+  {
+    const double rotating_mass = params.tires.wheel_inertia_ratio * params.body.mass / static_cast<double>(wheel_count);
+    return std::max(rotating_mass * wheels.wheel_radius * wheels.wheel_radius, wheel_inertia(wheels).y());
+  }
+
+  struct SprungBody
+  {
+    double mass{};
+    Eigen::Vector3d center;// in base_link
+    Eigen::Matrix3d inertia;// about the center, in the axes of base_link
+  };
+
+  // The vehicle without its wheels.
+  auto sprung_body(const AckermannPlantParams& params, const SprungWheelParams& wheels) -> SprungBody
+  {
+    const auto& chassis = params.chassis;
+    const Eigen::Vector3d whole_center = chassis.center_of_mass.translation();
+    const Eigen::Matrix3d turn = chassis.center_of_mass.linear();
+    SprungBody body{ .mass = params.body.mass,
+      .center = params.body.mass * whole_center,
+      .inertia = turn * chassis.inertia * turn.transpose() };
+    const Eigen::Matrix3d own_inertia = wheel_inertia(wheels).asDiagonal();
+    for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
+      const Eigen::Vector3d place = contact_of(params.axles, wheel) + wheels.wheel_radius * Eigen::Vector3d::UnitZ();
+      body.mass -= wheels.wheel_mass;
+      body.center -= wheels.wheel_mass * place;
+      body.inertia -= own_inertia + moved_inertia(wheels.wheel_mass, place - whole_center);
+    }
+    body.center /= body.mass;
+    body.inertia -= moved_inertia(body.mass, body.center - whole_center);
+    return body;
+  }
+
+  // [N/m] The spring of one wheel. In a row with its tire, it gives the body the frequency of the suspension.
+  auto spring_rate(const AckermannPlantParams& params, const SprungWheelParams& wheels, double sprung_mass) -> double
+  {
+    const double natural = 2.0 * std::numbers::pi * params.chassis.suspension.frequency;
+    const double together = sprung_mass / static_cast<double>(wheel_count) * natural * natural;
+    if (together >= wheels.tire_stiffness) {
+      throw std::invalid_argument{ "the tires are too soft for the frequency of the suspension" };
+    }
+    return together * wheels.tire_stiffness / (wheels.tire_stiffness - together);
+  }
+
+  auto add_joint(mjsBody* body, mjtJoint type, const std::string& name, const Eigen::Vector3d& axis) -> mjsJoint*
+  {
+    auto* joint = mjs_addJoint(body, nullptr);
+    mjs_setName(joint->element, name.c_str());
+    joint->type = type;
+    set_vector(joint->axis, axis);
+    return joint;
+  }
+
+  auto joint_id(const MujocoWorld& world, const std::string& name) -> int
+  {
+    return mj_name2id(&world.model(), mjOBJ_JOINT, name.c_str());
+  }
+
+  auto truck_id(const MujocoWorld& world) -> int { return mj_name2id(&world.model(), mjOBJ_BODY, truck_name); }
+
+  // The turn of the body to the map: its columns are its axes.
+  auto attitude(const MujocoWorld& world) -> Eigen::Matrix3d
+  {
+    return Eigen::Quaterniond{ world.state().qpos[3], world.state().qpos[4], world.state().qpos[5], world.state().qpos[6] }
+      .toRotationMatrix();
+  }
+
+  void set_pose(MujocoWorld& world, const Eigen::Vector3d& position, const Eigen::Matrix3d& turn)
+  {
+    auto* coordinates = world.state().qpos;
+    set_vector(coordinates, position);
+    const Eigen::Quaterniond quaternion{ turn };
+    set_values(coordinates + 3, { quaternion.w(), quaternion.x(), quaternion.y(), quaternion.z() });
+  }
+
+  auto axes_of(const ContactFrame& frame) -> Eigen::Matrix3d
+  {
+    Eigen::Matrix3d axes;
+    axes << frame.forward, frame.left, frame.normal;
+    return axes;
+  }
+
+  // The steering angle of a front wheel on the circle that the middle of the axle turns on.
+  auto wheel_angle(double steering, const Axles& axles, double left) -> double
+  {
+    const double base = wheelbase(axles);
+    const double tangent = std::tan(steering);
+    return std::atan(tangent * base / (base - left * tangent));
+  }
+}// namespace
+
+MujocoAckermannPlant::MujocoAckermannPlant(AckermannPlantParams params,
+  const VehicleState& initial_state,
+  Terrain terrain,
+  SurfaceField surface,
+  const SprungWheelParams& wheels)
+  : params_{ std::move(params) }, wheels_{ wheels }, terrain_{ std::move(terrain) }, surface_{ std::move(surface) },
+    window_{ wheels.ground }, world_{ make_world() }
+{
+  connect_wheels();
+  reset(initial_state);
+}
+
+auto MujocoAckermannPlant::make_world() const -> MujocoWorld
+{
+  const std::unique_ptr<mjSpec, DeleteSpecification> specification{ mj_makeSpec() };
+  auto& option = specification->option;
+  option.timestep = wheels_.longest_time_step;
+  option.integrator = mjINT_IMPLICITFAST;
+  option.cone = mjCONE_ELLIPTIC;
+  set_values(option.gravity, { 0.0, 0.0, -standard_gravity });
+  window_.add_to(*specification);
+
+  const auto sprung = sprung_body(params_, wheels_);
+  auto* truck = mjs_addBody(mjs_findBody(specification.get(), "world"), nullptr);
+  mjs_setName(truck->element, truck_name);
+  mjs_addFreeJoint(truck);
+  truck->explicitinertial = 1;
+  truck->mass = sprung.mass;
+  set_vector(truck->ipos, sprung.center);
+  const auto& inertia = sprung.inertia;
+  set_values(truck->fullinertia,
+    { inertia(0, 0), inertia(1, 1), inertia(2, 2), inertia(0, 1), inertia(0, 2), inertia(1, 2) });
+
+  const auto [rearmost, foremost] =
+    std::ranges::minmax(params_.chassis.outline, {}, [](const Eigen::Vector2d& corner) { return corner.x(); });
+  auto* shell = mjs_addGeom(truck, nullptr);
+  mjs_setName(shell->element, "shell");
+  shell->type = mjGEOM_BOX;
+  set_values(shell->size,
+    { 0.5 * (foremost.x() - rearmost.x()),
+      0.5 * wheels_.body_width,
+      0.5 * (wheels_.body_height - wheels_.ground_clearance) });
+  set_values(shell->pos,
+    { 0.5 * (foremost.x() + rearmost.x()), 0.0, 0.5 * (wheels_.body_height + wheels_.ground_clearance) });
+  shell->friction[0] = wheels_.body_friction;
+  shell->priority = 1;
+
+  const double rate = spring_rate(params_, wheels_, sprung.mass);
+  const double damping = 2.0 * params_.chassis.suspension.damping
+                         * std::sqrt(rate * sprung.mass / static_cast<double>(wheel_count));
+  const auto loads = static_loads();
+  for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
+    const std::string name{ wheel_names.at(wheel) };
+    auto* body = mjs_addBody(truck, nullptr);
+    mjs_setName(body->element, name.c_str());
+    set_vector(body->pos, contact_of(params_.axles, wheel) + axle_height(wheel) * Eigen::Vector3d::UnitZ());
+    body->explicitinertial = 1;
+    body->mass = wheels_.wheel_mass;
+    // Without a place, MuJoCo puts the center of mass at the position of the body in its parent.
+    set_vector(body->ipos, Eigen::Vector3d::Zero());
+    set_vector(body->inertia, wheel_inertia(wheels_));
+
+    // At its place at rest, the spring carries its share of the body.
+    auto* travel = add_joint(body, mjJNT_SLIDE, name + "_travel", Eigen::Vector3d::UnitZ());
+    travel->stiffness[0] = rate;
+    travel->springref = -(loads.at(wheel) - wheels_.wheel_mass * standard_gravity) / rate;
+    travel->damping[0] = damping;
+    travel->limited = mjLIMITED_TRUE;
+    set_values(travel->range, { -wheels_.droop_travel, wheels_.bump_travel });
+    if (is_front(wheel)) {
+      auto* steer = add_joint(body, mjJNT_HINGE, name + "_steer", Eigen::Vector3d::UnitZ());
+      steer->armature = steering_inertia;
+      steer->damping[0] = 2.0 * steering_inertia * steering_frequency;
+    }
+    auto* spin = add_joint(body, mjJNT_HINGE, name + "_spin", Eigen::Vector3d::UnitY());
+    spin->armature = spin_inertia(params_, wheels_) - wheel_inertia(wheels_).y();
+  }
+  return MujocoWorld{ *specification };
+}
+
+void MujocoAckermannPlant::connect_wheels()
+{
+  const MujocoTireParams tire{ .grip = { .traction = params_.tires,
+                                 .relaxation_length = wheels_.relaxation_length,
+                                 .damping_time = wheels_.tire_damping_time },
+    .radius = wheels_.wheel_radius,
+    .width = wheels_.tire_width,
+    .stiffness = wheels_.tire_stiffness,
+    .damping = wheels_.tire_damping };
+  tires_.clear();
+  for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
+    const std::string name{ wheel_names.at(wheel) };
+    tires_.emplace_back(world_, name, tire);
+    joints_.at(wheel) = { .travel = joint_id(world_, name + "_travel"),
+      .steer = joint_id(world_, name + "_steer"),
+      .spin = joint_id(world_, name + "_spin") };
+  }
+}
+
+// [N] The load of each wheel at rest on level ground, with equal loads on the left and the right of an axle when the
+// center of mass is in the middle.
+auto MujocoAckermannPlant::static_loads() const -> std::array<double, wheel_count>
+{
+  const auto axle = axle_loads(params_.chassis, params_.axles, standard_gravity, 0.0);
+  const double left_of_middle = params_.chassis.center_of_mass.translation().y();
+  std::array<double, wheel_count> loads{};
+  for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
+    const double left = contact_of(params_.axles, wheel).y();
+    const double share = 0.5 + 0.5 * left_of_middle / left;
+    loads.at(wheel) = params_.body.mass * share * (is_front(wheel) ? axle.front : axle.rear);
+  }
+  return loads;
+}
+
+auto MujocoAckermannPlant::axle_height(std::size_t wheel) const -> double
+{
+  return wheels_.wheel_radius - static_loads().at(wheel) / wheels_.tire_stiffness;
+}
+
+// Puts the truck on the ground at `state`, with each wheel at its place at rest and rolling with the truck.
+void MujocoAckermannPlant::place(const VehicleState& state)
+{
+  window_.sample(world_, terrain_, state.x, state.y);
+  mj_resetData(&world_.model(), &world_.state());
+  const auto frame = contact_frame(terrain_, state.x, state.y, state.yaw);
+  const Eigen::Vector3d position{ state.x, state.y, terrain_.height(state.x, state.y) };
+  set_pose(world_, position - window_.origin(), axes_of(frame));
+  auto& data = world_.state();
+  set_vector(data.qvel, state.speed * frame.forward);
+  for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
+    data.qvel[world_.model().jnt_dofadr[joints_.at(wheel).spin]] = state.speed / axle_height(wheel);
+  }
+  for (auto& tire : tires_) { tire.reset(); }
+}
+
+void MujocoAckermannPlant::reset(const VehicleState& state)
+{
+  place(state);
+  actuators_ = {};
+  steering_rate_ = 0.0;
+  drive_request_ = 0.0;
+  applied_drive_ = 0.0;
+  net_acceleration_ = 0.0;
+  axle_contact_modes_ = {};
+  imu_ = {};
+  read_state();
+}
+
+void MujocoAckermannPlant::set_params(const AckermannPlantParams& params)
+{
+  // The new model has the same joints, so the motion goes on in it.
+  const std::vector<double> positions{ world_.state().qpos, world_.state().qpos + world_.model().nq };
+  const std::vector<double> velocities{ world_.state().qvel, world_.state().qvel + world_.model().nv };
+  params_ = params;
+  world_ = make_world();
+  connect_wheels();
+  std::ranges::copy(positions, world_.state().qpos);
+  std::ranges::copy(velocities, world_.state().qvel);
+  follow_with_window();
+}
+
+void MujocoAckermannPlant::set_terrain(Terrain terrain)
+{
+  terrain_ = std::move(terrain);
+  place(state_);
+  read_state();
+}
+
+void MujocoAckermannPlant::extend_terrain(Terrain terrain)
+{
+  terrain_ = std::move(terrain);
+  follow_with_window();
+}
+
+// Samples the ground around the truck. The truck keeps its place in the map.
+void MujocoAckermannPlant::follow_with_window()
+{
+  const Eigen::Vector3d before = window_.origin();
+  window_.sample(world_, terrain_, state_.x, state_.y);
+  Eigen::Map<Eigen::Vector3d>{ world_.state().qpos } += before - window_.origin();
+}
+
+void MujocoAckermannPlant::displace(double lateral_offset, double yaw_offset)
+{
+  place(displaced(state_, lateral_offset, yaw_offset));
+  read_state();
+}
+
+void MujocoAckermannPlant::step(const ControlInput& command, double dt)
+{
+  update_steering(command.turn, dt);
+  update_drive_request(command.acceleration, dt);
+  const double fastest = std::max(state_.speed, wheel_speed());
+  applied_drive_ = std::min(drive_request_, power_limited_drive(params_.body, fastest));
+
+  const double speed_before = state_.speed;
+  const Eigen::Vector3d imu_velocity_before = body_motion().velocity_of(params_.chassis.imu.translation());
+  constexpr double tolerance = 1e-9;
+  const int steps = std::max(1, static_cast<int>(std::ceil(dt / wheels_.longest_time_step - tolerance)));
+  world_.model().opt.timestep = dt / steps;
+  for (int i = 0; i < steps; ++i) {
+    world_.step([this](MujocoWorld& world) { apply_forces(world); });
+  }
+  read_state();
+  read_imu(imu_velocity_before, dt);
+  read_contact_modes();
+  net_acceleration_ = (state_.speed - speed_before) / dt;
+  if (window_.needs_to_follow(state_.x, state_.y)) { follow_with_window(); }
+  if (state_.speed >= params_.longitudinal.max_speed) { drive_request_ = std::min(drive_request_, 0.0); }
+}
+
+void MujocoAckermannPlant::apply_forces(MujocoWorld& world)
+{
+  std::array<double, wheel_count> traction{};
+  double passed = 0.0;
+  for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
+    const int body = world.model().jnt_bodyid[joints_.at(wheel).spin];
+    const double* center = world.state().xpos + 3 * body;
+    const auto ground =
+      with_surface(params_.body, surface_.at(center[0] + window_.origin().x(), center[1] + window_.origin().y()));
+    traction.at(wheel) = ground.traction_coefficient;
+    rolling_resistance_.at(wheel) = ground.rolling_resistance;
+    tires_.at(wheel).apply(world, { .terrain = terrain_, .origin = window_.origin() }, ground.traction_coefficient);
+    passed += tires_.at(wheel).force().drive;
+    if (is_front(wheel)) { apply_steering(world, wheel); }
+  }
+  actuators_.acceleration = passed / params_.body.mass;
+  apply_drag(world);
+
+  const auto axles = axle_torques(traction);
+  const double inertia = spin_inertia(params_, wheels_);
+  for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
+    const auto& tire = tires_.at(wheel);
+    // [N·m] The differential of the axle gives each wheel half of its torque.
+    const double axle_torque = 0.5 * (is_front(wheel) ? axles.front : axles.rear) * params_.body.mass * tire.rolling_radius();
+    const double drive = std::max(axle_torque, 0.0);
+    const double brake = std::max(-axle_torque, 0.0);
+    // The brake and the rolling resistance act as friction: at most the torque that stops the wheel in this step.
+    const double most_friction = brake + rolling_resistance_.at(wheel) * tire.load() * tire.rolling_radius();
+    const int dof = world.model().jnt_dofadr[joints_.at(wheel).spin];
+    const double tire_torque = -tire.force().drive * tire.rolling_radius();
+    const double stopping = -inertia * world.state().qvel[dof] / world.model().opt.timestep - tire_torque - drive;
+    world.state().qfrc_applied[dof] += drive + std::clamp(stopping, -most_friction, most_friction);
+  }
+}
+
+// The drivetrain splits the drive between the axles, and the brake balance splits the braking. Per unit mass.
+auto MujocoAckermannPlant::axle_torques(const std::array<double, wheel_count>& traction) const -> AxlePair
+{
+  if (applied_drive_ < 0.0) {
+    return { .front = params_.front_brake_share * applied_drive_,
+      .rear = (1.0 - params_.front_brake_share) * applied_drive_ };
+  }
+  AxleContacts contacts;
+  for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
+    auto& axle = is_front(wheel) ? contacts.front : contacts.rear;
+    const double load = tires_.at(wheel).load() / params_.body.mass;
+    axle.load += load;
+    axle.grip += traction.at(wheel) * load;
+  }
+  return split_drive(params_.drivetrain, applied_drive_, contacts);
+}
+
+void MujocoAckermannPlant::apply_steering(MujocoWorld& world, std::size_t wheel) const
+{
+  const int joint = joints_.at(wheel).steer;
+  const int dof = world.model().jnt_dofadr[joint];
+  const double angle = world.state().qpos[world.model().jnt_qposadr[joint]];
+  const double target = wheel_angle(actuators_.turn, params_.axles, contact_of(params_.axles, wheel).y());
+  const double stiffness = steering_inertia * steering_frequency * steering_frequency;
+  const double damping = world.model().dof_damping[dof];
+  world.state().qfrc_applied[dof] += stiffness * (target - angle) + damping * steering_rate_;
+}
+
+void MujocoAckermannPlant::apply_drag(MujocoWorld& world) const
+{
+  auto& state = world.state();
+  const Eigen::Vector3d velocity = Eigen::Map<const Eigen::Vector3d>{ state.qvel };
+  const Eigen::Vector3d force = -0.5 * control::air_density * params_.body.drag_area * velocity.norm() * velocity;
+  const Eigen::Vector3d no_torque = Eigen::Vector3d::Zero();
+  const int truck = truck_id(world);
+  mj_applyFT(&world.model(), &state, force.data(), no_torque.data(), state.xipos + 3 * truck, truck, state.qfrc_applied);
+}
+
+void MujocoAckermannPlant::update_steering(double commanded, double dt)
+{
+  const auto& steering = params_.steering;
+  const double target = std::clamp(commanded, -steering.max_steering_angle, steering.max_steering_angle);
+  steering_rate_ = std::clamp((target - actuators_.turn) / std::max(params_.steering_time_constant, dt),
+    -steering.max_steering_rate,
+    steering.max_steering_rate);
+  actuators_.turn += steering_rate_ * dt;
+}
+
+void MujocoAckermannPlant::update_drive_request(double commanded, double dt)
+{
+  const auto& limits = params_.longitudinal;
+  const double target = std::clamp(commanded, -limits.max_deceleration, limits.max_acceleration);
+  drive_request_ += (target - drive_request_) / std::max(params_.acceleration_time_constant, dt) * dt;
+}
+
+auto MujocoAckermannPlant::body_motion() const -> BodyMotion
+{
+  BodyMotion motion;
+  motion.pose.linear() = attitude(world_);
+  motion.pose.translation() = Eigen::Map<const Eigen::Vector3d>{ world_.state().qpos } + window_.origin();
+  // MuJoCo gives the velocity of a free body in the map frame, and its angular rate in the axes of the body.
+  motion.velocity = Eigen::Map<const Eigen::Vector3d>{ world_.state().qvel };
+  motion.angular_rate = Eigen::Map<const Eigen::Vector3d>{ world_.state().qvel + 3 };
+  return motion;
+}
+
+void MujocoAckermannPlant::read_state()
+{
+  const auto motion = body_motion();
+  const Eigen::Vector3d position = motion.pose.translation();
+  const double yaw = motion.heading();
+  const auto frame = contact_frame(terrain_, position.x(), position.y(), yaw);
+  // The yaw goes on past a half turn, as that of the other plants.
+  const double turned = std::remainder(yaw - state_.yaw, 2.0 * std::numbers::pi);
+  state_ = { .x = position.x(),
+    .y = position.y(),
+    .yaw = state_.yaw + turned,
+    .speed = motion.velocity.dot(frame.forward) };
+  lateral_slip_ = motion.velocity.dot(frame.left);
+}
+
+// The mean acceleration of the mount over the step, in the axes of the ground under the truck.
+void MujocoAckermannPlant::read_imu(const Eigen::Vector3d& velocity_before, double dt)
+{
+  const auto motion = body_motion();
+  const auto frame = contact_frame(terrain_, state_.x, state_.y, state_.yaw);
+  const Eigen::Vector3d acceleration =
+    (motion.velocity_of(params_.chassis.imu.translation()) - velocity_before) / dt;
+  const Eigen::Vector3d turn_rate = motion.pose.linear() * motion.angular_rate;
+  imu_ = { .longitudinal_acceleration = acceleration.dot(frame.forward),
+    .lateral_acceleration = acceleration.dot(frame.left),
+    .yaw_rate = turn_rate.dot(frame.normal),
+    .longitudinal_gravity = -standard_gravity * frame.forward.z(),
+    .lateral_gravity = -standard_gravity * frame.left.z(),
+    .normal_gravity = standard_gravity * frame.normal.z() };
+}
+
+void MujocoAckermannPlant::read_contact_modes()
+{
+  const auto mode_of = [](const MujocoTire& tire) {
+    if (not tire.slides()) { return ContactMode::grips; }
+    const auto& motion = tire.motion();
+    if (std::abs(motion.slip_speed) < std::abs(motion.lateral_speed)) { return ContactMode::slides; }
+    return motion.slip_speed * std::copysign(1.0, motion.ground_speed) > 0.0 ? ContactMode::spins : ContactMode::locks;
+  };
+  const auto mode_of_axle = [&](std::size_t left, std::size_t right) {
+    const auto mode = mode_of(tires_.at(left));
+    return mode == ContactMode::grips ? mode_of(tires_.at(right)) : mode;
+  };
+  axle_contact_modes_ = { .front = mode_of_axle(front_left, front_right), .rear = mode_of_axle(rear_left, rear_right) };
+}
+
+// A wheel that rolls free still passes its rolling resistance, so its tread moves a little slower than the ground. The
+// slip of a tire is zero when it rolls free, so the speed of such a wheel is the ground speed.
+auto MujocoAckermannPlant::spin_speed(std::size_t wheel) const -> double
+{
+  const double free_rolling = 1.0 + rolling_resistance_.at(wheel) / params_.tires.longitudinal_stiffness;
+  return world_.state().qvel[world_.model().jnt_dofadr[joints_.at(wheel).spin]] * tires_.at(wheel).rolling_radius()
+         * free_rolling;
+}
+
+auto MujocoAckermannPlant::wheel_speed() const -> double
+{
+  // The steered wheels roll along their heading. Along the body, without slip, they move at the speed of base_link.
+  const double front = 0.5 * (spin_speed(front_left) + spin_speed(front_right)) * std::cos(actuators_.turn);
+  const double rear = 0.5 * (spin_speed(rear_left) + spin_speed(rear_right));
+  switch (params_.drivetrain.driven_axles) {
+  case control::DrivenAxles::front:
+    return front;
+  case control::DrivenAxles::rear:
+    return rear;
+  case control::DrivenAxles::all:
+    return 0.5 * (front + rear);
+  }
+  return rear;
+}
+
+auto MujocoAckermannPlant::wheel_loads() const -> std::array<double, wheel_count>
+{
+  std::array<double, wheel_count> loads{};
+  std::ranges::transform(tires_, loads.begin(), &MujocoTire::load);
+  return loads;
+}
+
+auto MujocoAckermannPlant::tilt() const -> double
+{
+  const auto frame = contact_frame(terrain_, state_.x, state_.y, state_.yaw);
+  return std::acos(std::clamp(frame.normal.dot(attitude(world_).col(2)), -1.0, 1.0));
+}
+
+}// namespace sim

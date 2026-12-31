@@ -125,11 +125,15 @@ catch_discover_tests(costmap_tests)
 add_executable(config_tests test_config_fields.cpp)
 target_link_libraries(config_tests PRIVATE control::control config::config Catch2::Catch2WithMain)
 catch_discover_tests(config_tests)
-# The bodies on MuJoCo: their tests link only that library.
+# The bodies on MuJoCo.
 if(UGV_NAV_BUILD_MUJOCO)
-  add_executable(mujoco_tests test_elastic_tire.cpp test_mujoco_tire.cpp test_mujoco_world.cpp)
-  target_link_libraries(mujoco_tests PRIVATE sim::mujoco Catch2::Catch2WithMain)
+  add_executable(mujoco_tests test_elastic_tire.cpp test_ground_window.cpp test_mujoco_ackermann_plant.cpp
+    test_mujoco_tire.cpp test_mujoco_world.cpp)
+  target_link_libraries(mujoco_tests PRIVATE sim::mujoco app::support Catch2::Catch2WithMain)
   catch_discover_tests(mujoco_tests)
+  # Drives the X-Maxx on the axle model and on MuJoCo, for a table of both. It is no test.
+  add_executable(compare_plants compare_plants.cpp)
+  target_link_libraries(compare_plants PRIVATE sim::mujoco app::support)
 endif()
 # The proven parts in Ada, called from C++: their tests link only the assured library.
 add_executable(assured_tests test_assured_bounded_value.cpp)

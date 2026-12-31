@@ -30,6 +30,8 @@ constexpr double rotating_mass{ 0.2 * mass };
 constexpr double dry{ 0.9 };
 constexpr double ice{ 0.1 };
 
+const control::Terrain level_ground{};
+
 enum class Spin { free, locked };
 
 struct DeleteSpecification
@@ -67,10 +69,6 @@ auto make_world(const RigSetup& setup) -> MujocoWorld
   option.gravity[2] = -gravity * std::cos(setup.slope);
 
   auto* world = mjs_findBody(specification.get(), "world");
-  auto* ground = mjs_addGeom(world, nullptr);
-  ground->type = mjGEOM_PLANE;
-  std::ranges::copy(std::vector{ 500.0, 500.0, 1.0 }, ground->size);
-
   auto* cart = mjs_addBody(world, nullptr);
   cart->pos[2] = radius;
   add_slide(cart, { 1.0, 0.0, 0.0 });
@@ -78,6 +76,7 @@ auto make_world(const RigSetup& setup) -> MujocoWorld
   add_slide(cart, { 0.0, 0.0, 1.0 });
   cart->explicitinertial = 1;
   cart->mass = mass - wheel_mass;
+  std::ranges::fill(cart->ipos, 0.0);
   std::ranges::copy(std::vector{ 0.01, 0.01, 0.01 }, cart->inertia);
 
   auto* wheel = mjs_addBody(cart, nullptr);
@@ -88,14 +87,10 @@ auto make_world(const RigSetup& setup) -> MujocoWorld
   }
   wheel->explicitinertial = 1;
   wheel->mass = wheel_mass;
+  std::ranges::fill(wheel->ipos, 0.0);
   const double spin_inertia = rotating_mass * radius * radius;
   std::ranges::copy(std::vector{ 0.6 * spin_inertia, spin_inertia, 0.6 * spin_inertia }, wheel->inertia);
-  auto* tire = mjs_addGeom(wheel, nullptr);
-  mjs_setName(tire->element, "tire");
-  tire->type = mjGEOM_ELLIPSOID;
-  std::ranges::copy(std::vector{ radius, 0.06, radius }, tire->size);
-  tire->condim = 1;
-  tire->priority = 1;
+  mjs_setName(wheel->element, "wheel");
   return MujocoWorld{ *specification };
 }
 
@@ -107,7 +102,7 @@ auto tire_params() -> ElasticTireParams
 class Rig
 {
 public:
-  explicit Rig(const RigSetup& setup) : world_{ make_world(setup) }, tire_{ world_, "tire", tire_params() } {}
+  explicit Rig(const RigSetup& setup) : world_{ make_world(setup) }, tire_{ world_, "wheel", { .grip = tire_params() } } {}
 
   // Runs for `duration` [s]. `before_step` can set speeds, and gives the drive torque of the wheel [N·m].
   void run(double duration, double mu, const std::function<double(Rig&)>& before_step = {})
@@ -116,10 +111,9 @@ public:
     while (world_.state().time < end) {
       const double torque = before_step ? before_step(*this) : 0.0;
       world_.step([&](MujocoWorld& world) {
-        tire_.apply(world, mu);
+        tire_.apply(world, { .terrain = level_ground }, mu);
         if (torque != 0.0) { world.state().qfrc_applied[spin] += torque; }
       });
-      tire_.read_load(world_);
     }
   }
 
@@ -149,7 +143,7 @@ auto degrees(double value) -> double { return value * std::numbers::pi / 180.0; 
 TEST_CASE("A tire needs a wheel that is in the world", "[mujoco_tire]")
 {
   const auto world = make_world({});
-  REQUIRE_THROWS_AS((MujocoTire{ world, "no_such_wheel", tire_params() }), std::invalid_argument);
+  REQUIRE_THROWS_AS((MujocoTire{ world, "no_such_wheel", {} }), std::invalid_argument);
 }
 
 TEST_CASE("The tire of a wheel at rest carries the weight", "[mujoco_tire]")
@@ -157,6 +151,14 @@ TEST_CASE("The tire of a wheel at rest carries the weight", "[mujoco_tire]")
   Rig rig{ {} };
   rig.run(1.0, dry);
   REQUIRE(rig.tire().load() == Approx(mass * gravity).epsilon(0.001));
+}
+
+TEST_CASE("The tire is a spring under its load", "[mujoco_tire]")
+{
+  Rig rig{ {} };
+  rig.run(3.0, dry);
+  const sim::MujocoTireParams params;
+  REQUIRE(rig.tire().rolling_radius() == Approx(params.radius - mass * gravity / params.stiffness).margin(1e-6));
 }
 
 TEST_CASE("On a wheel in MuJoCo, the drive follows the traction curve", "[mujoco_tire]")
@@ -215,10 +217,10 @@ TEST_CASE("A free wheel rolls down a slope without slip", "[mujoco_tire]")
 {
   Rig rig{ { .slope = degrees(5.0) } };
   rig.run(1.0, dry);
-  // The turn of the wheel takes its part of the weight's pull.
+  // The turning wheel takes its part of the weight's pull.
   const double acceleration = gravity * std::sin(degrees(5.0)) * mass / (mass + rotating_mass);
   REQUIRE(rig.velocity(along) == Approx(-acceleration).epsilon(0.03));
-  REQUIRE(rig.velocity(spin) * radius == Approx(rig.velocity(along)).epsilon(0.03));
+  REQUIRE(rig.velocity(spin) * rig.tire().rolling_radius() == Approx(rig.velocity(along)).epsilon(0.03));
 }
 
 TEST_CASE("On ice, a wheel spins when its drive is more than the grip", "[mujoco_tire]")

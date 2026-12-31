@@ -32,6 +32,8 @@ public:
     throw_on_warning();
   }
 
+  // The numbers of the model may change between steps, for example the heights of the ground. Its structure may not.
+  [[nodiscard]] auto model() -> mjModel& { return *model_; }
   [[nodiscard]] auto model() const -> const mjModel& { return *model_; }
   [[nodiscard]] auto state() -> mjData& { return *state_; }
   [[nodiscard]] auto state() const -> const mjData& { return *state_; }
