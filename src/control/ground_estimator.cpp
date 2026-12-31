@@ -20,7 +20,7 @@ template<MotionModel Model>
 GroundEstimator<Model>::GroundEstimator(Model model, GroundEstimatorConfig config)
   : model_{ std::move(model) }, config_{ std::move(config) },
     disturbance_{ config_.disturbance_time_constant, disturbance_bound(config_.longitudinal) }, grip_{ config_.grip },
-    turn_response_{ config_.turn_response }
+    turn_response_{ config_.turn_response }, slip_angles_{ config_.slip_angle }
 {}
 
 template<MotionModel Model> void GroundEstimator<Model>::reset()
@@ -28,6 +28,7 @@ template<MotionModel Model> void GroundEstimator<Model>::reset()
   disturbance_.reset();
   grip_.reset();
   turn_response_.reset();
+  slip_angles_.reset();
   disturbance_settled_ = 0.0;
   last_elapsed_ = 0.0;
   last_measured_.reset();
@@ -39,6 +40,7 @@ template<MotionModel Model> void GroundEstimator<Model>::reset()
 template<MotionModel Model> void GroundEstimator<Model>::forget_last_cycle()
 {
   last_measured_.reset();
+  slip_angles_.reset();
   wheel_speed_history_.reset();
   wheel_speed_.reset();
 }
@@ -49,7 +51,9 @@ template<MotionModel Model> void GroundEstimator<Model>::set_config(const Ground
                                    or disturbance_bound(config.longitudinal) != disturbance_bound(config_.longitudinal);
   const bool grip_changed = config.grip != config_.grip;
   const bool turn_response_changed = config.turn_response != config_.turn_response;
+  const bool slip_angle_changed = config.slip_angle != config_.slip_angle;
   config_ = config;
+  if (slip_angle_changed) { slip_angles_ = SlipAngleAllowance{ config_.slip_angle }; }
   if (grip_changed) { grip_ = GripEstimator{ config_.grip }; }
   if (turn_response_changed) { turn_response_ = TurnResponseEstimator{ config_.turn_response }; }
   if (disturbance_changed) {
@@ -76,6 +80,7 @@ void GroundEstimator<Model>::update(const ControlCycleInput& input, const Contro
   const auto& slope = input.estimate.slope;
   grade_deviation_ = std::max(config_.grade_tolerance, slope ? slope->deviation_along(measured.yaw) : 0.0);
   align_wheel_speed(input);
+  observe_slip_angles(measured, input);
   observe_grip(measured, input, command);
   observe_turn(measured, input);
   observe_load(measured, input, command);
@@ -146,8 +151,19 @@ void GroundEstimator<Model>::observe_turn(const VehicleState& measured, const Co
   turn_response_.update(commanded, input.imu->yaw_rate, input.elapsed);
 }
 
+template<MotionModel Model>
+void GroundEstimator<Model>::observe_slip_angles(const VehicleState& measured, const ControlCycleInput& input)
+{
+  if (not config_.axle_grip or not input.imu or at_rest(measured)) {
+    slip_angles_.reset();
+    return;
+  }
+  slip_angles_.update(*config_.axle_grip, *input.imu, measured.speed, input.elapsed);
+}
+
 // Compares the tire force that the cornering demands with the force that the IMU measures.
-// - Demanded: speed times the steered yaw rate, minus the pull of the side slope.
+// - Demanded: speed times the steered yaw rate, minus the pull of the side slope and what a growing slip angle of the
+//   rear axle can hold back (see SlipAngleAllowance).
 // - A longitudinal shortfall alone is not a slide, because a load or actuator lag can cause it.
 // - The wheel-speed sensors and the steering show when the tires are at their grip (see wheels_slipping and
 //   understeering).
@@ -172,21 +188,32 @@ void GroundEstimator<Model>::observe_grip(const VehicleState& measured,
                          ? tire_drive
                          : std::clamp(tire_drive, std::min(0.0, command.acceleration), std::max(0.0, command.acceleration));
   const double steered_yaw_rate = demanded_yaw_rate(measured, input);
-  // The drive that the wheel torque applies: measured if a sensor is present, else inferred.
-  const auto drive_applied =
-    input.drive.value_or(DriveMeasurement{ .value = tire_drive, .tolerance = config_.inferred_drive_tolerance });
   // The tires supply the cornering force minus the force that the side-slope gravity supplies.
+  const double turn_force = measured.speed * steered_yaw_rate - imu.lateral_gravity;
+  const double lateral_demand = std::copysign(
+    std::max(0.0, std::abs(turn_force) - slip_angles_.lateral_acceleration(turn_force)), turn_force);
+  // The drive that the tires pass: measured if a sensor is present, else inferred. The part that turns the wheels faster
+  // comes off a measured drive.
+  auto drive_applied =
+    input.drive.value_or(DriveMeasurement{ .value = tire_drive, .tolerance = config_.inferred_drive_tolerance });
+  if (input.drive) { drive_applied.value -= config_.wheel_inertia_ratio * imu.longitudinal_acceleration; }
   const auto [demanded, delivered] = grip_forces(measured,
     imu,
     input.drive ? input.drive->sides : std::nullopt,
-    { .longitudinal = drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
+    { .longitudinal = drive, .lateral = lateral_demand },
     steered_yaw_rate,
     { .longitudinal = drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity });
-  // The noise of the shortfall: across, the IMU acceleration, the speed times the gyro and the yaw rate times the
-  // speed; along, the IMU acceleration.
+  // The noise of the shortfall: across, the IMU acceleration, the pull of the side slope, the speed times the gyro and
+  // the yaw rate times the speed; along, the IMU acceleration.
   const auto& noise = imu.deviations;
+  // The hardest side of a vehicle on sides feels the side slope in another way (see grip_forces), so it is not in its
+  // noise.
+  const double side_slope_deviation =
+    input.estimate.slope and not config_.side_grip ? input.estimate.slope->deviation_across(measured.yaw) : 0.0;
   const double lateral_noise =
-    std::hypot(noise.lateral_acceleration, measured.speed * noise.yaw_rate, steered_yaw_rate * speed_deviation_);
+    std::hypot(std::hypot(noise.lateral_acceleration, standard_gravity * side_slope_deviation),
+      measured.speed * noise.yaw_rate,
+      steered_yaw_rate * speed_deviation_);
   const double acceleration_noise = std::max(
     { config_.acceleration_tolerance, noise.longitudinal_acceleration, noise.lateral_acceleration });
   // The command limits a torque drive's reading. The IMU shows the drive without that limit.
@@ -195,7 +222,7 @@ void GroundEstimator<Model>::observe_grip(const VehicleState& measured,
     delivered_unlimited = grip_forces(measured,
       imu,
       input.drive ? input.drive->sides : std::nullopt,
-      { .longitudinal = tire_drive, .lateral = measured.speed * steered_yaw_rate - imu.lateral_gravity },
+      { .longitudinal = tire_drive, .lateral = lateral_demand },
       steered_yaw_rate,
       { .longitudinal = tire_drive, .lateral = imu.lateral_acceleration - imu.lateral_gravity })
                             .second;
@@ -393,7 +420,8 @@ auto GroundEstimator<Model>::demanded_yaw_rate(const VehicleState& measured, con
 }
 
 // The least yaw rate that the measured turn surely commands: the commanded yaw rate, reduced by the error of the
-// kinematic model and by noise_deviations standard deviations of the turn reading (through the model) and of the gyro.
+// kinematic model, by noise_deviations standard deviations of the turn reading (through the model) and of the gyro, and
+// by the turn that the slip angles of the tires can take (see SlipAngleAllowance).
 template<MotionModel Model>
 auto GroundEstimator<Model>::surely_steered_yaw_rate(const VehicleState& measured, const ControlCycleInput& input) const
   -> double
@@ -406,7 +434,8 @@ auto GroundEstimator<Model>::surely_steered_yaw_rate(const VehicleState& measure
   const double deviation = std::hypot(
     std::abs(yaw_rate_for(turn.value + turn.standard_deviation) - steered), input.imu->deviations.yaw_rate);
   const double surely =
-    std::max(0.0, (1.0 - config_.steering_model_tolerance) * std::abs(steered) - config_.grip.noise_deviations * deviation);
+    std::max(0.0, (1.0 - config_.steering_model_tolerance) * std::abs(steered) - config_.grip.noise_deviations * deviation
+                    - slip_angles_.yaw_rate(steered));
   return steered < 0.0 ? -surely : surely;
 }
 

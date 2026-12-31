@@ -92,8 +92,8 @@
     "weights": { "turn_rate": 6.0, "acceleration_rate": 1.0, "speed": 6.0 }
   },
 
-  // Derived from the plant when not stated: grip.nominal (μ·g) and grip.tire_stiffness. The estimator takes the limits
-  // and the axle layout of the mpc section.
+  // Derived from the plant when not stated: grip.nominal (μ·g), grip.tire_stiffness and slip_angle.cornering_stiffness.
+  // The estimator takes the limits and the axle layout of the mpc section.
   "ground_estimator": {
     // The grip that the vehicle assumes on ground that it did not feel yet, and the rates at which it increases it
     // while the ground holds.

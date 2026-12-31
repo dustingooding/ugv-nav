@@ -251,6 +251,24 @@ auto slides_as_the_turn_builds(double missing) -> bool
   return estimator.estimate().sliding;
 }
 
+TEST_CASE("Ground estimator does not take a side slope that its estimate is unsure of for a slide",
+  "[ground_estimator][grip]")
+{
+  // The truck stands on a side slope. The estimate gives the slope too steep, by 0.4 m/s² of its pull.
+  const auto slides = [](double slope_deviation) {
+    AckermannEstimator estimator{ control::AckermannModel{}, { .grip = { .nominal = 8.8 } } };
+    auto input = input_for({ .speed = 0.2 });
+    input.estimate.slope =
+      control::GroundSlope{ .covariance = slope_deviation * slope_deviation * Eigen::Matrix2d::Identity() };
+    input.imu = control::ImuReading{ .lateral_acceleration = -0.4, .lateral_gravity = -1.0 };
+    estimator.update(input, {});
+    return estimator.estimate().sliding;
+  };
+
+  CHECK(slides(0.0));
+  CHECK_FALSE(slides(0.05));
+}
+
 TEST_CASE("Ground estimator compares the cornering with the yaw rate at the time of the lateral acceleration",
   "[ground_estimator][grip]")
 {
@@ -490,9 +508,11 @@ constexpr double slip_test_drive = 1.1;
 auto grip_after_slipping_on_ice(double imu_drive,
   std::optional<control::DriveMeasurement> measured,
   double speed_tolerance = 0.0,
-  double speed_deviation = 0.0) -> double
+  double speed_deviation = 0.0,
+  double wheel_inertia_ratio = 0.0) -> double
 {
   auto config = control::GroundEstimatorConfig{};
+  config.wheel_inertia_ratio = wheel_inertia_ratio;
   config.grip.nominal = 8.8;
   config.grip.tire_stiffness = slip_test_stiffness;
   config.grip.slip_min_drive = 0.2;
@@ -691,6 +711,17 @@ TEST_CASE("Ground estimator learns the grip from wheels slipping more than a mea
   const double grip = grip_after_slipping_on_ice(0.5, control::DriveMeasurement{ .value = 1.1, .tolerance = 0.02 });
 
   CHECK(grip == Approx(slip_test_ice).epsilon(0.02));
+}
+
+TEST_CASE("Ground estimator does not count the part of the motor drive that spins up the wheels as a force of the tires",
+  "[ground_estimator][grip]")
+{
+  // The tires pass 1.1 and the truck accelerates by 1.1. The motor also turns the wheels faster, for 20% of the mass.
+  constexpr double wheel_inertia_ratio = 0.2;
+  const control::DriveMeasurement motor{ .value = 1.1 + wheel_inertia_ratio * 1.1, .tolerance = 0.02 };
+
+  CHECK(grip_after_slipping_on_ice(1.1, motor, 0.0, 0.0, wheel_inertia_ratio) == Approx(slip_test_ice).epsilon(0.02));
+  CHECK(grip_after_slipping_on_ice(1.1, motor) > 1.2 * slip_test_ice);
 }
 
 TEST_CASE("Ground estimator does not read for grip a slip its speed sensors' noise could explain",

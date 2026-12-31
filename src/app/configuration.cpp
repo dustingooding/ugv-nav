@@ -295,6 +295,7 @@ namespace {
     GroundEstimatorConfig estimator;
     estimator.grip.nominal = plant.body.traction_coefficient * control::standard_gravity;
     estimator.grip.tire_stiffness = plant.tires.longitudinal_stiffness;
+    estimator.slip_angle.cornering_stiffness = plant.tires.cornering_stiffness;
     return estimator;
   }
 
