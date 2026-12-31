@@ -263,6 +263,30 @@ TEST_CASE("The MPC gives a command within its limits when the solver stops at it
   }
 }
 
+TEST_CASE("The MPC shows the QP and the answer of its last solve", "[mpc]")
+{
+  auto config = two_axles();
+  config.solver.max_iterations = 10000;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  auto request = turning_request(config);
+
+  for (const double speed : { 6.0, 4.0 }) {
+    request.estimate.state.speed = speed;
+    const auto output = controller.compute(request);
+
+    const auto& answer = controller.qp_solver();
+    REQUIRE(output.diagnostics.status == control::QpStatus::solved);
+    CHECK(answer.inputs()[0] == Catch::Approx(output.command.acceleration).margin(1e-9));
+    CHECK(answer.inputs()[1] == Catch::Approx(output.command.turn).margin(1e-9));
+    CHECK(answer.multipliers().size() == controller.qp().variable_count() + controller.qp().row_count());
+    // Another solver finds the same answer to the QP.
+    control::QpSolver other;
+    REQUIRE(other.solve(controller.qp(), config.solver).status == control::QpStatus::solved);
+    CHECK((other.inputs() - answer.inputs()).lpNorm<Eigen::Infinity>() < same_plan);
+    CHECK((other.slacks() - answer.slacks()).lpNorm<Eigen::Infinity>() < same_plan);
+  }
+}
+
 TEST_CASE("The MPC plans as a new controller after a change of its horizon", "[mpc]")
 {
   auto config = two_axles();

@@ -141,6 +141,25 @@ if(UGV_NAV_BUILD_MUJOCO)
   add_executable(compare_plants compare_plants.cpp)
   target_link_libraries(compare_plants PRIVATE sim::mujoco app::support)
 endif()
+# The recorder of the QPs that the MPC solves.
+if(UGV_NAV_BUILD_QP_RECORDER)
+  find_package(HDF5 REQUIRED COMPONENTS C)
+  # HDF5 comes from the system, and the compiler from Spack. FindHDF5 lists the libraries that HDF5 needs too, and finds
+  # those of Spack for some of them. So this links the HDF5 library alone, which gets the others from the system.
+  get_filename_component(hdf5_directory ${HDF5_C_LIBRARY_hdf5} DIRECTORY)
+  add_library(hdf5_system INTERFACE)
+  target_include_directories(hdf5_system SYSTEM INTERFACE ${HDF5_C_INCLUDE_DIRS})
+  target_link_libraries(hdf5_system INTERFACE ${HDF5_C_LIBRARY_hdf5})
+  target_link_options(hdf5_system INTERFACE LINKER:-rpath-link,${hdf5_directory}:/usr/lib/${CMAKE_LIBRARY_ARCHITECTURE})
+  add_library(qp_archive STATIC qp_archive.cpp)
+  target_link_libraries(qp_archive PUBLIC control::control PRIVATE hdf5_system)
+  add_executable(qp_archive_tests test_qp_archive.cpp)
+  target_link_libraries(qp_archive_tests PRIVATE qp_archive hdf5_system Catch2::Catch2WithMain)
+  catch_discover_tests(qp_archive_tests)
+  # Records QPs of simulated drives in an HDF5 file. It is no test.
+  add_executable(record_qps record_qps.cpp)
+  target_link_libraries(record_qps PRIVATE qp_archive app::support)
+endif()
 # The proven parts in Ada, called from C++: their tests link only the assured library.
 add_executable(assured_tests test_assured_bounded_value.cpp)
 target_link_libraries(assured_tests PRIVATE assured::assured Catch2::Catch2WithMain)

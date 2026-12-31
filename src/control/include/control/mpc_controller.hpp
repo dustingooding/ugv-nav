@@ -32,6 +32,9 @@ public:
   [[nodiscard]] auto model() const -> const Model& { return model_; }
   [[nodiscard]] auto horizon_steps() const -> int { return config_.horizon_steps; }
   [[nodiscard]] auto step_dt() const -> double { return config_.step_dt; }
+  // The QP of the last solve, and the solver with its answer. They stay until the next solve. A hold solves no QP.
+  [[nodiscard]] auto qp() const -> const CondensedQp& { return qp_.last(); }
+  [[nodiscard]] auto qp_solver() const -> const QpSolver& { return qp_solver_; }
 
 private:
   [[nodiscard]] auto initial_nominal_inputs(const ControlRequest& request,
