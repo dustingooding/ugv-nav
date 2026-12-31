@@ -197,6 +197,15 @@ void GroundEstimator<Model>::observe_grip(const VehicleState& measured,
   auto drive_applied =
     input.drive.value_or(DriveMeasurement{ .value = tire_drive, .tolerance = config_.inferred_drive_tolerance });
   if (input.drive) { drive_applied.value -= config_.wheel_inertia_ratio * imu.longitudinal_acceleration; }
+  // The slip that passes the rolling resistance is the same with a linear tire on all ground, and a wheel that rolls free
+  // reads the ground speed with it.
+  double rolling_slip = 0.0;
+  if (config_.rolling_resistance_in_wheels and input.drive and config_.grip.tire_stiffness > 0.0) {
+    const double drag = config_.air_drag * measured.speed * std::abs(measured.speed);
+    const double tire_force = imu.longitudinal_acceleration - imu.longitudinal_gravity + drag;
+    rolling_slip = (drive_applied.value - tire_force) / (imu.normal_gravity * config_.grip.tire_stiffness);
+    drive_applied.value = tire_force;
+  }
   const auto [demanded, delivered] = grip_forces(measured,
     imu,
     input.drive ? input.drive->sides : std::nullopt,
@@ -234,7 +243,7 @@ void GroundEstimator<Model>::observe_grip(const VehicleState& measured,
                  .at_rest = stands(measured),
                  .slip = slip_reading(measured, imu, drive_applied.value).transform([&](double wheel_speed) {
                    const double reference_speed = slip_reference_speed(measured.speed, wheel_speed);
-                   return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed,
+                   return TireSlip{ .ratio = (wheel_speed - measured.speed) / reference_speed - rolling_slip,
                      .ratio_tolerance =
                        config_.slip_ratio_tolerance + wheel_scale_bound()
                        + 2.0 * config_.speed_sensing_tolerance / reference_speed,

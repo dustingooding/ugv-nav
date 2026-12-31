@@ -406,7 +406,8 @@ auto vehicle_choices(const AppSettings& settings) -> std::vector<VehicleChoice>;
 auto choose_vehicle(AppSettings& settings, std::string_view name) -> bool;
 
 // The setup with what the control side must know of the body on MuJoCo. That body leans by its own gradients. Its wheels
-// take a part of the motor drive when it accelerates, and those of the built-in plant take it only when they slip.
+// take a part of the motor drive when it accelerates, and those of the built-in plant take it only when they slip. The
+// rolling resistance slows its wheels, and with the built-in plant it slows the body.
 auto on_sprung_body(AckermannSetup setup) -> AckermannSetup;
 
 // The setup of the active vehicle as VehicleType drives it: a reference into the settings, or a value on MuJoCo.

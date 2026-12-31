@@ -33,33 +33,31 @@ The controller does not predict this slip angle. The largest cross-track error o
 With the expectations of the sweeps, which are those of the axle model, 407 of 420 drives of the truck give the expected
 result on MuJoCo. The other 13 do not complete their lap in time:
 
-- Seven are on `rolling_hills` or `crater`, on wet or muddy ground. The slip angle of the tires reads as a slide, so the
-  learned grip is too low and the plan holds the vehicle. With very stiff tires in the simulated truck, all seven complete
-  their lap.
+- Seven are on `rolling_hills` or `incline`, most on wet or muddy ground, with perfect sensors. The learned grip is too low
+  and the plan holds the vehicle. All seven complete their lap with the sensors `rtk`. In three of them the slip angle of
+  the tires reads as a slide: they complete their lap when the simulated tires are very stiff to the side. The cause of
+  the other four is open.
 - Six are the `slalom` on `steep_hill`. On the climb of about 33%, the learned grip falls below what the climb needs. The
   truck then crawls, turns across the slope and slides off its path.
 
 ## The F-150 on MuJoCo
 
 The F-150 has springs at its front wheels and a solid rear axle. Its tires are about three times as stiff as those of the
-X-Maxx. The largest cross-track error on flat, dry ground is 0.17 m on `s_curve`, 0.11 m on `circuit`, 0.43 m on `slalom`
-and 0.13 m on `figure_eight`.
+X-Maxx. The largest cross-track error on flat, dry ground is 0.17 m on `s_curve`, 0.08 m on `circuit`, 0.32 m on `slalom`
+and 0.25 m on `figure_eight`.
 
-With the expectations of the axle model, 254 of 269 missions, sweep and sensor drives give the expected result on MuJoCo.
-No drive rolls over. The other 15:
+With the expectations of the axle model, 262 of 269 missions, sweep and sensor drives give the expected result on MuJoCo.
+No drive rolls over. The other seven:
 
-- Ten are on `crater`, `rolling_hills` or `incline`, nine of them on `crater` or on mud, all with perfect sensors. The
-  estimator reads the grip from the slip of the tires. For these stiff tires that slip is only 0.1 to 0.6%, and the
-  perfect sensors claim an error of 0.05%. The rolling resistance acts in the wheels, so the tires pass another force than
-  the drive that the estimator compares with the slip. The learned grip then falls while the tires grip. Of the five of
-  these drives that ran with almost no rolling resistance, all complete their lap. With the sensors `rtk`, nine of the ten complete
-  their lap with each of three seeds, and the drive on ice with two of them.
 - Two are the `slalom` on `steep_hill`. The learned grip falls below what the climb of 33% needs, as for the X-Maxx. The
   drive is also marginal on the axle model.
-- `learned_ice` slides off its route on the ice, as on the axle model, and then stops 3.9 m beside it.
-- `s_curve` on ice with `rtk_degraded` is marginal: 5 of 12 seeds fail. On the axle model none does.
-- `stream` completes, but learns a grip of 0.20 and not the expected 0.30 to 0.39. The value changes much with the rolling
-  resistance.
+- `s_curve` on `rolling_hills` on wet ground, with perfect sensors: on a crest, the tires slip 0.06% more than the
+  estimator expects, and these sensors claim an error of 0.05%. With `rtk` it completes its lap with each of three seeds.
+- `learned_ice`, with and without sensing, slides off its route on the ice, as on the axle model, and does not get back.
+- `s_curve` on ice with `rtk`, in a truck that is heavier than its controller knows: 4 of 6 seeds fail.
+- `stream` completes, but learns a grip of 0.05 at its start, on dry ground, and not the expected 0.30 to 0.39 in the
+  stream. With perfect sensors, the slip of the tires in the first half second from rest gives a false low grip, which
+  also goes to the planner's map. With `rtk`, the 12 drives that were compared have no such reading.
 
 In a hard turn at 14 m/s, the truck slides on dry ground. At 20 m/s, a sudden turn on dry ground can roll it over. The
 planner drives at 8 m/s with at most 1.6 m/s² to the side. The simulated truck has no anti-roll bar, so its body leans by

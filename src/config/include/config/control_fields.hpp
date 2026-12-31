@@ -219,6 +219,8 @@ template<typename Visitor> void describe(Visitor& visitor, control::GroundEstima
   visitor.field("turn_response", estimator.turn_response);
   visitor.field("inferred_drive_tolerance", estimator.inferred_drive_tolerance);
   visitor.field("wheel_inertia_ratio", estimator.wheel_inertia_ratio);
+  visitor.field("rolling_resistance_in_wheels", estimator.rolling_resistance_in_wheels);
+  visitor.field("air_drag", estimator.air_drag);
   visitor.field("slip_ratio_tolerance", estimator.slip_ratio_tolerance);
   visitor.field("speed_sensing_tolerance", estimator.speed_sensing_tolerance);
   visitor.field("speed_noise_deviations", estimator.speed_noise_deviations);

@@ -1022,6 +1022,12 @@ A motor also turns its own wheels faster while the vehicle accelerates, and the 
 sets it, because the wheels of the axle model spin up only when they slip. For the plant on MuJoCo, `on_sprung_body`
 takes it from the tires in the vehicle file.
 
+On a real vehicle and on MuJoCo, the rolling resistance slows the wheels. The tires then pass the drive less that
+resistance, and a wheel that rolls free already slips a little. With `rolling_resistance_in_wheels`, the estimator takes
+the force of the tires from the IMU and the drag of the air (`air_drag`). The rest of a measured drive is the resistance,
+and its slip comes off the measured slip. Without this, light braking on mud reads as slick ground. The rolling resistance
+of the built-in plants acts on the body, so only `on_sprung_body` sets the two values.
+
 **Tuning:** `MpcWeights`, `MpcConfig` and `GroundEstimatorConfig` hold the main tuning. The vehicle files in
 `config/vehicles/` hold the starting point for each vehicle (section 13). The skid-steer uses a lower cruise speed, and
 lower turn weights because its turn input is a yaw rate.
