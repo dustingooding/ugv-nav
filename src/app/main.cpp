@@ -59,7 +59,7 @@ void print_usage()
                "  --vehicle NAME     vehicle: the name of a file in vehicles/ (f150, warthog, x_maxx, ...)\n"
                "  --drive KIND       drive: direct or guided (behind an ArduRover autopilot, x_maxx only)\n"
                "  --plant NAME       what moves the simulated vehicle: built_in, or mujoco, a body on sprung wheels that can\n"
-               "                     tip over (x_maxx only)\n"
+               "                     tip over (f150 and x_maxx)\n"
                "  --terrain NAME     terrain: the name of a file in terrains/\n"
                "  --terrain-unaware  the controller predicts on flat ground (plant still drives the terrain)\n"
                "  --surface NAME     surface: the name of a file in surfaces/\n"

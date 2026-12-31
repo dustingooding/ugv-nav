@@ -21,9 +21,9 @@ using control::wheelbase;
 namespace {
   constexpr std::array<const char*, wheel_count> wheel_names{ "front_left", "front_right", "rear_left", "rear_right" };
   constexpr const char* truck_name = "truck";
+  constexpr const char* rear_axle_name = "rear_axle";
   // The steering holds its angle as a stiff spring at this natural frequency, with critical damping.
   constexpr double steering_frequency = 200.0;// [rad/s]
-  constexpr double steering_inertia = 0.01;// [kg·m²] of the servo and the linkage at the wheel
 
   struct DeleteSpecification
   {
@@ -49,11 +49,28 @@ namespace {
   void set_vector(double* target, const Eigen::Vector3d& vector) { std::copy_n(vector.data(), 3, target); }
 
   // A solid cylinder about the y axis.
+  auto cylinder_inertia(double mass, double radius, double width) -> Eigen::Vector3d
+  {
+    const double radius_squared = radius * radius;
+    const double across = mass * (3.0 * radius_squared + width * width) / 12.0;
+    return { across, 0.5 * mass * radius_squared, across };
+  }
+
   auto wheel_inertia(const SprungWheelParams& wheels) -> Eigen::Vector3d
   {
-    const double radius_squared = wheels.wheel_radius * wheels.wheel_radius;
-    const double across = wheels.wheel_mass * (3.0 * radius_squared + wheels.tire_width * wheels.tire_width) / 12.0;
-    return { across, 0.5 * wheels.wheel_mass * radius_squared, across };
+    return cylinder_inertia(wheels.wheel_mass, wheels.wheel_radius, wheels.tire_width);
+  }
+
+  // The housing of a solid axle: as wide as the track, with a radius of about a quarter of that of its wheels.
+  auto axle_inertia(const SolidAxleParams& axle, const Axles& axles, const SprungWheelParams& wheels) -> Eigen::Vector3d
+  {
+    const double track = contact_of(axles, rear_left).y() - contact_of(axles, rear_right).y();
+    return cylinder_inertia(axle.mass, 0.25 * wheels.wheel_radius, track);
+  }
+
+  auto middle_of_rear_contacts(const Axles& axles) -> Eigen::Vector3d
+  {
+    return 0.5 * (contact_of(axles, rear_left) + contact_of(axles, rear_right));
   }
 
   // [kg·m²] of one wheel about its axle, with its share of the drivetrain.
@@ -70,7 +87,7 @@ namespace {
     Eigen::Matrix3d inertia;// about the center, in the axes of base_link
   };
 
-  // The vehicle without its wheels.
+  // The vehicle without its wheels and without a solid axle.
   auto sprung_body(const AckermannPlantParams& params, const SprungWheelParams& wheels) -> SprungBody
   {
     const auto& chassis = params.chassis;
@@ -79,12 +96,18 @@ namespace {
     SprungBody body{ .mass = params.body.mass,
       .center = params.body.mass * whole_center,
       .inertia = turn * chassis.inertia * turn.transpose() };
-    const Eigen::Matrix3d own_inertia = wheel_inertia(wheels).asDiagonal();
+    const auto take_off = [&](double mass, const Eigen::Vector3d& contact, const Eigen::Vector3d& principal_inertia) {
+      const Eigen::Vector3d place = contact + wheels.wheel_radius * Eigen::Vector3d::UnitZ();
+      const Eigen::Matrix3d own_inertia = principal_inertia.asDiagonal();
+      body.mass -= mass;
+      body.center -= mass * place;
+      body.inertia -= own_inertia + moved_inertia(mass, place - whole_center);
+    };
     for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
-      const Eigen::Vector3d place = contact_of(params.axles, wheel) + wheels.wheel_radius * Eigen::Vector3d::UnitZ();
-      body.mass -= wheels.wheel_mass;
-      body.center -= wheels.wheel_mass * place;
-      body.inertia -= own_inertia + moved_inertia(wheels.wheel_mass, place - whole_center);
+      take_off(wheels.wheel_mass, contact_of(params.axles, wheel), wheel_inertia(wheels));
+    }
+    if (const auto& axle = wheels.solid_rear_axle) {
+      take_off(axle->mass, middle_of_rear_contacts(params.axles), axle_inertia(*axle, params.axles, wheels));
     }
     body.center /= body.mass;
     body.inertia -= moved_inertia(body.mass, body.center - whole_center);
@@ -109,6 +132,33 @@ namespace {
     joint->type = type;
     set_vector(joint->axis, axis);
     return joint;
+  }
+
+  // The spring, the damper and the stops of one corner of the vehicle.
+  struct Corner
+  {
+    double rate{};// [N/m]
+    double damping{};// [N·s/m]
+    double droop{};// [m]
+    double bump{};// [m]
+  };
+
+  void add_corner(mjsJoint& travel, const Corner& corner, double load_at_rest)
+  {
+    travel.stiffness[0] = corner.rate;
+    travel.springref = -load_at_rest / corner.rate;
+    travel.damping[0] = corner.damping;
+    travel.limited = mjLIMITED_TRUE;
+    set_values(travel.range, { -corner.droop, corner.bump });
+  }
+
+  void add_corner(mjsTendon& travel, const Corner& corner, double load_at_rest)
+  {
+    travel.stiffness[0] = corner.rate;
+    std::ranges::fill(travel.springlength, -load_at_rest / corner.rate);
+    travel.damping[0] = corner.damping;
+    travel.limited = mjLIMITED_TRUE;
+    set_values(travel.range, { -corner.droop, corner.bump });
   }
 
   auto joint_id(const MujocoWorld& world, const std::string& name) -> int
@@ -171,6 +221,9 @@ auto MujocoAckermannPlant::make_world() const -> MujocoWorld
   set_values(option.gravity, { 0.0, 0.0, -standard_gravity });
   window_.add_to(*specification);
 
+  if (const auto& axle = wheels_.solid_rear_axle; axle and (axle->mass <= 0.0 or axle->spring_spacing <= 0.0)) {
+    throw std::invalid_argument{ "a solid axle needs a mass and a distance between its springs" };
+  }
   const auto sprung = sprung_body(params_, wheels_);
   auto* truck = mjs_addBody(mjs_findBody(specification.get(), "world"), nullptr);
   mjs_setName(truck->element, truck_name);
@@ -197,34 +250,84 @@ auto MujocoAckermannPlant::make_world() const -> MujocoWorld
   shell->priority = 1;
 
   const double rate = spring_rate(params_, wheels_, sprung.mass);
-  const double damping = 2.0 * params_.chassis.suspension.damping
-                         * std::sqrt(rate * sprung.mass / static_cast<double>(wheel_count));
+  const Corner corner{ .rate = rate,
+    .damping = 2.0 * params_.chassis.suspension.damping
+               * std::sqrt(rate * sprung.mass / static_cast<double>(wheel_count)),
+    .droop = wheels_.droop_travel,
+    .bump = wheels_.bump_travel };
   const auto loads = static_loads();
-  for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
-    const std::string name{ wheel_names.at(wheel) };
-    auto* body = mjs_addBody(truck, nullptr);
+  const auto place_at_rest = [this](std::size_t wheel) -> Eigen::Vector3d {
+    return contact_of(params_.axles, wheel) + axle_height(wheel) * Eigen::Vector3d::UnitZ();
+  };
+  const double wheel_weight = wheels_.wheel_mass * standard_gravity;
+  const auto add_body = [](mjsBody* parent, const std::string& name, double mass, const Eigen::Vector3d& own_inertia) {
+    auto* body = mjs_addBody(parent, nullptr);
     mjs_setName(body->element, name.c_str());
-    set_vector(body->pos, contact_of(params_.axles, wheel) + axle_height(wheel) * Eigen::Vector3d::UnitZ());
     body->explicitinertial = 1;
-    body->mass = wheels_.wheel_mass;
+    body->mass = mass;
     // Without a place, MuJoCo puts the center of mass at the position of the body in its parent.
     set_vector(body->ipos, Eigen::Vector3d::Zero());
-    set_vector(body->inertia, wheel_inertia(wheels_));
+    set_vector(body->inertia, own_inertia);
+    return body;
+  };
+  const auto add_wheel = [&](mjsBody* parent, std::size_t wheel) {
+    return add_body(parent, wheel_names.at(wheel), wheels_.wheel_mass, wheel_inertia(wheels_));
+  };
+  const auto add_spin = [&](mjsBody* body, std::size_t wheel) {
+    auto* spin = add_joint(body, mjJNT_HINGE, std::string{ wheel_names.at(wheel) } + "_spin", Eigen::Vector3d::UnitY());
+    spin->armature = spin_inertia(params_, wheels_) - wheel_inertia(wheels_).y();
+  };
 
+  const auto add_sprung_wheel = [&](std::size_t wheel) {
+    const std::string name{ wheel_names.at(wheel) };
+    auto* body = add_wheel(truck, wheel);
+    set_vector(body->pos, place_at_rest(wheel));
     // At its place at rest, the spring carries its share of the body.
     auto* travel = add_joint(body, mjJNT_SLIDE, name + "_travel", Eigen::Vector3d::UnitZ());
-    travel->stiffness[0] = rate;
-    travel->springref = -(loads.at(wheel) - wheels_.wheel_mass * standard_gravity) / rate;
-    travel->damping[0] = damping;
-    travel->limited = mjLIMITED_TRUE;
-    set_values(travel->range, { -wheels_.droop_travel, wheels_.bump_travel });
+    add_corner(*travel, corner, loads.at(wheel) - wheel_weight);
     if (is_front(wheel)) {
       auto* steer = add_joint(body, mjJNT_HINGE, name + "_steer", Eigen::Vector3d::UnitZ());
-      steer->armature = steering_inertia;
-      steer->damping[0] = 2.0 * steering_inertia * steering_frequency;
+      steer->armature = wheels_.steering_inertia;
+      steer->damping[0] = 2.0 * wheels_.steering_inertia * steering_frequency;
     }
-    auto* spin = add_joint(body, mjJNT_HINGE, name + "_spin", Eigen::Vector3d::UnitY());
-    spin->armature = spin_inertia(params_, wheels_) - wheel_inertia(wheels_).y();
+    add_spin(body, wheel);
+  };
+
+  const auto add_solid_rear_axle = [&](const SolidAxleParams& axle) {
+    const Eigen::Vector3d middle = 0.5 * (place_at_rest(rear_left) + place_at_rest(rear_right));
+    auto* body = add_body(truck, rear_axle_name, axle.mass, axle_inertia(axle, params_.axles, wheels_));
+    set_vector(body->pos, middle);
+    const std::string travel_name = std::string{ rear_axle_name } + "_travel";
+    const std::string roll_name = std::string{ rear_axle_name } + "_roll";
+    add_joint(body, mjJNT_SLIDE, travel_name, Eigen::Vector3d::UnitZ());
+    add_joint(body, mjJNT_HINGE, roll_name, Eigen::Vector3d::UnitX());
+    double roll_moment = 0.0;// [N·m] of the loads of the wheels about the middle of the axle
+    for (const std::size_t wheel : { rear_left, rear_right }) {
+      const Eigen::Vector3d place = place_at_rest(wheel) - middle;
+      auto* wheel_body = add_wheel(body, wheel);
+      set_vector(wheel_body->pos, place);
+      add_spin(wheel_body, wheel);
+      roll_moment += loads.at(wheel) * place.y();
+    }
+    // The travel at a spring is the travel of the axle and the part from its roll. This holds for the small roll of an axle.
+    const double carried =
+      loads.at(rear_left) + loads.at(rear_right) - 2.0 * wheel_weight - axle.mass * standard_gravity;
+    for (const double side : { 1.0, -1.0 }) {
+      const double left = side * 0.5 * axle.spring_spacing;
+      auto* spring = mjs_addTendon(specification.get(), nullptr);
+      mjs_wrapJoint(spring, travel_name.c_str(), 1.0);
+      mjs_wrapJoint(spring, roll_name.c_str(), left);
+      add_corner(*spring, corner, 0.5 * carried + 0.5 * roll_moment / left);
+    }
+  };
+
+  add_sprung_wheel(front_left);
+  add_sprung_wheel(front_right);
+  if (wheels_.solid_rear_axle) {
+    add_solid_rear_axle(*wheels_.solid_rear_axle);
+  } else {
+    add_sprung_wheel(rear_left);
+    add_sprung_wheel(rear_right);
   }
   return MujocoWorld{ *specification };
 }
@@ -242,8 +345,7 @@ void MujocoAckermannPlant::connect_wheels()
   for (std::size_t wheel = 0; wheel < wheel_count; ++wheel) {
     const std::string name{ wheel_names.at(wheel) };
     tires_.emplace_back(world_, name, tire);
-    joints_.at(wheel) = { .travel = joint_id(world_, name + "_travel"),
-      .steer = joint_id(world_, name + "_steer"),
+    joints_.at(wheel) = { .steer = joint_id(world_, name + "_steer"),
       .spin = joint_id(world_, name + "_spin") };
   }
 }
@@ -425,7 +527,7 @@ void MujocoAckermannPlant::apply_steering(MujocoWorld& world, std::size_t wheel)
   const int dof = world.model().jnt_dofadr[joint];
   const double angle = world.state().qpos[world.model().jnt_qposadr[joint]];
   const double target = wheel_angle(actuators_.turn, params_.axles, contact_of(params_.axles, wheel).y());
-  const double stiffness = steering_inertia * steering_frequency * steering_frequency;
+  const double stiffness = wheels_.steering_inertia * steering_frequency * steering_frequency;
   const double damping = world.model().dof_damping[dof];
   world.state().qfrc_applied[dof] += stiffness * (target - angle) + damping * steering_rate_;
 }
@@ -547,6 +649,14 @@ auto MujocoAckermannPlant::wheel_loads() const -> std::array<double, wheel_count
   std::array<double, wheel_count> loads{};
   std::ranges::transform(tires_, loads.begin(), &MujocoTire::load);
   return loads;
+}
+
+auto MujocoAckermannPlant::rear_axle_roll() const -> double
+{
+  const int axle = mj_name2id(&world_.model(), mjOBJ_BODY, rear_axle_name);
+  const int body = axle < 0 ? truck_id(world_) : axle;
+  // The third row of the turn of the body holds the heights of its axes, and the second axis points left.
+  return std::asin(std::clamp(world_.state().xmat[9 * body + 7], -1.0, 1.0));
 }
 
 auto MujocoAckermannPlant::ground_normal() const -> Eigen::Vector3d

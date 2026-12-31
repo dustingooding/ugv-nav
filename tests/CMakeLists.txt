@@ -133,7 +133,7 @@ target_link_libraries(config_tests PRIVATE control::control config::config Catch
 catch_discover_tests(config_tests)
 # The bodies on MuJoCo.
 add_executable(mujoco_tests test_elastic_tire.cpp test_ground_window.cpp test_mujoco_ackermann_plant.cpp
-  test_mujoco_tire.cpp test_mujoco_world.cpp)
+  test_mujoco_f150_plant.cpp test_mujoco_tire.cpp test_mujoco_world.cpp)
 target_link_libraries(mujoco_tests PRIVATE sim::mujoco app::support Catch2::Catch2WithMain)
 catch_discover_tests(mujoco_tests)
 # Drives the X-Maxx on the axle model and on MuJoCo, for a table of both. It is no test.
@@ -455,12 +455,15 @@ add_test(NAME "mission: refuses a mission file with an unknown step"
   COMMAND vehicle_sim --headless --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/bad_step.json)
 set_tests_properties("mission: refuses a mission file with an unknown step" PROPERTIES WILL_FAIL TRUE LABELS mission)
 
-# The X-Maxx on MuJoCo (label "mujoco"): a small part of the missions and of the sweeps, direct and guided. Each drive has
-# to complete its mission, with no exact numbers. The axle model has the full sweeps.
-function(add_mujoco_test name passes)
-  add_test(NAME "mujoco: ${name}" COMMAND vehicle_sim --headless --vehicle x_maxx --plant mujoco ${ARGN})
+# The X-Maxx, direct and guided, and the F-150 on MuJoCo (label "mujoco"): a small part of the missions and of the sweeps.
+# Each drive has to complete its mission, with no exact numbers. The axle model has the full sweeps.
+function(add_mujoco_test_of vehicle name passes)
+  add_test(NAME "mujoco: ${name}" COMMAND vehicle_sim --headless --vehicle ${vehicle} --plant mujoco ${ARGN})
   set_tests_properties("mujoco: ${name}" PROPERTIES PASS_REGULAR_EXPRESSION "${passes}" FAIL_REGULAR_EXPRESSION
     "rolled over;zone breach;route: impassable" LABELS mujoco)
+endfunction()
+function(add_mujoco_test)
+  add_mujoco_test_of(x_maxx ${ARGN})
 endfunction()
 foreach(drive IN ITEMS direct guided)
   foreach(mission IN ITEMS two_routes park_resume estop zone_detour)
@@ -480,6 +483,16 @@ foreach(drive IN ITEMS direct guided)
 endforeach()
 add_mujoco_test("s_curve flat ice" "-> PASS" --scenario s_curve --surface ice)
 add_mujoco_test("circuit flat dry rtk" "-> PASS" --scenario circuit --sensors rtk)
+foreach(mission IN ITEMS two_routes park_resume estop)
+  add_mujoco_test_of(f150 "f150 ${mission}" "-> PASS"
+    --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/${mission}.json --duration 150)
+endforeach()
+add_mujoco_test_of(f150 "f150 slope_hold incline" "-> PASS" --terrain incline
+  --mission ${CMAKE_CURRENT_SOURCE_DIR}/missions/slope_hold.json --duration 150)
+add_mujoco_test_of(f150 "f150 circuit flat dry rtk" "-> PASS" --scenario circuit --sensors rtk)
+add_mujoco_test_of(f150 "f150 circuit flat ice" "-> PASS" --scenario circuit --surface ice)
+add_mujoco_test_of(f150 "f150 circuit rolling_hills dry" "-> PASS" --scenario circuit --terrain rolling_hills)
+add_mujoco_test_of(f150 "f150 figure_eight ridge dry" "-> PASS" --scenario figure_eight --terrain ridge)
 # A truck that is much taller than its controller knows tips over its rear wheels at the start.
 add_test(NAME "mujoco: a rollover ends the run as a failure"
   COMMAND vehicle_sim --headless --vehicle x_maxx --plant mujoco --drive guided --scenario slalom --duration 20
@@ -492,7 +505,7 @@ add_test(NAME "mujoco: a batch states the rollover"
 set_tests_properties("mujoco: a batch states the rollover" PROPERTIES
   PASS_REGULAR_EXPRESSION "\"result\":\"FAIL\".*\"rolled_over\":true" LABELS mujoco)
 add_test(NAME "mujoco: refuses a vehicle with no sprung body"
-  COMMAND vehicle_sim --headless --vehicle f150 --plant mujoco --duration 1)
+  COMMAND vehicle_sim --headless --vehicle warthog --plant mujoco --duration 1)
 set_tests_properties("mujoco: refuses a vehicle with no sprung body" PROPERTIES
   PASS_REGULAR_EXPRESSION "the plant mujoco needs a vehicle with a sprung_body section" LABELS mujoco)
 

@@ -548,7 +548,7 @@ flowchart TB
   exe["<b>vehicle_sim</b><br/>[executable, src/app]<br/>main, SimulationServer, headless runner"]:::host
   app["<b>app::support</b><br/>[library, src/app]<br/>settings, knobs, telemetry,<br/>missions, presets"]:::host
   sim["<b>sim::simulation</b><br/>[library, src/simulation]<br/>plants, sensors, closed loop"]:::sim
-  mujoco["<b>sim::mujoco</b><br/>[library, src/mujoco_simulation]<br/>the X-Maxx on sprung wheels"]:::sim
+  mujoco["<b>sim::mujoco</b><br/>[library, src/mujoco_simulation]<br/>the F-150 and the X-Maxx<br/>on sprung wheels"]:::sim
   planning["<b>planning::planning</b><br/>[library, src/planning]<br/>route supervisor, approval gate,<br/>planner and its map"]:::vehicle
   config["<b>config::config</b><br/>[library, src/config]<br/>strict JSON documents"]:::vehicle
   estimation["<b>estimation::estimation</b><br/>[library, src/estimation]<br/>navigation filter, slope"]:::vehicle

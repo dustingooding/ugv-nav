@@ -19,7 +19,7 @@ ctest --preset=gcc-release-proof   # only the proof of the Ada library (it is al
 ctest --preset=gcc-release-quick   # a sample of the two sweeps below (60 runs), for checks between slices
 ctest --preset=gcc-release-sweep   # the runs of tests/sweep_expectations.txt, and nine runs with noisy sensors
 ctest --preset=gcc-release-guided  # the runs of tests/guided_expectations.txt: the X-Maxx behind an autopilot
-ctest --preset=gcc-release-mujoco  # the X-Maxx on MuJoCo: missions, some sweep runs and a rollover (also a part of gcc-release)
+ctest --preset=gcc-release-mujoco  # the F-150 and the X-Maxx on MuJoCo: missions, some sweep runs and a rollover (also a part of gcc-release)
 ctest --preset=gcc-release-timing  # the runs of tests/timing_expectations.txt: control rates and actuation delays
 cmake --build --preset=gcc-release --target timing_table   # the timing results as one table
 
@@ -68,7 +68,8 @@ caches of the same branch or pull request. The Ada tools have their own cache, w
 ## MuJoCo
 
 `src/mujoco_simulation/` holds the simulated bodies on the physics engine [MuJoCo](https://mujoco.org) 4.2.0. With
-`--plant mujoco`, or `"plant_model": "mujoco"` in the settings, the X-Maxx drives on it, direct or behind its autopilot.
+`--plant mujoco`, or `"plant_model": "mujoco"` in the settings, the F-150 and the X-Maxx drive on it, the X-Maxx
+also behind its autopilot.
 
 - CMake downloads the released binary for Linux on x86_64 (29 MB) and checks its SHA-256. It needs no GPU.
 - The build copies the library (8 MB) to `lib/` in the build directory. Programs load it from there.

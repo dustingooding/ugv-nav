@@ -324,6 +324,22 @@ TEST_CASE("The model of the plant and the sprung body of a vehicle read back as 
   CHECK(std::get<app::AckermannSetup>(reloaded.vehicles.at("x_maxx").setup).sprung_body->wheels.wheel_mass == 0.7);
 }
 
+TEST_CASE("A vehicle has a solid rear axle on MuJoCo only when its file states one")
+{
+  auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  const auto axle_of = [&](const app::AppSettings& of, const char* name) {
+    return std::get<app::AckermannSetup>(of.vehicles.at(name).setup).sprung_body->wheels.solid_rear_axle;
+  };
+  CHECK_FALSE(axle_of(settings, "x_maxx").has_value());
+  REQUIRE(axle_of(settings, "f150").has_value());
+
+  std::get<app::AckermannSetup>(settings.vehicles.at("f150").setup).sprung_body->wheels.solid_rear_axle->spring_spacing = 1.2;
+  const auto reloaded = app::settings_from_document(app::settings_to_document(settings));
+
+  CHECK(axle_of(reloaded, "f150")->spring_spacing == 1.2);
+  CHECK_FALSE(axle_of(reloaded, "x_maxx").has_value());
+}
+
 TEST_CASE("The shipped settings simulate the vehicle with the built-in plant")
 {
   const auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });

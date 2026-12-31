@@ -71,6 +71,7 @@
       "wheel_radius": 0.107,// [m] without load
       "tire_width": 0.12,// [m]
       "wheel_mass": 0.6,// [kg] of one wheel with its tire, a part of the mass of the vehicle
+      "steering_inertia": 0.01,// [kg·m²] of the servo and its linkage at one front wheel
       "bump_travel": 0.06,// [m] of a wheel up from its place at rest
       "droop_travel": 0.05,// [m] of a wheel down from its place at rest
       "ground_clearance": 0.10,// [m] below the body

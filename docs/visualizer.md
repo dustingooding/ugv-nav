@@ -7,7 +7,7 @@
     with the route number.
 - **Vehicle selector** (top bar): changes the vehicle in place. The current pose and guidance stay (heading command or
   waypoint course), and each vehicle keeps its own tuning. The X-Maxx has four entries: *Direct*, and *Guided* behind an
-  ArduRover autopilot, each on the axle model and on MuJoCo. On MuJoCo, the truck can roll over. The badge then shows
+  ArduRover autopilot, each on the axle model and on MuJoCo. The F-150 has one entry on each. On MuJoCo, a truck can roll over. The badge then shows
   *rolled over*, and the truck stays there until *Reset vehicle*.
 - **World view**:
   - The vehicle: for the Ackermann, a body with steered front wheels. For the skid-steer, a body, two sides, and an
