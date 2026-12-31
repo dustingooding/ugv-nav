@@ -37,14 +37,21 @@ public:
 
   // Moves the tire by `dt` [s] and gives its force on the wheel, in the unit of `load`.
   auto update(const ContactMotion& motion, double load, double traction_coefficient, double dt) -> TireForce;
-  void reset() { deflection_.setZero(); }
+  void reset()
+  {
+    deflection_.setZero();
+    slides_ = false;
+  }
 
+  // Whether the last force was that of a sliding tire.
+  [[nodiscard]] auto slides() const -> bool { return slides_; }
   // [m] along the heading and across it.
   [[nodiscard]] auto deflection() const -> const Eigen::Vector2d& { return deflection_; }
 
 private:
   ElasticTireParams params_;
   Eigen::Vector2d deflection_{ Eigen::Vector2d::Zero() };
+  bool slides_{};
 };
 
 }// namespace sim

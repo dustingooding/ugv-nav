@@ -7,6 +7,7 @@
 #include "control/side_drive_command.hpp"
 #include "control/terrain.hpp"
 #include "control/vehicle_state.hpp"
+#include "sim/body_motion.hpp"
 
 namespace sim {
 
@@ -62,6 +63,13 @@ concept HasSideDrives = HasAppliedDrive<Plant> and requires(const Plant& plant) 
 template<typename Plant>
 concept HasTerrain = requires(const Plant& plant) {
   { plant.terrain() } -> std::convertible_to<const control::Terrain&>;
+};
+
+// The true motion of the body in space. For a plant without it, the simulation makes the motion from the pose on the
+// ground and the tilt on the suspension (see BodyMotionTracker).
+template<typename Plant>
+concept HasBodyMotion = requires(const Plant& plant) {
+  { plant.body_motion() } -> std::same_as<BodyMotion>;
 };
 
 // An autopilot that drives the vehicle inside the plant, with its outputs from −1 to 1. It learns when a command

@@ -75,6 +75,14 @@ cmake --preset=gcc-release -DUGV_NAV_BUILD_MUJOCO=ON   # stays on in this build 
 - Results are the same bits only on one processor architecture and one version of MuJoCo. Change the version in a commit
   of its own, with its hash, in `cmake/Dependencies.cmake`.
 
+`compare_plants` drives the X-Maxx on the axle model and on MuJoCo, with the same controller, courses and seed, and prints
+one line of CSV for each drive. Its arguments are the sensor set and the seconds of each drive:
+
+```sh
+cmake --build --preset=gcc-release --target compare_plants
+$(find out/build/gcc-release -name compare_plants -type f) rtk 60
+```
+
 ## Ada tools
 
 `src/assured/` holds the parts of the vehicle software that are proven, in SPARK, the provable subset of Ada. CMake calls
