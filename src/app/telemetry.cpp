@@ -300,6 +300,7 @@ namespace {
     const auto& state = vehicle_of(simulation).state();
     const auto& actuators = vehicle_of(simulation).actuators();
     const auto& output = simulation.last_output();
+    const auto& check = output.diagnostics.check;
     const auto& reference = simulation.reference();
     const auto& longitudinal = vehicle_of(simulation).params().longitudinal;
 
@@ -361,7 +362,8 @@ namespace {
           { "speed", simulation.errors().speed } } },
       { "solver",
         { { "status", to_string(output.diagnostics.status) },
-          { "ok", is_usable(output.diagnostics.status) },
+          { "ok", is_usable(output.diagnostics) },
+          { "check", check ? json(control::to_string(check->status)) : json(nullptr) },
           { "iterations", output.diagnostics.iterations },
           { "assembly_ms", output.diagnostics.assembly_time_ms },
           { "solve_ms", output.diagnostics.solve_time_ms },

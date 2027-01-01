@@ -40,7 +40,7 @@ The lines come in the order of the batch, each as soon as its run and all runs b
 | `simulated_s` | The simulated time at the end of the run |
 | `max_lateral_m`, `rms_lateral_m`, `max_speed_error_mps` | The errors of the true vehicle over the run |
 | `waypoints_passed`, `first_lap_s` | On the last route. `first_lap_s` is `null` without a full lap |
-| `solver_failures`, `emergency_stopped` | Failed solves, and whether an emergency stop was latched at the end |
+| `solver_failures`, `emergency_stopped` | Failed solves and [rejected solutions](#check-the-qp-solutions), and whether an emergency stop was latched at the end |
 | `qp_check` | What the [check of the QP solutions](#check-the-qp-solutions) found. `null` when it is off |
 | `rolled_over` | Whether the vehicle rolled over. The run then ends there as `FAIL`. Only a vehicle on MuJoCo can roll over |
 
@@ -52,9 +52,13 @@ configuration has an error. Then nothing runs.
 
 ## Check the QP solutions
 
-The proven checker [merit](https://github.com/dustingooding/merit) checks each solution of the QP solver. It only reports: the
-controller uses a rejected solution as any other, so the drive stays the same. To turn it off, set
-`vehicles.<vehicle>.mpc.qp_check.enabled` to `false`. The key `qp_check` of a result has these members:
+The proven checker [merit](https://github.com/dustingooding/merit) checks each solution of the QP solver. The controller
+does not use a rejected solution: it brakes gently, as after a failed solve. Thus `solver_failures` also counts the
+rejected solutions, and rejections without a break for the solver failure time (0.5 s) engage the emergency stop.
+
+To turn the check off, set `vehicles.<vehicle>.mpc.qp_check.enabled` to `false`. This also turns off the protection: the
+vehicle then drives on each point of the solver, also on one at the cap on the iterations, which is not the optimum and
+can break limits. The key `qp_check` of a result has these members:
 
 | Member | Meaning |
 |---|---|

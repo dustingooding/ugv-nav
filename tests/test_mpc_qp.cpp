@@ -245,17 +245,24 @@ auto turning_request(const control::MpcConfig& config, std::optional<double> gri
 }
 
 using AckermannMpc = control::MpcController<control::AckermannModel>;
+
+// No solution in floating point is exact.
+constexpr control::QpCheckSettings rejects_everything{ .move = 0.0, .distance = 0.0 };
 }// namespace
 
-TEST_CASE("The MPC gives a command within its limits when the solver stops at its cap", "[mpc]")
+TEST_CASE("Without the check, the MPC drives within its limits on the point of a solver at its cap", "[mpc][qp_check]")
 {
   auto config = two_axles();
   config.solver.max_iterations = 2;
+  config.qp_check.enabled = false;
   AckermannMpc controller{ control::AckermannModel{}, config };
 
   const auto output = controller.compute(turning_request(config));
 
   CHECK(output.diagnostics.status == control::QpStatus::max_iterations);
+  CHECK(is_usable(output.diagnostics));
+  CHECK_FALSE(output.diagnostics.check);
+  CHECK(output.predicted_inputs.size() == static_cast<std::size_t>(config.horizon_steps));
   for (const auto& input : output.predicted_inputs) {
     CHECK(input.acceleration >= -config.longitudinal.max_deceleration);
     CHECK(input.acceleration <= config.longitudinal.max_acceleration);
@@ -297,7 +304,7 @@ TEST_CASE("The smallest eigenvalue of the Hessian of the MPC is above the stated
     auto request = turning_request(config);
     request.ground.turn_response = turn_response;
 
-    REQUIRE(is_usable(controller.compute(request).diagnostics.status));
+    REQUIRE(is_usable(controller.compute(request).diagnostics));
 
     const auto& problem = controller.qp();
     const Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eigenvalues{ problem.hessian, Eigen::EigenvaluesOnly };
@@ -331,32 +338,72 @@ TEST_CASE("The check rejects the point of a solver that stops at its cap", "[mpc
   REQUIRE(output.diagnostics.status == control::QpStatus::max_iterations);
   REQUIRE(output.diagnostics.check);
   CHECK_FALSE(output.diagnostics.check->accepted());
+  CHECK_FALSE(is_usable(output.diagnostics));
   CHECK(controller.qp_check_tally().rejected() == 1);
 }
 
-TEST_CASE("The check changes no command, also when it rejects each solution", "[mpc][qp_check]")
+TEST_CASE("The MPC brakes gently with the safe turn when the check rejects a solution of the solver", "[mpc][qp_check]")
 {
-  for (const int cap : { 2, 100 }) {
-    auto config = two_axles();
-    config.solver.max_iterations = cap;
-    config.qp_check.enabled = false;
-    AckermannMpc unchecked{ control::AckermannModel{}, config };
-    config.qp_check = { .enabled = true, .move = 0.0, .distance = 0.0 };
-    AckermannMpc checked{ control::AckermannModel{}, config };
-    auto request = turning_request(config);
+  auto config = two_axles();
+  config.qp_check = rejects_everything;
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  auto request = turning_request(config);
+  request.previous_command = { .acceleration = 0.3, .turn = 0.1 };
 
-    for (int cycle = 0; cycle < 10; ++cycle) {
-      const auto expected = unchecked.compute(request);
-      const auto output = checked.compute(request);
-      CHECK_FALSE(expected.diagnostics.check);
-      CHECK(output.command.acceleration == expected.command.acceleration);
-      CHECK(output.command.turn == expected.command.turn);
-      request.previous_command = expected.command;
-      request.estimate.state.speed -= 0.1;
-    }
-    CHECK(checked.qp_check_tally().rejected() == 10);
-    CHECK(unchecked.qp_check_tally().checked() == 0);
-  }
+  const auto output = controller.compute(request);
+
+  REQUIRE(output.diagnostics.status == control::QpStatus::solved);
+  CHECK_FALSE(is_usable(output.diagnostics));
+  CHECK(output.command.acceleration == -0.5 * config.longitudinal.max_deceleration);
+  CHECK(output.command.turn == controller.model().fallback_turn(0.1));
+  CHECK(output.predicted_inputs.empty());
+}
+
+TEST_CASE("The MPC plans as a new controller after a rejected solution", "[mpc][qp_check]")
+{
+  const auto config = two_axles();
+  auto rejecting = config;
+  rejecting.qp_check = rejects_everything;
+  const auto request = turning_request(config);
+  AckermannMpc controller{ control::AckermannModel{}, config };
+  REQUIRE(is_usable(controller.compute(request).diagnostics));
+  controller.set_config(rejecting);
+  REQUIRE_FALSE(is_usable(controller.compute(request).diagnostics));
+  controller.set_config(config);
+  AckermannMpc fresh{ control::AckermannModel{}, config };
+
+  const auto output = controller.compute(request);
+
+  const auto expected = fresh.compute(request);
+  CHECK(is_usable(output.diagnostics));
+  CHECK(output.diagnostics.iterations == expected.diagnostics.iterations);
+  CHECK(output.predicted_inputs == expected.predicted_inputs);
+}
+
+TEST_CASE("The MPC keeps the solution of the first SQP iteration when the check rejects the second", "[mpc][qp_check]")
+{
+  auto config = two_axles();
+  // At rest, a turn has no effect in the first linearization. The second one is at the plan that pulls away, so it has
+  // the lateral force, and its solve needs more iterations.
+  auto request = turning_request(config);
+  request.estimate.state.speed = 0.0;
+  AckermannMpc once{ control::AckermannModel{}, config };
+  const auto first = once.compute(request);
+  config.sqp_iterations = 2;
+  AckermannMpc twice{ control::AckermannModel{}, config };
+  const int second_iterations = twice.compute(request).diagnostics.iterations - first.diagnostics.iterations;
+  // With this cap, only the first solve comes to its optimum.
+  config.solver.max_iterations = first.diagnostics.iterations;
+  REQUIRE(second_iterations > config.solver.max_iterations);
+  AckermannMpc controller{ control::AckermannModel{}, config };
+
+  const auto output = controller.compute(request);
+
+  CHECK(controller.qp_check_tally().checked() == 2);
+  CHECK(controller.qp_check_tally().rejected() == 1);
+  CHECK(output.command == first.command);
+  CHECK(output.predicted_inputs == first.predicted_inputs);
+  CHECK_FALSE(is_usable(output.diagnostics));
 }
 
 TEST_CASE("The tally of the check stays through a reset of the controller", "[mpc][qp_check]")

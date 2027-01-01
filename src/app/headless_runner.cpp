@@ -165,7 +165,7 @@ void report_learned_ground(std::ostream& out, const Supervisor& supervisor)
       }
       max_compute_ms = std::max(max_compute_ms, cycle_ms);
       deadline_misses += cycle_ms > budget_ms ? 1 : 0;
-      solver_failures += is_usable(diagnostics.status) ? 0 : 1;
+      solver_failures += is_usable(diagnostics) ? 0 : 1;
       ++control_samples;
       const auto& state = vehicle_of(simulation).state();
       max_abs_grade =

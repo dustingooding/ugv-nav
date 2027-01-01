@@ -75,8 +75,16 @@ At each control period:
    changes.
 6. Apply `u_0` (zero-order hold). The next solve starts from the limits that are active in this one. If the solver gives no
    usable solution, the controller applies the fallback turn command of the model, brakes gently, and drops the warm start.
-   A QP with a value that is not finite, a solution that is not finite and an error of the solver all count as no usable
-   solution. A solve at the cap on its iterations counts as usable: its inputs, put within their limits, are the plan.
+   These all count as no usable solution:
+   - a QP with a value that is not finite
+   - a solution that is not finite
+   - an error of the solver
+   - a solution that the check rejects (`QpChecker`, [DESIGN.md](../DESIGN.md) §12). It rejects the point of a solve at the
+     cap on its iterations. Without the check (`mpc.qp_check.enabled`), that point, put within the limits of the inputs, is
+     the plan.
+
+   With more than one SQP iteration, a later one without a usable solution leaves the plan of the one before it. The cycle
+   still counts as a solver failure, and the next solve starts cold.
 
 The cost penalizes jerk, and no constraint limits it. A hard jerk limit together with `v ≥ 0` can be infeasible near a
 stop. In this form, the QP is feasible from any measured state.

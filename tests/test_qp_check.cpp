@@ -140,15 +140,16 @@ TEST_CASE("The checker takes a tiny multiplier of a limit that does not exist as
   }
 }
 
-TEST_CASE("The checker keeps a tiny multiplier of a limit that exists", "[qp_check]")
+TEST_CASE("The checker takes a tiny multiplier of a limit that is not active as zero", "[qp_check]")
 {
   const auto problem = small_problem();
   auto answer = answer_of(problem);
   REQUIRE(answer.multipliers[2] == 0.0);
 
-  // Input 2 is far from its upper limit, so this multiplier moves the limit far.
+  // Input 2 is far from its upper limit, so a multiplier that counts moves the limit far.
   answer.multipliers[2] = 1e-11;
-
+  CHECK(status_of(problem, answer) == merit::Status::accepted);
+  answer.multipliers[2] = 1e-8;
   CHECK(status_of(problem, answer) == merit::Status::out_of_tolerance);
 }
 

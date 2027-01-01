@@ -86,7 +86,7 @@ template<MotionModel Model> void MpcController<Model>::forget_plan()
   qp_solver_.reset();
 }
 
-// Records what the checker finds in the answer of the solver. The command does not depend on it.
+// Records what the checker finds in the answer of the solver.
 template<MotionModel Model>
 void MpcController<Model>::check_solution(const CondensedQp& problem, SolverDiagnostics& diagnostics)
 {
@@ -196,8 +196,12 @@ template<MotionModel Model> auto MpcController<Model>::compute(const ControlRequ
     diagnostics.status = result.status;
     diagnostics.iterations += result.iterations;
     diagnostics.objective = result.objective;
-    if (not is_usable(result.status)) { break; }
-    if (config_.qp_check.enabled) { check_solution(problem, diagnostics); }
+    if (is_usable(result.status) and config_.qp_check.enabled) { check_solution(problem, diagnostics); }
+    if (not is_usable(diagnostics)) {
+      // The working set of a rejected solution is not a good start for the next solve.
+      qp_solver_.reset();
+      break;
+    }
 
     solved_once = true;
     nominal_inputs = to_inputs(qp_solver_.inputs());

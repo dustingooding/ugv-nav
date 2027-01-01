@@ -41,6 +41,14 @@ struct SolverDiagnostics
   [[nodiscard]] auto compute_time_ms() const -> double { return assembly_time_ms + solve_time_ms + check_time_ms; }
 };
 
+// Whether the solver gave a solution in its last solve of this cycle, and the check did not reject it. All that count or
+// report solver failures ask this. `status` and `check` give the reason.
+[[nodiscard]] inline auto is_usable(const SolverDiagnostics& diagnostics) -> bool
+{
+  const bool rejected = diagnostics.check and not diagnostics.check->accepted();
+  return is_usable(diagnostics.status) and not rejected;
+}
+
 struct ControllerOutput
 {
   ControlInput command;

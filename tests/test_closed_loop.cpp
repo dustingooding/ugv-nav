@@ -836,7 +836,7 @@ TEST_CASE(
   bool solver_always_usable = true;
   double largest_heading_error = 0.0;
   run_for(simulation, 20.0, [&](const SkidSteerSimulation& sim) {
-    solver_always_usable = solver_always_usable and control::is_usable(sim.last_output().diagnostics.status);
+    solver_always_usable = solver_always_usable and control::is_usable(sim.last_output().diagnostics);
     largest_heading_error = std::max(largest_heading_error, std::abs(sim.plant().state().yaw));
   });
 

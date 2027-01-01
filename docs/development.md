@@ -109,7 +109,8 @@ $(find out/build/gcc-release -name compare_plants -type f) rtk 60
 `record_qps` records QPs that the MPC solves in simulated drives, with the answers of the solver, in one HDF5 file. The
 tests of the repo [merit](https://github.com/dustingooding/merit) use this file, and `docs/problem.md` there defines its
 layout. The option `UGV_NAV_BUILD_QP_RECORDER` turns the tool and its tests on. It is off by default, and it needs the
-Ubuntu package `libhdf5-dev`. The arguments are the file and the QPs to record. Without the QPs, it records 96 of
+Ubuntu package `libhdf5-dev`. Its drives have a cap of 100 iterations for each solve and no check of the solutions, so that
+it finds QPs at the cap (`cap`): with the cap of the vehicles, no known drive has one. The arguments are the file and the QPs to record. Without the QPs, it records 96 of
 them:
 
 ```sh

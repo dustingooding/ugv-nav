@@ -58,7 +58,7 @@ TEST_CASE("MPC commands no correction when exactly on a straight reference", "[m
   const auto output = controller.compute(
     request_for({ .speed = 5.0 }, straight_reference(5.0, controller.horizon_steps(), controller.step_dt())));
 
-  CHECK(control::is_usable(output.diagnostics.status));
+  CHECK(control::is_usable(output.diagnostics));
   CHECK(output.command.turn == Approx(0.0).margin(1e-3));
   CHECK(output.command.acceleration == Approx(0.0).margin(1e-2));
   CHECK(output.predicted_states.size() == static_cast<std::size_t>(controller.horizon_steps() + 1));
@@ -125,7 +125,7 @@ TEST_CASE("Skid-steer MPC pivots toward a heading command at standstill without 
   const auto output = controller.compute(
     request_for({ .speed = 0.0 }, heading_reference(std::numbers::pi / 2.0, 0.0, controller.horizon_steps())));
 
-  CHECK(control::is_usable(output.diagnostics.status));
+  CHECK(control::is_usable(output.diagnostics));
   CHECK(output.command.turn > 0.05);
   CHECK(output.command.acceleration == Approx(0.0).margin(0.05));
   CHECK(output.predicted_states.back().yaw == Approx(std::numbers::pi / 2.0).margin(0.2));
@@ -211,7 +211,7 @@ TEST_CASE("MPC plans its cornering within the grip of the ground", "[mpc][grip]"
 
   const auto output = controller.compute(request);
 
-  REQUIRE(control::is_usable(output.diagnostics.status));
+  REQUIRE(control::is_usable(output.diagnostics));
   CHECK(peak_predicted_lateral_acceleration(controller, output) <= 1.0 + 0.1);
 }
 
@@ -227,7 +227,7 @@ TEST_CASE("MPC on a side slope keeps cornering plus the slope's pull within the 
 
   const auto output = controller.compute(request);
 
-  REQUIRE(control::is_usable(output.diagnostics.status));
+  REQUIRE(control::is_usable(output.diagnostics));
   CHECK(peak_predicted_lateral_acceleration(controller, output) <= 2.0 - 1.0 + 0.1);
 }
 
@@ -244,7 +244,7 @@ TEST_CASE("MPC drives straight ahead with the whole of its grip margin", "[mpc][
 
   const auto output = controller.compute(request);
 
-  REQUIRE(control::is_usable(output.diagnostics.status));
+  REQUIRE(control::is_usable(output.diagnostics));
   double most_drive = 0.0;
   for (const auto& input : output.predicted_inputs) { most_drive = std::max(most_drive, input.acceleration); }
   CHECK(most_drive == Approx(1.8).margin(0.03));
@@ -265,7 +265,7 @@ TEST_CASE("MPC climbing across a side slope drives with nearly all the grip the 
 
   const auto output = controller.compute(request);
 
-  REQUIRE(control::is_usable(output.diagnostics.status));
+  REQUIRE(control::is_usable(output.diagnostics));
   double most_drive = 0.0;
   for (const auto& input : output.predicted_inputs) { most_drive = std::max(most_drive, input.acceleration); }
   CHECK(most_drive >= 0.98 * std::sqrt(1.8 * 1.8 - 0.3 * 0.3));
@@ -332,7 +332,7 @@ TEST_CASE("MPC on ice steers no faster than the yaw acceleration that its front 
 
   // The front axle carries the force that turns the body about the rear axle: (b² + k²)·ṙ / L, with ṙ ≈ v·δ̇ / L near
   // straight ahead. b is the distance from the rear axle to the center of mass. Its grip is its half of the load.
-  REQUIRE(control::is_usable(output.diagnostics.status));
+  REQUIRE(control::is_usable(output.diagnostics));
   const control::Chassis chassis;
   const double b = 1.35;
   const double radius_squared = b * b + control::yaw_inertia(chassis) / 1500.0;
@@ -354,7 +354,7 @@ TEST_CASE("MPC on dry ground steers at the rate its steering actuator allows", "
 
   const auto output = controller.compute(request);
 
-  REQUIRE(control::is_usable(output.diagnostics.status));
+  REQUIRE(control::is_usable(output.diagnostics));
   CHECK(first_steering_rate(output, request) >= 0.95 * 0.7);
   CHECK(first_steering_rate(output, request) <= 0.7 + 1e-6);
 }
@@ -374,7 +374,7 @@ TEST_CASE("MPC on ice brakes within the front axle's share of the grip, as its b
 
   // The front axle takes 0.6 of the braking d. Its grip is the margin times μ times its load, (b + h·d/g) / L per unit
   // mass, at the corner of the friction polygon straight ahead.
-  REQUIRE(control::is_usable(output.diagnostics.status));
+  REQUIRE(control::is_usable(output.diagnostics));
   const double limit = 0.9 * ice_grip;
   const double b = 1.35;
   const double h = 0.6;
@@ -400,7 +400,7 @@ TEST_CASE("MPC with a locked center differential drives straight ahead with the 
 
   const auto output = controller.compute(request);
 
-  REQUIRE(control::is_usable(output.diagnostics.status));
+  REQUIRE(control::is_usable(output.diagnostics));
   CHECK(most_drive(output) == Approx(1.8).margin(0.03));
 }
 
@@ -417,7 +417,7 @@ TEST_CASE("MPC with front-wheel drive drives straight ahead within the front axl
 
   const auto output = controller.compute(request);
 
-  REQUIRE(control::is_usable(output.diagnostics.status));
+  REQUIRE(control::is_usable(output.diagnostics));
   const double limit = 0.9 * 2.0;
   const double front_limited = (limit * 1.35 / 2.7) / (1.0 + limit * 0.6 / (control::standard_gravity * 2.7));
   CHECK(most_drive(output) == Approx(front_limited).margin(0.03));
@@ -526,11 +526,11 @@ TEST_CASE("MPC brakes when an input is not a number, and reports that it has no 
 {
   for (const auto& request : requests_with_a_lost_value(healthy_request(make_ackermann_mpc()))) {
     auto controller = make_ackermann_mpc();
-    REQUIRE(control::is_usable(controller.compute(healthy_request(controller)).diagnostics.status));
+    REQUIRE(control::is_usable(controller.compute(healthy_request(controller)).diagnostics));
 
     const auto output = controller.compute(request);
 
-    CHECK_FALSE(control::is_usable(output.diagnostics.status));
+    CHECK_FALSE(control::is_usable(output.diagnostics));
     CHECK(output.command.acceleration < 0.0);
     CHECK(control::is_finite(output.command));
   }
@@ -556,7 +556,7 @@ TEST_CASE("MPC solves the cycle after an input that is not a number", "[mpc][non
 
     const auto output = controller.compute(next);
 
-    CHECK(control::is_usable(output.diagnostics.status));
+    CHECK(control::is_usable(output.diagnostics));
     CHECK(control::is_finite(output.command));
   }
 }

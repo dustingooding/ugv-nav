@@ -145,3 +145,15 @@ TEST_CASE("A batch run counts the results of the check of the QP solutions", "[b
   CHECK(check["solved_largest_distance"].get<double>() < 1e-6);
   CHECK(outcome.lines[1]["qp_check"].is_null());
 }
+
+TEST_CASE("A batch run counts each rejected solution as a solver failure, and stops the vehicle", "[batch]")
+{
+  const auto outcome =
+    run(R"([{ "duration": 2, "set": { "vehicles.f150.mpc.qp_check.move": 0, "vehicles.f150.mpc.qp_check.distance": 0 } }])");
+
+  REQUIRE(outcome.lines.size() == 1);
+  const auto& result = outcome.lines[0];
+  CHECK(result["qp_check"]["rejected"].get<int>() > 0);
+  CHECK(result["solver_failures"] == result["qp_check"]["rejected"]);
+  CHECK(result["emergency_stopped"] == true);
+}

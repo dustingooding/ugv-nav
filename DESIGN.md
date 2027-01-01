@@ -1125,7 +1125,8 @@ lower turn weights because its turn input is a yaw rate.
       are still taken while it is latched, and the vehicle stays stopped. A reset keeps the latch. From 8 m/s on flat
       dry ground the F-150 stops in about 9 m, against 25 m in Park.
     - The operator engages it, or the controller's solves do (`emergency_stop_cause`): the runtime tells the guidance
-      after each solve whether the command was usable (`report_solve`), and solves that fail without a usable one
+      after each solve whether the solution was usable (`report_solve`; one that the check of §12 rejects is not), and
+      solves that fail without a usable one
       between them for `solver_failure_time` (0.5 s) engage it. Failures at a time that is not finite engage it at once.
       While they fail, each cycle's fallback command already brakes at half the deceleration limit. Once at rest, the
       hold needs no solve. In the sweeps no solve fails, so the trigger changes no run.
@@ -1724,10 +1725,18 @@ The timing design has these parts:
    inputs needs a factorization, and only the 151 expressions go through it. DAQP asks for a row when the row becomes active
    (its internal `DAQPMOperator`), and for the products of all rows once in each iteration.
    - **Warm start:** the working set of the last solve, not shifted. Most solves then need one iteration. A cold start has
-     each slack at zero. A failed solve, a hold and a change of a size of the QP lead to a cold start.
-   - **Cap:** `QpSettings::max_iterations`, 100. No bound on the iterations is proven, so the cap sets the worst case. At the
-     cap, the point is the optimum of the limits that the solver took so far, and it breaks others. The controller puts the
-     inputs within their hard limits and drives on it.
+     each slack at zero. A failed solve, a rejected solution, a hold and a change of a size of the QP lead to a cold start.
+   - **Cap:** `QpSettings::max_iterations`, 500. No bound on the iterations is proven, so the cap sets the worst case. At the
+     cap, the point is the optimum of the limits that the solver took so far, and it breaks others. The check rejects it
+     (item 4).
+   - **The worst solve.** In 1672 drives, no solve came to the cap, and the longest one had 354 iterations. Most of the long
+     ones come just after the start of a drive, from a cold start, or on ice.
+   - **Its cost** (callgrind, SSE2): 71 million instructions for 354 iterations, 75 million with the rest of the cycle and its
+     check. An iteration costs 0.20 to 0.26 million, so a solve at the cap costs about 100 to 130 million. This is an
+     extrapolation. At 6 to 9 instructions per ns, as measured on the development host, it takes 11 to 22 ms of the 50 ms at
+     20 Hz. The time on the target is not measured.
+   - **At 1 kHz,** neither this cap nor one of 100 iterations fits: 120 iterations already cost 30 million instructions, about
+     3 to 5 ms. A control rate of 1 kHz needs another bound on the solve.
    - **Memory:** the first solve sizes all memory. After it, `MpcQp` and `QpSolver` allocate nothing. The reference, the
      rollout and the output of the controller still use `std::vector`.
    - **Cost,** in millions of instructions for each control cycle of `MpcController::compute` (callgrind, SSE2, the first 10 s
@@ -1736,14 +1745,23 @@ The timing design has these parts:
 4. **A check of each solution** (`QpChecker`, `qp_check.*`), on by default (`MpcConfig::qp_check`): the proven checker of
    [merit](https://github.com/dustingooding/merit) measures how far the point and the multipliers are from an optimum. An
    accepted point is within the tolerance `distance` of the optimum of a QP whose limits differ by at most `move`.
-   - **Report only.** No command depends on the result. `QpCheckTally` counts the results in the controller, also through
-     a reset, and the headless report, the batch results and the CSV file show them.
+   - **A rejected solution is not used.** It counts as a failed solve: the fallback of §7 step 6 brakes gently, and failures
+     without a break engage the emergency stop (§8). `is_usable(const SolverDiagnostics&)` is the one place that decides
+     this, for the guidance, the reports and the visualizer. The status of the solver and the result of the check stay
+     apart in `SolverDiagnostics`, so the CSV file and the visualizer show the reason.
+   - **With more SQP iterations,** a rejection in a later one leaves the plan of the one before it, as a failed solve does.
+     The cycle still counts as a failure.
+   - **Without the check** (`qp_check.enabled` off), nothing is rejected. The switch thus also turns off this protection: the
+     vehicle drives on the point at the cap, with its inputs within their hard limits.
+   - `QpCheckTally` counts the results in the controller, also through a reset, and the headless report and the batch
+     results show them.
    - **The curvature.** The checker needs a number below the smallest eigenvalue of the Hessian. `MpcQp` states half of the
      smaller input weight. A fixed number does not do: the turn weight of a skid-steer falls with the square of its turn
      response, to 0.005 at the least response.
-   - **Tiny multipliers.** DAQP can leave a multiplier of about 1e-12 with the sign of a limit that does not exist, at a
-     point that is the optimum. The adapter takes one below 1e-9 as zero. This is safe: the statement of merit holds for
-     any multipliers.
+   - **Tiny multipliers.** DAQP can leave a multiplier of about 1e-12 with the wrong sign, at a point that is the optimum. It
+     then belongs to a limit that does not exist, or to the opposite limit, which is far away. The adapter takes each one
+     below 1e-9 as zero, so that the vehicle does not brake for it. This is safe: the statement of merit holds for any
+     multipliers.
    - **At the cap,** the point and the multipliers of the solver do not belong together, so the checker rejects them.
    - **Tolerances:** 1e-5 for `move` and 1e-6 for `distance`. Without the tiny multipliers, the largest values of the
      solved QPs in 1672 drives are 1.0e-6 and 7.9e-8.
@@ -2092,6 +2110,9 @@ This section records why the design is as it is, and which approaches it replace
 - **A condensed QP with an active-set solver, not a sparse QP with OSQP.** The solver finds the optimum of each QP, where
   OSQP stopped at a tolerance of 1e-4, or at its cap in 3% of the solves. It costs about a tenth of the instructions on two
   axles (§12). `tests/sparse_mpc_reference.*` keeps the sparse QP with OSQP as the reference: the plans agree.
+- **A rejected solution leads to the gentle braking, not to a second solve or to the last accepted plan.** A solve that
+  continues after the cap is the same as a higher cap, so the cap is high enough for all known QPs (§12), and only one path
+  handles a solver without an answer. The last accepted plan does not know the present state or the present ground.
 - **Explicit slacks, not the soft limits of DAQP.** DAQP can soften a row by itself, with a penalty for each row. The MPC has
   one slack for all rows of a step. With the soft limits of DAQP, a solve needed up to 1625 iterations while limits broke, and
   one solve ended at a wrong point that DAQP called optimal.
