@@ -236,7 +236,7 @@ private:
       .imu = imu,
       .ground = ground });
     command_ = last_output_.command;
-    guidance_.report_solve(estimate.valid_at, is_usable(last_output_.diagnostics.status));
+    guidance_.report_solve(estimate.valid_at, is_usable(last_output_.diagnostics));
     return drive_.command({ .output = last_output_,
       .measured = estimate.state,
       .plan_step = controller_.step_dt(),

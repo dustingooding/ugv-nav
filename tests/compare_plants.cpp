@@ -56,7 +56,7 @@ template<typename Simulation> void record(Result& result, const Simulation& simu
   result.most_lateral = std::max(result.most_lateral, lateral);
   result.squared_lateral += lateral * lateral;
   result.most_speed_error = std::max(result.most_speed_error, std::abs(simulation.errors().speed));
-  result.solver_failures += is_usable(simulation.last_output().diagnostics.status) ? 0 : 1;
+  result.solver_failures += is_usable(simulation.last_output().diagnostics) ? 0 : 1;
   result.most_roll_back = std::max(result.most_roll_back, -simulation.plant().state().speed);
   ++result.samples;
   const auto ground = simulation.ground();

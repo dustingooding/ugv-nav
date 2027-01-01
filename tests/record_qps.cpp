@@ -6,7 +6,8 @@
 //   active      solved from a warm start with active rows, and the soft limits hold.
 //   soft        solved, and a soft limit is broken: a slack is above zero.
 //   inaccurate  the solver ignored violations at the level of rounding.
-//   cap         stopped at the cap on the iterations.
+//   cap         stopped at the cap on the iterations. The drives have a cap of their own, below the one of the vehicles, which
+//               no known QP reaches. The check is off, so the vehicle drives on such a point.
 // It drives through the combinations of terrain, scenario and surface until it has all QPs or no combination is left. Few
 // QPs come from one drive, at different times. Drives that start on the same ground solve the same QPs there: it records
 // each QP once.
@@ -53,6 +54,7 @@ constexpr std::array situations{
   Situation{ .name = "cap", .default_count = 15, .most_per_drive = 3, .at_any_time = true },
 };
 constexpr std::array vehicles{ "f150", "x_maxx", "warthog" };
+constexpr int iteration_cap = 100;
 constexpr double broken_limit = 1e-4;// a slack above it is not only rounding
 constexpr double longest_drive = 60.0;// [s]
 constexpr double latest_look = 40.0;// [s]
@@ -155,7 +157,7 @@ public:
   auto compute(const control::ControlRequest& request) -> control::ControllerOutput
   {
     auto output = Controller::compute(request);
-    if (request.reference.tracking == control::TrackingMode::hold or not is_usable(output.diagnostics.status)) {
+    if (request.reference.tracking == control::TrackingMode::hold or not is_usable(output.diagnostics)) {
       warm_sizes_.reset();
       return output;
     }
@@ -305,6 +307,17 @@ auto parse_requests(std::span<char*> arguments) -> Requests
   return requests;
 }
 
+// The shipped settings, with the cap of the recorder and without the check of the solutions.
+auto recorder_settings() -> app::AppSettings
+{
+  std::vector<std::string> assignments;
+  for (const auto* vehicle : vehicles) {
+    assignments.push_back(std::format("vehicles.{}.mpc.solver.max_iterations={}", vehicle, iteration_cap));
+    assignments.push_back(std::format("vehicles.{}.mpc.qp_check.enabled=false", vehicle));
+  }
+  return app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = assignments });
+}
+
 void record_vehicle(app::AppSettings settings, const std::string& vehicle, Recorder& recorder)
 {
   settings.vehicle = vehicle;
@@ -330,7 +343,7 @@ try {
   if (argc < 2) { throw std::invalid_argument("usage: record_qps <file> [<vehicle>_<situation>=<count> ...]"); }
   const auto requests = argc > 2 ? parse_requests(std::span{ argv + 2, argv + argc }) : default_requests();
   Recorder recorder{ control::QpArchive{ argv[1] }, requests };
-  const auto settings = app::load_settings({ .root = app::shipped_config_root(), .overlays = {}, .assignments = {} });
+  const auto settings = recorder_settings();
   for (const auto* vehicle : vehicles) { record_vehicle(settings, vehicle, recorder); }
   recorder.print_summary();
   return EXIT_SUCCESS;

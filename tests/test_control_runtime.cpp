@@ -32,6 +32,7 @@ struct RecordingController
   std::vector<control::ControlRequest> requests;
   std::vector<control::Terrain> terrains;
   control::QpStatus status{ control::QpStatus::solved };
+  std::optional<merit::Result> check{};
   int resets{ 0 };
   GroundModel ground{};
 
@@ -41,6 +42,7 @@ struct RecordingController
     terrains.push_back(ground.terrain);
     control::ControllerOutput output{ .command = { .acceleration = static_cast<double>(requests.size()), .turn = 0.1 } };
     output.diagnostics.status = status;
+    output.diagnostics.check = check;
     return output;
   }
   void reset() { ++resets; }
@@ -654,6 +656,18 @@ TEST_CASE("Control runtime: appended waypoints keep the controller's plan and th
 TEST_CASE("Control runtime: solves that keep failing engage the emergency stop", "[control_runtime]")
 {
   auto runtime = runtime_with({ .status = control::QpStatus::failed });
+
+  for (int cycle = 0; cycle <= 12; ++cycle) { REQUIRE(runtime.cycle(cycle_at(0.05 * cycle)).has_value()); }
+
+  const auto& status = std::as_const(runtime).guidance().status();
+  CHECK(status.emergency_stopped);
+  CHECK(status.emergency_stop_cause == control::EmergencyStopCause::solver_failures);
+}
+
+TEST_CASE("Control runtime: rejected solutions of the solver engage the emergency stop", "[control_runtime]")
+{
+  auto runtime = runtime_with(
+    { .status = control::QpStatus::solved, .check = merit::Result{ .status = merit::Status::out_of_tolerance, .finding = {} } });
 
   for (int cycle = 0; cycle <= 12; ++cycle) { REQUIRE(runtime.cycle(cycle_at(0.05 * cycle)).has_value()); }
 

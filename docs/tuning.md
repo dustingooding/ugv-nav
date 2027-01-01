@@ -46,7 +46,7 @@ all vehicles.
 | Impasse evidence | Stall time, stall distance | Less progress than the stall distance in the stall time is evidence that the route cannot be made |
 | | Slide growth | The growth of the cross-track error, at the recovery speed floor, that counts as a slide off the path |
 | State estimator | Position gate (GNSS), wheel-speed gate | A fix or a wheel speed that is more than this many standard deviations from the estimate does not correct it. A narrow gate refuses good readings, a wide one lets multipath and wheelspin in. They act in direct drive with a sensor set other than `perfect` |
-| QP solver | Max iterations | The cap on the changes of the active limits in one solve. A solve at the cap gives a plan that is not the optimum yet |
+| QP solver | Max iterations | The cap on the changes of the active limits in one solve. The vehicle brakes gently when a solve comes to the cap, because the check rejects its solution. A low cap thus causes braking, and a high one permits longer solves |
 | Simulation | Time scale (session) | 0.1× to 5× real time |
 
 Knobs for one vehicle type:

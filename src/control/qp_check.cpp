@@ -29,12 +29,11 @@ namespace {
   // merit takes no IEEE infinity as a limit. A value that is not a number stays so, and merit rejects it.
   auto within_infinity(double limit) -> double { return std::clamp(limit, -qp_infinity, qp_infinity); }
 
-  // The multiplier of a limit pair, or zero for one that is near zero and belongs to a limit that does not exist.
-  auto without_rounding(double multiplier, double lower, double upper) -> double
+  // The multiplier, or zero for one that is near zero.
+  auto without_rounding(double multiplier) -> double
   {
     constexpr double near_zero = 1e-9;// far above the tolerance of DAQP. The largest multipliers are about 1000.
-    const bool has_no_limit = multiplier > 0.0 ? upper >= qp_infinity : lower <= -qp_infinity;
-    return has_no_limit and std::abs(multiplier) < near_zero ? 0.0 : multiplier;
+    return std::abs(multiplier) < near_zero ? 0.0 : multiplier;
   }
 
   auto to_merit(const QpRow& row) -> merit::Row
@@ -66,22 +65,6 @@ void QpChecker::resize(const CondensedQp& problem)
   rows_.reserve(problem.rows.size());
 }
 
-void QpChecker::copy_multipliers(const CondensedQp& problem, const Eigen::VectorXd& multipliers)
-{
-  multipliers_ = multipliers;
-  // merit refuses multipliers of a wrong count.
-  if (multipliers_.size() != problem.variable_count() + problem.row_count()) { return; }
-  const auto clean = [&](int constraint, double lower, double upper) {
-    multipliers_[constraint] = without_rounding(multipliers_[constraint], lower, upper);
-  };
-  for (int i = 0; i < problem.input_count(); ++i) { clean(i, problem.input_lower[i], problem.input_upper[i]); }
-  for (int i = problem.input_count(); i < problem.variable_count(); ++i) { clean(i, 0.0, qp_infinity); }
-  for (int r = 0; r < problem.row_count(); ++r) {
-    const auto& row = problem.rows[static_cast<std::size_t>(r)];
-    clean(problem.variable_count() + r, row.lower, row.upper);
-  }
-}
-
 auto QpChecker::verify(const CondensedQp& problem, const QpSolution& solution, const QpCheckSettings& tolerances)
   -> merit::Result
 {
@@ -90,7 +73,7 @@ auto QpChecker::verify(const CondensedQp& problem, const QpSolution& solution, c
   input_upper_ = problem.input_upper.unaryExpr(&within_infinity);
   rows_.clear();
   std::ranges::transform(problem.rows, std::back_inserter(rows_), to_merit);
-  copy_multipliers(problem, solution.multipliers);
+  multipliers_ = solution.multipliers.unaryExpr(&without_rounding);
 
   return checker_->verify({ .slack_weight = problem.slack_weight,
                             .hessian = view(problem.hessian),

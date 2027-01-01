@@ -11,15 +11,17 @@ namespace control {
 struct QpSettings
 {
   // The cap on the changes of the working set in one solve, which bounds its time. With a warm start, most solves need
-  // one iteration. At the cap, the solution is the last point of the solver: it can break limits, so the controller puts
-  // the inputs within their limits.
-  int max_iterations{ 100 };
+  // one iteration. At the cap, the solution is the last point of the solver, which is not the optimum and can break
+  // limits. The check of the controller rejects it (see QpCheckSettings).
+  int max_iterations{ 500 };
 };
 
 // solved_inaccurate: the solver changed the same constraints again and again, and then ignored violations at the level
 // of rounding.
 enum class QpStatus { solved, solved_inaccurate, max_iterations, infeasible, failed };
 
+// Whether the solver gave a point. The check can still reject it: is_usable(const SolverDiagnostics&) has the answer for
+// the vehicle.
 [[nodiscard]] constexpr auto is_usable(QpStatus status) -> bool
 {
   return status == QpStatus::solved or status == QpStatus::solved_inaccurate or status == QpStatus::max_iterations;

@@ -81,6 +81,33 @@ auto f150_beside_the_cliff() -> app::AnySimulation
 }
 }// namespace
 
+TEST_CASE("The frame gives the result of the check beside the status of the solver", "[preview_json][qp_check]")
+{
+  auto settings = shipped::settings();
+  settings.vehicle = "f150";
+  app::AnySimulation simulation = app::make_simulation(settings, { .x = 0.0, .y = 0.0, .yaw = 0.0 });
+  auto& active = std::get<app::AckermannSimulation>(simulation);
+  active.follow_waypoints({ { 0, 0 }, { 50, 0 } }, control::PathClosure::open);
+  active.set_gear(control::Gear::drive);
+  const auto drive_on = [&](int steps) {
+    for (int i = 0; i < steps; ++i) { active.step(); }
+  };
+  drive_on(100);
+  const auto accepted = app::frame_to_json(simulation, map_frame, false, 0)["solver"];
+  auto config = active.controller().config();
+  config.qp_check = { .enabled = true, .move = 0.0, .distance = 0.0 };
+  active.controller().set_config(config);
+  drive_on(10);// less than the solver failure time, so the emergency stop does not hold the vehicle yet
+
+  const auto rejected = app::frame_to_json(simulation, map_frame, false, 0)["solver"];
+
+  CHECK(accepted["ok"] == true);
+  CHECK(accepted["check"] == "accepted");
+  CHECK(rejected["ok"] == false);
+  CHECK(rejected["status"] == "solved");
+  CHECK(rejected["check"] == "out_of_tolerance");
+}
+
 TEST_CASE("The frame names the lethal ground that blocks the course and the hold short of it", "[preview_json]")
 {
   auto simulation = f150_beside_the_cliff();

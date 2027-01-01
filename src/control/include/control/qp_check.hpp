@@ -12,7 +12,8 @@
 
 namespace control {
 
-// The check of each solution of the QP solver, for reports only: the controller uses a rejected solution as any other.
+// The check of each solution of the QP solver. The controller does not use a rejected solution: it brakes gently, as after
+// a failed solve. Without the check, nothing is rejected, and the vehicle also drives on the point of a solver at its cap.
 // `move` and `distance` are the tolerances of merit: a problem whose limits differ from the given ones by at most `move`
 // has its optimum within `distance` of an accepted solution.
 struct QpCheckSettings
@@ -31,8 +32,9 @@ struct QpSolution
 };
 
 // Gives a CondensedQp and a solution to the proven checker of merit.
-// - A multiplier near zero, with the sign of a limit that does not exist, counts as zero. DAQP accepts such a sign within
-//   its tolerance, and merit does not. The statement of merit holds for any multipliers, so an accepted solution is right.
+// - A multiplier near zero counts as zero. DAQP can leave one with the sign of a limit that is not active or does not exist.
+//   merit would reject the solution for it, also when the point is the optimum. The statement of merit holds for any
+//   multipliers, so an accepted solution is right.
 // - It allocates memory only when a size of the problem changes.
 // - One instance serves one control loop. It is not thread-safe.
 class QpChecker
@@ -44,7 +46,6 @@ public:
 private:
   void resize(const CondensedQp& problem);
   [[nodiscard]] auto fits(const CondensedQp& problem) const -> bool;
-  void copy_multipliers(const CondensedQp& problem, const Eigen::VectorXd& multipliers);
 
   merit::Sizes sizes_;
   std::optional<merit::Checker> checker_;

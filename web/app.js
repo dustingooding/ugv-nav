@@ -185,7 +185,8 @@ function updateStatus(frame) {
   setChip("chip-time", `t = ${frame.t.toFixed(1)} s${frame.paused ? " (paused)" : ""}`, frame.paused ? "warn" : "");
   setChip("chip-mode", frame.mode === "waypoints" ? "waypoint following" : "heading & speed");
   const solver = frame.solver;
-  setChip("chip-solver", `QP ${solver.ok ? "✓" : "✗"} ${solver.status} · ${solver.iterations} it · ${solver.solve_ms.toFixed(2)} ms`,
+  const rejection = solver.check && solver.check !== "accepted" ? `, rejected: ${solver.check}` : "";
+  setChip("chip-solver", `QP ${solver.ok ? "✓" : "✗"} ${solver.status}${rejection} · ${solver.iterations} it · ${solver.solve_ms.toFixed(2)} ms`,
     solver.ok ? "good" : "bad");
   $("btn-pause").textContent = frame.paused ? "Resume" : "Pause";
   $("btn-pause").classList.toggle("paused", frame.paused);
