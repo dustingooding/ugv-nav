@@ -197,6 +197,14 @@ namespace {
     const double tangent = std::tan(steering);
     return std::atan(tangent * base / (base - left * tangent));
   }
+
+  // The speed of a wheel that rolls at `place` in base_link, for each unit of the speed of base_link: a wheel on a wider
+  // circle than the middle of the rear axle rolls faster.
+  auto rolling_ratio(double steering, const Axles& axles, const Eigen::Vector3d& place) -> double
+  {
+    const double curvature = std::tan(steering) / wheelbase(axles);
+    return std::hypot(1.0 - curvature * place.y(), curvature * place.x());
+  }
 }// namespace
 
 MujocoAckermannPlant::MujocoAckermannPlant(AckermannPlantParams params,
@@ -503,8 +511,10 @@ void MujocoAckermannPlant::apply_forces(MujocoWorld& world)
     const auto torque_to_reach = [&](double rate) {
       return inertia * (rate - world.state().qvel[dof]) / world.model().opt.timestep - tire_torque;
     };
-    // The motor does not turn the wheel past its top speed.
-    const double most_drive = std::max(0.0, sign * torque_to_reach(sign * top_speed / tire.rolling_radius()));
+    // The motor does not turn the wheel past the speed that it rolls at while the truck drives at its top speed.
+    const double top_rate =
+      top_speed * rolling_ratio(actuators_.turn, params_.axles, contact_of(params_.axles, wheel)) / tire.rolling_radius();
+    const double most_drive = std::max(0.0, sign * torque_to_reach(sign * top_rate));
     const double drive = sign * std::clamp(axle_torque, 0.0, most_drive);
     const double stopping = torque_to_reach(0.0) - drive;
     world.state().qfrc_applied[dof] += drive + std::clamp(stopping, -most_friction, most_friction);

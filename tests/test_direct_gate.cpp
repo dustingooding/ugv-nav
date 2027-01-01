@@ -536,3 +536,20 @@ TEST_CASE("Direct gate: a command keeps its gear, also while the gate stops the 
   REQUIRE(gate.is_stopping());
   CHECK(late.direction == control::TravelDirection::reverse);
 }
+
+TEST_CASE("Direct gate: a stop in reverse gear brakes as a stop in forward gear at the same speed", "[direct_gate][reverse]")
+{
+  const auto braking_while = [](control::TravelDirection gear, double speed) {
+    DirectGate gate{ limits };
+    gate.take({ .acceleration = -1.0, .turn = 0.0, .direction = gear }, 1.0);
+    gate.take({ .value = speed, .valid_at = 1.0, .status = EstimateStatus::aligned });
+    REQUIRE(gate.update(1.0).has_value());
+    gate.take({ .acceleration = not_a_number, .turn = 0.0, .direction = gear }, 1.05);
+    gate.take({ .value = speed, .valid_at = 1.05, .status = EstimateStatus::aligned });
+    return gate.update(1.05).value().acceleration;
+  };
+
+  const auto backing_up = braking_while(control::TravelDirection::reverse, -1.5);
+  CHECK(backing_up == -limits.stop_deceleration);
+  CHECK(backing_up == braking_while(control::TravelDirection::forward, 1.5));
+}

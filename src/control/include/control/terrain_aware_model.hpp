@@ -30,6 +30,8 @@ struct GradeTrend
 // It satisfies MotionModel, so MpcController<TerrainAwareModel<...>> predicts grade loads with no change to the QP.
 template<MotionModel Kinematics> struct TerrainAwareModel
 {
+  static constexpr TurnInput turn_input{ Kinematics::turn_input };
+
   Kinematics kinematics{};
   Terrain terrain{};
   VehicleBody body{};

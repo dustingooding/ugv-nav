@@ -616,3 +616,18 @@ TEST_CASE("Ackermann plant: a reset at rest puts it in forward gear", "[ackerman
 
   CHECK(vehicle.travel_direction() == control::TravelDirection::forward);
 }
+
+// The top speed is that of base_link. The steered wheels roll faster than it, on a wider circle.
+TEST_CASE("Ackermann plant: at its top speed in reverse at full lock, the wheels roll and do not seem to slip",
+  "[ackermann_plant][reverse]")
+{
+  const auto& params = shipped::f150().plant;
+  sim::AckermannPlant vehicle{ params, {} };
+  const double lock = params.steering.max_steering_angle;
+
+  for (int i = 0; i < 1200; ++i) { vehicle.step({ .acceleration = 1.0, .turn = lock, .direction = reverse }, 0.01); }
+
+  REQUIRE(vehicle.state().speed == Approx(-params.longitudinal.max_reverse_speed).margin(0.01));
+  CHECK(vehicle.wheel_speed() == Approx(vehicle.state().speed).epsilon(0.01));
+  CHECK(vehicle.wheel_speed() <= vehicle.state().speed);
+}

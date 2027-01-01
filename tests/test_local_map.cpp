@@ -294,3 +294,23 @@ TEST_CASE("Local map: with a new odom in the same place, it keeps the ground tha
 
   CHECK(grip_at(map, 0.0, 0.0).value < 0.5);
 }
+
+TEST_CASE("Local map: in reverse, the outline on the direction of travel covers the ground that the body covers",
+  "[local_map][reverse]")
+{
+  LocalMap map{ std::nullopt,
+    default_vehicle(),
+    { .outline = { { .x = 4.0, .y = 1.0 }, { .x = -1.0, .y = 1.0 }, { .x = -1.0, .y = -1.0 }, { .x = 4.0, .y = -1.0 } } },
+    { .size = 20.0 },
+    {} };
+
+  map.set_travel_direction(control::TravelDirection::reverse);
+  map.set_travel_direction(control::TravelDirection::reverse);
+
+  CHECK(map.costmap()->footprint().contains({ .x = -3.0, .y = 0.0 }));
+  CHECK_FALSE(map.costmap()->footprint().contains({ .x = 3.0, .y = 0.0 }));
+
+  map.set_travel_direction(control::TravelDirection::forward);
+
+  CHECK(map.costmap()->footprint().contains({ .x = 3.0, .y = 0.0 }));
+}

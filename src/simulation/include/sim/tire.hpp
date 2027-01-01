@@ -96,7 +96,7 @@ struct WheelStep
   double grip{};
   PeakSlip peak{};
   double inertia_ratio{};// rotating mass of the wheels, as a fraction of the vehicle mass
-  SpeedRange speeds{};// of the wheel surface, in its gear
+  TravelLimits travel{};// of the vehicle
 };
 
 // Torque-driven wheels:
@@ -104,6 +104,8 @@ struct WheelStep
 // - In a sideways slide, they roll at the slip that balances them.
 // - Torque that the tire cannot pass spins them past the peak slip, or slows them to a lock. They roll again when the
 //   drag of the tire brings them back below it.
+// The motor does not spin a wheel past the top speed of the vehicle. The ground can roll it faster: a steered wheel is on
+// a wider circle than base_link.
 void update_wheel_speed(WheelState& wheel, const WheelStep& step, double dt);
 
 }// namespace sim

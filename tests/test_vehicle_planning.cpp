@@ -18,6 +18,8 @@ namespace {
 // A controller for a vehicle that is always where its reference is.
 struct IdleController
 {
+  static constexpr auto turn_input = control::TurnInput::steering_angle;
+
   auto compute(const control::ControlRequest&) -> control::ControllerOutput
   {
     control::ControllerOutput output;

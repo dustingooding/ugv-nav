@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace sim {
 
@@ -116,10 +117,15 @@ auto at_most(double force, double wanted) -> double { return std::clamp(force, s
 void update_wheel_speed(WheelState& wheel, const WheelStep& step, double dt)
 {
   const double ground_speed = step.ground_speed;
+  const auto up_to = [&](double top_speed) {
+    return TravelLimits{ .direction = step.travel.direction, .max_speed = top_speed }.speeds();
+  };
+  const auto rolling = up_to(std::numeric_limits<double>::infinity());
+  const auto spinning = up_to(std::max(step.travel.max_speed, sign_of(step.travel.direction) * ground_speed));
   const auto grip_again = [&] {
     const double reference = slip_reference(ground_speed, ground_speed);
     wheel.speed =
-      step.speeds.nearest_to(ground_speed + gripping_slip(step.passed, step.grip, step.peak, reference));
+      rolling.nearest_to(ground_speed + gripping_slip(step.passed, step.grip, step.peak, reference));
     wheel.slipping = false;
   };
   if (step.grips) {
@@ -127,12 +133,12 @@ void update_wheel_speed(WheelState& wheel, const WheelStep& step, double dt)
     return;
   }
   if (step.rolling_slip) {
-    wheel.speed = step.speeds.nearest_to(ground_speed + *step.rolling_slip);
+    wheel.speed = rolling.nearest_to(ground_speed + *step.rolling_slip);
     wheel.slipping = false;
     return;
   }
   const double spun_slip = step.previous_slip + step.unpassed_drive / step.inertia_ratio * dt;
-  wheel.speed = step.speeds.nearest_to(ground_speed + spun_slip);
+  wheel.speed = spinning.nearest_to(ground_speed + spun_slip);
   const double slip = wheel.speed - ground_speed;
   // A slide ends when the drag of the tire brings the slip back through zero.
   const bool reversed = wheel.slipping and step.previous_slip * slip < 0.0;

@@ -502,6 +502,14 @@ TEST_CASE("With its wheels to the left, a truck that backs up turns its nose to 
   CHECK(plant.state().y > 0.5);// the tail goes to the left
 }
 
+// The top speed is that of base_link. The front wheels and the outer wheels roll faster than it, on wider circles.
+TEST_CASE("In a tight turn in reverse, the truck drives at its top speed in reverse", "[mujoco_plant][reverse]")
+{
+  auto plant = truck();
+  run(plant, { .acceleration = 0.9, .turn = 0.4, .direction = reverse }, 8.0);
+  CHECK(plant.state().speed == Approx(-shipped::x_maxx().plant.longitudinal.max_reverse_speed).epsilon(0.03));
+}
+
 TEST_CASE("On ice, too much drive in reverse spins the wheels backward, no faster than the top speed in reverse",
   "[mujoco_plant][reverse]")
 {

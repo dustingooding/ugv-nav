@@ -22,4 +22,11 @@ auto Footprint::circumscribed_radius() const -> double
 
 auto Footprint::contains(Point point) const -> bool { return costmap::contains(outline, point); }
 
+auto Footprint::turned() const -> Footprint
+{
+  auto footprint = *this;
+  for (auto& corner : footprint.outline) { corner = { .x = -corner.x, .y = -corner.y }; }
+  return footprint;
+}
+
 }// namespace costmap

@@ -965,3 +965,58 @@ TEST_CASE("A vehicle beside its course stops on its own heading, not on the cour
     CHECK(reference.points.back().speed < 1e-6);
   }
 }
+
+TEST_CASE("In reverse, a route goes at the highest speed in reverse at most", "[guidance][reverse]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  const control::SpeedProfileParams profile{ .cruise_speed = 8.0, .max_reverse_speed = 1.5 };
+  const auto cruise = [&] { return runner.mission()->course().speed_at(50.0); };
+
+  runner.set_travel_direction(control::TravelDirection::reverse);
+  runner.follow_waypoints({ { 0.0, 0.0 }, { 100.0, 0.0 } }, control::PathClosure::open, profile);
+  CHECK(cruise() == Approx(1.5));
+  CHECK(runner.speed_profile() == profile);
+
+  runner.follow_course(control::Course{ { { 0.0, 0.0 }, { 100.0, 0.0 } }, control::PathClosure::open, profile });
+  CHECK(cruise() == Approx(1.5));
+
+  runner.set_travel_direction(control::TravelDirection::forward);
+  CHECK(cruise() == Approx(8.0));
+  CHECK(runner.speed_profile() == profile);
+}
+
+TEST_CASE("In reverse, the zones see the outline of the body behind the heading of the travel", "[guidance][reverse]")
+{
+  // The body reaches 4 m ahead of base_link and 1 m behind it. The zone begins 2 m east of base_link.
+  const costmap::Footprint outline{ .outline = { { 4.0, 1.0 }, { -1.0, 1.0 }, { -1.0, -1.0 }, { 4.0, -1.0 } } };
+  const std::vector<costmap::Zone> zones{
+    { .kind = costmap::ZoneKind::keep_out, .boundary = { { 2.0, -5.0 }, { 20.0, -5.0 }, { 20.0, 5.0 }, { 2.0, 5.0 } } }
+  };
+  const auto breaks_zone = [&](double heading_of_travel, bool zones_first) {
+    control::GuidanceRunner runner{ control::GuidanceParams{} };
+    if (zones_first) { runner.set_zones(zones, outline); }
+    runner.set_travel_direction(control::TravelDirection::reverse);
+    if (not zones_first) { runner.set_zones(zones, outline); }
+    (void)runner.update(at(0.0, 0.0, heading_of_travel), steps, dt);
+    return runner.status().zone_breach.has_value();
+  };
+
+  for (const bool zones_first : { true, false }) {
+    CHECK_FALSE(breaks_zone(0.0, zones_first));
+    CHECK(breaks_zone(std::numbers::pi, zones_first));
+  }
+}
+
+TEST_CASE("A vehicle that holds keeps its place and its heading when its direction of travel changes",
+  "[guidance][reverse]")
+{
+  control::GuidanceRunner runner{ control::GuidanceParams{} };
+  runner.set_gear(control::Gear::park);
+  (void)runner.update(at(10.0, 0.0, 0.1), steps, dt);
+
+  runner.set_travel_direction(control::TravelDirection::reverse);
+  const auto reference = runner.update(at(10.0, 0.0, 0.1 + std::numbers::pi), steps, dt);
+
+  REQUIRE(reference.tracking == control::TrackingMode::hold);
+  CHECK(std::cos(reference.points.front().yaw - 0.1 - std::numbers::pi) == Approx(1.0));
+}

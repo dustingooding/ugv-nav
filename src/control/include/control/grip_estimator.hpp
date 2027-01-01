@@ -146,6 +146,9 @@ public:
   {}
 
   void update(const GripObservation& observation, double elapsed);
+  // Call it when cycles are left out, or when the direction of travel changes. The next slip reading then starts a new
+  // filter. The learned grip stays.
+  void forget_slip() { slip_filter_.reset(); }
   // The need for the brakes, from now on (see GripEstimatorParams::urgent_headroom and regain_rate). An urgent need
   // counts at once, also for a vehicle that has no reading to update the estimate with.
   void set_braking_need(BrakingNeed need);

@@ -62,6 +62,7 @@ template<typename T>
 concept TrackingController = requires(T controller, const T& const_controller, const ControlRequest& request) {
   { controller.compute(request) } -> std::same_as<ControllerOutput>;
   controller.reset();
+  { T::turn_input } -> std::convertible_to<TurnInput>;// what the turn of its command is
   { const_controller.horizon_steps() } -> std::convertible_to<int>;
   { const_controller.step_dt() } -> std::convertible_to<double>;
 };

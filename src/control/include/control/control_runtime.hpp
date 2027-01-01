@@ -4,10 +4,12 @@
 #include <cmath>
 #include <expected>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
 #include "control/control_cycle_input.hpp"
+#include "control/drive_command.hpp"
 #include "control/drive_interface.hpp"
 #include "control/estimate_monitor.hpp"
 #include "control/ground_estimate.hpp"
@@ -20,6 +22,7 @@
 #include "control/pose_smoother.hpp"
 #include "control/state_estimate.hpp"
 #include "control/tracking_controller.hpp"
+#include "control/travel_frame.hpp"
 #include "control/vehicle_state.hpp"
 
 namespace control {
@@ -28,10 +31,17 @@ namespace control {
 // must not be used.
 enum class NoCommand { position_invalid, heading_invalid, speed_invalid };
 
+// A part of the control side with settings of the vehicle that depend on the direction of travel.
+template<typename Part>
+concept TravelsBothWays = requires(Part part) { part.set_travel_direction(TravelDirection::reverse); };
+
 // The control side of a vehicle: the guidance, the ground estimator, the controller and the drive interface. Each
 // control cycle turns the estimate and the readings into the command of the drive. It has no I/O and no clock, so a
 // vehicle and the simulation run it the same way: they read the sensors, call cycle() at the control rate and send the
 // command.
+// The inputs and the command of a cycle, and what the runtime reports of it, are on the body of the vehicle: a vehicle
+// that backs up has a speed below zero. The guidance, the ground estimator, the controller and the drive see the vehicle in
+// its travel frame, where it always drives forward (see travel_frame.hpp).
 template<TrackingController Controller, LearnsGround Ground = NoGroundEstimator, DriveInterface Drive = DirectDrive>
 class ControlRuntime
 {
@@ -57,6 +67,7 @@ public:
     input.estimate.status = statuses;
     if (const auto reason = reason_to_wait(action)) { return std::unexpected{ *reason }; }
     last_estimate_ = input.estimate;
+    if (backs_up()) { input = in_travel_frame(std::move(input), Controller::turn_input); }
     if (monitor_.is_blind()) {
       guidance_.emergency_stop(EmergencyStopCause::state_lost);
     } else if (was_blind) {
@@ -72,13 +83,34 @@ public:
     if (action == EstimateAction::use_without_position) {
       return drive_by(with_carried_position(input), input.imu, input);
     }
-    record_ground(input.estimate, ground_.estimate().readings);
+    record_ground(*last_estimate_, ground_.estimate().readings);
     return drive_by(input.estimate, input.imu, input);
   }
 
-  // Starts the route again from its beginning, and forgets the last cycle and what the vehicle learned.
+  // The direction in which the vehicle travels from now on. The heading of a heading command and the way along a route are
+  // directions of travel. The vehicle keeps its route, its gear and the grip that it learned. The controller starts its
+  // plan again, from the command that the drive has now: brakes that hold the vehicle go on holding it.
+  // Throws std::logic_error while the vehicle moves.
+  void set_travel_direction(TravelDirection direction)
+  {
+    if (direction == direction_) { return; }
+    if (driven_by_ and std::abs(driven_by_->state.speed) >= guidance_.params().stopped_speed) {
+      throw std::logic_error("stop the vehicle before you change its direction of travel");
+    }
+    travel(direction);
+    command_.turn = in_body_frame(command_, Controller::turn_input).turn;
+    if (driven_by_) { driven_by_->state = in_travel_frame(driven_by_->state); }
+    reference_ = {};
+    last_output_ = {};
+    report_on_body();
+  }
+  [[nodiscard]] auto travel_direction() const -> TravelDirection { return direction_; }
+
+  // Starts the route again from its beginning, in forward travel, and forgets the last cycle and what the vehicle learned.
   void reset()
   {
+    travel(TravelDirection::forward);
+    on_body_.reset();
     guidance_.reset();
     ground_.reset();
     start_ground_pass();
@@ -151,6 +183,7 @@ public:
   void set_local_map(std::optional<LocalMap> map)
   {
     local_map_ = std::move(map);
+    if (local_map_) { local_map_->set_travel_direction(direction_); }
     guidance_.set_local_costmap(local_map_ ? local_map_->costmap() : nullptr);
     guidance_.set_local_ground(local_map_ ? local_map_->shared_ground() : nullptr);
     guidance_.set_heading_surcharge(local_map_ ? local_map_->heading_surcharge() : HeadingSurcharge{});
@@ -174,10 +207,10 @@ public:
   [[nodiscard]] auto drive() -> Drive& { return drive_; }
   [[nodiscard]] auto drive() const -> const Drive& { return drive_; }
 
-  // Of the last cycle that gave a command:
-  [[nodiscard]] auto command() const -> const ControlInput& { return command_; }
-  [[nodiscard]] auto reference() const -> const ReferenceTrajectory& { return reference_; }
-  [[nodiscard]] auto last_output() const -> const ControllerOutput& { return last_output_; }
+  // Of the last cycle that gave a command, on the body of the vehicle:
+  [[nodiscard]] auto command() const -> const ControlInput& { return on_body_ ? on_body_->output.command : command_; }
+  [[nodiscard]] auto reference() const -> const ReferenceTrajectory& { return on_body_ ? on_body_->reference : reference_; }
+  [[nodiscard]] auto last_output() const -> const ControllerOutput& { return on_body_ ? on_body_->output : last_output_; }
   // The estimate that the cycle got, also when it lost a quantity or its time stands still.
   [[nodiscard]] auto last_estimate() const -> const std::optional<StateEstimate>& { return last_estimate_; }
 
@@ -193,6 +226,35 @@ public:
   [[nodiscard]] auto ground() const -> GroundEstimate { return ground_.estimate(); }
 
 private:
+  // What the guidance and the controller planned in the last cycle, on the body.
+  struct BodyPlan
+  {
+    ReferenceTrajectory reference;
+    ControllerOutput output;
+  };
+
+  [[nodiscard]] auto backs_up() const -> bool { return direction_ == TravelDirection::reverse; }
+
+  void travel(TravelDirection direction)
+  {
+    direction_ = direction;
+    guidance_.set_travel_direction(direction);
+    if constexpr (TravelsBothWays<Ground>) { ground_.set_travel_direction(direction); }
+    if constexpr (TravelsBothWays<Controller>) { controller_.set_travel_direction(direction); }
+    if (local_map_) { local_map_->set_travel_direction(direction); }
+    drive_.reset();
+  }
+
+  // In forward travel, the plan is on the body as it is.
+  void report_on_body()
+  {
+    on_body_.reset();
+    if (not backs_up()) { return; }
+    on_body_ = BodyPlan{ .reference = in_body_frame(reference_),
+      .output = in_body_frame(last_output_, Controller::turn_input) };
+    on_body_->output.command = in_body_frame(command_, Controller::turn_input);
+  }
+
   [[nodiscard]] auto braking_need(double speed) const -> BrakingNeed
   {
     constexpr double most_over_plan{ 0.5 };// [m/s]
@@ -237,10 +299,13 @@ private:
       .ground = ground });
     command_ = last_output_.command;
     guidance_.report_solve(estimate.valid_at, is_usable(last_output_.diagnostics));
-    return drive_.command({ .output = last_output_,
+    const auto command = drive_.command({ .output = last_output_,
       .measured = estimate.state,
       .plan_step = controller_.step_dt(),
       .period = input.elapsed });
+    if (not backs_up()) { return command; }
+    report_on_body();
+    return in_body_frame(command);
   }
 
   // The estimate of the last command, moved on by `elapsed` [s] with that command. Its speed falls at least as fast as
@@ -336,14 +401,18 @@ private:
   std::optional<LocalMap> local_map_;
   Controller controller_;
   Drive drive_;
+  TravelDirection direction_{ TravelDirection::forward };
   FrameTransform recorded_in_{};// StateEstimate::odom_to_map at the last reading
   LocalGroundOptions local_ground_{};
   PoseSmoother smoother_;
+  // In the travel frame:
   ControlInput command_{};
   ReferenceTrajectory reference_;
   ControllerOutput last_output_;
-  std::optional<StateEstimate> last_estimate_;
   std::optional<StateEstimate> driven_by_;// what the last command came from: the estimate, or a state carried on
+  // On the body:
+  std::optional<BodyPlan> on_body_;// in reverse
+  std::optional<StateEstimate> last_estimate_;
   EstimateMonitor monitor_;
 };
 

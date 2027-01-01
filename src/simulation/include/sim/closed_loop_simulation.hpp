@@ -256,7 +256,7 @@ public:
     sample_imu();
     ++step_count_;
     if (mission_) {
-      mission_->update(plant_.state(), time());
+      mission_->update(scored_state(), time());
       score_log_.record(mission_->history());
     }
   }
@@ -302,6 +302,13 @@ public:
   {
     runtime_.guidance().set_gear(gear);
     if (gate_ and gear == control::Gear::drive) { gate_->release(); }
+  }
+
+  // The direction in which the vehicle travels from now on (see ControlRuntime::set_travel_direction).
+  void set_travel_direction(control::TravelDirection direction)
+    requires(not over_mavlink)
+  {
+    runtime_.set_travel_direction(direction);
   }
 
   // Guards the commands on their way to the link with a gate, or changes the limits of the present gate. When
@@ -646,12 +653,19 @@ private:
           { .position = config_.noise.position, .speed = config_.noise.speed, .yaw = config_.noise.yaw }) });
   }
 
+  // The true state of the plant in the travel frame of the control side, as the score of a route needs it.
+  [[nodiscard]] auto scored_state() const -> VehicleState
+  {
+    const bool backs_up = runtime_.travel_direction() == control::TravelDirection::reverse;
+    return backs_up ? control::in_travel_frame(plant_.state()) : plant_.state();
+  }
+
   // The score of a new course: its waypoints take their routes from the guidance.
   void start_score()
   {
     mission_.emplace(runtime_.guidance().mission()->course(), control::mission_params(config_.guidance));
     score_log_.start_course(runtime_.guidance().course_origins());
-    mission_->update(plant_.state(), time());
+    mission_->update(scored_state(), time());
     score_log_.record(mission_->history());
   }
 

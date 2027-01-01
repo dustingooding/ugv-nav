@@ -83,6 +83,13 @@ void LocalMap::move_to(costmap::Point place, const FrameTransform& odom_to_map)
   costmap_->rebuild(seen);
 }
 
+void LocalMap::set_travel_direction(TravelDirection direction)
+{
+  if (direction == direction_) { return; }
+  direction_ = direction;
+  costmap_->turn_footprint();
+}
+
 void LocalMap::start_odom()
 {
   if (odom_to_map_ == FrameTransform{}) { return; }

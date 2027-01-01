@@ -9,6 +9,7 @@
 #include "control/disturbed_model.hpp"
 #include "control/horizon_reference.hpp"
 #include "control/thread_cpu_time.hpp"
+#include "control/travel_frame.hpp"
 
 namespace control {
 
@@ -69,6 +70,13 @@ namespace {
     return inputs;
   }
 
+  auto mirrored(MpcConfig config) -> MpcConfig
+  {
+    config.longitudinal = control::mirrored(config.longitudinal);
+    if (config.axle_grip) { config.axle_grip = control::mirrored(std::move(*config.axle_grip)); }
+    return config;
+  }
+
   // A command with a value that is not finite is unknown: the plan then starts from no drive and no turn.
   auto known_command(const ControlInput& command) -> ControlInput { return is_finite(command) ? command : ControlInput{}; }
 }// namespace
@@ -103,8 +111,16 @@ void MpcController<Model>::check_solution(const CondensedQp& problem, SolverDiag
 template<MotionModel Model> void MpcController<Model>::set_config(const MpcConfig& config)
 {
   const bool dimensions_changed = config.horizon_steps != config_.horizon_steps or config.step_dt != config_.step_dt;
-  config_ = config;
+  config_ = direction_ == TravelDirection::reverse ? mirrored(config) : config;
   if (dimensions_changed) { reset(); }
+}
+
+template<MotionModel Model> void MpcController<Model>::set_travel_direction(TravelDirection direction)
+{
+  if (direction == direction_) { return; }
+  direction_ = direction;
+  config_ = mirrored(std::move(config_));
+  forget_plan();
 }
 
 // Distance from the center to the faces of the friction polygon of the QP. The corners of the polygon are on the circle

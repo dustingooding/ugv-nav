@@ -27,7 +27,7 @@ auto is_finite(const ControlInput& input) -> bool { return to_vector(input).allF
 
 auto within_limits(VehicleState state, const LongitudinalLimits& limits) -> VehicleState
 {
-  state.speed = std::clamp(state.speed, 0.0, limits.max_speed);
+  state.speed = std::clamp(state.speed, 0.0, std::max(limits.max_speed, limits.max_reverse_speed));
   return state;
 }
 

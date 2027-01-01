@@ -9,6 +9,8 @@ namespace control {
 // Kinematic bicycle about the rear axle. Turn input: front-wheel steering angle [rad].
 struct AckermannModel
 {
+  static constexpr TurnInput turn_input{ TurnInput::steering_angle };
+
   double wheelbase{ 2.7 };
   double max_steering_angle{ 0.55 };
   double max_steering_rate{ 0.7 };

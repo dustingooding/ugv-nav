@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "control/ackermann_model.hpp"
+#include "control/drive_command.hpp"
 #include "control/motion_model.hpp"
 #include "control/mpc_config.hpp"
 #include "control/mpc_qp.hpp"
@@ -22,13 +23,20 @@ namespace control {
 template<MotionModel Model> class MpcController
 {
 public:
+  static constexpr TurnInput turn_input{ Model::turn_input };
+
   MpcController(Model model, MpcConfig config);
 
   auto compute(const ControlRequest& request) -> ControllerOutput;
   void reset();
+  // `config` is that of the vehicle in its base_link, in both directions of travel.
   void set_config(const MpcConfig& config);
   void set_model(const Model& model) { model_ = model; }
+  // The direction in which the vehicle travels from now on. The requests and the commands are in its travel frame (see
+  // travel_frame.hpp). A change of the direction starts the plan again.
+  void set_travel_direction(TravelDirection direction);
 
+  // In the travel frame.
   [[nodiscard]] auto config() const -> const MpcConfig& { return config_; }
   [[nodiscard]] auto model() const -> const Model& { return model_; }
   [[nodiscard]] auto horizon_steps() const -> int { return config_.horizon_steps; }
@@ -50,7 +58,8 @@ private:
   void forget_plan();
 
   Model model_;
-  MpcConfig config_;
+  MpcConfig config_;// in the travel frame
+  TravelDirection direction_{ TravelDirection::forward };
   std::vector<ControlInput> previous_inputs_;
   std::vector<HorizonStep> steps_;
   MpcQp qp_;

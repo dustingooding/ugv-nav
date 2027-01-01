@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+
+#include "control/travel_frame.hpp"
 
 namespace control {
 
@@ -13,6 +16,14 @@ namespace {
   {
     // A load larger than the full range from drive to brake has no effect on the command.
     return limits.max_acceleration + limits.max_deceleration;
+  }
+
+  auto mirrored(GroundEstimatorConfig config) -> GroundEstimatorConfig
+  {
+    config.longitudinal = control::mirrored(config.longitudinal);
+    if (config.axle_grip) { config.axle_grip = control::mirrored(std::move(*config.axle_grip)); }
+    if (config.side_grip) { config.side_grip = control::mirrored(std::move(*config.side_grip)); }
+    return config;
   }
 }// namespace
 
@@ -52,7 +63,7 @@ template<MotionModel Model> void GroundEstimator<Model>::set_config(const Ground
   const bool grip_changed = config.grip != config_.grip;
   const bool turn_response_changed = config.turn_response != config_.turn_response;
   const bool slip_angle_changed = config.slip_angle != config_.slip_angle;
-  config_ = config;
+  config_ = direction_ == TravelDirection::reverse ? mirrored(config) : config;
   if (slip_angle_changed) { slip_angles_ = SlipAngleAllowance{ config_.slip_angle }; }
   if (grip_changed) { grip_ = GripEstimator{ config_.grip }; }
   if (turn_response_changed) { turn_response_ = TurnResponseEstimator{ config_.turn_response }; }
@@ -60,6 +71,17 @@ template<MotionModel Model> void GroundEstimator<Model>::set_config(const Ground
     disturbance_ = LongitudinalDisturbanceEstimator{ config_.disturbance_time_constant,
       disturbance_bound(config_.longitudinal) };
   }
+}
+
+template<MotionModel Model> void GroundEstimator<Model>::set_travel_direction(TravelDirection direction)
+{
+  if (direction == direction_) { return; }
+  direction_ = direction;
+  config_ = mirrored(std::move(config_));
+  forget_last_cycle();
+  grip_.forget_slip();
+  disturbance_.reset();
+  disturbance_settled_ = 0.0;
 }
 
 template<MotionModel Model> auto GroundEstimator<Model>::estimate() const -> GroundEstimate

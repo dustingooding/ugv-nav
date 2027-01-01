@@ -572,3 +572,35 @@ TEST_CASE("MPC does not carry on a previous command that is not a number", "[mpc
   CHECK(control::is_finite(controller.compute(drive).command));
   CHECK(control::is_finite(controller.compute(hold).command));
 }
+
+TEST_CASE("MPC in reverse keeps the settings of the body, and uses them in the travel frame", "[mpc][reverse]")
+{
+  auto controller = make_ackermann_mpc();
+  control::MpcConfig config;
+  config.longitudinal.max_speed = 20.0;
+  config.longitudinal.max_reverse_speed = 1.5;
+  config.axle_grip = control::AxleGripLayout{};
+
+  controller.set_travel_direction(control::TravelDirection::reverse);
+  controller.set_config(config);
+  CHECK(controller.config().longitudinal.max_speed == 1.5);
+  CHECK(control::wheelbase(controller.config().axle_grip->axles) < 0.0);
+
+  controller.set_travel_direction(control::TravelDirection::forward);
+  CHECK(controller.config().longitudinal == config.longitudinal);
+  CHECK(*controller.config().axle_grip == *config.axle_grip);
+}
+
+TEST_CASE("MPC in reverse brakes a vehicle that gravity pulls past its speed in reverse", "[mpc][reverse]")
+{
+  auto controller = make_ackermann_mpc();
+  auto config = controller.config();
+  config.longitudinal.max_reverse_speed = 1.5;
+  controller.set_config(config);
+  controller.set_travel_direction(control::TravelDirection::reverse);
+
+  const auto output = controller.compute(
+    request_for({ .speed = 2.5 }, straight_reference(1.5, controller.horizon_steps(), controller.step_dt())));
+
+  CHECK(output.command.acceleration < -0.3);
+}

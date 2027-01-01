@@ -126,6 +126,9 @@ public:
 
   [[nodiscard]] auto geometry() const -> const GridGeometry& { return geometry_; }
   [[nodiscard]] auto footprint() const -> const Footprint& { return footprint_; }
+  // Turns the footprint by 180° (see Footprint::turned). The cells stay as they are: inflation goes by the radii of the
+  // footprint.
+  void turn_footprint() { footprint_ = footprint_.turned(); }
   [[nodiscard]] auto inflation_radius() const -> double;
 
 private:

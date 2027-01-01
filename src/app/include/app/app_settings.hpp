@@ -449,6 +449,7 @@ template<typename Setup> auto simulation_config(const AppSettings& settings, con
 {
   auto config = settings.simulation;
   config.speed_profile = setup.speed_profile;
+  config.speed_profile.max_reverse_speed = setup.plant.longitudinal.max_reverse_speed;
   config.guidance = setup.guidance;
   // The measurement path has its own copy of the IMU mount and the GNSS antenna.
   config.imu_mount = setup.plant.chassis.imu;
