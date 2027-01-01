@@ -12,7 +12,9 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/out/build/${presetName}",
       "cacheVariables": {
-        "FETCHCONTENT_BASE_DIR": "${sourceDir}/out/build/${presetName}/_deps"
+        "FETCHCONTENT_BASE_DIR": "${sourceDir}/out/build/${presetName}/_deps",
+        "CMAKE_JOB_POOLS": "link=4",
+        "CMAKE_JOB_POOL_LINK": "link"
       }
     },
     {
