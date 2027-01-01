@@ -16,6 +16,7 @@ namespace {
 // Records each call. It shows that any TrackingController can be injected.
 struct CountingController
 {
+  static constexpr auto turn_input = control::TurnInput::steering_angle;
   int calls{ 0 };
   double last_elapsed{ 0.0 };
 
@@ -34,6 +35,8 @@ static_assert(control::TrackingController<CountingController>);
 // Turns while it speeds up, and keeps the drive that each request carries.
 struct TurningController
 {
+  static constexpr auto turn_input = control::TurnInput::steering_angle;
+
   auto compute(const control::ControlRequest&) -> control::ControllerOutput
   {
     return control::ControllerOutput{ .command = { .acceleration = 1.0, .turn = 0.5 } };
@@ -61,6 +64,7 @@ static_assert(control::LearnsGround<InputRecordingEstimator>);
 // reset. It shows when each command reaches the plant.
 struct NumberingController
 {
+  static constexpr auto turn_input = control::TurnInput::steering_angle;
   int calls{ 0 };
   int resets{ 0 };
 
@@ -82,6 +86,7 @@ static_assert(control::TrackingController<NumberingController>);
 // Keeps the x position of each measured state that the controller reads.
 struct PositionRecordingController
 {
+  static constexpr auto turn_input = control::TurnInput::steering_angle;
   std::vector<double> seen_x;
 
   auto compute(const control::ControlRequest& request) -> control::ControllerOutput
@@ -104,6 +109,7 @@ struct RequestTimes
 // Keeps the time of the cycle and the time of the measurement of each request.
 struct TimeRecordingController
 {
+  static constexpr auto turn_input = control::TurnInput::steering_angle;
   std::vector<RequestTimes> requests;
 
   auto compute(const control::ControlRequest& request) -> control::ControllerOutput
@@ -120,6 +126,7 @@ static_assert(control::TrackingController<TimeRecordingController>);
 // Keeps the last request whole.
 struct RequestRecordingController
 {
+  static constexpr auto turn_input = control::TurnInput::steering_angle;
   std::optional<control::ControlRequest> last;
 
   auto compute(const control::ControlRequest& request) -> control::ControllerOutput
@@ -587,6 +594,7 @@ TEST_CASE("On a slope, the antenna of the vehicle leans downhill", "[simulation]
 namespace {
 struct BrakingController
 {
+  static constexpr auto turn_input = control::TurnInput::steering_angle;
   std::optional<control::ControlRequest> last;
 
   auto compute(const control::ControlRequest& request) -> control::ControllerOutput

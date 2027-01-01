@@ -9,8 +9,10 @@
 #include <stdexcept>
 #include <utility>
 
+#include "control/angles.hpp"
 #include "control/ground_in_frame.hpp"
 #include "control/heading_walk.hpp"
+#include "control/travel_frame.hpp"
 
 namespace control {
 
@@ -106,7 +108,8 @@ void GuidanceRunner::follow_waypoints(const std::vector<Waypoint>& waypoints,
   const SpeedProfileParams& profile)
 {
   const int route = status_.route + 1;
-  build_course(route_points(waypoints, route), closure, profile, std::nullopt, route);
+  build_course(route_points(waypoints, route), closure, in_travel(profile), std::nullopt, route);
+  body_profile_ = profile;
 }
 
 void GuidanceRunner::follow_course(Course course)
@@ -357,17 +360,36 @@ void GuidanceRunner::set_params(const GuidanceParams& params)
   shifts_.set_params(params.shift);
 }
 
+auto GuidanceRunner::in_travel(const SpeedProfileParams& profile) const -> SpeedProfileParams
+{
+  return direction_ == TravelDirection::reverse ? mirrored(profile) : profile;
+}
+
 void GuidanceRunner::set_speed_profile(const SpeedProfileParams& profile)
 {
-  profile_ = profile;
+  body_profile_ = profile;
+  profile_ = in_travel(profile);
   if (not route()) { return; }
-  route()->set_speed_profile(profile);
+  route()->set_speed_profile(profile_);
   shifts_.refresh();
   zones_.check_course(mission()->course().path());
 }
 
+void GuidanceRunner::set_travel_direction(TravelDirection direction)
+{
+  if (direction == direction_) { return; }
+  direction_ = direction;
+  zones_.turn_footprint();
+  set_speed_profile(body_profile_);
+  if (last_measured_) { last_measured_ = in_travel_frame(*last_measured_); }
+  // The hold keeps the vehicle where it points.
+  if (auto* hold = std::get_if<Holding>(&status_.motion)) { hold->yaw = wrap_angle(hold->yaw + std::numbers::pi); }
+  recovery_.reset();
+}
+
 void GuidanceRunner::set_zones(std::vector<costmap::Zone> zones, costmap::Footprint footprint)
 {
+  if (direction_ == TravelDirection::reverse) { footprint = mirrored(footprint); }
   if (not zones_.set_zones(std::move(zones), std::move(footprint))) { return; }
   if (route()) { zones_.check_course(mission()->course().path()); }
   shifts_.refresh();
@@ -1051,13 +1073,16 @@ auto GuidanceRunner::waiting_place() const -> std::optional<WaitingPlace>
 {
   if (not route() or not last_measured_) { return std::nullopt; }
   const auto& measured = *last_measured_;
+  const auto on_body = [&](const VehicleState& state) {
+    return direction_ == TravelDirection::reverse ? in_body_frame(state) : state;
+  };
   const auto& course = followed_course();
   const double progress = followed_progress();
   const auto nearest = course.path().sample(progress);
   const bool off_course =
     std::hypot(measured.x - nearest.x, measured.y - nearest.y) > params_.cross_track_deadband;
   if (std::abs(measured.speed) < params_.stopped_speed or off_course) {
-    return WaitingPlace{ .distance = mission()->progress(), .vehicle = measured };
+    return WaitingPlace{ .distance = mission()->progress(), .vehicle = on_body(measured) };
   }
   constexpr double step = 0.5;// [m]
   const double end = std::min(stop_at_.value_or(progress + course.path().length()), progress + course.path().length());
@@ -1069,7 +1094,7 @@ auto GuidanceRunner::waiting_place() const -> std::optional<WaitingPlace>
   const double distance = std::min(end, *condition.stop_at + measured.speed * params_.brake_reaction_time);
   const auto place = course.path().sample(distance);
   return WaitingPlace{ .distance = as_designated(distance),
-    .vehicle = { .x = place.x, .y = place.y, .yaw = place.yaw, .speed = 0.0 } };
+    .vehicle = on_body({ .x = place.x, .y = place.y, .yaw = place.yaw, .speed = 0.0 }) };
 }
 
 // Moves the local costmap to the vehicle and checks the course ahead within it, as far as the outline stays on the map.

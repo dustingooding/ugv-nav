@@ -67,6 +67,7 @@ struct GroundCapability
 struct SpeedProfileParams
 {
   double cruise_speed{ 8.0 };
+  double max_reverse_speed{ 2.0 };// [m/s] positive: the most that the cruise speed is while the vehicle backs up
   double max_lateral_acceleration{ 2.5 };
   double max_acceleration{ 1.5 };// comfort limit on net acceleration
   double max_deceleration{ 2.0 };// comfort limit on net deceleration

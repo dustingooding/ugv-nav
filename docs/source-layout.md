@@ -45,6 +45,7 @@ src/control/              library control::control (namespace control): guidance
   waypoint_mission        progress along the course, laps, closest approach to each waypoint
   tracking_controller     ControlRequest/ControllerOutput and the TrackingController concept
   drive_command           DriveCommand: acceleration, steering and gear of a direct drive; TravelDirection
+  travel_frame            the view of a vehicle that backs up as one that drives forward, and its way back to the body
   drive_interface         DriveInterface concept and DirectDrive: from the controller output to the drive command
   side_speed_drive        side speed setpoints of a skid-steer
   guided_drive            speed and yaw-rate setpoints of an autopilot in guided mode

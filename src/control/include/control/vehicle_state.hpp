@@ -65,6 +65,10 @@ struct ImuReading
   return imu.yaw_rate - imu.lateral_lag * imu.yaw_acceleration;
 }
 
+// What the turning input of a vehicle is: the steering angle of its front wheels [rad], or the yaw rate of its body
+// [rad/s].
+enum class TurnInput { steering_angle, yaw_rate };
+
 // `turn` is the model's turning input: steering angle [rad] for Ackermann, yaw rate [rad/s] for skid-steer.
 struct ControlInput
 {
@@ -108,7 +112,8 @@ struct CoupledLimit
 auto is_finite(const VehicleState& state) -> bool;
 auto is_finite(const ControlInput& input) -> bool;
 
-// The state with its speed from zero to the highest speed.
+// The state with its speed from zero to the highest speed that the vehicle has in either direction of travel. A vehicle
+// that rolls faster than its limit in reverse, down a slope, thus still sees its own speed.
 auto within_limits(VehicleState state, const LongitudinalLimits& limits) -> VehicleState;
 
 // The input that the drive, the brakes and the turn actuator can give.

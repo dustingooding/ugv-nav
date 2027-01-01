@@ -1218,3 +1218,27 @@ TEST_CASE("Ground estimator reads no small slip while the wheels aid the speed o
   CHECK(reads_grip(false));
   CHECK_FALSE(reads_grip(true));
 }
+
+TEST_CASE("Ground estimator keeps the grip and forgets the road load when the vehicle backs up",
+  "[ground_estimator][reverse]")
+{
+  control::GroundEstimatorConfig config;
+  config.grip.nominal = 8.8;
+  config.disturbance_time_constant = 0.5;
+  config.axle_grip = control::AxleGripLayout{};
+  AckermannEstimator estimator{ control::AckermannModel{}, config };
+  drive_against_load(estimator, 1.0, 40);
+  slide_in_a_turn(estimator);
+  const double grip = estimator.estimate().grip.value();
+  REQUIRE(grip < 2.0);
+  REQUIRE(estimator.estimate().resistance > 0.5);
+
+  estimator.set_travel_direction(control::TravelDirection::reverse);
+
+  CHECK(estimator.estimate().grip.value() == grip);
+  CHECK(estimator.estimate().resistance == 0.0);
+  CHECK_FALSE(estimator.estimate().readings.resistance.has_value());
+  CHECK(control::wheelbase(estimator.config().axle_grip->axles) < 0.0);
+  estimator.set_config(config);
+  CHECK(control::wheelbase(estimator.config().axle_grip->axles) < 0.0);
+}

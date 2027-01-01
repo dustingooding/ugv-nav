@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <optional>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -29,6 +31,7 @@ struct GroundModel
 // Keeps each request and the ground that its model had for it, and issues an acceleration that counts the requests.
 struct RecordingController
 {
+  static constexpr auto turn_input = control::TurnInput::steering_angle;
   std::vector<control::ControlRequest> requests;
   std::vector<control::Terrain> terrains;
   control::QpStatus status{ control::QpStatus::solved };
@@ -810,4 +813,138 @@ TEST_CASE("Control runtime: a ground reading stays beside the vehicle on the loc
   const auto readings = runtime.take_ground_readings();
   REQUIRE(readings.size() == 1);
   CHECK(readings.front().pose.x == Approx(10.2));
+}
+
+namespace {
+// Asks for a route to the west with a vehicle at the origin whose nose points east.
+auto backing_runtime() -> RecordingRuntime
+{
+  RecordingRuntime runtime{ control::GuidanceParams{}, RecordingController{} };
+  runtime.set_travel_direction(control::TravelDirection::reverse);
+  runtime.follow_waypoints({ { 0.0, 0.0 }, { -50.0, 0.0 } },
+    control::PathClosure::open,
+    control::SpeedProfileParams{ .cruise_speed = 5.0, .max_reverse_speed = 1.5 });
+  return runtime;
+}
+}// namespace
+
+TEST_CASE("Control runtime: in reverse, the controller and the ground estimator see a vehicle that drives forward",
+  "[control_runtime][reverse]")
+{
+  auto runtime = backing_runtime();
+  auto input = cycle_at(0.0, { .speed = -1.0 });
+  input.turn = control::Reading{ .value = 0.2 };
+  input.wheel_speed = control::Reading{ .value = -1.1 };
+  input.imu = control::ImuReading{ .longitudinal_acceleration = -0.5 };
+
+  REQUIRE(runtime.cycle(input).has_value());
+
+  const auto& request = runtime.controller().requests.back();
+  CHECK(request.estimate.state.speed == 1.0);
+  CHECK(std::cos(request.estimate.state.yaw) == Approx(-1.0));
+  CHECK(request.imu->longitudinal_acceleration == 0.5);
+  for (const auto& point : request.reference.points) { CHECK(point.speed >= 0.0); }
+  const auto& seen = runtime.ground_estimator().inputs.back();
+  CHECK(seen.estimate.state.speed == 1.0);
+  CHECK(seen.turn->value == -0.2);
+  CHECK(seen.wheel_speed->value == 1.1);
+}
+
+TEST_CASE("Control runtime: in reverse, the drive gets the reverse gear and the steering of the front wheels",
+  "[control_runtime][reverse]")
+{
+  auto runtime = backing_runtime();
+
+  const auto command = runtime.cycle(cycle_at(0.0, { .speed = -1.0 }));
+
+  REQUIRE(command.has_value());
+  CHECK(command->direction == control::TravelDirection::reverse);
+  CHECK(command->acceleration == 1.0);
+  CHECK(command->turn == -0.1);
+}
+
+TEST_CASE("Control runtime: in reverse, it reports the plan on the body of the vehicle", "[control_runtime][reverse]")
+{
+  auto runtime = backing_runtime();
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .speed = -1.0 })).has_value());
+
+  CHECK(runtime.measured_state().speed == -1.0);
+  CHECK(runtime.command() == control::ControlInput{ .acceleration = -1.0, .turn = -0.1 });
+  CHECK(runtime.last_output().command == runtime.command());
+  const auto& next = runtime.reference().points.back();
+  CHECK(next.x < 0.0);
+  CHECK(next.speed < 0.0);
+  CHECK(std::cos(next.yaw) == Approx(1.0));
+}
+
+TEST_CASE("Control runtime: in reverse, side drives back up and turn the same way as forward",
+  "[control_runtime][reverse]")
+{
+  control::ControlRuntime runtime{
+    control::GuidanceParams{},
+    RecordingController{},
+    control::NoGroundEstimator{},
+    control::SideSpeedDrive{ { .slip_lead = 1.0 } }
+  };
+  runtime.set_travel_direction(control::TravelDirection::reverse);
+  runtime.guidance().command_heading_speed({ .heading = std::numbers::pi, .speed = 1.0 });
+
+  const auto command = runtime.cycle(cycle_at(0.0, { .speed = -1.0 }));
+
+  REQUIRE(command.has_value());
+  CHECK(command->speed == Approx(-1.05));
+  CHECK(command->yaw_rate == 0.1);
+}
+
+TEST_CASE("Control runtime: it refuses to change the direction of travel while the vehicle moves",
+  "[control_runtime][reverse]")
+{
+  auto runtime = runtime_with();
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .speed = 2.0 })).has_value());
+
+  CHECK_THROWS_AS(runtime.set_travel_direction(control::TravelDirection::reverse), std::logic_error);
+  CHECK(runtime.travel_direction() == control::TravelDirection::forward);
+
+  REQUIRE(runtime.cycle(cycle_at(0.05, { .speed = 0.0 })).has_value());
+  runtime.set_travel_direction(control::TravelDirection::reverse);
+  CHECK(runtime.travel_direction() == control::TravelDirection::reverse);
+}
+
+TEST_CASE("Control runtime: after a change of the direction, the controller starts from the command of the drive",
+  "[control_runtime][reverse]")
+{
+  auto runtime = runtime_with();
+  REQUIRE(runtime.cycle(cycle_at(0.0)).has_value());
+
+  runtime.set_travel_direction(control::TravelDirection::reverse);
+  REQUIRE(runtime.cycle(cycle_at(0.05)).has_value());
+
+  const auto& previous = runtime.controller().requests.back().previous_command;
+  CHECK(previous == control::ControlInput{ .acceleration = 1.0, .turn = -0.1 });
+}
+
+TEST_CASE("Control runtime: without a position, a vehicle that backs up is carried on toward its tail",
+  "[control_runtime][reverse][estimate_lost]")
+{
+  auto runtime = backing_runtime();
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .x = -10.0, .speed = -1.0 })).has_value());
+  auto lost = cycle_at(0.05, { .x = 500.0, .speed = -1.0 });
+  lost.estimate.status.position = control::EstimateStatus::invalid;
+
+  REQUIRE(runtime.cycle(lost).has_value());
+
+  CHECK(runtime.controller().requests.back().estimate.state.x == Approx(-10.05));
+}
+
+TEST_CASE("Control runtime: a reset takes the vehicle back to forward travel", "[control_runtime][reverse]")
+{
+  auto runtime = backing_runtime();
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .speed = -1.0 })).has_value());
+
+  runtime.reset();
+
+  CHECK(runtime.travel_direction() == control::TravelDirection::forward);
+  CHECK(runtime.reference().points.empty());
+  REQUIRE(runtime.cycle(cycle_at(0.0, { .speed = 1.0 })).has_value());
+  CHECK(runtime.controller().requests.back().estimate.state.speed == 1.0);
 }

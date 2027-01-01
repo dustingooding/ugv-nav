@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include "control/drive_command.hpp"
 #include "control/emergency_stop.hpp"
 #include "control/estimate_monitor.hpp"
 #include "control/ground_estimate.hpp"
@@ -212,9 +213,14 @@ public:
     position_lost_ = false;
   }
   void set_params(const GuidanceParams& params);
+  // The direction in which the vehicle travels from now on. The observations and the references are in its travel frame
+  // (see travel_frame.hpp): the heading of a heading command and the way along a route are the direction of travel. The
+  // profiles, the outline and the states that go in and out of the other functions are those of the vehicle in its
+  // base_link. In reverse, the vehicle drives at most at SpeedProfileParams::max_reverse_speed on its route.
+  void set_travel_direction(TravelDirection direction);
   // The profile of the route, and the braking limits of a stop in Park.
   void set_speed_profile(const SpeedProfileParams& profile);
-  [[nodiscard]] auto speed_profile() const -> const SpeedProfileParams& { return profile_; }
+  [[nodiscard]] auto speed_profile() const -> const SpeedProfileParams& { return body_profile_; }
   // The local costmap (a rolling window) that guidance checks the course against while it drives. It is in the frame
   // `odom`. Each update moves it to the vehicle. Empty: no check. The controller never reads it.
   void set_local_costmap(std::shared_ptr<costmap::Costmap> costmap) { local_costmap_ = std::move(costmap); }
@@ -261,7 +267,7 @@ public:
   [[nodiscard]] auto status() const -> const GuidanceStatus& { return status_; }
   // Whether the vehicle drives its command out of the zone that it was in when it took the command.
   [[nodiscard]] auto leaving_zone() const -> bool { return has_command() and leaving_zone_.value_or(false); }
-  // The vehicle's state in the last update. Empty before the first one.
+  // The vehicle's state in the last update, in the travel frame. Empty before the first one.
   [[nodiscard]] auto last_measured() const -> const std::optional<VehicleState>& { return last_measured_; }
   // The heading command. At rest on heading zero while the vehicle has another command or none.
   [[nodiscard]] auto heading_command() const -> HeadingSpeedCommand;
@@ -281,6 +287,8 @@ private:
   // The origin of each waypoint of a course, for the waypoint log.
   using Origins = std::vector<std::optional<WaypointOrigin>>;
 
+  // A profile of the vehicle in its base_link, in the travel frame.
+  [[nodiscard]] auto in_travel(const SpeedProfileParams& profile) const -> SpeedProfileParams;
   static auto route_points(const std::vector<Waypoint>& waypoints, int route) -> std::vector<RoutePoint>;
 
   [[nodiscard]] auto append_points(const std::vector<Waypoint>& waypoints, int route) const -> std::vector<RoutePoint>;
@@ -381,7 +389,9 @@ private:
   RecoveryGovernor recovery_;
   ImpasseMonitor impasse_;
   std::optional<double> stopped_since_;// [s] when the vehicle last stopped within the tolerance of the end
-  SpeedProfileParams profile_{};// the braking limits of a stop in Park
+  TravelDirection direction_{ TravelDirection::forward };
+  SpeedProfileParams body_profile_{};// as the vehicle has it in its base_link
+  SpeedProfileParams profile_{};// in the travel frame: that of the route, and the braking limits of a stop in Park
   std::optional<double> parked_since_;// [s] in Park: when the vehicle last became slower than stopped_speed
   WaypointLog log_;
   std::optional<VehicleState> last_measured_;

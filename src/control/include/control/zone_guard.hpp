@@ -23,6 +23,8 @@ class ZoneGuard
 public:
   // True when the zones or the footprint changed.
   auto set_zones(std::vector<costmap::Zone> zones, costmap::Footprint footprint) -> bool;
+  // Turns the outline by 180° (see costmap::Footprint::turned). Check the course again after it.
+  void turn_footprint() { footprint_ = footprint_.turned(); }
   // Finds the stretches of the course that break a zone. They depend only on the course and the zones, so a control
   // cycle only looks them up. Call it when the course or the zones change.
   void check_course(const Path& path);

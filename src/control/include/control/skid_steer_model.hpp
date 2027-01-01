@@ -10,6 +10,8 @@ namespace control {
 // side speeds are v ∓ yaw_rate · track_width / 2. Each is limited to max_side_speed.
 struct SkidSteerModel
 {
+  static constexpr TurnInput turn_input{ TurnInput::yaw_rate };
+
   double track_width{ 1.2 };
   double max_side_speed{ 5.0 };
   double max_yaw_rate{ 1.5 };

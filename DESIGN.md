@@ -26,7 +26,7 @@ grip from the slip of the wheels. These items are out of scope for now:
 
 - transient tire dynamics
 - tire loads that follow the suspension, and load transfer between the left and right wheels of an axle
-- reverse driving
+- reverse driving that the operator or the planner asks for (the control side can do it, §4)
 - perception: no sensor finds obstacles or lethal ground.
 
 §16 lists them as roadmap items.
@@ -246,6 +246,21 @@ plant. The QP code stays the same.
     time. A position whose covariance is not finite is invalid too: nothing says how certain it is. When the clock of the
     runtime is not finite or goes back, the state is lost, because nothing can time the estimate.
   - `EstimateMonitor` (`control/estimate_monitor.hpp`) makes these decisions. It is one of the proven safety decisions.
+- **Travel frame** (`travel_frame.hpp`): a vehicle that backs up is a vehicle that drives forward with its heading turned by
+  180°. `ControlRuntime::set_travel_direction` changes the direction of a vehicle at rest. In reverse:
+  - The edge of the runtime turns the estimate and the readings into the travel frame, and the command back to the body.
+    What the runtime reports (`command`, `reference`, `last_output`) is on the body too. The guidance, the ground estimator,
+    the controller and the drive see only speeds of zero or more, so the QP keeps `v ≥ 0`.
+  - A speed, an acceleration and a pull of gravity along or across the body change their signs, and so does a steering
+    angle. A yaw rate, the slope in `map`, the covariances and the learned grip stay. `turn_input` of a motion model tells
+    which of the two its turn is.
+  - The controller and the ground estimator use the `mirrored` vehicle: its center of mass, its axles or sides and its
+    top speed. The front axle stays the one at the nose, with its steering and its share of the brakes. The guidance and the
+    local map use the mirrored outline, tipping edges and speed profile (`max_reverse_speed`).
+  - At a change of the direction, the controller starts its plan again from the command of the drive, and the learned road
+    load starts from zero.
+  - In forward travel, no value passes through these functions.
+  - The heading of a heading command and the way along a route are directions of travel.
 - **The safety decisions** are in Ada (`src/assured/`), and GNATprove proves their contracts for any input bits. Each is a
   function with no memory: the state before and the inputs give the next state. The C++ class around it keeps the state.
   - **`EstimateSwitch`** (`assured-estimate_switch.*`): the backup takes over exactly when the filter fails and the backup
@@ -602,7 +617,8 @@ plant (speed, wheel speed, applied drive, IMU) stay in the body frame, so a vehi
 - The skid-steer has no gear lever. A speed setpoint below zero drives it backward, and a setpoint of zero keeps the
   direction.
 - The vehicle on MuJoCo takes the same command. Its body can still roll either way.
-- `DirectDrive` and the autopilot plant always ask for the forward gear. The controller does not drive backward (§16).
+- The top speed is that of `base_link`. A wheel on a wider circle, as a steered front wheel, rolls faster than it.
+- The autopilot plant always asks for the forward gear (§16).
 
 The **autopilot plant** (`autopilot_plant.*`) puts an Ackermann plant, of this repo or on MuJoCo, behind an ArduRover
 autopilot in guided mode. `Autopilot` holds the loops, and `AutopilotPlant<Vehicle>` connects them to the vehicle. It takes
@@ -2357,7 +2373,10 @@ This section records why the design is as it is, and which approaches it replace
   from it, a distance is about 3 cm short and the plane is 0.18° off the level. At 100 km it is 4 m and 0.9°. REP-105
   moves to another map for this: the vehicle keeps its place on the earth, and the route, the zones, the elevation, the
   estimate and the learned ground change to the new map together.
-- **Additive items:** longitudinal backslide, reverse driving, and a dynamic (tire)
+- **Reverse driving for the operator and the planner.** The control side drives backward (§4), but only its caller can ask
+  for it. Open: the state estimator and the autopilot in reverse, a reverse gear for the operator, and routes with a
+  change of direction.
+- **Additive items:** longitudinal backslide, and a dynamic (tire)
   model. Each fits behind the same `MotionModel` and `VehiclePlant` interfaces, and none of them changes the QP.
 
 ## 17. Suggested reconstruction order

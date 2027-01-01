@@ -18,6 +18,9 @@ struct Footprint
   [[nodiscard]] auto circumscribed_radius() const -> double;
   // Whether `point` in base_link is inside the outline.
   [[nodiscard]] auto contains(Point point) const -> bool;
+  // The same outline in base_link turned by 180°: the outline of a vehicle that backs up, on its direction of travel.
+  // The two radii are the same.
+  [[nodiscard]] auto turned() const -> Footprint;
 
   auto operator==(const Footprint&) const -> bool = default;
 };

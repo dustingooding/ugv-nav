@@ -75,7 +75,8 @@ add_executable(
   test_operator_mission.cpp
   test_elevation_input.cpp
   test_simulation_timing.cpp
-  test_closed_loop.cpp)
+  test_closed_loop.cpp
+  test_reverse_closed_loop.cpp)
 target_link_libraries(controller_tests PRIVATE control::control sim::simulation mavlink_link::link app::support
   Catch2::Catch2WithMain)
 catch_discover_tests(controller_tests)
@@ -85,7 +86,7 @@ add_executable(guidance_tests test_control_runtime.cpp test_command_gate.cpp com
   test_direct_gate.cpp direct_gate_reference.cpp
   test_safety_decisions.cpp safety_decisions_reference.cpp
   test_ground_estimator.cpp test_slip_angle.cpp
-  test_motion_state.cpp test_pose_smoother.cpp test_guidance_estimate.cpp
+  test_travel_frame.cpp test_motion_state.cpp test_pose_smoother.cpp test_guidance_estimate.cpp
   test_guidance_runner.cpp test_guidance_lethal.cpp test_guidance_zones.cpp test_ground_costmap.cpp test_local_map.cpp
   test_tipping.cpp test_ground_recorder.cpp test_shifted_path.cpp test_shift_planner.cpp)
 target_link_libraries(guidance_tests PRIVATE control::control Catch2::Catch2WithMain)

@@ -585,7 +585,7 @@ auto step_wheeled_body(WheeledBodyState& state,
         .grip = wheel.grip,
         .peak = wheel.peak,
         .inertia_ratio = wheels[i].inertia_ratio,
-        .speeds = travel.speeds() },
+        .travel = travel },
       dt);
     }
     result.contact_modes.push_back(contact_mode(state.wheels[i], ground_speed, travel.direction, grips[i]));

@@ -85,8 +85,11 @@ slides back down a slope that is too steep.
   and the friction polygon.
 - **A kinematic prediction model.** It suits lateral accelerations below about 0.4 g. For aggressive driving, use a
   dynamic bicycle model behind the same interface.
-- **Forward driving only.** The QP enforces `v ≥ 0`, and the guidance never asks for the reverse gear. The simulated
-  vehicles have one (`max_reverse_speed`).
+- **No reverse for the operator and the planner.** The control side and the simulated vehicles can drive backward, up to
+  `max_reverse_speed`. No command, route or planner asks for it yet. The state estimator and the autopilot are not
+  tested in reverse.
+- **Too little grip learned in a tight turn in reverse.** On MuJoCo, the X-Maxx takes the faster roll of its front wheels
+  for a slip. On an arc at its turning radius it is up to 12 cm from the path, and 8 cm forward.
 - **Actuator lag is not in the prediction model.** It shows as model mismatch. A state that includes the turn input
   can capture it.
 - **Skid-steer pivots overshoot.** A large pivot at zero speed overshoots by about 8° before it settles, because the

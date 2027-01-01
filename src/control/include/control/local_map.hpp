@@ -4,6 +4,7 @@
 #include <optional>
 #include <span>
 
+#include "control/drive_command.hpp"
 #include "control/frame_transform.hpp"
 #include "control/ground_costmap.hpp"
 #include "control/speed_profile.hpp"
@@ -61,6 +62,10 @@ public:
   // Moves the window to the vehicle at `place` and senses the ground from there. `odom_to_map` is where `odom` lies in
   // `map` now.
   void move_to(costmap::Point place, const FrameTransform& odom_to_map);
+  // The direction in which the vehicle travels from now on. The heading of a pose on the window is the direction of
+  // travel, so the footprint of the window turns with it. A new map is for forward travel. What the map knows of the
+  // ground stays, and so does the outline of its readings: their poses have the heading of the body.
+  void set_travel_direction(TravelDirection direction);
   // The estimator starts again, with a new `odom`. When the one before did not lie on `map`, the map forgets the ground
   // that the vehicle sensed and learned, because its places in the new one are not known.
   void start_odom();
@@ -88,6 +93,7 @@ private:
   std::shared_ptr<costmap::SensedGround> sensed_;// a source of ground_, or null
   std::shared_ptr<const costmap::GroundSnapshot> snapshot_;// the last one of the planner, or null
   FrameTransform odom_to_map_{};
+  TravelDirection direction_{ TravelDirection::forward };
   costmap::Point trimmed_at_;// where the vehicle was when the map last forgot what is far
 };
 

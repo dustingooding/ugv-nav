@@ -9,6 +9,7 @@
 #include "control/axle_grip.hpp"
 #include "control/control_cycle_input.hpp"
 #include "control/disturbance_estimator.hpp"
+#include "control/drive_command.hpp"
 #include "control/grip_estimator.hpp"
 #include "control/ground_estimate.hpp"
 #include "control/motion_model.hpp"
@@ -154,11 +155,18 @@ public:
   // Call it when cycles are left out. The next update then compares nothing with the cycle before the gap: a speed that
   // changed in the gap is no load. What the vehicle learned stays.
   void forget_last_cycle();
-  // An estimate starts again only when its own settings change.
+  // `config` is that of the vehicle in its base_link, in both directions of travel. An estimate starts again only when
+  // its own settings change.
   void set_config(const GroundEstimatorConfig& config);
   void set_model(const Model& model) { model_ = model; }
+  // The direction in which the vehicle travels from now on. The inputs and the commands are in its travel frame (see
+  // travel_frame.hpp). At a change of the direction:
+  // - the learned grip and the learned turn response stay: they are of the ground,
+  // - the learned road load starts again: a part of it, as an error of the grade, has the other sign on the way back.
+  void set_travel_direction(TravelDirection direction);
 
   [[nodiscard]] auto estimate() const -> GroundEstimate;
+  // In the travel frame.
   [[nodiscard]] auto config() const -> const GroundEstimatorConfig& { return config_; }
   [[nodiscard]] auto model() const -> const Model& { return model_; }
 
@@ -193,7 +201,8 @@ private:
   [[nodiscard]] auto understeering(const VehicleState& measured, const ControlCycleInput& input) const -> bool;
 
   Model model_;
-  GroundEstimatorConfig config_;
+  GroundEstimatorConfig config_;// in the travel frame
+  TravelDirection direction_{ TravelDirection::forward };
   LongitudinalDisturbanceEstimator disturbance_;
   GripEstimator grip_;
   TurnResponseEstimator turn_response_;

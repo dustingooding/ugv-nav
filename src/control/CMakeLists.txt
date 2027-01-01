@@ -55,6 +55,7 @@ add_library(
   estimate_monitor.cpp
   emergency_stop.cpp
   tipping.cpp
+  travel_frame.cpp
   ground_recorder.cpp)
 add_library(control::control ALIAS vehicle_control)
 target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
