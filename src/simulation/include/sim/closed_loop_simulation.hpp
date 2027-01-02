@@ -273,6 +273,7 @@ public:
       autopilot_health_.reset();
     }
     if (gate_) { gate_->reset(); }
+    tell_gate_the_direction();
     wheel_distance_ = 0.0;
     step_count_ = 0;
     step_at_step_change_ = 0;
@@ -306,9 +307,9 @@ public:
 
   // The direction in which the vehicle travels from now on (see ControlRuntime::set_travel_direction).
   void set_travel_direction(control::TravelDirection direction)
-    requires(not over_mavlink)
   {
     runtime_.set_travel_direction(direction);
+    tell_gate_the_direction();
   }
 
   // Guards the commands on their way to the link with a gate, or changes the limits of the present gate. When
@@ -321,6 +322,7 @@ public:
     } else {
       gate_.emplace(limits);
     }
+    tell_gate_the_direction();
   }
   [[nodiscard]] auto command_gate() const -> const std::optional<Gate>& { return gate_; }
 
@@ -618,7 +620,7 @@ private:
     }
     std::optional<DriveMeasurement> drive;
     if (companion.throttle) {
-      drive = DriveMeasurement{ .value = link_.drive(*companion.throttle),
+      drive = DriveMeasurement{ .value = link_.drive(*companion.throttle, runtime_.travel_direction()),
         .tolerance = std::numeric_limits<double>::infinity(),
         .measured_at = estimate.valid_at };
     }
@@ -651,6 +653,14 @@ private:
         .throttle = record.throttle_output,
         .health = autopilot_health_.at(record.time,
           { .position = config_.noise.position, .speed = config_.noise.speed, .yaw = config_.noise.yaw }) });
+  }
+
+  // The direct gate takes the direction from each command.
+  void tell_gate_the_direction()
+  {
+    if constexpr (std::same_as<Gate, control::CommandGate>) {
+      if (gate_) { gate_->set_travel_direction(runtime_.travel_direction()); }
+    }
   }
 
   // The true state of the plant in the travel frame of the control side, as the score of a route needs it.

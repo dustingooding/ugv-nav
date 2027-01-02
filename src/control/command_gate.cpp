@@ -15,7 +15,7 @@ namespace {
 
 auto are_usable(const CommandGateLimits& limits) -> bool
 {
-  return is_magnitude(limits.most_speed) and is_magnitude(limits.most_yaw_rate)
+  return is_magnitude(limits.most_speed) and is_magnitude(limits.most_reverse_speed) and is_magnitude(limits.most_yaw_rate)
          and is_magnitude(limits.most_yaw_acceleration) and is_magnitude(limits.stop_deceleration)
          and is_magnitude(limits.command_timeout) and is_magnitude(limits.period) and limits.stop_deceleration > 0.0
          and limits.command_timeout > 0.0 and limits.period > 0.0;
@@ -33,6 +33,7 @@ auto gate_step(const GateState& last, const GateInput& input, const CommandGateL
       .now = input.now,
       .release = input.release ? std::uint64_t{ 1 } : std::uint64_t{ 0 } },
     { .most_speed = limits.most_speed,
+      .most_reverse_speed = limits.most_reverse_speed,
       .most_yaw_rate = limits.most_yaw_rate,
       .most_yaw_acceleration = limits.most_yaw_acceleration,
       .stop_deceleration = limits.stop_deceleration,
@@ -55,6 +56,15 @@ CommandGate::CommandGate(const CommandGateLimits& limits) : limits_{ checked(lim
 
 void CommandGate::set_limits(const CommandGateLimits& limits) { limits_ = checked(limits); }
 
+void CommandGate::set_travel_direction(TravelDirection direction) { direction_ = direction; }
+
+auto CommandGate::limits_of_direction() const -> CommandGateLimits
+{
+  auto limits = limits_;
+  (direction_ == TravelDirection::forward ? limits.most_reverse_speed : limits.most_speed) = 0.0;
+  return limits;
+}
+
 void CommandGate::take(const GuidedCommand& command, double time)
 {
   newest_ = TimedCommand{ .command = command, .time = time };
@@ -63,8 +73,9 @@ void CommandGate::take(const GuidedCommand& command, double time)
 auto CommandGate::update(double now) -> std::optional<GuidedCommand>
 {
   if (not newest_) { return std::nullopt; }
-  state_ = gate_step(
-    state_, { .command = newest_->command, .command_time = newest_->time, .now = now, .release = release_ }, limits_);
+  state_ = gate_step(state_,
+    { .command = newest_->command, .command_time = newest_->time, .now = now, .release = release_ },
+    limits_of_direction());
   release_ = false;
   return state_.command;
 }

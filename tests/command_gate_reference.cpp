@@ -21,7 +21,7 @@ auto is_time(double value) -> bool { return std::isfinite(value) and std::abs(va
 auto is_sound(const GateState& state) -> bool
 {
   return state.mode == GateMode::waiting
-         or (is_magnitude(state.command.speed) and is_magnitude(std::abs(state.command.yaw_rate)));
+         or (is_magnitude(std::abs(state.command.speed)) and is_magnitude(std::abs(state.command.yaw_rate)));
 }
 
 auto is_valid(const GateInput& input, const CommandGateLimits& limits) -> bool
@@ -44,14 +44,18 @@ auto reference_gate_step(const GateState& last, const GateInput& input, const Co
   if (not are_usable(limits) or not is_sound(last)) { return stop_at_once(input); }
 
   const bool valid = is_valid(input, limits);
-  const double wanted_speed = valid ? std::clamp(input.command.speed, 0.0, limits.most_speed) : 0.0;
   if (last.mode == GateMode::waiting) {
     if (not valid) { return stop_at_once(input); }
-    return { .command = { .speed = wanted_speed,
+    return { .command = { .speed = std::clamp(input.command.speed, -limits.most_reverse_speed, limits.most_speed),
                .yaw_rate = std::clamp(input.command.yaw_rate, -limits.most_yaw_rate, limits.most_yaw_rate) },
       .time = input.now,
       .mode = GateMode::passing };
   }
+
+  // No command crosses zero in one step.
+  const double lowest = last.command.speed > 0.0 ? 0.0 : -limits.most_reverse_speed;
+  const double highest = last.command.speed < 0.0 ? 0.0 : limits.most_speed;
+  const double wanted_speed = valid ? std::clamp(input.command.speed, lowest, highest) : 0.0;
 
   const bool clock_moves = is_time(input.now) and is_time(last.time) and input.now > last.time;
   const double elapsed = clock_moves ? std::min(input.now - last.time, limits.command_timeout) : limits.period;
@@ -69,13 +73,16 @@ auto reference_gate_step(const GateState& last, const GateInput& input, const Co
       .mode = GateMode::passing };
   }
 
-  const double ramp =
-    std::max(0.0, std::min(last.command.speed, limits.most_speed) - limits.stop_deceleration * elapsed);
-  const double speed = valid and clock_moves ? std::min(ramp, wanted_speed) : ramp;
-  const double same_curvature =
-    last.command.speed > crawl_speed ? last.command.yaw_rate * (speed / last.command.speed) : 0.0;
+  // The stop has the direction of the last command.
+  const double direction = last.command.speed < 0.0 ? -1.0 : 1.0;
+  const double last_speed = std::abs(last.command.speed);
+  const double most_speed = direction < 0.0 ? limits.most_reverse_speed : limits.most_speed;
+  const double ramp = std::max(0.0, std::min(last_speed, most_speed) - limits.stop_deceleration * elapsed);
+  const double wanted = valid ? std::max(0.0, direction * input.command.speed) : 0.0;
+  const double speed = valid and clock_moves ? std::min(ramp, wanted) : ramp;
+  const double same_curvature = last_speed > crawl_speed ? last.command.yaw_rate * (speed / last_speed) : 0.0;
   const double kept_time = is_time(last.time) ? last.time : 0.0;
-  return { .command = { .speed = speed, .yaw_rate = limited_yaw_rate(same_curvature) },
+  return { .command = { .speed = direction * speed, .yaw_rate = limited_yaw_rate(same_curvature) },
     .time = is_time(input.now) ? input.now : kept_time,
     .mode = GateMode::stopping };
 }

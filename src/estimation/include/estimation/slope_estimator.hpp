@@ -41,8 +41,8 @@ struct SlopeParams
 //
 // The filter gives the errors of both, so the estimate uses their joint covariance.
 //
-// The trend is the turn of the ground under the vehicle over its speed. It comes from the gyro, so the corrections of
-// the filter do not step it.
+// The trend is the turn of the ground under the vehicle over its speed along the nose, negative when it backs
+// up. It comes from the gyro, so the corrections of the filter do not step it.
 class SlopeEstimator
 {
 public:

@@ -6,6 +6,7 @@
 
 #include <Eigen/Geometry>
 
+#include "control/drive_command.hpp"
 #include "control/guided_drive.hpp"
 #include "control/sensor_spec.hpp"
 #include "control/state_estimate.hpp"
@@ -55,11 +56,12 @@ public:
   // answers a time request at once.
   auto deliver(const mavlink_link::Bytes& frame, double time) -> std::optional<control::GuidedCommand>;
 
-  // [m/s²] The drive of a throttle output of the autopilot: what the autopilot commands, before the lag of the drive.
-  [[nodiscard]] auto drive(double throttle_output) const -> double
+  // [m/s²] The drive of a throttle output of the autopilot, on the body: what the autopilot commands, before the lag of
+  // the drive. In reverse, a negative throttle drives and a positive one brakes.
+  [[nodiscard]] auto drive(double throttle_output, control::TravelDirection direction) const -> double
   {
-    return throttle_output >= 0.0 ? throttle_output * params_.max_acceleration
-                                  : throttle_output * params_.max_deceleration;
+    const bool brakes = control::sign_of(direction) * throttle_output < 0.0;
+    return throttle_output * (brakes ? params_.max_deceleration : params_.max_acceleration);
   }
   [[nodiscard]] auto params() const -> const MavlinkLinkParams& { return params_; }
   [[nodiscard]] auto estimate_settings() const -> const mavlink_link::AutopilotEstimateSettings&

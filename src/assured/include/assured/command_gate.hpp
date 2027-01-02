@@ -26,6 +26,7 @@ struct GateInput
 struct GateLimits
 {
   double most_speed{};
+  double most_reverse_speed{};
   double most_yaw_rate{};
   double most_yaw_acceleration{};
   double stop_deceleration{};
@@ -45,7 +46,8 @@ struct RawInput
 };
 struct RawLimits
 {
-  std::uint64_t most_speed, most_yaw_rate, most_yaw_acceleration, stop_deceleration, command_timeout, period;
+  std::uint64_t most_speed, most_reverse_speed, most_yaw_rate, most_yaw_acceleration, stop_deceleration, command_timeout,
+    period;
 };
 extern "C" void assured_command_gate_step(const RawState* last,
   const RawInput* input,

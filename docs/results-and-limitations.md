@@ -86,8 +86,12 @@ slides back down a slope that is too steep.
 - **A kinematic prediction model.** It suits lateral accelerations below about 0.4 g. For aggressive driving, use a
   dynamic bicycle model behind the same interface.
 - **No reverse for the operator and the planner.** The control side and the simulated vehicles can drive backward, up to
-  `max_reverse_speed`. No command, route or planner asks for it yet. The state estimator and the autopilot are not
-  tested in reverse.
+  `max_reverse_speed`, with real sensors and behind the autopilot too. No command, route or planner asks for it yet.
+- **Late braking behind the autopilot at the top speed in reverse.** The simulated vehicle cannot exceed `max_reverse_speed`.
+  At that speed, the I term of the autopilot does not run down, and the X-Maxx brakes late: on its tightest arc it is 0.17 m
+  off the path, against 0.05 m forward. With the same top speed forward, both are equal.
+- **The motor controller of the X-Maxx can refuse reverse.** Hobby motor controllers can take the first negative throttle as a
+  brake. `brakes_before_reverse` simulates it. The behavior of the real truck is not tested.
 - **Too little grip learned in a tight turn in reverse.** On MuJoCo, the X-Maxx takes the faster roll of its front wheels
   for a slip. On an arc at its turning radius it is up to 12 cm from the path, and 8 cm forward.
 - **Actuator lag is not in the prediction model.** It shows as model mismatch. A state that includes the turn input

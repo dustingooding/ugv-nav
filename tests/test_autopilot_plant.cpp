@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 
@@ -191,4 +192,121 @@ TEST_CASE("Autopilot plant: targets that keep arriving keep the vehicle moving p
 
   CHECK_FALSE(plant.target_timed_out());
   CHECK(plant.state().speed == Approx(5.0).margin(0.3));
+}
+
+TEST_CASE("Autopilot plant: a negative speed drives the vehicle backward at that speed", "[autopilot_plant][reverse]")
+{
+  auto plant = tuned_plant(8.0);
+
+  (void)drive(plant, { .speed = -1.5, .yaw_rate = 0.0 }, 20.0);
+
+  CHECK(plant.state().speed == Approx(-1.5).margin(0.05));
+  CHECK(plant.travel_direction() == control::TravelDirection::reverse);
+  CHECK(plant.throttle() < 0.0);
+}
+
+TEST_CASE("Autopilot plant: in reverse, the vehicle turns at the commanded yaw rate with the wheels the other way",
+  "[autopilot_plant][reverse]")
+{
+  auto plant = tuned_plant(4.0);
+
+  const double yaw_rate = drive(plant, { .speed = -1.5, .yaw_rate = 0.1 }, 20.0);
+
+  CHECK(yaw_rate == Approx(0.1).margin(0.01));
+  CHECK(plant.actuators().turn < 0.0);
+  CHECK(plant.steering() < 0.0);
+}
+
+TEST_CASE("Autopilot plant: in reverse, no speed brakes with a positive throttle, and the vehicle does not drive forward",
+  "[autopilot_plant][reverse]")
+{
+  auto plant = tuned_plant(4.0);
+  (void)drive(plant, { .speed = -1.5, .yaw_rate = 0.0 }, 10.0);
+
+  double most_throttle = 0.0;
+  for (int step = 0; step < 500; ++step) {
+    plant.step({}, physics_dt);
+    most_throttle = std::max(most_throttle, plant.throttle());
+    REQUIRE(plant.state().speed <= 0.0);
+  }
+
+  CHECK(most_throttle > 0.05);
+  CHECK(plant.state().speed == Approx(0.0).margin(0.02));
+}
+
+TEST_CASE("Autopilot plant: a negative speed brakes a vehicle that drives forward, and then drives it backward",
+  "[autopilot_plant][reverse]")
+{
+  auto plant = tuned_plant(8.0);
+  plant.reset({ .speed = 3.0 });
+
+  (void)drive(plant, { .speed = -1.5, .yaw_rate = 0.0 }, 0.5);
+  CHECK(plant.travel_direction() == control::TravelDirection::forward);
+  CHECK(plant.state().speed < 3.0);
+  (void)drive(plant, { .speed = -1.5, .yaw_rate = 0.0 }, 20.0);
+
+  CHECK(plant.state().speed == Approx(-1.5).margin(0.05));
+}
+
+TEST_CASE("Autopilot plant: in forward gear, a vehicle that rolls back keeps the sign of its steering",
+  "[autopilot_plant][reverse]")
+{
+  sim::Autopilot autopilot{ sim::tuned_autopilot({}, 8.0) };
+  autopilot.reset({});
+
+  const auto input = autopilot.step({ .speed = 1.0, .yaw_rate = 0.2 }, { .speed = -0.001 }, {}, physics_dt);
+
+  CHECK(input.direction == control::TravelDirection::forward);
+  CHECK(input.turn > 0.0);
+}
+
+TEST_CASE("Autopilot plant: with a stop speed, the throttle is at neutral while the vehicle stands",
+  "[autopilot_plant][reverse]")
+{
+  const sim::AckermannPlantParams params{};
+  auto autopilot = sim::tuned_autopilot(params, 8.0);
+  autopilot.stop_speed = 0.1;
+  AutopilotPlant plant{ sim::AckermannPlant{ params, {} }, autopilot };
+  plant.reset({ .speed = 3.0 });
+
+  (void)drive(plant, {}, 10.0);
+
+  CHECK(plant.throttle() == 0.0);
+  CHECK(plant.desired_speed() == 0.0);
+  CHECK(std::abs(plant.state().speed) < 0.1);
+}
+
+namespace {
+// A truck whose motor controller takes the first negative throttle after a drive forward as a brake.
+auto plant_that_brakes_first() -> AutopilotPlant
+{
+  const sim::AckermannPlantParams params{};
+  auto autopilot = sim::tuned_autopilot(params, 8.0);
+  autopilot.stop_speed = 0.1;
+  autopilot.brakes_before_reverse = true;
+  return AutopilotPlant{ sim::AckermannPlant{ params, {} }, autopilot };
+}
+}// namespace
+
+TEST_CASE("Autopilot plant: a motor controller that brakes first does not back up a vehicle that did not brake",
+  "[autopilot_plant][reverse]")
+{
+  auto plant = plant_that_brakes_first();
+
+  (void)drive(plant, { .speed = -1.5, .yaw_rate = 0.0 }, 10.0);
+
+  CHECK(plant.state().speed == 0.0);
+  CHECK(plant.throttle() < -0.1);
+}
+
+TEST_CASE("Autopilot plant: a motor controller that brakes first backs up after a brake and a neutral throttle",
+  "[autopilot_plant][reverse]")
+{
+  auto plant = plant_that_brakes_first();
+  plant.reset({ .speed = 3.0 });
+  (void)drive(plant, {}, 10.0);
+
+  (void)drive(plant, { .speed = -1.5, .yaw_rate = 0.0 }, 20.0);
+
+  CHECK(plant.state().speed == Approx(-1.5).margin(0.05));
 }

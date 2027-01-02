@@ -107,6 +107,8 @@ template<typename Visitor> void describe(Visitor& visitor, sim::AutopilotParams&
   visitor.field("turn_acceleration_max", autopilot.turn_acceleration_max);
   visitor.field("turn_max_g", autopilot.turn_max_g);
   visitor.field("guided_timeout", autopilot.guided_timeout);
+  visitor.field("stop_speed", autopilot.stop_speed);
+  visitor.field("brakes_before_reverse", autopilot.brakes_before_reverse);
 }
 
 template<typename Visitor> void describe(Visitor& visitor, sim::MeasurementNoise& noise)

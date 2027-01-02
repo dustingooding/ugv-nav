@@ -29,8 +29,9 @@ struct GuidedDriveParams
 
 // The drive interface of a vehicle behind an autopilot in guided mode. It asks for the speed that the plan reaches one
 // speed lead ahead, and for the yaw rate of the plan one yaw-rate lead ahead. Without a plan, it asks for the measured
-// speed moved by the commanded acceleration over one control period, and for no turn. The speed is never below zero: an
-// autopilot takes a negative speed as a command to drive backward.
+// speed moved by the commanded acceleration over one control period, and for no turn. The speed is along the
+// travel, and never below zero: an autopilot takes a negative speed as a command to drive backward. In reverse,
+// ControlRuntime gives it its negative sign (see travel_frame.hpp).
 class GuidedDrive
 {
 public:
