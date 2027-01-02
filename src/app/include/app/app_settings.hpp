@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <numbers>
@@ -513,14 +514,16 @@ inline auto guided_drive_params(const AckermannSetup& setup) -> control::GuidedD
     .yaw_rate_lead = setup.plant.steering_time_constant };
 }
 
-// The limits of the command gate before the autopilot, which has its steps `period` [s] apart: the cruise speed and the
-// stop of the speed profile, and the most yaw rate of the autopilot. So a command that the autopilot takes in full passes
-// unchanged.
+// The limits of the command gate before the autopilot, which has its steps `period` [s] apart: the cruise speed in
+// each direction and the stop of the speed profile, and the most yaw rate of the autopilot. So a command that the
+// autopilot takes in full passes unchanged.
 inline auto command_gate_limits(const AckermannSetup& setup, double period) -> control::CommandGateLimits
 {
   const double autopilot_yaw_rate = autopilot_params(setup).turn_rate_max;
   // Zero turns the limit of the autopilot off, and then its default counts.
-  return { .most_speed = setup.speed_profile.cruise_speed,
+  const double cruise_speed = setup.speed_profile.cruise_speed;
+  return { .most_speed = cruise_speed,
+    .most_reverse_speed = std::min(cruise_speed, setup.plant.longitudinal.max_reverse_speed),
     .most_yaw_rate = autopilot_yaw_rate > 0.0 ? autopilot_yaw_rate : sim::AutopilotParams{}.turn_rate_max,
     .most_yaw_acceleration = setup.drive.command_gate.most_yaw_acceleration,
     .stop_deceleration = setup.speed_profile.max_deceleration,

@@ -324,6 +324,39 @@ TEST_CASE("X-Maxx closed loop: when the controller hangs, the command gate stops
   CHECK_FALSE(simulation.command_gate()->is_stopping());
 }
 
+TEST_CASE("X-Maxx closed loop: when the controller hangs in reverse, the command gate stops the truck and holds it",
+  "[closed_loop][x_maxx][mavlink][command_gate][reverse]")
+{
+  auto simulation = make_mavlink_guided_simulation();
+  simulation.set_command_gate(app::command_gate_limits(shipped::x_maxx(), simulation.config().control_period));
+  simulation.set_travel_direction(control::TravelDirection::reverse);
+  simulation.follow_waypoints({ { 0.0, 0.0 }, { -30.0, 0.0 } }, control::PathClosure::open);
+  const auto speed = [&] { return simulation.plant().state().speed; };
+  const auto drive_for = [&](double duration) { run_for(simulation, duration, [](const auto&) {}); };
+  drive_for(6.0);
+  REQUIRE(speed() < -1.2);
+  CHECK_FALSE(simulation.command_gate()->is_stopping());
+
+  simulation.silence_controller(true);
+  drive_for(3.0);
+
+  CHECK(std::abs(speed()) < 0.05);
+  CHECK(simulation.command_gate()->is_stopping());
+  CHECK(simulation.guidance().status().gear == control::Gear::park);
+}
+
+TEST_CASE("MAVLink link: in reverse, a negative throttle drives the vehicle and a positive one brakes it",
+  "[mavlink][reverse]")
+{
+  using control::TravelDirection;
+  const sim::MavlinkGuidedLink link{ { .max_acceleration = 2.0, .max_deceleration = 5.0 } };
+
+  CHECK(link.drive(0.5, TravelDirection::forward) == 1.0);
+  CHECK(link.drive(-0.5, TravelDirection::forward) == -2.5);
+  CHECK(link.drive(-0.5, TravelDirection::reverse) == -1.0);
+  CHECK(link.drive(0.5, TravelDirection::reverse) == 2.5);
+}
+
 TEST_CASE("X-Maxx closed loop: Drive does not take the truck out of the stop of the command gate before it is at rest",
   "[closed_loop][x_maxx][mavlink][command_gate]")
 {

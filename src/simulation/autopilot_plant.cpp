@@ -90,7 +90,7 @@ void Autopilot::set_params(const AutopilotParams& params)
 }
 
 auto Autopilot::step(const GuidedCommand& received, const VehicleState& state, const ActuatorLimits& limits, double dt)
-  -> ControlInput
+  -> DriveCommand
 {
   const auto command = target_timed_out() ? GuidedCommand{} : received;
   if (not time_since_loops_) {
@@ -102,8 +102,12 @@ auto Autopilot::step(const GuidedCommand& received, const VehicleState& state, c
   }
   *time_since_loops_ += dt;
   if (time_since_target_) { *time_since_target_ += dt; }
-  const double full = throttle_ >= 0.0 ? limits.longitudinal.max_acceleration : limits.longitudinal.max_deceleration;
-  return { .acceleration = throttle_ * full, .turn = steering_ * limits.steering.max_steering_angle };
+  update_gear(state.speed);
+  const double along_travel = sign_of(gear_) * throttle_;
+  const double full = along_travel >= 0.0 ? limits.longitudinal.max_acceleration : limits.longitudinal.max_deceleration;
+  return { .acceleration = along_travel * full,
+    .turn = steering_ * limits.steering.max_steering_angle,
+    .direction = gear_ };
 }
 
 void Autopilot::reset(const VehicleState& state)
@@ -117,7 +121,11 @@ void Autopilot::reset(const VehicleState& state)
   yaw_at_loops_ = state.yaw;
   measured_turn_rate_ = 0.0;
   throttle_ = 0.0;
+  steering_output_ = 0.0;
   steering_ = 0.0;
+  stopped_ = false;
+  gear_ = moving_direction(state.speed);
+  motor_controller_ = BrakeFirst::drove_forward;
 }
 
 void Autopilot::run_loops(const GuidedCommand& command, const VehicleState& state, double dt)
@@ -142,6 +150,14 @@ void Autopilot::update_throttle(double commanded_speed, double speed, double dt)
   }
   desired_speed_ = desired;
 
+  const bool stands = desired == 0.0 and (stopped_ or std::abs(speed) <= params_.stop_speed);
+  stopped_ = params_.stop_speed > 0.0 and commanded_speed == 0.0 and stands;
+  if (stopped_) {
+    speed_loop_.reset();
+    throttle_ = 0.0;
+    return;
+  }
+
   const bool cruise_known = params_.cruise_speed > 0.0 and params_.cruise_throttle > 0.0;
   const double throttle_base = cruise_known ? desired * params_.cruise_throttle / params_.cruise_speed : 0.0;
   const bool limited = std::abs(throttle_) >= 1.0;
@@ -163,8 +179,38 @@ void Autopilot::update_steering(double commanded_turn_rate, double speed, double
   desired = std::clamp(desired, -turn_limit, turn_limit);
   desired_turn_rate_ = desired;
 
-  const bool limited = std::abs(steering_) >= 1.0;
-  steering_ = std::clamp(steering_loop_.update(desired, measured_turn_rate_, dt, limited), -1.0, 1.0);
+  const bool limited = std::abs(steering_output_) >= 1.0;
+  steering_output_ = std::clamp(steering_loop_.update(desired, measured_turn_rate_, dt, limited), -1.0, 1.0);
+  const bool backs_up = gear_ == TravelDirection::reverse and speed < 0.0;
+  steering_ = backs_up ? -steering_output_ : steering_output_;
+}
+
+void Autopilot::update_gear(double speed)
+{
+  if (params_.brakes_before_reverse) { update_motor_controller(); }
+  gear_ = gear_after_request(gear_, wanted_gear(), speed);
+}
+
+// The gear of the speed target. With no speed as the target, the gear stays.
+auto Autopilot::wanted_gear() const -> TravelDirection
+{
+  const double desired = desired_speed_.value_or(0.0);
+  if (desired == 0.0) { return gear_; }
+  const bool can_reverse = not params_.brakes_before_reverse or motor_controller_ == BrakeFirst::reverses;
+  return desired < 0.0 and can_reverse ? TravelDirection::reverse : TravelDirection::forward;
+}
+
+void Autopilot::update_motor_controller()
+{
+  constexpr double neutral{ 0.02 };// of the full throttle
+  if (gear_ == TravelDirection::reverse) { return; }
+  if (throttle_ > neutral) {
+    motor_controller_ = BrakeFirst::drove_forward;
+  } else if (throttle_ < -neutral) {
+    if (motor_controller_ == BrakeFirst::drove_forward) { motor_controller_ = BrakeFirst::braked; }
+  } else if (motor_controller_ == BrakeFirst::braked) {
+    motor_controller_ = BrakeFirst::reverses;
+  }
 }
 
 }// namespace sim

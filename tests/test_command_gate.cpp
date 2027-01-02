@@ -258,6 +258,89 @@ TEST_CASE("Command gate: only a release at rest with a valid command ends the st
   CHECK(gate.step(stopping({}), input, limits).mode == GateMode::stopping);
 }
 
+namespace {
+constexpr auto both_ways = [] {
+  auto both = limits;
+  both.most_reverse_speed = 1.5;
+  return both;
+}();
+}// namespace
+
+TEST_CASE("Command gate: in reverse, a valid command within the limits passes unchanged, and a faster one gets the limit",
+  "[command_gate][reverse]")
+{
+  const auto gate = each_step();
+  CAPTURE(gate.name);
+  const GuidedCommand command{ .speed = -1.25, .yaw_rate = 0.3 };
+
+  CHECK(gate.step({}, fresh(command), both_ways).command == command);
+  CHECK(gate.step(passing({ .speed = -1.0, .yaw_rate = 0.3 }), fresh(command), both_ways).command == command);
+  CHECK(gate.step(passing({ .speed = -1.0 }), fresh({ .speed = -3.0 }), both_ways).command.speed == -1.5);
+}
+
+TEST_CASE("Command gate: a command for the other direction first gives no speed", "[command_gate][reverse]")
+{
+  const auto gate = each_step();
+  CAPTURE(gate.name);
+
+  const auto from_forward = gate.step(passing({ .speed = 0.5 }), fresh({ .speed = -1.0 }), both_ways);
+  CHECK(from_forward.command.speed == 0.0);
+  CHECK(from_forward.mode == GateMode::passing);
+  CHECK(gate.step(passing({}), fresh({ .speed = -1.0 }), both_ways).command.speed == -1.0);
+  CHECK(gate.step(passing({ .speed = -0.5 }), fresh({ .speed = 1.0 }), both_ways).command.speed == 0.0);
+}
+
+TEST_CASE("Command gate: the stop in reverse slows the vehicle on its curve to rest", "[command_gate][reverse]")
+{
+  const auto gate = each_step();
+  CAPTURE(gate.name);
+  auto state = passing({ .speed = -1.5, .yaw_rate = 0.6 });
+  int steps = 0;
+  while (state.command.speed < 0.0 and steps < 100) {
+    const double last_speed = state.command.speed;
+    state = gate.step(state, { .command = { .speed = not_a_number }, .now = state.time + period }, both_ways);
+    ++steps;
+    CHECK(state.command.speed == last_speed + 0.125);
+    CHECK(state.command.yaw_rate == Approx(-0.4 * state.command.speed).margin(1e-12));
+  }
+
+  CHECK(steps == 12);// 1.5 m/s at 2 m/s², in steps of 0.0625 s
+  CHECK(state.mode == GateMode::stopping);
+}
+
+TEST_CASE("Command gate: in the stop in reverse, a slower command brakes harder, and one for forward stops at once",
+  "[command_gate][reverse]")
+{
+  const auto gate = each_step();
+  CAPTURE(gate.name);
+  const auto last = stopping({ .speed = -1.0, .yaw_rate = 0.4 });
+
+  CHECK(gate.step(last, fresh({ .speed = -1.5 }), both_ways).command.speed == -0.875);
+  CHECK(gate.step(last, fresh({ .speed = -0.5 }), both_ways).command == GuidedCommand{ .speed = -0.5, .yaw_rate = 0.2 });
+  CHECK(gate.step(last, fresh({ .speed = 1.0 }), both_ways).command.speed == 0.0);
+}
+
+TEST_CASE("Command gate: only speeds of the direction of travel pass", "[command_gate][reverse]")
+{
+  CommandGate gate{ both_ways };
+  double time = 1.0;
+  const auto pass = [&](double speed) {
+    time += 0.05;
+    gate.take({ .speed = speed }, time);
+    return gate.update(time).value().speed;
+  };
+
+  CHECK(pass(1.0) == 1.0);
+  CHECK(pass(0.0) == 0.0);
+  CHECK(pass(-1.0) == 0.0);
+  gate.set_travel_direction(control::TravelDirection::reverse);
+  CHECK(pass(-1.0) == -1.0);
+  CHECK(pass(0.0) == 0.0);
+  CHECK(pass(1.0) == 0.0);
+  CHECK_FALSE(gate.is_stopping());
+  CHECK(gate.limits() == both_ways);
+}
+
 TEST_CASE("Command gate: a first command that is not valid leaves the vehicle at rest", "[command_gate]")
 {
   const auto gate = each_step();
@@ -274,6 +357,7 @@ TEST_CASE("Command gate: limits that are not usable give no speed and no yaw rat
   const auto gate = each_step();
   CAPTURE(gate.name);
   constexpr std::array members{ &CommandGateLimits::most_speed,
+    &CommandGateLimits::most_reverse_speed,
     &CommandGateLimits::most_yaw_rate,
     &CommandGateLimits::most_yaw_acceleration,
     &CommandGateLimits::stop_deceleration,
@@ -348,6 +432,7 @@ public:
   auto random_limits(double strange) -> CommandGateLimits
   {
     return { .most_speed = or_strange(between(0.0, 20.0), strange),
+      .most_reverse_speed = or_strange(between(0.0, 20.0), strange),
       .most_yaw_rate = or_strange(between(0.0, 3.0), strange),
       .most_yaw_acceleration = or_strange(between(0.0, 30.0), strange),
       .stop_deceleration = or_strange(between(0.1, 6.0), strange),
@@ -379,7 +464,7 @@ TEST_CASE("Command gate: the reference and the step in Ada agree on random seque
     double time = random.between(0.0, 1000.0);
     for (int cycle = 0; cycle < 200; ++cycle) {
       time += random.between(0.001, 0.1);
-      const GateInput input{ .command = { .speed = random.or_strange(random.between(-1.0, 22.0), strange),
+      const GateInput input{ .command = { .speed = random.or_strange(random.between(-22.0, 22.0), strange),
                                .yaw_rate = random.or_strange(random.between(-4.0, 4.0), strange) },
         .command_time = random.or_strange(time - (random.chance(0.01) ? 0.6 : random.between(0.0, 0.05)), strange),
         .now = random.or_strange(time, strange),
@@ -420,6 +505,7 @@ TEST_CASE("Command gate: the reference and the step in Ada agree on any bits", "
       .release = random() % 2 == 0 };
     auto any_limits = limits;
     if (i % 4 == 0) { any_limits.most_speed = any(); }
+    if (i % 4 == 2) { any_limits.most_reverse_speed = any(); }
     if (i % 4 == 1) { any_limits.most_yaw_acceleration = any(); }
     differences +=
       same_bits(reference_gate_step(last, input, any_limits), control::gate_step(last, input, any_limits))

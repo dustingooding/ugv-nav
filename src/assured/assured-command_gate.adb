@@ -25,7 +25,7 @@ package body Assured.Command_Gate with SPARK_Mode is
 
       if Drives (Last, Input, Limits) then
          Next.Mode := Passing;
-         Next.Speed := Bounded_To (To_Number (Input.Speed), 0.0, To_Number (Limits.Most_Speed));
+         Next.Speed := Bounded_To (To_Number (Input.Speed), Lowest_Speed (Last, Limits), Highest_Speed (Last, Limits));
          Next.Yaw_Rate :=
            (if Last.Mode = Waiting
             then
@@ -34,9 +34,12 @@ package body Assured.Command_Gate with SPARK_Mode is
             else Limited_Yaw_Rate (To_Number (Input.Yaw_Rate), Last, Input, Limits));
       elsif Last.Mode /= Waiting then
          Next.Speed := Stop_Speed (Last, Input, Limits);
+         if To_Number (Last.Speed) < 0.0 then
+            Next.Speed := -Next.Speed;
+         end if;
          Next.Yaw_Rate :=
            Limited_Yaw_Rate
-             (Yaw_Rate_Of_Same_Curvature (Next.Speed, To_Number (Last.Speed), To_Number (Last.Yaw_Rate)),
+             (Yaw_Rate_Of_Same_Curvature (abs Next.Speed, abs To_Number (Last.Speed), To_Number (Last.Yaw_Rate)),
               Last,
               Input,
               Limits);

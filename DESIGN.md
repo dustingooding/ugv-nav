@@ -26,7 +26,7 @@ grip from the slip of the wheels. These items are out of scope for now:
 
 - transient tire dynamics
 - tire loads that follow the suspension, and load transfer between the left and right wheels of an axle
-- reverse driving that the operator or the planner asks for (the control side can do it, §4)
+- reverse driving that the operator or the planner asks for (the control side can do it, §4, also in guided mode)
 - perception: no sensor finds obstacles or lethal ground.
 
 §16 lists them as roadmap items.
@@ -205,8 +205,8 @@ plant. The QP code stays the same.
   control rate, on the controller side. `DirectDrive` passes the command as it is (Ackermann: drive torque and
   steering). `SideSpeedDrive` gives the speed loop of a skid-steer (§7). `GuidedDrive` gives the speed and yaw-rate
   setpoints of an autopilot in guided mode: the speed that the plan reaches at the end of its first step and the mean
-  yaw rate of that step. The speed setpoint is never below zero, because an autopilot takes a negative speed as a command
-  to drive backward. The autopilot closes its own loops on the throttle and the steering.
+  yaw rate of that step. The speed setpoint is never below zero along the travel, because an autopilot takes a negative
+  speed as a command to drive backward. In reverse, the edge of the runtime gives it its negative sign. The autopilot closes its own loops on the throttle and the steering.
 - **`TrackingController`** (`tracking_controller.hpp`) turns a `ControlRequest` into a `ControllerOutput`. It requires
   `compute(request)`, `reset()`, `horizon_steps()` and `step_dt()`. The request carries the time of the control cycle
   (`time`) and the state estimate (`StateEstimate`, `state_estimate.hpp`), with the time that it is for (`valid_at`).
@@ -427,7 +427,8 @@ time with no fix, or for a better kind of fix, 0.3 s is enough.
 - The velocity of base_link shows it in the direction of the movement, with no part from the suspension, but only at speed.
 - The deviation includes 30% of the deflection for what the suspension model misses, and all of the change that the lag
   still has to follow.
-- The slope trend is the turn of the ground from the gyro over the speed, less the turn of the deflection. Its deviation
+- The slope trend is the turn of the ground from the gyro over the speed along the nose, less the turn of the deflection.
+  It is per meter along the heading, so it is the same in the travel frame. Its deviation
   includes that turn.
 
 ## 5. State and models
@@ -619,7 +620,7 @@ plant (speed, wheel speed, applied drive, IMU) stay in the body frame, so a vehi
   direction.
 - The vehicle on MuJoCo takes the same command. Its body can still roll either way.
 - The top speed is that of `base_link`. A wheel on a wider circle, as a steered front wheel, rolls faster than it.
-- The autopilot plant always asks for the forward gear (§16).
+- The autopilot plant takes the gear from the sign of its speed target. With no speed as the target, the gear stays.
 
 The **autopilot plant** (`autopilot_plant.*`) puts an Ackermann plant, of this repo or on MuJoCo, behind an ArduRover
 autopilot in guided mode. `Autopilot` holds the loops, and `AutopilotPlant<Vehicle>` connects them to the vehicle. It takes
@@ -630,6 +631,15 @@ the speed and yaw-rate setpoints of `GuidedDrive`. Every 20 ms it runs the loops
   the largest drive, and full negative throttle the largest braking.
 - Yaw rate: the target moves within `ATC_STR_ACC_MAX`, and stays within `ATC_STR_RAT_MAX` and the lateral acceleration
   of `ATC_TURN_MAX_G`. The steering is FF × target plus a PI on the filtered yaw-rate error. Full steering is full lock.
+- In reverse, the speed target and the throttle are negative: a negative throttle drives, and a positive one brakes. The
+  steering output changes its sign while the ground speed is negative, as in `AP_MotorsUGV::output_regular`, but only in
+  reverse gear: ArduRover does it at any negative speed, also at rest before a start forward (§16). The sign follows the speed, so at the start the wheels first turn to the wrong side, until the vehicle moves.
+- With `stop_speed` (`ATC_STOP_SPEED`), a vehicle that stands with no speed as its target gets a neutral throttle, and the
+  speed loop starts again. ArduRover has 0.1 m/s. The default here is zero, which turns it off.
+- `brakes_before_reverse` is for a motor controller with the setting "forward, brake, reverse", as hobby ones have: a
+  negative throttle only brakes until a brake and then a neutral throttle came. ArduRover does not know of it. Without a
+  brake before the stop, the vehicle then stands with a growing brake. It is off by default: ArduPilot advises the setting
+  "forward and reverse" for a rover.
 - The autopilot measures the ground speed and the yaw rate itself. The I term does not grow while its output is at
   the limit.
 
@@ -643,8 +653,9 @@ the speed and yaw-rate setpoints of `GuidedDrive`. Every 20 ms it runs the loops
 - the yaw-rate loop: the steering gives a yaw rate in proportion, K(v) = v·δmax/L. The PI zero cancels the steering
   lag (P = I·τs), and the crossover is at half its bandwidth at half the cruise speed (I = 3.33, P = 0.27 for the
   X-Maxx). Below that
-  speed the loop is slower in proportion: a yaw-rate setpoint asks for little at a crawl, and the steering loop of
-  ArduRover has no speed scaling.
+  speed the loop is slower in proportion: a yaw-rate setpoint asks for little at a crawl. The loop of the plant has no
+  speed scaling. ArduRover 4.7.3 has one that the plant leaves out: above `MOT_SPD_SCA_BASE` (1 m/s) it divides the
+  steering output by the speed, and below it the I term does not grow (§16).
 
 The PID internals follow AC_PID as far as the public source shows. All values are start values for system
 identification. The X-Maxx is the only vehicle behind an autopilot; the F-150 and the Warthog drive directly.
@@ -667,14 +678,16 @@ setpoint. It guards the speed and the yaw rate with a contract that GNATprove pr
 it each control cycle, also without a new command, with the newest command, the time of that command and the time now.
 The simulation has the gate by default in guided mode (`set_command_gate`).
 
-- **Ranges.** The speed stays from zero to `cruise_speed`, and the yaw rate within the `ATC_STR_RAT_MAX` of the autopilot. A
-  finite command outside becomes the nearest within.
+- **Ranges.** The speed stays from zero to `cruise_speed`, in reverse from zero to `max_reverse_speed` backward, and the yaw
+  rate within the `ATC_STR_RAT_MAX` of the autopilot. A finite command outside becomes the nearest within.
+- **Direction.** The speed changes its sign only through a command of no speed, which is proven. The class around the step
+  lets only speeds of the direction of travel pass (`set_travel_direction`). In forward travel, no speed below zero passes.
 - **Change of the yaw rate.** At most `most_yaw_acceleration` (15 rad/s²) times the time since the last step. Each bound is
   the sum of two doubles, so it has the rounding error of that sum. The speed has no rate limit, so an urgent stop of the
   guidance passes at once. The first command has no such limit, because there is no command before it.
 - **Unchanged.** A valid command within all limits passes unchanged.
 - **Stop.** A command that is not finite, is older than `command_timeout` (0.3 s) or is from the future starts the stop. So
-  does a clock that does not move forward. The speed falls from the last commanded speed with the `max_deceleration` of the
+  does a clock that does not move forward. The speed falls toward zero from the last commanded speed with the `max_deceleration` of the
   speed profile, as in Park. A valid command that is slower counts, so the guidance can brake harder. The yaw rate falls
   with the speed, so the curvature stays. The gate does not use the measured speed.
 - **Release.** The stop is latched, and the gear goes to Park. The gate drives on only after an explicit Drive, when it
@@ -754,7 +767,7 @@ its cruise speed, and stops when no setpoint has come for `GUID_TIMEOUT` (3 s, a
 | `SCALED_IMU` | 40 Hz | the specific force (mG) and the rates (mrad/s), at the IMU mount, FRD; gravity removed |
 | `LOCAL_POSITION_NED` | 25 Hz | the position and the speed along the heading; its time is the estimate's `valid_at` |
 | `WHEEL_DISTANCE` | 10 Hz | the wheel speed, from the change of the distance |
-| `SERVO_OUTPUT_RAW` | 10 Hz | the drive: the throttle output times the drive limits |
+| `SERVO_OUTPUT_RAW` | 10 Hz | the drive: the throttle output times the drive limits, for the direction of travel |
 
 ArduPilot sends a message at most at 0.8 times its main loop rate (`SCHED_LOOP_RATE`, 50 Hz on Rover; a higher loop
 rate is for developers), so the attitude and the IMU stream at 40 Hz, their limit on a stock ArduRover. The receiver
@@ -2143,7 +2156,7 @@ This section records why the design is as it is, and which approaches it replace
 - **The guided drive leads the plan, and the autopilot loops are tuned, not left at the ArduRover defaults.** With the
   speed setpoint one plan step ahead, the speed error that the autopilot sees is at most a·0.1 s, and it brakes for a
   bend with about a fifth of the planned deceleration. With the default gains it cannot turn at a crawl, because a
-  yaw-rate setpoint asks for little there and the steering loop has no speed scaling. Default gains: 59 of 180 guided
+  yaw-rate setpoint asks for little there and the steering loop of the plant has no speed scaling. Default gains: 59 of 180 guided
   runs pass. Tuned gains and leads: 163 of 180; with either one alone, slalom and hairpins on flat dry ground fail.
 - **The speed setpoint in guided mode is never below zero.** The prediction of a truck that waits on a climb rolls back,
   and 2214 of 233 212 setpoints of the guided sweep were below zero, by up to 0.3 m/s. The simulated truck only braked
@@ -2264,7 +2277,7 @@ This section records why the design is as it is, and which approaches it replace
   vehicle that had learned ice (1.1 m/s²) planned its next route, also a way around, with the initial grip of
   1.5 m/s².
 - **The autopilot plant follows the loops of ArduRover, not an ideal first-order response.** An ideal response hides
-  what guided mode costs: the rate and acceleration limits, a steering loop that has no speed scaling, an I term that
+  what guided mode costs: the rate and acceleration limits, a steering loop that is slow at a crawl, an I term that
   carries the grade load and winds up in wheel spin, and a speed setpoint that is the only way to brake. The default
   gains are the start values for system identification on the real vehicle.
 - **Guided mode goes over MAVLink, with the real messages and rates and no transport.** The messages are those that
@@ -2374,9 +2387,10 @@ This section records why the design is as it is, and which approaches it replace
   from it, a distance is about 3 cm short and the plane is 0.18° off the level. At 100 km it is 4 m and 0.9°. REP-105
   moves to another map for this: the vehicle keeps its place on the earth, and the route, the zones, the elevation, the
   estimate and the learned ground change to the new map together.
-- **Reverse driving for the operator and the planner.** The control side drives backward (§4), but only its caller can ask
-  for it. Open: the state estimator and the autopilot in reverse, a reverse gear for the operator, and routes with a
-  change of direction.
+- **Reverse driving for the operator and the planner.** The control side drives backward (§4), in direct drive and in guided
+  mode, but only its caller can ask for it. Open: a reverse gear for the operator, and routes with a change of direction.
+- **The speed scaling of ArduRover's steering** (`MOT_SPD_SCA_BASE`), its neutral throttle at rest (`ATC_STOP_SPEED`) and its
+  steering at a negative speed in forward travel, in the autopilot plant. All change the guided drives forward, and the scaling needs another tuning of the yaw-rate loop.
 - **Additive items:** longitudinal backslide, and a dynamic (tire)
   model. Each fits behind the same `MotionModel` and `VehiclePlant` interfaces, and none of them changes the QP.
 

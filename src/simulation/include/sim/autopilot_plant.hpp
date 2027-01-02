@@ -5,13 +5,16 @@
 #include <optional>
 #include <utility>
 
+#include "control/drive_command.hpp"
 #include "control/guided_drive.hpp"
 #include "sim/ackermann_plant.hpp"
 #include "sim/body_motion.hpp"
+#include "sim/travel_limits.hpp"
 #include "sim/vehicle_plant.hpp"
 
 namespace sim {
 
+using control::DriveCommand;
 using control::GuidedCommand;
 
 // The gains of one loop of the autopilot, in the form of the ArduPilot AC_PID: the error goes through a low-pass
@@ -45,6 +48,13 @@ struct AutopilotParams
   double turn_max_g{ 0.6 };// ATC_TURN_MAX_G: the yaw-rate target stays within this lateral acceleration
   // [s] GUID_TIMEOUT: after a target arrived, a guided rover stops when no target arrives for this time.
   double guided_timeout{ 3.0 };
+  // [m/s] ATC_STOP_SPEED: with no speed as its target, the autopilot gives a neutral throttle from this speed down. Zero:
+  // the speed loop goes on at rest. ArduRover has 0.1 m/s.
+  double stop_speed{ 0.0 };
+  // The motor controller of the vehicle takes a negative throttle as a brake at first. It drives backward only after a
+  // brake and then a neutral throttle, as the "forward, brake, reverse" setting of a hobby motor controller does. ArduRover
+  // does not know of it: the vehicle then stands when it did not brake to its stop.
+  bool brakes_before_reverse{ false };
 };
 
 // The autopilot settings that the owner of the vehicle sets for it. The cruise throttle holds the cruise speed against
@@ -81,13 +91,16 @@ struct ActuatorLimits
 // target toward the command within its acceleration limits, and its yaw-rate target within its turn limits. Its loops
 // give the throttle and the steering from the ground speed and the yaw rate, which the vehicle measures itself. The
 // throttle and the steering hold between loop periods.
+// A negative speed drives the vehicle backward. The throttle has the sign of its force on the body: in reverse, a negative
+// throttle drives and a positive one brakes. In reverse gear, the steering changes its sign while the vehicle moves
+// backward, because the wheels then turn the body the other way.
 class Autopilot
 {
 public:
   explicit Autopilot(const AutopilotParams& params);
 
   // The input of the vehicle for the next `dt` [s], from its state now.
-  auto step(const GuidedCommand& received, const VehicleState& state, const ActuatorLimits& limits, double dt) -> ControlInput;
+  auto step(const GuidedCommand& received, const VehicleState& state, const ActuatorLimits& limits, double dt) -> DriveCommand;
   // A new target arrived from the companion computer.
   void command_arrived() { time_since_target_ = 0.0; }
   void reset(const VehicleState& state);
@@ -112,6 +125,9 @@ private:
   void run_loops(const GuidedCommand& command, const VehicleState& state, double dt);
   void update_throttle(double commanded_speed, double speed, double dt);
   void update_steering(double commanded_turn_rate, double speed, double dt);
+  void update_gear(double speed);
+  [[nodiscard]] auto wanted_gear() const -> TravelDirection;
+  void update_motor_controller();
 
   AutopilotParams params_;
   AutopilotLoop speed_loop_;
@@ -123,7 +139,13 @@ private:
   double yaw_at_loops_{};
   double measured_turn_rate_{};
   double throttle_{};
-  double steering_{};
+  double steering_output_{};// of the yaw-rate loop
+  double steering_{};// with the sign of the travel
+  bool stopped_{ false };// at the stop speed, until the next target with a speed
+  TravelDirection gear_{ TravelDirection::forward };
+  // How far a motor controller is that brakes before it reverses.
+  enum class BrakeFirst { drove_forward, braked, reverses };
+  BrakeFirst motor_controller_{ BrakeFirst::drove_forward };
 };
 
 // An Ackermann vehicle that an autopilot can drive.
@@ -146,7 +168,7 @@ public:
   {
     const auto& params = vehicle_.params();
     const ActuatorLimits limits{ .longitudinal = params.longitudinal, .steering = params.steering };
-    vehicle_.step(drive_command(autopilot_.step(command, state(), limits, dt), TravelDirection::forward), dt);
+    vehicle_.step(autopilot_.step(command, state(), limits, dt), dt);
   }
   void command_arrived() { autopilot_.command_arrived(); }
   void reset(const VehicleState& state)

@@ -96,11 +96,12 @@ auto SlopeEstimator::trend(const BaseLinkState& state) const -> std::optional<co
   if (speed < params_.least_trend_speed) { return std::nullopt; }
   const Eigen::Matrix3d axes = ground_axes(state);
   const Eigen::Vector2d forward = state.attitude.col(0).head<2>().normalized();
+  const double speed_along = state.velocity.head<2>().dot(forward) < 0.0 ? -speed : speed;
   const Eigen::Vector2d deflection_rate = (deflection_ - slow_deflection_) / params_.trend_time_constant;
   const double sway = forward.dot(gradient_by_turn(axes.col(2)) * axes.leftCols<2>() * deflection_rate);
   // The lag gives the size of the sway but not its course, so the deviation is all of it.
   const double deviation = std::hypot(rate_noise_, state.angular_rate_deviation, sway);
-  return control::SlopeTrend{ .change_per_meter = (forward.dot(gradient_rate_) - sway) / speed,
+  return control::SlopeTrend{ .change_per_meter = (forward.dot(gradient_rate_) - sway) / speed_along,
     .standard_deviation = deviation / speed };
 }
 

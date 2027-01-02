@@ -161,6 +161,20 @@ TEST_CASE("Slope estimator: the turn of the body over a crest gives the trend of
   CHECK(trend->standard_deviation < 0.005);
 }
 
+TEST_CASE("Slope estimator: the trend is along the heading, also when the vehicle backs up", "[slope][trend][reverse]")
+{
+  // The nose sinks by 0.08 rad/s at 4 m/s backward, so the slope ahead of the nose is steeper by 0.02 per meter.
+  const auto body = attitude(0.7, 0.05);
+  auto state = driving(body, body, -4.0);
+  state.angular_rate = { 0.0, 0.08, 0.0 };
+  estimation::SlopeEstimator estimator{ params() };
+
+  settle(estimator, state, accelerating(0.0));
+
+  REQUIRE(estimator.trend(state));
+  CHECK(estimator.trend(state)->change_per_meter == Approx(0.02).epsilon(0.02));
+}
+
 TEST_CASE("Slope estimator: a turn on a constant side slope gives no trend", "[slope][trend]")
 {
   const auto body = attitude(0.7, 0.0, 0.1);

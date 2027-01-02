@@ -288,6 +288,7 @@ TEST_CASE("A guided X-Maxx has the command gate by default, and its knobs reach 
   REQUIRE(guided.command_gate().has_value());
   const auto limits = guided.command_gate()->limits();
   CHECK(limits.most_speed == setup.speed_profile.cruise_speed);
+  CHECK(limits.most_reverse_speed == setup.plant.longitudinal.max_reverse_speed);
   CHECK(limits.stop_deceleration == setup.speed_profile.max_deceleration);
   CHECK(limits.most_yaw_rate == app::autopilot_params(setup).turn_rate_max);
   CHECK(limits.period == guided.config().control_period);

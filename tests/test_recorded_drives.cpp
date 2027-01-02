@@ -1,8 +1,10 @@
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <iostream>
 #include <limits>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -12,6 +14,7 @@
 #include "estimate_quality.hpp"
 #include "recorded_drive.hpp"
 #include "recorded_sensors.hpp"
+#include "shipped_vehicles.hpp"
 
 namespace {
 
@@ -128,6 +131,59 @@ TEST_CASE("Recorded drive: the estimator is true to its covariance on the Wartho
 
 namespace {
 
+// The same course at the speed of reverse, with the nose ahead and with the tail ahead: in reverse, the estimator is true
+// to its covariance, and it is as close to the truth as forward.
+void check_estimator_in_reverse(const std::string& vehicle, const std::string& terrain, const std::string& surface)
+{
+  const auto& vehicles = shipped::settings().vehicles;
+  const double speed = std::visit([](const auto& setup) { return setup.plant.longitudinal.max_reverse_speed; },
+    vehicles.at(vehicle).setup);
+  recorded::DriveRequest request{
+    .vehicle = vehicle, .scenario = "s_curve", .terrain = terrain, .surface = surface, .cruise_speed = speed
+  };
+  const auto forward = recorded::record(request);
+  request.direction = control::TravelDirection::reverse;
+  const auto reverse = recorded::record(request);
+  const auto& last = reverse.moments.back().state;
+  const auto& first = reverse.moments.front().state;
+  REQUIRE(std::hypot(last.x - first.x, last.y - first.y) > 10.0);
+  for (const std::string sensor_set : { "rtk", "rtk_degraded", "low_cost" }) {
+    const auto ahead = compare(forward, sensor_set).estimator;
+    const auto back = compare(reverse, sensor_set).estimator;
+    INFO(sensor_set << "\n  forward: " << describe(ahead) << "\n  reverse: " << describe(back));
+    CHECK(back.start < recorded::rest_time);
+    CHECK(back.pose_ratio < 4.5);
+    CHECK(back.speed_ratio < 1.5);
+    CHECK(back.slope_ratio < 3.0);
+    CHECK(back.error.position < 1.1 * ahead.error.position);
+    // The covariance states the error of the heading. It is a few mrad, and changes with the run more than the others.
+    CHECK(back.error.yaw < 1.6 * ahead.error.yaw);
+    CHECK(back.error.trend < 0.0025);
+    CHECK(back.error.speed < 1.1 * ahead.error.speed);
+  }
+}
+
+}// namespace
+
+TEST_CASE("Recorded drive: in reverse, the estimator is as good as forward on the F-150", "[recorded_drive][reverse]")
+{
+  check_estimator_in_reverse("f150", "flat", "dry");
+  check_estimator_in_reverse("f150", "rolling_hills", "dry");
+}
+
+TEST_CASE("Recorded drive: in reverse, the estimator is as good as forward on the X-Maxx", "[recorded_drive][reverse]")
+{
+  check_estimator_in_reverse("x_maxx", "flat", "dry");
+  check_estimator_in_reverse("x_maxx", "rolling_hills", "dry");
+}
+
+TEST_CASE("Recorded drive: in reverse, the estimator is as good as forward on the Warthog", "[recorded_drive][reverse]")
+{
+  check_estimator_in_reverse("warthog", "rolling_hills", "dry");
+}
+
+namespace {
+
 // The suspension of the vehicle deflects by `true_over_modeled` times what the estimator takes.
 void check_slope_with_wrong_suspension(const recorded::DriveRequest& request, double true_over_modeled)
 {
@@ -236,6 +292,15 @@ TEST_CASE("Recorded drive: in a GNSS outage the wheels hold the speed of the X-M
   "[recorded_drive][outage]")
 {
   check_outage_with_grip({ .vehicle = "x_maxx", .scenario = "s_curve", .terrain = "rolling_hills", .surface = "dry" });
+}
+
+TEST_CASE("Recorded drive: in a GNSS outage the wheels hold the speed of a truck that backs up",
+  "[recorded_drive][outage][reverse]")
+{
+  constexpr auto reverse = control::TravelDirection::reverse;
+  check_outage_with_grip({ .vehicle = "f150", .scenario = "s_curve", .direction = reverse });
+  check_outage_with_grip(
+    { .vehicle = "x_maxx", .scenario = "s_curve", .terrain = "rolling_hills", .direction = reverse });
 }
 
 TEST_CASE("Recorded drive: in a GNSS outage the wheels hold the speed of the Warthog", "[recorded_drive][outage]")
