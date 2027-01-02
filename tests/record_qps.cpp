@@ -1,11 +1,10 @@
 // Records QPs that the MPC solves in simulated drives, with the answers of the solver, in one HDF5 file (see QpArchive).
 // Usage: record_qps <file> [<vehicle>_<situation>=<count> ...]
-// Without requests, it records the default set, which has no `inaccurate` QP. The situations are:
+// Without requests, it records the default set. The situations are:
 //   cold        solved from a cold start.
 //   warm        solved from a warm start, and no row is active.
 //   active      solved from a warm start with active rows, and the soft limits hold.
 //   soft        solved, and a soft limit is broken: a slack is above zero.
-//   inaccurate  the solver ignored violations at the level of rounding.
 //   cap         stopped at the cap on the iterations. The drives have a cap of their own, below the one of the vehicles, which
 //               no known QP reaches. The check is off, so the vehicle drives on such a point.
 // It drives through the combinations of terrain, scenario and surface until it has all QPs or no combination is left. Few
@@ -50,7 +49,6 @@ constexpr std::array situations{
   Situation{ .name = "warm", .default_count = 3, .most_per_drive = 1 },
   Situation{ .name = "active", .default_count = 5, .most_per_drive = 1 },
   Situation{ .name = "soft", .default_count = 6, .most_per_drive = 1 },
-  Situation{ .name = "inaccurate", .default_count = 0, .most_per_drive = 2, .at_any_time = true },
   Situation{ .name = "cap", .default_count = 15, .most_per_drive = 3, .at_any_time = true },
 };
 constexpr std::array vehicles{ "f150", "x_maxx", "warthog" };
@@ -72,7 +70,6 @@ auto situation_of(const control::CondensedQp& problem, const control::QpAnswer& 
   const auto row_multipliers = answer.multipliers.tail(problem.row_count()).array();
   const bool breaks_soft_limits = answer.slacks.size() > 0 and answer.slacks.maxCoeff() > broken_limit;
   if (answer.status == control::QpStatus::max_iterations) { return find_situation("cap"); }
-  if (answer.status == control::QpStatus::solved_inaccurate) { return find_situation("inaccurate"); }
   if (cold) { return find_situation("cold"); }
   if (breaks_soft_limits) { return find_situation("soft"); }
   return find_situation((row_multipliers != 0.0).any() ? "active" : "warm");

@@ -39,7 +39,8 @@ src/control/              library control::control (namespace control): guidance
   condensed_horizon       the predicted states as linear functions of the inputs, and their cost
   condensed_qp            the QP in the inputs and the slacks: dense Hessian, rows of shared expressions
   mpc_qp                  MpcQp: makes the condensed QP of one control cycle
-  qp_solver               QpSolver: solves a condensed QP with the core of DAQP, on memory of its own
+  qp_solver               QpSolver: solves a condensed QP with the solver of merit
+  merit_problem           MeritProblem: gives a condensed QP to merit, for its solver and its checker
   qp_check                QpChecker: gives a solution to the proven checker of merit. QpCheckTally: counts the results
   mpc_controller          MpcController<MotionModel>: linearization, SQP iterations, safe fallback
   waypoint_mission        progress along the course, laps, closest approach to each waypoint

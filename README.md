@@ -13,7 +13,7 @@ contributors.*
 ## Highlights
 
 - **Model-predictive control.** Linear time-varying MPC, solved as a small dense quadratic program in the inputs
-  with [DAQP](https://github.com/darnstrom/daqp). One controller definition serves both vehicle types.
+  with [merit](https://github.com/dustingooding/merit), which also checks each solution with proven code. One controller definition serves both vehicle types.
 - **Local measurements only.** The controller holds no map. It predicts from the grade that it measures and the grip
   that it learns from wheel slip and slides.
 - **Route planning on a traversability map.** The planner judges each route for the active vehicle, searches a way

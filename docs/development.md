@@ -1,8 +1,8 @@
 # Build, test and CI
 
-CMake fetches the dependencies: Eigen 3.4, DAQP 0.12.1, [merit](https://github.com/dustingooding/merit), nlohmann/json,
-cpp-httplib and the MAVLink C library. The tests also need Catch2 and OSQP 1.0. CMake also downloads the released binary of
-MuJoCo 4.2.0 for Linux on x86_64. The build works on no other platform.
+CMake fetches the dependencies: Eigen 3.4, [merit](https://github.com/dustingooding/merit), nlohmann/json,
+cpp-httplib and the MAVLink C library. The tests also need Catch2, and DAQP 0.12.1 and OSQP 1.0 as references of the QP
+solver. CMake also downloads the released binary of MuJoCo 4.2.0 for Linux on x86_64. The build works on no other platform.
 
 The build needs GCC 13, CMake and Ninja. On the development machine, they come from the `ugv-nav` Spack environment (see
 [`spack.yaml`](../spack.yaml)). `.envrc` activates it from the Spack installation in `/data/spack`. On another machine,

@@ -1,89 +1,20 @@
 #include "control/qp_check.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
-#include <iterator>
 #include <numeric>
-#include <span>
 
 namespace control {
-
-namespace {
-  static_assert(qp_infinity == merit::infinite_limit);
-  static_assert(QpRow::none == merit::no_index);
-
-  auto view(const Eigen::VectorXd& vector) -> std::span<const double>
-  {
-    return { vector.data(), static_cast<std::size_t>(vector.size()) };
-  }
-
-  template<typename Derived> auto view(const Eigen::PlainObjectBase<Derived>& matrix) -> merit::Matrix
-  {
-    const std::span elements{ matrix.data(), static_cast<std::size_t>(matrix.size()) };
-    const merit::Shape shape{ .rows = static_cast<std::size_t>(matrix.rows()),
-      .columns = static_cast<std::size_t>(matrix.cols()) };
-    return Derived::IsRowMajor ? merit::Matrix::by_rows(elements, shape) : merit::Matrix::by_columns(elements, shape);
-  }
-
-  // merit takes no IEEE infinity as a limit. A value that is not a number stays so, and merit rejects it.
-  auto within_infinity(double limit) -> double { return std::clamp(limit, -qp_infinity, qp_infinity); }
-
-  // The multiplier, or zero for one that is near zero.
-  auto without_rounding(double multiplier) -> double
-  {
-    constexpr double near_zero = 1e-9;// far above the tolerance of DAQP. The largest multipliers are about 1000.
-    return std::abs(multiplier) < near_zero ? 0.0 : multiplier;
-  }
-
-  auto to_merit(const QpRow& row) -> merit::Row
-  {
-    return { .first = row.first,
-      .first_coefficient = row.first_coefficient,
-      .second = row.second,
-      .second_coefficient = row.second_coefficient,
-      .slack = row.slack,
-      .slack_coefficient = row.slack_coefficient,
-      .lower = within_infinity(row.lower),
-      .upper = within_infinity(row.upper) };
-  }
-}// namespace
-
-auto QpChecker::fits(const CondensedQp& problem) const -> bool
-{
-  return checker_ and sizes_.inputs == problem.input_count() and sizes_.forms == problem.form_count()
-         and sizes_.slacks == problem.slack_count and sizes_.rows == problem.row_count();
-}
-
-void QpChecker::resize(const CondensedQp& problem)
-{
-  sizes_ = { .inputs = problem.input_count(),
-    .forms = problem.form_count(),
-    .slacks = problem.slack_count,
-    .rows = problem.row_count() };
-  checker_.emplace(sizes_);
-  rows_.reserve(problem.rows.size());
-}
 
 auto QpChecker::verify(const CondensedQp& problem, const QpSolution& solution, const QpCheckSettings& tolerances)
   -> merit::Result
 {
-  if (not fits(problem)) { resize(problem); }
-  input_lower_ = problem.input_lower.unaryExpr(&within_infinity);
-  input_upper_ = problem.input_upper.unaryExpr(&within_infinity);
-  rows_.clear();
-  std::ranges::transform(problem.rows, std::back_inserter(rows_), to_merit);
-  multipliers_ = solution.multipliers.unaryExpr(&without_rounding);
-
-  return checker_->verify({ .slack_weight = problem.slack_weight,
-                            .hessian = view(problem.hessian),
-                            .gradient = view(problem.gradient),
-                            .input_lower = view(input_lower_),
-                            .input_upper = view(input_upper_),
-                            .forms = view(problem.forms).transposed(),// each column of `forms` is a form
-                            .rows = rows_,
-                            .curvature_claim = problem.least_curvature },
-    { .inputs = view(solution.inputs), .slacks = view(solution.slacks), .multipliers = view(multipliers_) },
+  if (const auto sizes = merit_sizes(problem); not checker_ or not are_equal(sizes, sizes_)) {
+    sizes_ = sizes;
+    checker_.emplace(sizes);
+  }
+  return checker_->verify(problem_.convert(problem),
+    { .inputs = as_span(solution.inputs), .slacks = as_span(solution.slacks), .multipliers = as_span(solution.multipliers) },
     { .move = tolerances.move, .distance = tolerances.distance });
 }
 

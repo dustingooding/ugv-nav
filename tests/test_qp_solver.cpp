@@ -1,18 +1,23 @@
 #include <catch2/catch_approx.hpp>
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <random>
+#include <tuple>
 #include <vector>
 
 #include "allocation_count.hpp"
 #include "control/qp_solver.hpp"
+#include "daqp_reference.hpp"
 
 using Catch::Approx;
 
 namespace {
+using Solvers = std::tuple<control::QpSolver, reference::DaqpSolver>;
+
 constexpr double not_a_number = std::numeric_limits<double>::quiet_NaN();
 constexpr double infinity = std::numeric_limits<double>::infinity();
 
@@ -92,7 +97,7 @@ struct Optimality
   double complementarity{};// a multiplier of a constraint that is not at its bound
 };
 
-auto optimality(const control::CondensedQp& problem, const control::QpSolver& solver) -> Optimality
+template<typename Solver> auto optimality(const control::CondensedQp& problem, const Solver& solver) -> Optimality
 {
   const int inputs = problem.input_count();
   const Eigen::VectorXd& u = solver.inputs();
@@ -139,7 +144,7 @@ auto optimality(const control::CondensedQp& problem, const control::QpSolver& so
   return result;
 }
 
-void check_optimal(const control::CondensedQp& problem, const control::QpSolver& solver)
+template<typename Solver> void check_optimal(const control::CondensedQp& problem, const Solver& solver)
 {
   const auto quality = optimality(problem, solver);
   CHECK(quality.stationarity < 1e-7);
@@ -148,9 +153,9 @@ void check_optimal(const control::CondensedQp& problem, const control::QpSolver&
 }
 }// namespace
 
-TEST_CASE("The QP solver returns the known optimum of a small problem", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The QP solver returns the known optimum of a small problem", "[qp]", Solvers)
 {
-  control::QpSolver solver;
+  TestType solver;
 
   const auto result = solver.solve(small_problem(), {});
 
@@ -160,9 +165,10 @@ TEST_CASE("The QP solver returns the known optimum of a small problem", "[qp]")
   CHECK(result.objective == Approx(-3.0));
 }
 
-TEST_CASE("A soft limit of the QP holds exactly while its weight exceeds the price of the limit", "[qp]")
+TEMPLATE_LIST_TEST_CASE("A soft limit of the QP holds exactly while its weight exceeds the price of the limit",
+  "[qp]", Solvers)
 {
-  control::QpSolver solver;
+  TestType solver;
 
   REQUIRE(solver.solve(soft_problem(1.0, 100.0), {}).status == control::QpStatus::solved);
 
@@ -170,11 +176,11 @@ TEST_CASE("A soft limit of the QP holds exactly while its weight exceeds the pri
   CHECK(solver.slacks()[0] == Approx(0.0).margin(1e-9));
 }
 
-TEST_CASE("A soft limit of the QP gives way by its slack when a hard limit needs it", "[qp]")
+TEMPLATE_LIST_TEST_CASE("A soft limit of the QP gives way by its slack when a hard limit needs it", "[qp]", Solvers)
 {
   auto problem = soft_problem(1.0, 100.0);
   problem.input_lower = Eigen::Vector2d::Constant(1.0);
-  control::QpSolver solver;
+  TestType solver;
 
   REQUIRE(solver.solve(problem, {}).status == control::QpStatus::solved);
 
@@ -182,21 +188,22 @@ TEST_CASE("A soft limit of the QP gives way by its slack when a hard limit needs
   CHECK(solver.slacks()[0] == Approx(1.0));
 }
 
-TEST_CASE("The solution of random QPs meets the optimality conditions from a cold start", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The solution of random QPs meets the optimality conditions from a cold start", "[qp]", Solvers)
 {
   std::mt19937 random{ 7 };
   for (int i = 0; i < 300; ++i) {
     const auto problem = random_problem(random, i % 2 == 0 ? 1.0 : 10.0);
-    control::QpSolver solver;
+    TestType solver;
     REQUIRE(solver.solve(problem, { .max_iterations = 1000 }).status == control::QpStatus::solved);
     check_optimal(problem, solver);
   }
 }
 
-TEST_CASE("The solution of random QPs meets the optimality conditions from the working set of another QP", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The solution of random QPs meets the optimality conditions from the working set of another QP",
+  "[qp]", Solvers)
 {
   std::mt19937 random{ 8 };
-  control::QpSolver solver;
+  TestType solver;
   for (int i = 0; i < 300; ++i) {
     const auto problem = random_problem(random, i % 2 == 0 ? 1.0 : 10.0);
     REQUIRE(solver.solve(problem, { .max_iterations = 1000 }).status == control::QpStatus::solved);
@@ -204,11 +211,11 @@ TEST_CASE("The solution of random QPs meets the optimality conditions from the w
   }
 }
 
-TEST_CASE("The QP solver needs one iteration for the problem that it just solved", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The QP solver needs one iteration for the problem that it just solved", "[qp]", Solvers)
 {
   std::mt19937 random{ 9 };
   const auto problem = random_problem(random, 10.0);
-  control::QpSolver solver;
+  TestType solver;
   REQUIRE(solver.solve(problem, { .max_iterations = 1000 }).iterations > 1);
 
   CHECK(solver.solve(problem, {}).iterations == 1);
@@ -216,12 +223,12 @@ TEST_CASE("The QP solver needs one iteration for the problem that it just solved
   CHECK(solver.solve(problem, { .max_iterations = 1000 }).iterations > 1);
 }
 
-TEST_CASE("The QP solver stops at the cap on its iterations with a finite point", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The QP solver stops at the cap on its iterations with a finite point", "[qp]", Solvers)
 {
   std::mt19937 random{ 9 };
   const auto problem = random_problem(random, 10.0);
   for (const int cap : { 1, 2, 5 }) {
-    control::QpSolver solver;
+    TestType solver;
 
     const auto result = solver.solve(problem, { .max_iterations = cap });
 
@@ -232,11 +239,12 @@ TEST_CASE("The QP solver stops at the cap on its iterations with a finite point"
   }
 }
 
-TEST_CASE("The QP solver finds the optimum in the solve after one that stopped at the cap", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The QP solver finds the optimum in the solve after one that stopped at the cap",
+  "[qp]", Solvers)
 {
   std::mt19937 random{ 9 };
   const auto problem = random_problem(random, 10.0);
-  control::QpSolver solver;
+  TestType solver;
   REQUIRE(solver.solve(problem, { .max_iterations = 3 }).status == control::QpStatus::max_iterations);
 
   REQUIRE(solver.solve(problem, { .max_iterations = 1000 }).status == control::QpStatus::solved);
@@ -244,7 +252,7 @@ TEST_CASE("The QP solver finds the optimum in the solve after one that stopped a
   check_optimal(problem, solver);
 }
 
-TEST_CASE("The QP solver reports limits that cross as infeasible and unusable", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The QP solver reports limits that cross as infeasible and unusable", "[qp]", Solvers)
 {
   auto crossed_input = small_problem();
   crossed_input.input_lower[0] = 2.0;
@@ -252,25 +260,25 @@ TEST_CASE("The QP solver reports limits that cross as infeasible and unusable", 
   crossed_row.rows.front().lower = 3.0;
 
   for (const auto& problem : { crossed_input, crossed_row }) {
-    control::QpSolver solver;
+    TestType solver;
     const auto status = solver.solve(problem, {}).status;
     CHECK(status == control::QpStatus::infeasible);
     CHECK_FALSE(control::is_usable(status));
   }
 }
 
-TEST_CASE("The QP solver reports hard limits that exclude each other as infeasible", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The QP solver reports hard limits that exclude each other as infeasible", "[qp]", Solvers)
 {
   auto problem = small_problem();
   problem.rows.push_back(problem.rows.front());
   problem.rows.back().lower = 2.5;
   problem.rows.back().upper = control::qp_infinity;
-  control::QpSolver solver;
+  TestType solver;
 
   CHECK(solver.solve(problem, {}).status == control::QpStatus::infeasible);
 }
 
-TEST_CASE("The QP solver fails a problem with a value that is not a number", "[qp][non_finite]")
+TEMPLATE_LIST_TEST_CASE("The QP solver fails a problem with a value that is not a number", "[qp][non_finite]", Solvers)
 {
   std::vector<control::CondensedQp> problems(8, soft_problem(1.0, 100.0));
   problems[0].hessian(1, 0) = not_a_number;
@@ -283,25 +291,25 @@ TEST_CASE("The QP solver fails a problem with a value that is not a number", "[q
   problems[7].forms = Eigen::MatrixXd::Constant(2, 1, not_a_number);
 
   for (const auto& problem : problems) {
-    control::QpSolver solver;
+    TestType solver;
     CHECK(solver.solve(problem, {}).status == control::QpStatus::failed);
   }
 }
 
-TEST_CASE("The QP solver fails a Hessian that is not positive definite", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The QP solver fails a Hessian that is not positive definite", "[qp]", Solvers)
 {
   auto problem = small_problem();
   problem.hessian(1, 1) = -1.0;
-  control::QpSolver solver;
+  TestType solver;
 
   CHECK(solver.solve(problem, {}).status == control::QpStatus::failed);
 }
 
-TEST_CASE("The QP solver solves the next problem after one that failed", "[qp][non_finite]")
+TEMPLATE_LIST_TEST_CASE("The QP solver solves the next problem after one that failed", "[qp][non_finite]", Solvers)
 {
   auto bad = small_problem();
   bad.gradient[0] = not_a_number;
-  control::QpSolver solver;
+  TestType solver;
   REQUIRE(control::is_usable(solver.solve(small_problem(), {}).status));
   REQUIRE_FALSE(control::is_usable(solver.solve(bad, {}).status));
 
@@ -310,13 +318,13 @@ TEST_CASE("The QP solver solves the next problem after one that failed", "[qp][n
   check_optimal(small_problem(), solver);
 }
 
-TEST_CASE("The QP solver solves problems whose sizes change", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The QP solver solves problems whose sizes change", "[qp]", Solvers)
 {
   std::mt19937 random{ 10 };
   const auto large = random_problem(random, 10.0);
   auto fewer_rows = large;
   fewer_rows.rows.resize(30);
-  control::QpSolver solver;
+  TestType solver;
 
   for (const auto& problem : { large, small_problem(), fewer_rows, soft_problem(1.0, 100.0), large }) {
     REQUIRE(solver.solve(problem, { .max_iterations = 1000 }).status == control::QpStatus::solved);
@@ -324,24 +332,24 @@ TEST_CASE("The QP solver solves problems whose sizes change", "[qp]")
   }
 }
 
-TEST_CASE("The QP solver works on after a move", "[qp]")
+TEMPLATE_LIST_TEST_CASE("The QP solver works on after a move", "[qp]", Solvers)
 {
-  control::QpSolver first;
+  TestType first;
   REQUIRE(first.solve(small_problem(), {}).status == control::QpStatus::solved);
 
-  control::QpSolver second{ std::move(first) };
+  TestType second{ std::move(first) };
 
   CHECK(second.inputs()[0] == Approx(1.0));
   REQUIRE(second.solve(small_problem(), {}).status == control::QpStatus::solved);
   check_optimal(small_problem(), second);
 }
 
-TEST_CASE("The QP solver allocates no memory after the first solve", "[qp][allocation]")
+TEMPLATE_LIST_TEST_CASE("The QP solver allocates no memory after the first solve", "[qp][allocation]", Solvers)
 {
   std::mt19937 random{ 11 };
   std::vector<control::CondensedQp> problems;
   for (int i = 0; i < 20; ++i) { problems.push_back(random_problem(random, 10.0)); }
-  control::QpSolver solver;
+  TestType solver;
   const auto before_first = allocation_count();
   solver.solve(problems.front(), {});
   const auto before = allocation_count();
@@ -350,4 +358,19 @@ TEST_CASE("The QP solver allocates no memory after the first solve", "[qp][alloc
   for (const auto& problem : problems) { solver.solve(problem, {}); }
 
   CHECK(allocation_count() == before);
+}
+
+TEST_CASE("The point of the QP solver at its cap belongs to its multipliers", "[qp]")
+{
+  std::mt19937 random{ 9 };
+  const auto problem = random_problem(random, 10.0);
+  for (const int cap : { 1, 5, 20 }) {
+    control::QpSolver solver;
+    REQUIRE(solver.solve(problem, { .max_iterations = cap }).status == control::QpStatus::max_iterations);
+
+    const auto quality = optimality(problem, solver);
+
+    CHECK(quality.stationarity < 1e-7);
+    CHECK(quality.complementarity < 1e-6);
+  }
 }

@@ -4,7 +4,7 @@
 #include <optional>
 #include <vector>
 
-#include <merit.hpp>
+#include <merit/merit.hpp>
 
 #include "control/ground_estimate.hpp"
 #include "control/qp_solver.hpp"

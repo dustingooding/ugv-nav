@@ -2,12 +2,12 @@
 
 #include <array>
 #include <optional>
-#include <vector>
 
 #include <Eigen/Dense>
-#include <merit.hpp>
+#include <merit/merit.hpp>
 
 #include "control/condensed_qp.hpp"
+#include "control/merit_problem.hpp"
 #include "control/qp_solver.hpp"
 
 namespace control {
@@ -32,9 +32,6 @@ struct QpSolution
 };
 
 // Gives a CondensedQp and a solution to the proven checker of merit.
-// - A multiplier near zero counts as zero. DAQP can leave one with the sign of a limit that is not active or does not exist.
-//   merit would reject the solution for it, also when the point is the optimum. The statement of merit holds for any
-//   multipliers, so an accepted solution is right.
 // - It allocates memory only when a size of the problem changes.
 // - One instance serves one control loop. It is not thread-safe.
 class QpChecker
@@ -44,15 +41,9 @@ public:
     -> merit::Result;
 
 private:
-  void resize(const CondensedQp& problem);
-  [[nodiscard]] auto fits(const CondensedQp& problem) const -> bool;
-
   merit::Sizes sizes_;
   std::optional<merit::Checker> checker_;
-  Eigen::VectorXd input_lower_;
-  Eigen::VectorXd input_upper_;
-  std::vector<merit::Row> rows_;
-  Eigen::VectorXd multipliers_;
+  MeritProblem problem_;
 };
 
 // The results of many checks.
@@ -72,7 +63,7 @@ public:
   [[nodiscard]] auto largest_distance() const -> double { return largest_distance_; }
 
 private:
-  static constexpr std::size_t solver_statuses = 5;
+  static constexpr std::size_t solver_statuses = 4;
   static constexpr std::size_t check_statuses = 6;
 
   std::array<std::array<long, check_statuses>, solver_statuses> counts_{};

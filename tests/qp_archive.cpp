@@ -154,7 +154,6 @@ namespace {
   {
     switch (status) {
     case QpStatus::solved: return 0;
-    case QpStatus::solved_inaccurate: return 1;
     case QpStatus::max_iterations: return 2;
     case QpStatus::infeasible:
     case QpStatus::failed: break;

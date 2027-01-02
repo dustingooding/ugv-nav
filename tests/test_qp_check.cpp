@@ -118,41 +118,6 @@ TEST_CASE("The checker rejects a multiplier of a limit that does not exist", "[q
   CHECK(status_of(problem, answer) == merit::Status::missing_limit);
 }
 
-TEST_CASE("The checker takes a tiny multiplier of a limit that does not exist as zero", "[qp_check]")
-{
-  auto problem = small_problem();
-  problem.input_upper[1] = infinity;
-  problem.rows[1].upper = infinity;
-  problem.rows[1].lower = -100.0;
-  const auto right = answer_of(problem);
-  REQUIRE(status_of(problem, right) == merit::Status::accepted);
-  const int input = 1;
-  const int slack = 3;
-  const int row = 5;
-
-  for (const int constraint : { input, slack, row }) {
-    REQUIRE(right.multipliers[constraint] == 0.0);
-    auto answer = right;
-    answer.multipliers[constraint] = 1e-11;
-    CHECK(status_of(problem, answer) == merit::Status::accepted);
-    answer.multipliers[constraint] = 1e-8;
-    CHECK(status_of(problem, answer) == merit::Status::missing_limit);
-  }
-}
-
-TEST_CASE("The checker takes a tiny multiplier of a limit that is not active as zero", "[qp_check]")
-{
-  const auto problem = small_problem();
-  auto answer = answer_of(problem);
-  REQUIRE(answer.multipliers[2] == 0.0);
-
-  // Input 2 is far from its upper limit, so a multiplier that counts moves the limit far.
-  answer.multipliers[2] = 1e-11;
-  CHECK(status_of(problem, answer) == merit::Status::accepted);
-  answer.multipliers[2] = 1e-8;
-  CHECK(status_of(problem, answer) == merit::Status::out_of_tolerance);
-}
-
 TEST_CASE("The checker refuses a solution with too few multipliers", "[qp_check]")
 {
   const auto problem = small_problem();

@@ -41,8 +41,9 @@ grip from the slip of the wheels. These items are out of scope for now:
 - **Toolchain source:** a Spack environment named `ugv-nav` (see `spack.yaml`, activated by `.envrc`). It supplies
   cmake, ninja and LLVM 19 (clang-tidy and clang-format). The compiler is the system g++. The neighboring
   `radix-relay` project uses the same arrangement. Use Spack for build tools, not uv or pip.
-- **Dependencies (FetchContent):** Eigen 3.4, DAQP 0.12.1 (three files of its solver core, pinned to a commit; target
-  `daqp::core`), merit (the proven QP checker in Ada/SPARK, pinned to a commit; target `merit::merit`), nlohmann_json 3.11.3, cpp-httplib 0.18.3, Catch2 3.7.1, OSQP 1.0.0 (`osqpstatic`, for the tests only), and the
+- **Dependencies (FetchContent):** Eigen 3.4, merit (the QP solver and the proven checker in Ada/SPARK, pinned to a
+  commit; target `merit::merit`), nlohmann_json 3.11.3, cpp-httplib 0.18.3, for the tests only Catch2 3.7.1, OSQP 1.0.0
+  (`osqpstatic`) and DAQP 0.12.1 (three files of its solver core, pinned to a commit; target `daqp::core`), and the
   MAVLink C library (`c_library_v2`, ardupilotmega dialect, header-only,
   pinned to a commit; target `mavlink::headers`).
 - **Header order:** cpp-httplib includes `<resolv.h>`. Its `_res` macro breaks Eigen. A translation unit that uses
@@ -1737,27 +1738,27 @@ The timing design has these parts:
    skid-steer), with no states and no equality constraints. A backward pass over the steps gives the Hessian. The 960
    friction rows of two axles, and all other rows, join at most two of 151 expressions with one slack: the inputs, the
    speeds and the lateral force of each axle.
-3. **An active-set solver on these rows** (`QpSolver`, `qp_solver.*`): DAQP, a dual method. Only the 60 x 60 Hessian of the
-   inputs needs a factorization, and only the 151 expressions go through it. DAQP asks for a row when the row becomes active
-   (its internal `DAQPMOperator`), and for the products of all rows once in each iteration.
-   - **Warm start:** the working set of the last solve, not shifted. Most solves then need one iteration. A cold start has
+3. **An active-set solver on these rows** (`QpSolver`, `qp_solver.*`): the solver of
+   [merit](https://github.com/dustingooding/merit), a dual method in Ada/SPARK. It is proven that it has no run-time errors
+   and stops at its cap. It is not proven that its point is the optimum: the check of item 4 decides that for each solve.
+   Only the 60 x 60 Hessian of the inputs needs a factorization, and only the 151 expressions go through it.
+   - **Warm start:** the multipliers of the last solve, not shifted. Most solves then need one iteration. A cold start has
      each slack at zero. A failed solve, a rejected solution, a hold and a change of a size of the QP lead to a cold start.
    - **Cap:** `QpSettings::max_iterations`, 500. No bound on the iterations is proven, so the cap sets the worst case. At the
      cap, the point is the optimum of the limits that the solver took so far, and it breaks others. The check rejects it
      (item 4).
-   - **The worst solve.** In 1672 drives, no solve came to the cap, and the longest one had 354 iterations. Most of the long
+   - **The worst solve.** In 1699 drives, no solve came to the cap, and the longest one had 385 iterations. Most of the long
      ones come just after the start of a drive, from a cold start, or on ice.
-   - **Its cost** (callgrind, SSE2): 71 million instructions for 354 iterations, 75 million with the rest of the cycle and its
-     check. An iteration costs 0.20 to 0.26 million, so a solve at the cap costs about 100 to 130 million. This is an
-     extrapolation. At 6 to 9 instructions per ns, as measured on the development host, it takes 11 to 22 ms of the 50 ms at
-     20 Hz. The time on the target is not measured.
-   - **At 1 kHz,** neither this cap nor one of 100 iterations fits: 120 iterations already cost 30 million instructions, about
-     3 to 5 ms. A control rate of 1 kHz needs another bound on the solve.
+   - **Its cost** (callgrind): a solve of 187 iterations costs 23 million instructions, and each further iteration 0.12 to
+     0.14 million. So a solve at the cap costs about 60 to 75 million. This is an extrapolation. The time on the target is
+     not measured.
+   - **At 1 kHz,** the results hold: in the timing sweep, the check accepts every solution. Whether the solves fit into the
+     period is another question. The cap does not bound them to 1 ms, so a control rate of 1 kHz needs another bound.
    - **Memory:** the first solve sizes all memory. After it, `MpcQp` and `QpSolver` allocate nothing. The reference, the
      rollout and the output of the controller still use `std::vector`.
-   - **Cost,** in millions of instructions for each control cycle of `MpcController::compute` (callgrind, SSE2, the first 10 s
-     of 7 drives): 3.4 to 4.3 for the F-150 and the X-Maxx, 4.1 to 4.7 for the Warthog. The sparse QP with OSQP took 30 to 42
-     and 12 to 15.
+   - **Cost** of a solve (callgrind, the first 20 s of 7 drives): 1.9 million instructions with one iteration on average, and
+     at most 3.1 million with many active limits. Each further iteration costs 0.12 million on average. On the same QPs, DAQP
+     takes 2.4 and 0.18 million.
 4. **A check of each solution** (`QpChecker`, `qp_check.*`), on by default (`MpcConfig::qp_check`): the proven checker of
    [merit](https://github.com/dustingooding/merit) measures how far the point and the multipliers are from an optimum. An
    accepted point is within the tolerance `distance` of the optimum of a QP whose limits differ by at most `move`.
@@ -1774,13 +1775,10 @@ The timing design has these parts:
    - **The curvature.** The checker needs a number below the smallest eigenvalue of the Hessian. `MpcQp` states half of the
      smaller input weight. A fixed number does not do: the turn weight of a skid-steer falls with the square of its turn
      response, to 0.005 at the least response.
-   - **Tiny multipliers.** DAQP can leave a multiplier of about 1e-12 with the wrong sign, at a point that is the optimum. It
-     then belongs to a limit that does not exist, or to the opposite limit, which is far away. The adapter takes each one
-     below 1e-9 as zero, so that the vehicle does not brake for it. This is safe: the statement of merit holds for any
-     multipliers.
-   - **At the cap,** the point and the multipliers of the solver do not belong together, so the checker rejects them.
-   - **Tolerances:** 1e-5 for `move` and 1e-6 for `distance`. Without the tiny multipliers, the largest values of the
-     solved QPs in 1672 drives are 1.0e-6 and 7.9e-8.
+   - **At the cap,** the point and the multipliers belong together, but the point breaks limits. The checker thus finds a
+     large move and rejects it.
+   - **Tolerances:** 1e-5 for `move` and 1e-6 for `distance`. The largest values in 1699 drives are 1.0e-7
+     and 6.1e-8. At 1 kHz, the largest distance is 1.2e-8.
    - **Cost:** 1.2 to 1.5 million instructions for each control cycle, on top of the cost in item 3. It counts in the
      compute time of the controller (`check_time_ms`).
 5. **Thread CPU time** (`CLOCK_THREAD_CPUTIME_ID`): the measurement excludes OS preemption.
@@ -2129,11 +2127,14 @@ This section records why the design is as it is, and which approaches it replace
 - **A rejected solution leads to the gentle braking, not to a second solve or to the last accepted plan.** A solve that
   continues after the cap is the same as a higher cap, so the cap is high enough for all known QPs (§12), and only one path
   handles a solver without an answer. The last accepted plan does not know the present state or the present ground.
-- **Explicit slacks, not the soft limits of DAQP.** DAQP can soften a row by itself, with a penalty for each row. The MPC has
-  one slack for all rows of a step. With the soft limits of DAQP, a solve needed up to 1625 iterations while limits broke, and
-  one solve ended at a wrong point that DAQP called optimal.
-- **DAQP builds without its relaxed floating-point flags** (`FASTER_MATH`). The order of each sum is then that of the source
-  on every compiler. The cost with strict flags is the one in §12.
+- **Explicit slacks, not a penalty for each soft row.** The MPC has one slack for all rows of a step. With the soft limits
+  of DAQP, which have a penalty for each row, a solve needed up to 1625 iterations while limits broke, and one solve ended
+  at a wrong point that DAQP called optimal.
+- **The solver of merit, not DAQP.** It costs about a fifth fewer instructions on the same QPs (§12). It is proven that it
+  has no run-time errors and stops at its cap, and at the cap its point and multipliers belong together. The two solvers
+  give the same plans up to rounding. Some drives on ice and mud amplify rounding: their errors change as much after a
+  change of a weight by one part in 1e8. DAQP stays in the tests as the reference (`tests/daqp_reference.*`), without its
+  relaxed floating-point flags (`FASTER_MATH`), so that the order of each sum is that of the source on every compiler.
 - **A heading command holds its heading also where the vehicle cannot climb.** The predicted speed goes below zero there, and
   the slack of `v ≥ 0` weighs more than the heading. A plan can lower that slack with a turn: across the slope the grade is
   less, and with `v < 0` a turn seems to take the side pull of the slope off the tires. The two rules of §7 remove both. Before
@@ -2413,7 +2414,7 @@ guarantee, not an average.
 
 These parts already fit the target:
 
-- **`control/` and `estimation/` have no I/O and no framework.** `control/` depends on Eigen, the core of DAQP and
+- **`control/` and `estimation/` have no I/O and no framework.** `control/` depends on Eigen, merit and
   `costmap/`, which have no dependencies. `estimation/` depends on `control/`. The visualization, the server and httplib are in `app/`,
   which is for the development host. A direct-drive image links `control/` and `estimation/`. It also links `config/`, with
   its JSON library, when it reads its settings from files. A vehicle that plans its own routes also links `planning/`.
