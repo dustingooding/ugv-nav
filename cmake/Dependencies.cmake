@@ -12,28 +12,12 @@ add_library(eigen_headers INTERFACE)
 target_include_directories(eigen_headers SYSTEM INTERFACE ${eigen3_SOURCE_DIR})
 add_library(Eigen3::Eigen ALIAS eigen_headers)
 
-# DAQP v0.12.1, pinned to its commit: qp_solver.cpp uses the internal interface of its solver core, which can change in each
-# version. The core is three files. It allocates no memory and calls no library.
-# It builds without the relaxed floating-point flags that the build of DAQP sets by default (FASTER_MATH), so that the
-# results do not depend on how a compiler orders a sum.
-FetchContent_Declare(
-  daqp
-  URL https://github.com/darnstrom/daqp/archive/08b456a40387969999c977dc51a6b4cbf4569deb.tar.gz
-  URL_HASH SHA256=d44438955120d0e1a2694e333bc97b75fbb9c1bfb1418a91e4c4648b0b6c9790
-  DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-  SOURCE_SUBDIR do-not-configure)
-FetchContent_MakeAvailable(daqp)
-add_library(daqp_core STATIC ${daqp_SOURCE_DIR}/src/daqp.c ${daqp_SOURCE_DIR}/src/auxiliary.c
-                             ${daqp_SOURCE_DIR}/src/factorization.c)
-target_include_directories(daqp_core SYSTEM PUBLIC ${daqp_SOURCE_DIR}/include)
-add_library(daqp::core ALIAS daqp_core)
-
-# merit v0.1.0: a proven checker of the solutions of a QP, in Ada/SPARK, pinned to its commit. Its build calls the Ada tools
+# merit: a QP solver and a proven checker of its solutions, in Ada/SPARK, pinned to a commit. Its build calls the Ada tools
 # (docs/development.md, "Ada tools").
 FetchContent_Declare(
   merit
-  URL https://github.com/dustingooding/merit/archive/b48d403e4ebc231dac2d396217e8a6fd58366500.tar.gz
-  URL_HASH SHA256=1c70f4bb9ea1f694857918dc6b621e8b0d7710564759d82c8f3f37d3ced4dbc0
+  URL https://github.com/dustingooding/merit/archive/5a16016c303be277f6806051415178402003bc31.tar.gz
+  URL_HASH SHA256=a66b45d2f6fe22773e85b70cb9f28c833582c1b5126332a453f963568e87a220
   DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(merit)
 
@@ -65,6 +49,22 @@ target_include_directories(mavlink_headers SYSTEM INTERFACE ${mavlink_SOURCE_DIR
 add_library(mavlink::headers ALIAS mavlink_headers)
 
 if(UGV_NAV_BUILD_TESTS)
+  # Only the tests use DAQP: it is the reference of the solver of the MPC. v0.12.1, pinned to its commit, because
+  # daqp_reference.cpp uses the internal interface of its solver core, which can change in each version. The core is three
+  # files. It builds without the relaxed floating-point flags that the build of DAQP sets by default (FASTER_MATH), so that
+  # the results do not depend on how a compiler orders a sum.
+  FetchContent_Declare(
+    daqp
+    URL https://github.com/darnstrom/daqp/archive/08b456a40387969999c977dc51a6b4cbf4569deb.tar.gz
+    URL_HASH SHA256=d44438955120d0e1a2694e333bc97b75fbb9c1bfb1418a91e4c4648b0b6c9790
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR do-not-configure)
+  FetchContent_MakeAvailable(daqp)
+  add_library(daqp_core STATIC ${daqp_SOURCE_DIR}/src/daqp.c ${daqp_SOURCE_DIR}/src/auxiliary.c
+                               ${daqp_SOURCE_DIR}/src/factorization.c)
+  target_include_directories(daqp_core SYSTEM PUBLIC ${daqp_SOURCE_DIR}/include)
+  add_library(daqp::core ALIAS daqp_core)
+
   # Only the tests use OSQP: it solves the reference of the QP of the MPC.
   set(OSQP_BUILD_SHARED_LIB OFF CACHE BOOL "" FORCE)
   set(OSQP_BUILD_DEMO_EXE OFF CACHE BOOL "" FORCE)

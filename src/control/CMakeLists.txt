@@ -32,6 +32,7 @@ add_library(
   condensed_horizon.cpp
   mpc_qp.cpp
   qp_solver.cpp
+  merit_problem.cpp
   qp_check.cpp
   reference.cpp
   disturbance_estimator.cpp
@@ -59,5 +60,5 @@ add_library(
   ground_recorder.cpp)
 add_library(control::control ALIAS vehicle_control)
 target_include_directories(vehicle_control PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap assured::assured merit::merit PRIVATE daqp::core)
+target_link_libraries(vehicle_control PUBLIC Eigen3::Eigen costmap::costmap assured::assured merit::merit)
 target_compile_options(vehicle_control PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)

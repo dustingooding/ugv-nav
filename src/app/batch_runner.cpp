@@ -58,7 +58,7 @@ namespace {
     using control::QpStatus;
     using enum merit::Status;
     auto by_status = Json::object();
-    for (const auto solver : { QpStatus::solved, QpStatus::solved_inaccurate, QpStatus::max_iterations }) {
+    for (const auto solver : { QpStatus::solved, QpStatus::max_iterations }) {
       for (const auto check : { accepted, out_of_tolerance, missing_limit, too_large, invalid_data, invalid_call }) {
         const auto count = tally.count(solver, check);
         if (count > 0) { by_status[control::to_string(solver)][control::to_string(check)] = count; }
